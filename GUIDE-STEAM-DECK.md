@@ -23,7 +23,7 @@ and you should see some shortcuts appear on the desktop.
 
 Now download an apk, it **must** be `universal` or `x86_64`, and most playstore apps won't work. Apps on [https://f-droid.org/](https://f-droid.org/) should all work. Roblox from the playstore is one game that does work. Download latest `*.apkm` and put it in a folder somewhere.
 
-Then click on `Lepton:Add Android Game` and select your apk
+Then click on `Leptron: Install Game` and select your apk. The first time, it asks where to keep your Android Library, the folder your games are installed into: the default `~/Android_Library` is fine. After that the game no longer needs the downloaded file.
 
 ![Add apk](extra/screenshots/Screenshot_20261110_094844.png)
 

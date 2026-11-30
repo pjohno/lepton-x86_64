@@ -20,13 +20,18 @@ recovery is in the
 
 | Route | Used for | How the app is installed | Who updates it |
 | --- | --- | --- | --- |
-| **Managed** | APKs imported into the Android Library | Android's package manager, natively, into `/data/app` in the profile | `leptron update`; Android verifies and keeps data |
-| **Legacy (baked overlay)** | Other sideloaded APKs, Steam-distributed games, every existing profile | Valve's route: installed once, code moved into the `app_overlay` and bind-mounted back | Replaced when the APK file changes |
+| **Managed** | Every sideloaded APK or APKM installed by Leptron: Install Game or `leptron install` | Android's package manager, natively, into `/data/app` in the profile | `leptron update` (or a newer file in Install Game); Android verifies and keeps data |
+| **Legacy (baked overlay)** | Steam-distributed games, Steam shortcuts to APK files made before the library, Google sign-in games of GApps installs, development runs | Valve's route: installed once, code moved into the `app_overlay` and bind-mounted back | Replaced when the APK file changes |
 | **Google Play** | Apps installed from the Play Store in the shared Google Play profile | The Play Store | The Play Store |
 
-Managed installation is the intended route for new sideloaded apps. The
-legacy route stays supported. Steam-distributed games need it, and existing
-profiles depend on it. The launcher decides the route once, in
+Managed installation is the only public route for new sideloaded apps:
+Leptron: Install Game is a front end to `leptron` (status, `init`, `inspect`,
+`install`/`update`, `add-to-steam`) and makes no library decision of its own,
+and `lepton-add-game` refuses a shortcut to an APK outside the library unless
+given the internal `--unmanaged` (used by the Google game tool and for
+development). The legacy route stays supported, because Steam-distributed
+games need it and existing shortcuts and profiles depend on it; nothing is
+migrated or deleted automatically. The launcher decides the route once, in
 `lepton_library_resolve`. Everywhere else it asks `lepton_managed_app` and
 calls `lepton_managed_*` (profile receipt, mounts, launch rc, install). There
 are no `LEPTON_MANAGED_*` tests elsewhere.
@@ -212,7 +217,7 @@ aren't followed or mounted.
 | --- | --- |
 | Managed APK, library available | Launches normally |
 | Managed APK, library unavailable | Stops with a message (and a popup in Gaming Mode); nothing changed |
-| Unmanaged APK, Steam game or Google Play, library unavailable | Launches without Container Storage and logs why |
+| Legacy APK shortcut, Steam game or Google Play, library unavailable | Launches without Container Storage and logs why |
 | Library not configured | Existing Lepton behaviour |
 | Settings file damaged | Warning in the log; unrelated launches continue |
 

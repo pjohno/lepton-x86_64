@@ -18,6 +18,11 @@ normal Steam shortcut: you press Play, and Android starts, shows the game
 controls and touchscreen, and keeps its saves between launches. Apps update
 without losing their data, and you don't need Java or the Android SDK.
 
+Without a terminal, the **Leptron: Install Game** desktop shortcut does the
+same: both install into one place, the
+[Android Library](#manage-sideloaded-apps-with-android-library), and manage
+the game the same way afterwards.
+
 Leptron builds upon [Valve's Lepton](https://gitlab.steamos.cloud/frame-public/lepton)
 and the [Waydroid](https://waydro.id) project. It ports Lepton to x86_64 PCs
 and the Steam Deck and adds the `leptron` command for managing your Android
@@ -86,22 +91,28 @@ Later versions, updates and repairs: double-tap
 
 ## Add and play a game
 
-From a terminal, use [`leptron`](#manage-sideloaded-apps-with-android-library),
-as at the top of this page. Without a terminal:
+**Leptron: Install Game** and the [`leptron`](#manage-sideloaded-apps-with-android-library)
+command (as at the top of this page) are two ways into the same Android
+Library. Without a terminal:
 
 1. Double-tap **Leptron: Install Game** and pick the game's `.apk` or
-   `.apkm`. If the computer has several Steam accounts, tap the one the game
-   is for.
-2. When asked, **exit Steam** (Steam menu > Exit) and tap **Steam is closed**.
+   `.apkm`. The first time, choose where the Android Library goes:
+   `~/Android_Library`, or another folder such as an ext4 SD card.
+2. The game is copied into the library; your downloaded file is left as it
+   is and is no longer needed. Confirm the name, and if the computer has
+   several Steam accounts, tap the one the game is for.
+3. When asked, **exit Steam** (Steam menu > Exit) and tap **Steam is closed**.
    Lepton never closes or starts Steam itself.
-3. Start Steam again. The game is under **Non-Steam games**, with Lepton already
+4. Start Steam again. The game is under **Non-Steam games**, with Lepton already
    selected as its compatibility tool.
-4. **Turn on touch:** in the game's controller layout, enable
+5. **Turn on touch:** in the game's controller layout, enable
    Controller Settings > Edit Layout > Default Action Set > Always-On Command >
    System > **Touchscreen Native Support**.
 
 Then play it from Gaming Mode like any other game. The first launch installs
-the game into Android and takes longer.
+the game into Android and takes longer. Choosing a newer version of the game
+in Install Game later stages it as an update; the same file again offers to
+add it for another Steam account.
 
 **Saves.** A game's Android data is kept between launches, in Steam's
 compatdata folder for that shortcut. When you press **Stop** in Steam, Lepton
@@ -132,8 +143,9 @@ first: window closing does not guarantee unsaved progress has been written.
 
 ## Manage sideloaded apps with Android Library
 
-The `leptron` command keeps your sideloaded APKs in one folder, the Android
-Library, and updates them without losing the game's saves. Android installs each app natively, checks
+Every APK or APKM you install, with **Leptron: Install Game** or with the
+`leptron` command, goes into one folder, the Android Library, which updates
+games without losing their saves. Android installs each app natively, checks
 its signature and keeps its data. You don't need Java or the Android SDK.
 
 ### Quick start
@@ -226,12 +238,17 @@ Steam launch options (`LEPTON_SHARED_FOLDERS=... %command%`) and
 `leptron info` shows the saved settings and any Steam launch option
 that overrides them.
 
-### Library and unmanaged apps
+### Steam, standalone launches and older shortcuts
 
-Apps you add with **Leptron: Install Game**
-keep working as before, as do Steam-distributed games and apps installed from
-Google Play. The library doesn't take over existing profiles: installing an
-APK you already play creates a new, separate profile. `leptron status`
+A game's Steam shortcut and `leptron run` use the same library APK but
+separate Android profiles, so their saves are separate.
+
+Steam-distributed Android games and apps installed from Google Play are not
+part of the library and work as before. Steam shortcuts that earlier versions
+of Install Game made straight to a downloaded APK keep working with their
+saves; Lepton never deletes them, and no longer creates new ones. Installing
+such an APK into the library gives it a new shortcut and a new, separate
+profile. `leptron status`
 shows the library, its apps and pending updates. `leptron forget`
 stops using the library without deleting anything. `leptron uninstall
 com.example.game --yes` deletes an app's library files but keeps its profiles

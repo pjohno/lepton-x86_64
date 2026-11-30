@@ -73,8 +73,8 @@ grep -qx "entry waitforexitandrun -- $home/Downloads/Game.apkm signin=true appid
 grep -qx "entry waitforexitandrun -- $home/Downloads/Game.apkm signin=false appid=3999999999 data=$data nobridge=true" "$work/log"
 grep -qx 'stopped-by-TERM signin=true' "$work/log" && grep -qx 'stopped-by-TERM signin=false' "$work/log"
 [[ "$(cat "$data/lepton-google-game")" == "$home/Downloads/Game.apkm"$'\n''My Game' ]]
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --dry-run" "$work/log"
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged --dry-run" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged" "$work/log"
 [[ ! -e "$work/ui.list" ]]  # one Steam account: no list
 ! grep -q -- '--runtime-profile' "$work/log"
 grep -q 'register ID 3912345678901234567' "$work/ui"
@@ -95,15 +95,15 @@ reset
 if NO_ON='already has saved' FAKE_ADD_FAIL=1 run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game'; then echo 'FAIL: add failure accepted'; exit 1; fi
 grep -q 'Steam is still running. Nothing was changed.' "$work/ui.--error"
 reset; NO_ON='Step 3 of 3' run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' || true
-! grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1" "$work/log"
+! grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged" "$work/log"
 
 # Several Steam accounts: chosen before Android starts; both calls name it.
 reset; NO_ON='already has saved' run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' USERS="$U1	123	Player One
 $U2	456	Player Two
 " LIST_PICK="$U2"
 grep -Fqx -- '--text=Add "My Game" for which Steam account?' "$work/ui.list"
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --dry-run" "$work/log"
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged --dry-run" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged" "$work/log"
 grep -q 'Step 3 of 3: add "My Game" to Steam for Player Two (account ID 456)' "$work/ui"
 # Cancelled: Android never starts and Steam is not touched.
 reset; run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' USERS="$U1	123	Player One

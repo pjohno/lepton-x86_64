@@ -316,42 +316,66 @@ graphics line names `RADV VANGOGH`.
 
 ### 5. Add a game
 
+Every game you add goes into the **Android Library**, one folder that holds
+your sideloaded games (see [Android Library](#android-library-profiles-and-recovery)).
+**Leptron: Install Game** and the `leptron` command are two ways to use the
+same library: a game added either way is listed by `leptron list` and updated
+the same way.
+
 Steam must be closed while a shortcut is added, and its on-screen keyboard
 closes with it, so the add-game window needs only taps:
 
-1. Double-tap **Leptron: Install Game**, pick the `.apk` or split-APK
-   bundle (`.apkm`) and confirm the name (this is checked while Steam is still
-   running). On a base bundle an `.apkm` must include x86_64 code (no ARM64
-   translation) and must not need Google services.
-2. **If this computer has more than one Steam account**, tap the account the
+1. Double-tap **Leptron: Install Game** and pick the `.apk` or split-APK
+   bundle (`.apkm`). On a base bundle an `.apkm` must include x86_64 code (no
+   ARM64 translation) and must not need Google services.
+2. **The first time only**, choose where the Android Library goes:
+   `~/Android_Library` (preselected), or another folder, for example on an
+   ext4 SD card. A folder that already holds other files is never used
+   silently: you can create a new `Android_Library` folder inside it, or,
+   after a warning, use the folder itself (its files are kept).
+3. The game is checked and copied into the library. Your downloaded file is
+   not changed, and once this succeeds the game no longer needs it.
+4. Confirm the name shown in Steam (the app's own name is suggested).
+5. **If this computer has more than one Steam account**, tap the account the
    game is for. The list shows each account's profile name and account ID,
    which tells apart accounts with the same name; an account whose name Steam
    hasn't recorded is shown by its ID. With one account this step is skipped.
-   Cancel stops without changing anything.
-3. When asked, **exit Steam yourself**: Steam menu (top left) > Exit, or
+6. When asked, **exit Steam yourself**: Steam menu (top left) > Exit, or
    right-click the Steam taskbar icon > Exit. Wait until both have gone, then
    tap **Steam is closed**.
-4. When it reports success, it is **safe to start Steam again**. The game appears
+7. When it reports success, it is **safe to start Steam again**. The game appears
    under Non-Steam games, for the chosen account, with the Lepton tool selected.
 
-Lepton never closes or starts Steam itself. If Steam is still running at step 3,
-nothing is changed; close Steam and try again. If no Steam account is found,
-start Steam once and sign in, exit it, and try again.
+Lepton never closes or starts Steam itself. If Steam is still running at step 6,
+Steam's shortcuts are not changed; close Steam and try again. If no Steam
+account is found, start Steam once and sign in, exit it, and try again.
+Cancelling at steps 4 to 6 leaves the game in the library without a Steam
+shortcut; choose the same file again later to add it.
+
+**Choosing a file that is already in the library.** The same file offers to
+add the game to Steam without copying it again; it is never added twice for
+the same Steam account, but you can add it for another account. A **newer
+version** offers to stage an update (below). An **older version** is refused,
+because Android never downgrades an installed app, and so is a file with the
+same version but different contents. Nothing is changed in those cases.
 
 **Adding back a game whose shortcut you deleted.** Steam can take a while to
-save a deleted shortcut; until it does, adding the same file again reports
-"A shortcut for this APK/profile already exists". If that happens, restart
-the Steam Deck (exiting Steam is not always enough) and add it again, or copy
-the file to another folder first. A re-added game uses the current Lepton
-tool automatically, and, if you keep the same name, continues with its saved
-game data; choose a different name to start fresh.
+save a deleted shortcut; until it does, Lepton still sees it and won't add
+another. If that happens, restart the Steam Deck (exiting Steam is not always
+enough) and add it again. A re-added game uses the current Lepton tool
+automatically, and, if you keep the same name, continues with its saved game
+data; choose a different name to start fresh.
 
-From a terminal, with Steam exited: `~/.local/share/lepton-commands/lepton-add-game ~/Downloads/my-game.apk`
-(add `--dry-run` to check first, which also works while Steam runs, and
-`--name "Title"` to change the Steam name). With several Steam accounts, add
-`--userdata ~/.steam/root/userdata/<account ID>`; without it the command lists
-the accounts and stops. `leptron add-to-steam PACKAGE` takes the same
-`--userdata` option.
+From a terminal (Konsole), the same steps are:
+
+```bash
+leptron install ~/Downloads/my-game.apk     # prints the package name
+leptron add-to-steam com.example.game       # with Steam exited
+```
+
+`add-to-steam` takes `--name "Title"`, `--dry-run` (works while Steam runs)
+and, with several Steam accounts, `--userdata ~/.steam/root/userdata/<account ID>`;
+without it the command lists the accounts and stops.
 
 **Touch input**: in the game's controller layout enable
 Controller Settings > Edit Layout > Default Action Set > Always-On Command >
@@ -439,8 +463,8 @@ name it by its folder. Restart Steam afterwards.
 Each bundle ID installs as its own Steam tool (`lepton_x86_64_<bundle-id>`, or
 `lepton_gapps_<bundle-id>` with Google apps), so an older install such as
 `~/.local/share/lepton-x86_64-dev` is left alone unless you choose to replace it.
-`lepton-add-game` uses the most recently installed one; pick another with
-`--tool-id <tool id>`.
+New Steam shortcuts use the most recently installed one; pick another with
+`leptron add-to-steam PACKAGE --tool-id <tool id>`.
 
 **Replacing** an install keeps its tool ID and directory, so the games already
 added for it keep working; Steam shows the new bundle's name after a restart.
@@ -689,13 +713,22 @@ one. Profiles that already have the newer version keep it, because Android
 doesn't downgrade apps. Rolling an installed app and its private data back
 needs a backup of the profile made before the update.
 
-**Existing unmanaged games.** Games added with **Leptron: Install Game**,
-`lepton-add-game FILE.apk` or `lepton-play FILE.apk` keep their profiles and keep launching from their
-original files. The library doesn't adopt them: `leptron install` of the same
-APK gives a new profile, alongside the old one. `leptron install FILE.apk`
-followed by `leptron add-to-steam PACKAGE` creates a library shortcut. A profile created by
-the library can't be launched from an unmanaged copy of the APK, and Lepton
-says so instead of changing it.
+**Games added before the Android Library.** Earlier versions of Leptron:
+Install Game (and `lepton-add-game FILE.apk`) made Steam shortcuts that point
+straight to the downloaded file. Those shortcuts keep working with their
+saves, launching from that file; Lepton never deletes or moves them, their
+files or their data. They are not managed by the library, and Lepton no longer
+creates new ones. To bring such a game into the library, install the file
+again (Install Game, or `leptron install` and `leptron add-to-steam`): it gets
+a new shortcut and a new Android profile, separate from the old shortcut's
+saves, because a profile can't yet be converted safely. Remove the old
+shortcut in Steam once you no longer need it. A profile created by the
+library can't be launched from a copy of the APK outside it, and Lepton says
+so instead of changing it.
+
+**Steam and standalone launches.** A game's Steam shortcut and `leptron run`
+use the same library APK but separate Android profiles, so their saves and
+settings are separate. Updates reach each profile on its next launch.
 
 ## Starting again from a clean slate
 

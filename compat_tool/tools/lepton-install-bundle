@@ -894,8 +894,9 @@ cat <<EOF
 
 Next steps (desktop icons or application menu > Games; no typing needed)
   1. "Leptron: Check Graphics" (about a minute; should report $expected_driver)
-  2. "Leptron: Install Game": pick an APK; exit Steam when asked,
-     then start Steam again once it reports success
+  2. "Leptron: Install Game": pick an APK or APKM; it is installed into
+     your Android Library. Exit Steam when asked, then start Steam
+     again once it reports success
   3. In the game's controller layout enable Touchscreen Native Support
   4. "Leptron: Tool Update": later versions, updates and repair
 In a terminal: leptron install GAME.apk, then (with Steam exited)

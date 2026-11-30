@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Add an Android APK or saved runtime profile as a Steam non-Steam shortcut.
+"""Add a Steam non-Steam shortcut for an Android Library app (what leptron
+add-to-steam and Leptron: Install Game run), or a saved runtime profile.
+
+Sideloaded apps are installed with leptron install; their shortcuts point
+to the library APK. --unmanaged (internal: Google sign-in games of GApps
+installs, development) still adds a shortcut to an APK outside the library.
 
 --google-play adds "Google Play (Lepton)" instead: Android without an APK,
 opening the Play Store; games installed there keep their data in that one
@@ -10,7 +15,6 @@ Run with Steam fully exited. Uses Python's standard library only.
 Refuses unknown VDF formats rather than overwriting Steam configuration.
 """
 import argparse
-import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -376,6 +380,14 @@ def atomic_replace(path, payload):
             os.unlink(temp)
 
 
+def library_apk(apk):
+    """True if APK is an app's file in the configured Android Library."""
+    from android_library import configured
+    found = configured()
+    return (found is not None and apk.parent.parent == found[0].resolve()
+            and apk.name == apk.parent.name + apk.suffix)
+
+
 def account_choices(users):
     return "\n".join("  --userdata %s   %s" % (shlex.quote(str(user)), describe_user(user, name))
                      for user, name in users)
@@ -627,16 +639,12 @@ def add_google_play(args, registered):
 
 
 def main():
-    with contextlib.ExitStack() as locks:
-        return add_game(locks)
-
-
-def add_game(locks):
     global TOOL, INSTALL, STEAM
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("apk", type=Path, nargs="?", help="APK file to add (not with --google-play)")
-    parser.add_argument("--import", dest="import_apk", action="store_true",
-                        help="Import this APK into the configured Android Library before adding it")
+    parser.add_argument("--unmanaged", action="store_true",
+                        help="Internal (Google sign-in games, development): allow an APK outside the Android "
+                        "Library. Sideloaded apps are installed with leptron install, then leptron add-to-steam")
     parser.add_argument("--name", help="Name displayed in Steam (default: APK stem)")
     parser.add_argument("--google-play", action="store_true",
                         help='Add "' + GOOGLE_PLAY_NAME + '" (needs a GApps tool). An existing one is '
@@ -671,8 +679,6 @@ def add_game(locks):
     parser.add_argument("--expect-abi", choices=("x86_64", "arm64-v8a"), default="x86_64",
                         help="ABI for --runtime-profile (default: x86_64)")
     args = parser.parse_args()
-    if args.import_apk and (args.google_play or args.list_users or args.runtime_profile or args.print_appid):
-        fail("--import requires a normal APK shortcut")
     if args.list_users:
         STEAM = manage_module().steam_root()
         for user, name in steam_users(STEAM):
@@ -731,6 +737,10 @@ def add_game(locks):
         name = args.name or apk.stem
         print(zlib.crc32(('"' + str(apk) + '"' + name).encode("utf-8")) | 0x80000000)
         return
+    if not args.runtime_profile and not args.unmanaged and not library_apk(apk):
+        fail("Steam shortcuts for sideloaded apps point to the Android Library. Install the file with "
+             "Leptron: Install Game, or run: leptron install %s, then leptron add-to-steam PACKAGE. "
+             "Nothing was changed." % shlex.quote(str(apk)))
     if args.runtime_profile:
         runner = INSTALL / "tests/runtime/run-apk.sh"
         profile = INSTALL / (".runtime-profile." + args.runtime_profile)
@@ -746,16 +756,6 @@ def add_game(locks):
     if not args.runtime_profile and registered is None:
         fail("Lepton is not registered with Steam (no %s.vdf or self-contained %s in %s); "
              "reinstall the tool and restart Steam" % (TOOL, TOOL, STEAM / "compatibilitytools.d"))
-    if args.import_apk:
-        from android_library import import_app, library, load_app, lock
-        root = library()
-        if root is None:
-            fail("Run leptron init before using --import")
-        _, managed, apk, _ = import_app(root, apk, mode="import", dry_run=args.dry_run)
-        if not args.dry_run:
-            locks.enter_context(lock(root, False))
-            _, managed, apk = load_app(root, managed["package"], verify=True)
-        args.name = args.name or managed["name"]
     name = args.name or apk.stem
     if not name or any(x in name for x in "\x00\r\n"):
         fail("Invalid shortcut name")

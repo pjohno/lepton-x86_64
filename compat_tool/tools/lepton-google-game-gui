@@ -208,7 +208,9 @@ account_rc=0
 choose_steam_account "$ADD_GAME" "$UI" "$TITLE" "Add \"$name\" for which Steam account?" || account_rc=$?
 ((account_rc != 1)) || exit 0
 ((account_rc == 0)) || fail_box "$STEAM_ACCOUNT_ERROR"
-USER_ARGS=(--userdata "$STEAM_USERDATA")
+# Google sign-in games keep their data in the shortcut's compatdata, so they
+# stay outside the Android Library (Google integration, GApps installs only).
+USER_ARGS=(--userdata "$STEAM_USERDATA" --unmanaged)
 
 # The shortcut's Steam AppID decides its compatdata, where sign-in and game
 # data live; prepare it before the shortcut exists.

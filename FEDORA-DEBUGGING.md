@@ -666,7 +666,7 @@ The shortcut helper accepts a tool ID and matching installation directory.
 After fully exiting Steam, for example:
 
 ```bash
-python3 /path/to/lepton-add-game /absolute/path/to/game.apk \
+python3 /path/to/lepton-add-game /absolute/path/to/game.apk --unmanaged \
   --tool-id lepton_ndk_x86_64_dev \
   --install-dir "$HOME/.local/share/lepton-ndk-x86_64-dev" --dry-run
 ```

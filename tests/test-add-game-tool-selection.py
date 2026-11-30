@@ -43,9 +43,12 @@ class ToolSelectionTests(unittest.TestCase):
         self.config.write_text('"CompatToolMapping"\n{\n}\n')
         self.apk = self.root / 'game.apk'
         self.apk.touch()
+        # These tests exercise the shortcut writer with an APK outside any
+        # library, which only the internal --unmanaged route allows.
+        self.unmanaged = ('--unmanaged',)
 
     def run_main(self, *args):
-        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *args]), \
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *self.unmanaged, *args]), \
              patch.object(self.module, 'steam_running', return_value=False), \
              contextlib.redirect_stdout(io.StringIO()):
             self.module.main()
@@ -135,7 +138,7 @@ class ToolSelectionTests(unittest.TestCase):
         self.assertFalse((self.user / 'shortcuts.vdf').exists())
 
     def run_with_steam(self, running, *args):
-        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *args]), \
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *self.unmanaged, *args]), \
              patch.object(self.module, 'steam_running', return_value=running), \
              contextlib.redirect_stdout(io.StringIO()):
             self.module.main()
@@ -199,7 +202,7 @@ class ToolSelectionTests(unittest.TestCase):
 
     def run_main_output(self, *args):
         out = io.StringIO()
-        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *args]), \
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *self.unmanaged, *args]), \
              patch.object(self.module, 'steam_running', return_value=False), \
              contextlib.redirect_stdout(out):
             self.module.main()
@@ -426,6 +429,42 @@ class ToolSelectionTests(unittest.TestCase):
             self.run_with_steam(True, '--userdata', str(second))
         self.run_with_steam(True, '--userdata', str(second), '--dry-run')
         self.assertEqual(self.snapshot(), before)
+
+    # ------------------------------------- only library apps (or --unmanaged)
+    def test_an_apk_outside_the_library_is_refused_without_unmanaged(self):
+        self.unmanaged = ()
+        original = self.config.read_bytes()
+        for args in ((), ('--dry-run',)):
+            with self.assertRaisesRegex(ValueError, 'point to the Android Library.*leptron install .*'
+                                        'leptron add-to-steam PACKAGE.*Nothing was changed'):
+                self.run_main(*args)
+        self.assertFalse((self.user / 'shortcuts.vdf').exists())
+        self.assertEqual(self.config.read_bytes(), original)
+        # Printing the AppID changes nothing and stays available.
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), '--print-appid']), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.module.main()
+        self.assertEqual(int(out.getvalue()), self.appid())
+
+    def test_a_library_apk_needs_no_flag(self):
+        import android_library
+        self.unmanaged = ()
+        with patch.dict('os.environ', {'HOME': str(self.root / 'home'),
+                                       'XDG_CONFIG_HOME': str(self.root / 'home/.config')}):
+            root = android_library.initialize(self.root / 'Library')
+            app = root / 'org.example.game'
+            app.mkdir()
+            self.apk = app / 'org.example.game.apk'
+            self.apk.touch()
+            self.run_main('--name', 'Library Game')
+            # A file elsewhere in the library folder is not a library app.
+            self.apk = root / 'loose.apk'
+            self.apk.touch()
+            with self.assertRaisesRegex(ValueError, 'point to the Android Library'):
+                self.run_main('--name', 'Loose')
+        entries, _, _ = self.module.read_binary((self.user / 'shortcuts.vdf').read_bytes())
+        self.assertEqual([(e['AppName'], e['Exe']) for e in entries.values()],
+                         [('Library Game', '"%s"' % (app / 'org.example.game.apk'))])
 
 if __name__ == '__main__':
     unittest.main()

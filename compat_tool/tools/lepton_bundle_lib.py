@@ -563,8 +563,9 @@ Then use the new desktop/menu entries (no typing needed):
   "Leptron: Tool Update"       later versions from GitHub Releases,
                                updates, repair; stays when installs are removed
   "Leptron: Check Graphics"    confirms AMD RADV graphics
-  "Leptron: Install Game"      picks an APK/APKM; asks you to exit Steam, then
-                               says when it is safe to start Steam again
+  "Leptron: Install Game"      installs an APK/APKM into the Android Library
+                               and adds it to Steam; asks you to exit Steam,
+                               then says when it is safe to start Steam again
   "Leptron: Manage Installs"   removes old installs and backups
 Terminal equivalents:
   ~/.local/share/lepton-commands/lepton-run-apk --gpu-check --execute
