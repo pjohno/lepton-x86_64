@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Leptron: Install Game, end to end: the real GUI script, leptron, the
+Android Library and lepton-add-game, with scripted zenity/kdialog stand-ins,
+a disposable home, library and Steam folder. Only the dialogs and the
+"is Steam running" check are simulated; Steam itself is never run."""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+REPO = Path(__file__).resolve().parents[1]
+TOOLS = REPO / "compat_tool/tools"
+sys.path.insert(0, str(TOOLS))
+import android_library as lib  # noqa: E402
+import lepton_steam  # noqa: E402
+
+# The library tests' fake APK reader, fake Android package manager and runtime.
+_loader = importlib.machinery.SourceFileLoader("library_tests", str(REPO / "tests/test-android-library.py"))
+library_tests = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
+_loader.exec_module(library_tests)
+runtime = library_tests.runtime
+
+PACKAGE = "org.example.game"
+TOOL_ID = "lepton_gui_test"
+
+# One stand-in for zenity and kdialog. Each call is logged; RULES (a JSON
+# list) answers it: the first rule whose kind matches and whose "match"
+# text occurs in the arguments is used once. Unanswered questions and
+# messages are accepted; any other unanswered dialog is cancelled (97).
+DIALOG = r'''#!/usr/bin/env python3
+import json, os, sys
+ui, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+kinds = ({"--file-selection": "file", "--entry": "entry", "--question": "question", "--list": "list",
+          "--info": "info", "--error": "error"} if ui == "zenity" else
+         {"--getopenfilename": "file", "--getexistingdirectory": "folder", "--inputbox": "entry",
+          "--yesno": "question", "--radiolist": "list", "--msgbox": "info", "--error": "error"})
+kind = next((value for key, value in kinds.items() if key in args), "unknown")
+if kind == "file" and "--directory" in args:
+    kind = "folder"
+with open(os.environ["DIALOG_LOG"], "a") as log:
+    log.write(json.dumps({"ui": ui, "kind": kind, "args": args}) + "\n")
+with open(os.environ["DIALOG_RULES"]) as stream:
+    rules = json.load(stream)
+text = "\n".join(args)
+for index, rule in enumerate(rules):
+    if rule["kind"] == kind and rule.get("match", "") in text:
+        del rules[index]
+        with open(os.environ["DIALOG_RULES"], "w") as stream:
+            json.dump(rules, stream)
+        if rule.get("output") is not None:
+            print(rule["output"])
+        sys.exit(rule.get("rc", 0))
+sys.exit(0 if kind in {"question", "info", "error"} else 97)
+'''
+
+# lepton-add-game with Steam's running state from FAKE_STEAM_RUNNING.
+SHIM = r'''#!/usr/bin/env python3
+import importlib.machinery, importlib.util, os, sys, zipfile
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("lepton_add_game", str(Path(__file__).with_name("lepton-add-game.real")))
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(module)
+module.steam_running = lambda: os.environ.get("FAKE_STEAM_RUNNING") == "1"
+try:
+    module.main()
+except (ValueError, OSError, UnicodeError, zipfile.BadZipFile) as exc:
+    print("ERROR:", exc, file=sys.stderr)
+    sys.exit(1)
+'''
+
+
+def question(match, rc=0):
+    return {"kind": "question", "match": match, "rc": rc}
+
+
+class InstallGameTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.home = self.base / "home"
+        (self.home / "Downloads").mkdir(parents=True)
+        self.config_home = self.home / ".config"
+        # The install: real tools, with the shim in front of lepton-add-game.
+        self.install_root = self.base / "tool"
+        self.tools = self.install_root / "compat_tool/tools"
+        self.tools.mkdir(parents=True)
+        for name in ("leptron", "android_library.py", "lepton_steam.py", "lepton-manage-installs",
+                     "lepton-steam-account.sh", "lepton-add-game-gui"):
+            shutil.copy2(TOOLS / name, self.tools / name)
+        shutil.copy2(TOOLS / "lepton-add-game", self.tools / "lepton-add-game.real")
+        library_tests.script(self.tools / "lepton-add-game", SHIM)
+        (self.tools / "lepton-gamescope-bridge").touch()
+        (self.install_root / "BUNDLE.json").write_text(json.dumps({"tool_id": TOOL_ID}))
+        # Steam: one account to start with, a registered Lepton tool.
+        self.steam = self.base / "Steam"
+        (self.steam / "compatibilitytools.d").mkdir(parents=True)
+        (self.steam / "compatibilitytools.d" / f"{TOOL_ID}.vdf").write_text(
+            f'"compatibilitytools"\n{{\n "install_path" "{self.install_root}/compat_tool"\n}}\n')
+        (self.steam / "config").mkdir()
+        (self.steam / "config/config.vdf").write_text('"CompatToolMapping"\n{\n}\n')
+        self.users = [self.add_account("123", "Player One")]
+        # Dialog stand-ins and the APK reader.
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        library_tests.script(self.bin / "zenity", DIALOG)
+        (self.bin / "kdialog").symlink_to("zenity")
+        self.extractor = library_tests.script(self.base / "extractor", library_tests.EXTRACTOR)
+        self.env = {
+            "HOME": str(self.home), "XDG_CONFIG_HOME": str(self.config_home),
+            "PATH": f"{self.bin}:/usr/bin:/bin", "LEPTON_APK_EXTRACTOR": str(self.extractor),
+            "LEPTON_APKSIGNER": "none", "LEPTON_STEAM_ROOT": str(self.steam),
+            "DIALOG_LOG": str(self.base / "dialogs.log"), "DIALOG_RULES": str(self.base / "rules.json"),
+        }
+        # This process reads the same library settings as the GUI.
+        environment = patch.dict(os.environ, {key: self.env[key] for key in (
+            "HOME", "XDG_CONFIG_HOME", "LEPTON_APK_EXTRACTOR", "LEPTON_APKSIGNER", "LEPTON_STEAM_ROOT")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.library = self.home / "Android_Library"
+
+    # ------------------------------------------------------------ fixtures
+    def add_account(self, account, persona=None):
+        user = self.steam / "userdata" / account
+        (user / "config").mkdir(parents=True)
+        if persona:
+            login = self.steam / "config/loginusers.vdf"
+            entries = login.read_text()[len('"users"\n{\n'):-2] if login.exists() else ""
+            entries += '\t"%d"\n\t{\n\t\t"PersonaName"\t\t"%s"\n\t}\n' % (76561197960265728 + int(account), persona)
+            login.write_text('"users"\n{\n' + entries + "}\n")
+        return user
+
+    def apk(self, name, version=1, label="Example Game", pkg=PACKAGE, key="a"):
+        path = self.home / "Downloads" / name
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("AndroidManifest.xml", json.dumps(dict(
+                package=pkg, key=key, version=version, split="", label=label)))
+            archive.writestr("classes.dex", name)
+        return path
+
+    def apkm(self, name, version=1, label="Bundle Game"):
+        path = self.home / "Downloads" / name
+        with zipfile.ZipFile(path, "w") as archive:
+            for entry, split in (("base.apk", ""), ("split_config.x86_64.apk", "config.x86_64")):
+                inner = self.base / entry
+                with zipfile.ZipFile(inner, "w") as apk:
+                    apk.writestr("AndroidManifest.xml", json.dumps(dict(
+                        package=PACKAGE, key="a", version=version, split=split, label=label, abis=["x86_64"])))
+                archive.write(inner, entry)
+                inner.unlink()
+        return path
+
+    # ------------------------------------------------------------ running
+    def gui(self, rules, ui="zenity", **extra):
+        (self.base / "rules.json").write_text(json.dumps(rules))
+        log = self.base / "dialogs.log"
+        log.unlink(missing_ok=True)
+        result = subprocess.run(["bash", str(self.tools / "lepton-add-game-gui")], text=True, capture_output=True,
+                                env=dict(self.env, LEPTON_DIALOG=ui, **extra), timeout=120)
+        self.dialogs = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        left = json.loads((self.base / "rules.json").read_text())
+        self.assertEqual(left, [], f"unused dialog answers; dialogs were {self.kinds()}\n{result.stderr}")
+        return result.returncode
+
+    def kinds(self):
+        return [dialog["kind"] for dialog in self.dialogs]
+
+    def text(self, kind):
+        """Everything shown in the dialogs of KIND."""
+        return "\n".join("\n".join(dialog["args"]) for dialog in self.dialogs if dialog["kind"] == kind)
+
+    def leptron(self, *args, check=True):
+        return subprocess.run([sys.executable, str(self.tools / "leptron"), *args], text=True, capture_output=True,
+                              env=dict(self.env), check=check)
+
+    def shortcuts(self, user):
+        path = user / "config/shortcuts.vdf"
+        if not path.exists():
+            return []
+        return [entry for entry in lepton_steam.read_binary(path.read_bytes())[0].values() if isinstance(entry, dict)]
+
+    def library_apk(self, suffix=".apk", root=None):
+        return (root or self.library) / PACKAGE / (PACKAGE + suffix)
+
+    def snapshot(self, path):
+        return {str(item.relative_to(path)): item.read_bytes() if item.is_file() else None
+                for item in sorted(path.rglob("*"))} if path.exists() else None
+
+    def install_new(self, apk, ui="zenity", name="My Game", location="default"):
+        """The usual first installation, accepted at every step."""
+        rules = [{"kind": "file", "output": str(apk)}]
+        if location:
+            rules.append({"kind": "list", "match": "Android Library folder", "output": location})
+        rules += [{"kind": "entry", "output": name}, question("Steam is closed")]
+        self.assertEqual(self.gui(rules, ui), 0, self.text("error"))
+
+    # ------------------------------------------------------------ tests
+    def test_first_install_creates_the_default_library_and_a_library_shortcut(self):
+        download = self.apk("Example Game.apk")
+        original = download.read_bytes()
+        self.install_new(download)
+        self.assertEqual(self.kinds(), ["file", "list", "entry", "question", "info"])
+        # Default preselected: the user taps it, nothing to type.
+        location = next(d for d in self.dialogs if d["kind"] == "list")["args"]
+        self.assertEqual(location[location.index("default") - 1], "TRUE")
+        self.assertEqual(lib.library(), self.library)
+        apk = self.library_apk()
+        self.assertTrue(apk.is_file())
+        # The app is a normal library app: leptron lists it.
+        listed = self.leptron("list").stdout.splitlines()
+        self.assertEqual([line.split("\t")[:2] for line in listed], [[PACKAGE, "Example Game"]])
+        # The shortcut targets the library APK, never the download.
+        entries = self.shortcuts(self.users[0])
+        self.assertEqual([(e["AppName"], e["Exe"]) for e in entries], [("My Game", f'"{apk}"')])
+        self.assertIn(f'"{entries[0]["appid"]}"', (self.steam / "config/config.vdf").read_text())
+        self.assertEqual(download.read_bytes(), original)
+        info = self.text("info")
+        self.assertIn("was added to Steam (Non-Steam games) for Player One (account ID 123)", info)
+        self.assertIn(f"Created the Android Library at {self.library}", info)
+        self.assertIn("downloaded file is no longer needed", info)
+        # The name offered is the app's own label, not the file name.
+        entry = next(d for d in self.dialogs if d["kind"] == "entry")["args"]
+        self.assertEqual(entry[-1], "--entry-text=Example Game")
+
+    def test_existing_library_apkm_with_kdialog(self):
+        self.library = lib.initialize(self.home / "Games Library")
+        download = self.apkm("Bundle.apkm")
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)}, {"kind": "entry", "output": ""},
+                                   question("Steam is closed")], "kdialog"), 0, self.text("error"))
+        self.assertEqual(self.kinds(), ["file", "entry", "question", "info"])  # no location question
+        self.assertTrue(all(d["ui"] == "kdialog" for d in self.dialogs))
+        apk = self.library_apk(".apkm")
+        self.assertEqual([(e["AppName"], e["Exe"]) for e in self.shortcuts(self.users[0])],
+                         [("Bundle Game", f'"{apk}"')])
+        self.assertEqual(self.leptron("list").stdout.split("\t")[0], PACKAGE)
+
+    def test_custom_location_and_occupied_folders(self):
+        card = self.base / "SD Card"
+        (card / "Photos").mkdir(parents=True)
+        (card / "notes.txt").write_text("mine")
+        before = self.snapshot(card)
+        download = self.apk("game.apk")
+        pick = [{"kind": "file", "output": str(download)},
+                {"kind": "list", "match": "Android Library folder", "output": "other"},
+                {"kind": "folder", "output": str(card)}]
+        # Declined twice: nothing is created or configured.
+        self.assertEqual(self.gui(pick + [question("Create folder inside", 1), question("Use this folder", 1)]), 0)
+        self.assertEqual(self.snapshot(card), before)
+        self.assertIsNone(lib.configured())
+        self.assertIn("already contains other files", self.text("question"))
+        # A new folder inside it (the recommended answer).
+        self.assertEqual(self.gui(pick + [question("Create folder inside"), {"kind": "entry", "output": "G"},
+                                          question("Steam is closed")]), 0, self.text("error"))
+        self.assertEqual(lib.library(), card / "Android_Library")
+        self.assertEqual({k: v for k, v in self.snapshot(card).items() if not k.startswith("Android_Library")},
+                         before)
+        self.assertEqual(self.shortcuts(self.users[0])[0]["Exe"], f'"{self.library_apk(root=card / "Android_Library")}"')
+        # The occupied folder itself, after the warning; its files are kept.
+        lib.forget()
+        shutil.rmtree(card / "Android_Library")
+        (self.users[0] / "config/shortcuts.vdf").unlink()
+        self.assertEqual(self.gui(pick + [question("Create folder inside", 1), question("Use this folder"),
+                                          {"kind": "entry", "output": "G"}, question("Steam is closed")]), 0)
+        self.assertEqual(lib.library(), card)
+        self.assertIn("WARNING: use", self.text("question"))
+        self.assertEqual({k: v for k, v in self.snapshot(card).items() if k in before}, before)
+
+    def test_a_folder_that_cannot_hold_the_library_is_explained_and_chosen_again(self):
+        steam_inside = self.steam / "library"  # protected: overlaps Steam's own data
+        download = self.apk("game.apk")
+        rules = [{"kind": "file", "output": str(download)},
+                 {"kind": "list", "match": "Android Library folder", "output": "other"},
+                 {"kind": "folder", "output": str(self.home / ".config/lepton-x86_64")},
+                 {"kind": "list", "match": "Android Library folder", "output": "default"},
+                 {"kind": "entry", "output": "G"}, question("Steam is closed")]
+        self.assertEqual(self.gui(rules), 0)
+        self.assertIn("cannot hold the Android Library", self.text("error"))
+        self.assertIn("overlaps protected data", self.text("error"))
+        self.assertEqual(lib.library(), self.library)
+        self.assertFalse(steam_inside.exists())
+
+    def test_cancelling_after_the_import_keeps_the_app_in_the_library(self):
+        download = self.apk("game.apk")
+        for label, rules in {
+            "name": [{"kind": "entry", "rc": 1}],
+            "account": [{"kind": "entry", "output": "G"}, {"kind": "list", "match": "which Steam account", "rc": 1}],
+            "exit Steam": [{"kind": "entry", "output": "G"},  # two accounts by now: the first is chosen
+                           {"kind": "list", "match": "which Steam account", "output": str(self.users[0])},
+                           question("Steam is closed", 1)],
+        }.items():
+            with self.subTest(label):
+                if label == "account":
+                    self.users.append(self.add_account("456", "Player Two"))
+                shutil.rmtree(self.library, ignore_errors=True)
+                lib.settings_path().unlink(missing_ok=True)
+                start = [{"kind": "file", "output": str(download)},
+                         {"kind": "list", "match": "Android Library folder", "output": "default"}]
+                self.assertEqual(self.gui(start + rules), 0)
+                self.assertTrue(self.library_apk().is_file())
+                self.assertIn("is in your Android Library, but it was not added to Steam", self.text("info"))
+                self.assertIn(f"leptron add-to-steam {PACKAGE}", self.text("info"))
+                self.assertTrue(all(self.shortcuts(user) == [] for user in self.users))
+
+    def test_same_file_again_adds_no_second_shortcut_but_another_account_can_be_chosen(self):
+        download = self.apk("game.apk")
+        self.install_new(download)
+        library_before = self.snapshot(self.library)
+        first_shortcuts = (self.users[0] / "config/shortcuts.vdf").read_bytes()
+        # One account, which already has it: told so, no Steam step at all.
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)}, question("already in your Android Library"),
+                                   {"kind": "entry", "output": "Again"}]), 0)
+        self.assertEqual(self.kinds(), ["file", "question", "entry", "info"])
+        self.assertIn("is already in Steam for Player One (account ID 123). No second shortcut", self.text("info"))
+        # A second account: choose it (not the first in the list).
+        second = self.add_account("456", "Player Two")
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)}, question("already in your Android Library"),
+                                   {"kind": "entry", "output": "Theirs"},
+                                   {"kind": "list", "match": "which Steam account", "output": str(second)},
+                                   question("Steam is closed")]), 0, self.text("error"))
+        self.assertEqual([(e["AppName"], e["Exe"]) for e in self.shortcuts(second)],
+                         [("Theirs", f'"{self.library_apk()}"')])
+        self.assertEqual((self.users[0] / "config/shortcuts.vdf").read_bytes(), first_shortcuts)
+        self.assertEqual(self.snapshot(self.library), library_before)  # not imported again
+        # Choosing the account that has it: no Steam change.
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)}, question("already in your Android Library"),
+                                   {"kind": "entry", "output": "x"},
+                                   {"kind": "list", "match": "which Steam account", "output": str(second)}]), 0)
+        self.assertEqual(len(self.shortcuts(second)), 1)
+        # Declining "Add to Steam" changes nothing.
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)},
+                                   question("already in your Android Library", 1)]), 0)
+        self.assertEqual(self.kinds(), ["file", "question"])
+
+    def test_updates_keep_the_shortcut_appid_and_android_profiles(self):
+        download = self.apk("game v1.apk")
+        self.install_new(download)
+        shortcut = self.shortcuts(self.users[0])[0]
+        apk = self.library_apk()
+        # The downloaded file is gone: the game still launches from the library.
+        download.unlink()
+        android = library_tests.FakeAndroid()
+        receipt = self.launch(android)
+        self.assertEqual(receipt["installed_version"], 1)
+        # A newer file through the GUI: staged, the shortcut is kept as it is.
+        newer = self.apk("game v2.apk", 2)
+        self.assertEqual(self.gui([{"kind": "file", "output": str(newer)}, question("Stage update"),
+                                   {"kind": "entry", "output": "Other name"}]), 0, self.text("error"))
+        self.assertIn("is in your Android Library as version 1 (1). This file is version 2 (2)", self.text("question"))
+        self.assertIn("Its update is staged", self.text("info"))
+        self.assertEqual(self.shortcuts(self.users[0]), [shortcut])
+        self.assertEqual(lib.load_candidate(self.library / PACKAGE, lib.load_app(self.library, PACKAGE)[1])
+                         ["config"]["version_code"], 2)
+        receipt = self.launch(android)
+        self.assertEqual(receipt["installed_version"], 2)
+        self.assertEqual(lib.load_app(self.library, PACKAGE)[1]["version_code"], 2)
+        # A third version through the command line, for the GUI-installed app.
+        self.leptron("update", str(self.apk("game v3.apk", 3)))
+        self.assertEqual(self.launch(android)["installed_version"], 3)
+        self.assertEqual(self.shortcuts(self.users[0]), [shortcut])
+        self.assertEqual(apk, self.library_apk())
+        self.assertEqual(sorted(p.name for p in (self.base / "profiles").iterdir()), [str(shortcut["appid"])])
+        info = json.loads(self.leptron("info", PACKAGE, "--json").stdout)
+        self.assertEqual([s["appid"] for s in info["steam_shortcuts"]], [shortcut["appid"]])
+        # The old file is refused as a downgrade, with nothing changed.
+        before = self.snapshot(self.library)
+        self.assertEqual(self.gui([{"kind": "file", "output": str(self.apk("game v1.apk"))}]), 1)
+        self.assertIn("older version than the one in your Android Library", self.text("error"))
+        self.assertIn("downgrade refused (library has 3, incoming 1)", self.text("error"))
+        self.assertEqual(self.snapshot(self.library), before)
+
+    def launch(self, android):
+        """A Steam launch of the shortcut's library APK, as the launcher does it."""
+        shortcut = self.shortcuts(self.users[0])[0]
+        target = shortcut["Exe"].strip('"')
+        directory = lib.runtime_app(self.library, target)[1]
+        self.assertEqual(directory, str(self.library / PACKAGE))
+        baked = self.base / "profiles" / str(shortcut["appid"]) / "baked"
+        if not baked.exists():
+            baked.mkdir(parents=True)
+            lib.atomic_json(baked / "lepton-managed.json",
+                            dict(schema_version=1, package=PACKAGE, installed=None, pending=None))
+        _, config, _ = lib.load_app(self.library, PACKAGE)
+        candidate = lib.load_candidate(self.library / PACKAGE, config)
+        android.versions = {c["apks"]["base.apk"]: c["version_code"]
+                            for c in [config] + ([candidate["config"]] if candidate else [])}
+        with patch.object(runtime, "Android", lambda context: android), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            runtime.profile_install(self.library, PACKAGE, baked, "ctx", False)
+        return lib.read_json(next((self.library / PACKAGE / ".profiles").glob("*.json")))
+
+    def test_refused_files_change_nothing(self):
+        self.install_new(self.apk("game.apk"))
+        before = self.snapshot(self.library), self.shortcuts(self.users[0])
+        damaged = self.home / "Downloads/damaged.apk"
+        damaged.write_bytes(b"not an apk")
+        cases = {
+            "damaged": (damaged, "This file cannot be installed"),
+            "same version": (self.apk("rebuilt.apk", key="b"), "same version as the one in your Android Library"),
+            "format": (self.apkm("game.apkm"), "in the other format"),
+        }
+        for label, (path, message) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.gui([{"kind": "file", "output": str(path)}]), 1)
+                self.assertIn(message, self.text("error"))
+                self.assertIn("Nothing was changed", self.text("error"))
+                self.assertEqual((self.snapshot(self.library), self.shortcuts(self.users[0])), before)
+
+    def test_steam_still_running_keeps_the_app_and_changes_no_shortcut(self):
+        self.assertEqual(self.gui([{"kind": "file", "output": str(self.apk("game.apk"))},
+                                   {"kind": "list", "match": "Android Library folder", "output": "default"},
+                                   {"kind": "entry", "output": "G"}, question("Steam is closed")],
+                                  FAKE_STEAM_RUNNING="1"), 1)
+        self.assertIn("Steam is still running", self.text("error"))
+        self.assertIn("stays in your Android Library", self.text("error"))
+        self.assertEqual(self.shortcuts(self.users[0]), [])
+        self.assertTrue(self.library_apk().is_file())
+
+    def test_unavailable_library_and_no_steam_account(self):
+        lib.initialize(self.library)
+        self.library.rename(self.home / "away")
+        self.assertEqual(self.gui([{"kind": "file", "output": str(self.apk("game.apk"))}]), 1)
+        self.assertIn("is not available", self.text("error"))
+        self.assertIn("Connect its drive or SD card", self.text("error"))
+        (self.home / "away").rename(self.library)
+        shutil.rmtree(self.steam / "userdata")
+        self.assertEqual(self.gui([{"kind": "file", "output": str(self.apk("game.apk"))},
+                                   {"kind": "entry", "output": "G"}]), 1)
+        self.assertIn("No Steam account was found", self.text("error"))
+        self.assertTrue(self.library_apk().is_file())
+
+    def test_kdialog_several_accounts_and_cancelling_the_file_picker(self):
+        second = self.add_account("456", "Player Two")
+        download = self.apk("game.apk")
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)},
+                                   {"kind": "list", "match": "Android Library folder", "output": "default"},
+                                   {"kind": "entry", "output": "K"},
+                                   {"kind": "list", "match": "which Steam account", "output": str(second)},
+                                   question("Steam is closed")], "kdialog"), 0, self.text("error"))
+        self.assertEqual(self.shortcuts(self.users[0]), [])
+        self.assertEqual([e["AppName"] for e in self.shortcuts(second)], ["K"])
+        accounts = next(d for d in self.dialogs if "which Steam account" in "\n".join(d["args"]))["args"]
+        self.assertEqual(accounts[accounts.index(str(second)) + 1:accounts.index(str(second)) + 3],
+                         ["Player Two (account ID 456)", "off"])
+        self.assertEqual(self.gui([{"kind": "file", "rc": 1}], "kdialog"), 0)
+        self.assertEqual(self.kinds(), ["file"])
+
+    def test_the_gui_only_uses_leptron_for_the_library(self):
+        source = (TOOLS / "lepton-add-game-gui").read_text()
+        for word in ("android_library", "--import", "lepton-play", "shortcuts.vdf"):
+            self.assertNotIn(word, source)
+        self.assertNotRegex(source, r"(?m)^[^#]*\bsteam\b +-")  # never runs Steam
+
+
+if __name__ == "__main__":
+    unittest.main()
