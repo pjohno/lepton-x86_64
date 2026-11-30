@@ -276,6 +276,48 @@ class InstallGameTests(unittest.TestCase):
         self.assertIn("WARNING: use", self.text("question"))
         self.assertEqual({k: v for k, v in self.snapshot(card).items() if k in before}, before)
 
+    def test_an_sd_card_top_folder_gets_a_library_folder_inside_it(self):
+        empty, full = self.base / "media/Empty Card", self.base / "media/Full Card"
+        empty.mkdir(parents=True)
+        (full / "Photos").mkdir(parents=True)
+        (full / "notes.txt").write_text("mine")
+        table = self.base / "mountinfo"
+        table.write_text("36 1 0:1 / / rw - btrfs /dev/a rw\n" + "".join(
+            f"{40 + n} 36 179:{n} / {str(card).replace(' ', chr(92) + '040')} rw - ext4 /dev/mmcblk0p{n} rw\n"
+            for n, card in enumerate((empty, full))))
+        mounts = {"LEPTON_MOUNTINFO": str(table)}
+        before = self.snapshot(self.base / "media")
+        download = self.apk("game.apk")
+
+        def pick(card):
+            return [{"kind": "list", "match": "Android Library folder", "output": "other"},
+                    {"kind": "folder", "output": str(card)}]
+
+        # Declined: chosen again, and the default is used; the cards are untouched.
+        rules = [{"kind": "file", "output": str(download)}, *pick(empty), question("Choose another folder", 1),
+                 {"kind": "list", "match": "Android Library folder", "output": "default"},
+                 {"kind": "entry", "output": "G"}, question("Steam is closed")]
+        self.assertEqual(self.gui(rules, **mounts), 0, self.text("error"))
+        self.assertIn("top folder of a drive", self.text("question"))
+        self.assertNotIn("WARNING", self.text("question"))
+        self.assertEqual(lib.library(), self.library)
+        self.assertEqual(self.snapshot(self.base / "media"), before)
+        # Accepted, for an empty card and for one with files: Android_Library inside it,
+        # without the occupied-folder questions.
+        for card in (empty, full):
+            with self.subTest(card=card.name):
+                lib.forget()
+                (self.users[0] / "config/shortcuts.vdf").unlink()
+                rules = [{"kind": "file", "output": str(download)}, *pick(card), question("Create folder inside"),
+                         {"kind": "entry", "output": "G"}, question("Steam is closed")]
+                self.assertEqual(self.gui(rules, **mounts), 0, self.text("error"))
+                self.assertNotIn("already contains other files", self.text("question"))
+                self.assertEqual(lib.library(), card / "Android_Library")
+                self.assertEqual(self.shortcuts(self.users[0])[0]["Exe"],
+                                 f'"{self.library_apk(root=card / "Android_Library")}"')
+        self.assertEqual({k: v for k, v in self.snapshot(self.base / "media").items()
+                          if "Android_Library" not in k}, before)
+
     def test_a_folder_that_cannot_hold_the_library_is_explained_and_chosen_again(self):
         steam_inside = self.steam / "library"  # protected: overlaps Steam's own data
         download = self.apk("game.apk")

@@ -201,16 +201,22 @@ FILESYSTEM_ADVICE = ("The Android Library needs a Linux filesystem such as ext4 
                      "ext4 (on a Steam Deck: Settings > System > Format SD card), which erases it.")
 
 
-def mount_filesystem(path, mountinfo="/proc/self/mountinfo"):
-    """The filesystem type of the mount that holds PATH (or its nearest
-    existing parent), from MOUNTINFO; None if it cannot be read."""
+def mount_table():
+    # LEPTON_MOUNTINFO lets the tests describe drives without mounting any.
+    return os.environ.get("LEPTON_MOUNTINFO") or "/proc/self/mountinfo"
+
+
+def mount_of(path, mountinfo=None):
+    """(mount point, filesystem type) of the mount that holds PATH (or its
+    nearest existing parent), from MOUNTINFO; (None, None) if it cannot be
+    read."""
     probe = Path(os.path.abspath(path))
     while not os.path.lexists(probe) and probe != probe.parent:
         probe = probe.parent
     probe = probe.resolve()
     best, kind = None, None
     try:
-        with open(mountinfo, encoding="utf-8", errors="surrogateescape") as mounts:
+        with open(mountinfo or mount_table(), encoding="utf-8", errors="surrogateescape") as mounts:
             for line in mounts:
                 fields, _, rest = line.partition(" - ")
                 fields, rest = fields.split(), rest.split()
@@ -220,8 +226,29 @@ def mount_filesystem(path, mountinfo="/proc/self/mountinfo"):
                 if (point == probe or point in probe.parents) and (best is None or len(point.parts) >= len(best.parts)):
                     best, kind = point, rest[0]
     except OSError:
-        return None
-    return kind
+        return None, None
+    return best, kind
+
+
+def mount_filesystem(path, mountinfo=None):
+    """The filesystem type of the mount that holds PATH; None if unknown."""
+    return mount_of(path, mountinfo)[1]
+
+
+class MountRoot(ValueError):
+    """A new library was requested at the top of a mounted filesystem."""
+
+    def __init__(self, path):
+        self.path = path
+        self.suggestion = path / "Android_Library"
+        super().__init__(
+            f"{path} is the top folder of a drive or partition. The Android Library must be in a folder of "
+            f"its own on it, so that it never mixes with the drive's other files. Nothing was changed. Use "
+            f"a folder inside it, for example:\n  leptron init --path \"{self.suggestion}\"")
+
+
+def is_mount_root(path):
+    return exists(path) and mount_of(path)[0] == Path(path).resolve()
 
 
 def check_filesystem(path):
@@ -283,6 +310,10 @@ def initialize(path, dry_run=False, allow_existing_files=False):
 
     def check_location():
         state = location_state(path)
+        # An existing library is still adopted there, so its data stays
+        # reachable; only a new one is refused, whatever --yes says.
+        if state != "library" and is_mount_root(path):
+            raise MountRoot(path)
         if state == "occupied" and not allow_existing_files:
             raise NeedsConfirmation(path)
         return state
@@ -587,6 +618,34 @@ def check_metadata(config, package, what):
     if failed:
         raise ValueError(f"Invalid {what} for {package} ({', '.join(failed)})")
     return config
+
+
+def is_app_entry(directory):
+    """Whether DIRECTORY, named like a package, holds a library app, possibly
+    damaged or interrupted, rather than unrelated files. It does if it holds
+    the package's APK or APKM, a library transaction (.update, .candidate or
+    .previous), or a config.json that is unreadable or that names this
+    package. Files, symbolic links and unrelated folders whose names merely
+    look like a package ("notes.txt", "com.example.backup") are ignored."""
+    if directory.is_symlink() or not directory.is_dir() or not PACKAGE.fullmatch(directory.name):
+        return False
+    if any(exists(directory / name) for name in
+           (directory.name + FORMATS[0], directory.name + FORMATS[1], JOURNAL, CANDIDATE, PREVIOUS)):
+        return True
+    config = directory / "config.json"
+    if not exists(config):
+        return False
+    try:
+        regular(config)
+        value = json.loads(config.read_text())
+    except (ValueError, OSError):
+        return True
+    return isinstance(value, dict) and value.get("package") == directory.name
+
+
+def app_entries(root):
+    """The library's app directories, by name, for listings."""
+    return [directory for directory in sorted(root.iterdir()) if is_app_entry(directory)]
 
 
 def load_app(root, package, verify=False):

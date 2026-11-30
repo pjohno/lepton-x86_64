@@ -140,7 +140,8 @@ Connect its drive or SD card and try again. Nothing was changed."
 fi
 
 # init_library PATH: create or adopt the library at PATH, asking before a
-# folder that already holds other files is used. 0 done, 1 cancelled, 2 retry.
+# folder that already holds other files is used, and offering a folder
+# inside a drive's top folder instead. 0 done, 1 cancelled, 2 retry.
 init_library() {
     local path="$1" plan state out yes=()
     while :; do
@@ -148,6 +149,15 @@ init_library() {
 
 $plan"; return 2; }
         state="$(field "$plan" state)"
+        if [[ "$state" == mount-root ]]; then
+            # A new library never goes at the top of a drive, such as an SD
+            # card: leptron refuses it even with --yes.
+            confirm "$path is the top folder of a drive, such as an SD card. The Android Library needs a folder of its own there.
+
+Create a new folder \"Android_Library\" on it for your games?" 'Create folder inside' 'Choose another folder' || return 2
+            path="$(field "$plan" suggestion)"
+            continue
+        fi
         [[ "$state" == occupied ]] || break
         if confirm "$path already contains other files, and it is not an Android Library.
 

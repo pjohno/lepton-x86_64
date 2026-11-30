@@ -290,9 +290,7 @@ def print_status(found):
     if not available:
         return 1
     failed = False
-    for directory in sorted(root.iterdir()):
-        if not lib.PACKAGE.fullmatch(directory.name):
-            continue
+    for directory in lib.app_entries(root):
         try:
             _, config, _ = lib.load_app(root, directory.name)
             candidate = lib.load_candidate(directory, config)
@@ -307,12 +305,18 @@ def print_status(found):
     return int(failed)
 
 
-def initialize(path, dry_run, yes):
+def initialize(path, dry_run, yes, report=False):
     """Create or adopt the library at PATH. A directory that already holds
-    other files is used only after the user confirms, here or with --yes."""
+    other files is used only after the user confirms, here or with --yes.
+    The top folder of a drive is always refused for a new library; with
+    REPORT (a front end's dry run) it is reported as "mount-root"."""
     state = lib.location_state(Path(os.path.abspath(path.expanduser())))
     try:
         return lib.initialize(path, dry_run, allow_existing_files=yes), state
+    except lib.MountRoot as exc:
+        if report and dry_run:
+            return exc.path, "mount-root"
+        raise
     except lib.NeedsConfirmation as exc:
         if dry_run or not sys.stdin.isatty():
             raise ValueError(f"{exc} Nothing was changed. To use it anyway, run again with --yes; or choose "
@@ -353,10 +357,12 @@ def main():
     init.add_argument("--path", type=Path)
     init.add_argument("--dry-run", action="store_true")
     init.add_argument("--yes", action="store_true",
-                      help="Initialise even if the directory already holds other files (they are kept)")
+                      help="Initialise even if the directory already holds other files (they are kept). "
+                           "The top folder of a drive is refused even with --yes")
     init.add_argument("--json", action="store_true",
-                      help="Print the location and its state (missing, empty, library or occupied) as JSON; "
-                           "with --dry-run an occupied directory is reported instead of refused")
+                      help="Print the location and its state (missing, empty, library, occupied or mount-root) "
+                           "as JSON; with --dry-run an occupied directory or the top folder of a drive is "
+                           "reported instead of refused")
     commands.add_parser("status", help="Show the library, Container Storage and apps").add_argument(
         "--json", action="store_true", help="Print only the library location and whether it is available")
     inspect = commands.add_parser("inspect", help="Show an APK or APKM file's identity and how it relates to "
@@ -437,9 +443,12 @@ def main():
         # A dry run for a front end reports an occupied directory; it never
         # changes anything, so it needs no confirmation.
         root, state = initialize(args.path or (found[0] if found else DEFAULT_LIBRARY), dry_run,
-                                 args.yes or (args.json and dry_run))
+                                 args.yes or (args.json and dry_run), report=args.json)
         if args.json:
-            print(json.dumps(dict(path=str(root), state=state, dry_run=dry_run), indent=4))
+            report = dict(path=str(root), state=state, dry_run=dry_run)
+            if state == "mount-root":
+                report["suggestion"] = str(root / "Android_Library")
+            print(json.dumps(report, indent=4))
             return 0
         print(describe(root, state, dry_run) if found is None or found[0] != root else
               f"Android Library at {root}")
@@ -472,9 +481,7 @@ def main():
     with lib.lock(root, exclusive):
         if cmd == "list":
             failed = False
-            for directory in sorted(root.iterdir()):
-                if not lib.PACKAGE.fullmatch(directory.name):
-                    continue
+            for directory in lib.app_entries(root):
                 try:
                     _, config, apk = lib.load_app(root, directory.name, verify=True)
                     print(f"{directory.name}\t{config['name']}\t{version(config)}\t{apk}")

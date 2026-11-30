@@ -396,6 +396,113 @@ class LibraryTests(LibraryCase):
         self.assertIsNone(lib.mount_filesystem(card, self.home / "missing"))
         self.assertIsNotNone(lib.mount_filesystem(self.home))  # this computer's own table
 
+    def mounted(self, *points):
+        """Describe POINTS as ext4 drives mounted under a btrfs / (no real mounts)."""
+        table = self.home / "mountinfo"
+        table.write_text("36 1 0:1 / / rw - btrfs /dev/a rw\n" + "".join(
+            f"{40 + n} 36 8:{n} / {str(point).replace(' ', chr(92) + '040')} rw - ext4 /dev/sd{n} rw\n"
+            for n, point in enumerate(points)))
+        environment = patch.dict(os.environ, {"LEPTON_MOUNTINFO": str(table)})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_a_new_library_is_refused_at_the_top_of_a_drive(self):
+        lib.settings_path().unlink()
+        empty, full = self.home / "media/Empty Card", self.occupied("media/Full Card")
+        empty.mkdir()
+        self.mounted(empty, full)
+        before = self.snapshot(self.home / "media")
+        self.assertTrue(lib.is_mount_root(empty))
+        self.assertFalse(lib.is_mount_root(empty / "Android_Library"))
+        for card in (empty, full):
+            for dry_run in (False, True):
+                with self.subTest(card=card.name, dry_run=dry_run):
+                    with self.assertRaises(lib.MountRoot) as raised:
+                        lib.initialize(card, dry_run=dry_run, allow_existing_files=True)
+                    self.assertEqual(raised.exception.suggestion, card / "Android_Library")
+            # --yes does not bypass it; the error names the corrected path.
+            refused = self.cli("init", "--path", str(card), "--yes", check=False)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("top folder of a drive", refused.stderr)
+            self.assertIn(f'leptron init --path "{card}/Android_Library"', refused.stderr)
+            report = json.loads(self.cli("init", "--path", str(card), "--dry-run", "--json").stdout)
+            self.assertEqual(report, dict(path=str(card), state="mount-root", dry_run=True,
+                                          suggestion=str(card / "Android_Library")))
+            refused = self.cli("init", "--path", str(card), "--json", "--yes", check=False)
+            self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(self.snapshot(self.home / "media"), before)
+        self.assertIsNone(lib.configured())
+        # The suggested folder, or one with any other name, is fine.
+        self.cli("init", "--path", str(full / "Android_Library"))
+        self.assertEqual(lib.library(), full / "Android_Library")
+        lib.forget()
+        self.cli("init", "--path", str(empty / "My Games"))
+        self.assertEqual(lib.library(), empty / "My Games")
+        self.assertEqual({k: v for k, v in self.snapshot(full).items() if not k.startswith("Android_Library")},
+                         {k[len("Full Card/"):]: v for k, v in before.items() if k.startswith("Full Card/")})
+
+    def test_an_existing_library_at_the_top_of_a_drive_stays_usable(self):
+        card = self.home / "Card"
+        lib.forget()
+        lib.initialize(card)  # made before this check existed
+        self.root = card
+        self.install(self.apk("game.apk"))
+        self.mounted(card)
+        before = self.snapshot(card)
+        self.assertIn(package, self.cli("list").stdout)
+        self.assertIn("(available)", self.cli("status").stdout)
+        self.assertEqual(json.loads(self.cli("init", "--path", str(card), "--json").stdout)["state"], "library")
+        self.assertIn("Stopped using", self.cli("forget").stdout)
+        self.assertEqual(self.snapshot(card), before)
+        # Adopted again; never moved or deleted.
+        report = json.loads(self.cli("init", "--path", str(card), "--json").stdout)
+        self.assertEqual((report["state"], lib.library()), ("library", card))
+        self.assertEqual(self.snapshot(card), before)
+
+    def test_listings_ignore_unrelated_items_named_like_packages(self):
+        self.install(self.apk("game.apk"))
+        (self.root / "notes.txt").write_text("mine")
+        (self.root / "com.example.backup/Photos").mkdir(parents=True)
+        (self.root / "my.settings").mkdir()
+        (self.root / "my.settings/config.json").write_text('{"theme": "dark"}')
+        (self.root / "org.elsewhere.app").symlink_to(self.home)
+        (self.root / "Steam.Games").mkdir()
+        listed = self.cli("list")
+        self.assertEqual([line.split("\t")[0] for line in listed.stdout.splitlines()], [package])
+        self.assertEqual(listed.stderr, "")
+        status = self.cli("status")
+        self.assertNotIn("ERROR", status.stdout)
+        for name in ("notes.txt", "com.example.backup", "my.settings", "org.elsewhere.app", "Steam.Games"):
+            self.assertNotIn(name, status.stdout)
+        self.assertEqual([p.name for p in lib.app_entries(self.root)], [package])
+
+    def test_listings_still_report_damaged_and_interrupted_apps(self):
+        self.install(self.apk("game.apk"))
+        damaged = {
+            "org.broken.config": lambda d: (d / "config.json").write_text("{not json"),
+            "org.lost.config": lambda d: (d / "org.lost.config.apk").write_bytes(b"apk"),
+            "org.lost.apkm": lambda d: (d / "org.lost.apkm.apkm").write_bytes(b"apkm"),
+            "org.half.update": lambda d: (d / lib.JOURNAL).mkdir(),
+            "org.half.candidate": lambda d: (d / lib.CANDIDATE).mkdir(),
+            "org.old.previous": lambda d: (d / lib.PREVIOUS).mkdir(),
+            "org.wrong.metadata": lambda d: (d / "config.json").write_text(
+                json.dumps({"package": "org.wrong.metadata"})),
+        }
+        for name, make in damaged.items():
+            (self.root / name).mkdir()
+            make(self.root / name)
+        listed = self.cli("list", check=False)
+        self.assertEqual(listed.returncode, 1)
+        self.assertEqual([line.split("\t")[0] for line in listed.stdout.splitlines()], [package])
+        errors = {line.split("\t")[0] for line in listed.stderr.splitlines() if "\tERROR " in line}
+        self.assertEqual(errors, set(damaged))
+        self.assertIn("leptron recover org.half.update", listed.stderr)
+        status = self.cli("status", check=False)
+        self.assertEqual(status.returncode, 1)
+        for name in damaged:
+            self.assertIn(f"  {name}  ERROR:", status.stdout)
+        self.assertEqual(sorted(p.name for p in lib.app_entries(self.root)), sorted([package, *damaged]))
+
     def test_fat_exfat_and_ntfs_are_refused_before_anything_changes(self):
         lib.settings_path().unlink()
         occupied = self.occupied("Card")
