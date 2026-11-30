@@ -753,22 +753,48 @@ def reject_candidate(directory, revision, error):
                                               "time": int(time.time())})
 
 
+def relation(old, incoming, candidate=None):
+    """How the INCOMING package file relates to the library app OLD and its
+    staged update CANDIDATE: "format" (APK vs APKM), "older", "installed"
+    (the library APK itself), "staged" (the staged update), "same-version"
+    (same version, other contents) or "newer"."""
+    if incoming["format"] != old["format"]:
+        return "format"
+    if incoming["version_code"] < old["version_code"]:
+        return "older"
+    if incoming["sha256"] == old["sha256"]:
+        return "installed"
+    if candidate and candidate["config"]["sha256"] == incoming["sha256"]:
+        return "staged"
+    return "same-version" if incoming["version_code"] == old["version_code"] else "newer"
+
+
+REFUSALS = {
+    "format": "Changing between APK and APKM is unsupported because it changes the Steam target",
+    "older": "Android version downgrade refused (library has {old}, incoming {new}). Android does not "
+             "downgrade an installed app; the library keeps its current version",
+    "same-version": "Same version with different contents; use update --replace-same-version",
+}
+
+
+def refusal(kind, old, incoming):
+    return REFUSALS[kind].format(old=old["version_code"], new=incoming["version_code"])
+
+
 def refuse_replacement(old, incoming, candidate, replace, mode, files):
     """None if the incoming APK may be staged, "unchanged" for a no-op, or
     raise with the reason it is refused."""
-    if incoming["format"] != old["format"]:
-        raise ValueError("Changing between APK and APKM is unsupported because it changes the Steam target")
-    if incoming["version_code"] < old["version_code"]:
-        raise ValueError(f"Android version downgrade refused (library has {old['version_code']}, "
-                         f"incoming {incoming['version_code']})")
-    if incoming["sha256"] == old["sha256"] and not files:
+    kind = relation(old, incoming)
+    if kind in {"format", "older"}:
+        raise ValueError(refusal(kind, old, incoming))
+    if kind == "installed" and not files:
         if mode == "import" or candidate is None:
             return "unchanged"
         raise ValueError("This is the library's current APK; run leptron discard to drop the staged update")
     if mode == "import":
         raise ValueError("Package already in the library. To replace it, run leptron update FILE.")
-    if incoming["version_code"] == old["version_code"] and incoming["sha256"] != old["sha256"] and not replace:
-        raise ValueError("Same version with different contents; use update --replace-same-version")
+    if kind == "same-version" and not replace:
+        raise ValueError(refusal(kind, old, incoming))
     return None
 
 

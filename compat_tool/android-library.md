@@ -8,7 +8,7 @@ recovery is in the
 
 | Code | Responsibility |
 | --- | --- |
-| `tools/leptron` | Command line: argument parsing, messages, `info` and `status` reports |
+| `tools/leptron` | Command line: argument parsing, messages, `info`, `status` and `inspect` reports. `status --json`, `init --dry-run --json` and `inspect --json` are what the desktop tool reads, so it makes no decision of its own |
 | `tools/android_library.py` | Library storage: location, metadata, staging, the `.update` journal |
 | `tools/android-library-runtime` | Called by the launcher: launch decisions, Android package-manager installs, receipts |
 | `tools/lepton_steam.py` | Reading Steam shortcuts (shared with `lepton-add-game`) |

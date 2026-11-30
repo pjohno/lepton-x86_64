@@ -4,6 +4,7 @@
 
 Routine use:
   leptron install ~/Downloads/game.apk    copy an APK or APKM into the library
+  leptron inspect ~/Downloads/game.apk    show what it is and how it relates to the library
   leptron add-to-steam com.example.game   add a Steam shortcut for it
   leptron run com.example.game            or run it without Steam
   leptron update ~/Downloads/game-new.apk stage a newer version
@@ -186,6 +187,83 @@ def print_info(report):
           "precedence over saved settings.")
 
 
+def location_report(found):
+    """The library location as data (status --json)."""
+    if found is None:
+        return dict(configured=False, path=None, available=False, reason=None, default=str(DEFAULT_LIBRARY))
+    root, settings = found
+    try:
+        lib.check_available(root, settings)
+        reason = None
+    except lib.Unavailable as exc:
+        reason = str(exc)
+    return dict(configured=True, path=str(root), available=reason is None, reason=reason,
+                default=str(DEFAULT_LIBRARY))
+
+
+RELATIONS = {
+    "new": "not in the library yet",
+    "installed": "this is the library's current APK",
+    "staged": "this is the update already staged in the library",
+    "newer": "newer than the library's version; leptron update stages it",
+    "same-version": "same version as the library's, with different contents",
+    "older": "older than the library's version",
+    "format": "the library has this app in the other format (APK or APKM)",
+}
+
+
+def inspect_report(path):
+    """What FILE is and how it relates to the library. Changes nothing."""
+    source = path.expanduser().absolute()
+    lib.regular(source)
+    suffix = source.suffix.lower()
+    if suffix not in lib.FORMATS:
+        raise ValueError("Expected an APK or APKM file")
+    incoming = lib.inspect(source, suffix, source.name)
+    report = {key: incoming[key] for key in ("package", "name", "version_name", "version_code", "format", "abis")}
+    report.update(file=str(source), library=None, relation="new", refusal=None, library_apk=None,
+                  library_name=None, library_version=None, staged_version=None, staged_rejected=False,
+                  steam_shortcuts=[])
+    root = lib.library()  # None when not configured; raises when unavailable
+    if root is None:
+        return report
+    report["library"] = str(root)
+    directory = root / incoming["package"]
+    if not lib.exists(directory):
+        return report
+    with lib.lock(root, False):
+        _, config, apk = lib.load_app(root, incoming["package"], verify=True)
+        candidate = lib.load_candidate(directory, config)
+        kind = lib.relation(config, incoming, candidate)
+        report.update(relation=kind, refusal=lib.refusal(kind, config, incoming) if kind in lib.REFUSALS else None,
+                      library_apk=str(apk), library_name=config["name"],
+                      library_version=dict(version_name=config["version_name"], version_code=config["version_code"]),
+                      steam_shortcuts=list(lib.steam_shortcuts(apk)))
+        if candidate:
+            report.update(staged_version=dict(version_name=candidate["config"]["version_name"],
+                                              version_code=candidate["config"]["version_code"]),
+                          staged_rejected=bool(candidate["rejected"]))
+    return report
+
+
+def print_inspect(report):
+    print(f"{report['name']} ({report['package']})")
+    print(f"  File:     {report['file']}")
+    print(f"  Version:  {report['version_name'] or '-'} ({report['version_code']}), "
+          f"{report['format'][1:].upper()}, ABIs: {' '.join(report['abis']) or 'none (no native code)'}")
+    if report["library"] is None:
+        print("  Library:  none configured yet; leptron install creates one")
+        return
+    if report["library_version"]:
+        print(f"  Library:  {report['library_version']['version_name'] or '-'} "
+              f"({report['library_version']['version_code']}) at {report['library_apk']}")
+    print(f"  Relation: {RELATIONS[report['relation']]}")
+    if report["refusal"]:
+        print(f"            {report['refusal']}")
+    for shortcut in report["steam_shortcuts"]:
+        print(f"  Steam:    \"{shortcut['name']}\" (AppID {shortcut['appid']}, Steam account ID {shortcut['user']})")
+
+
 def print_status(found):
     if found is None:
         print("Android Library: not configured. Run leptron init, or install an APK to create "
@@ -276,7 +354,15 @@ def main():
     init.add_argument("--dry-run", action="store_true")
     init.add_argument("--yes", action="store_true",
                       help="Initialise even if the directory already holds other files (they are kept)")
-    commands.add_parser("status", help="Show the library, Container Storage and apps")
+    init.add_argument("--json", action="store_true",
+                      help="Print the location and its state (missing, empty, library or occupied) as JSON; "
+                           "with --dry-run an occupied directory is reported instead of refused")
+    commands.add_parser("status", help="Show the library, Container Storage and apps").add_argument(
+        "--json", action="store_true", help="Print only the library location and whether it is available")
+    inspect = commands.add_parser("inspect", help="Show an APK or APKM file's identity and how it relates to "
+                                  "the library; changes nothing")
+    inspect.add_argument("file", type=Path)
+    inspect.add_argument("--json", action="store_true")
     commands.add_parser("list", help="List apps and check their library files")
     commands.add_parser("forget", help="Stop using the configured library; no files are deleted")
     for name in ("install", "update"):
@@ -332,7 +418,14 @@ def main():
     cmd = args.command
     dry_run = getattr(args, "dry_run", False)
     if cmd == "status":
+        if args.json:
+            print(json.dumps(location_report(lib.configured()), indent=4))
+            return 0
         return print_status(lib.configured())
+    if cmd == "inspect":
+        report = inspect_report(args.file)
+        print(json.dumps(report, indent=4)) if args.json else print_inspect(report)
+        return 0
     if cmd == "forget":
         old = lib.forget()
         print(f"Stopped using the Android Library at {old}. Its files, Container Storage and Android profiles "
@@ -341,7 +434,13 @@ def main():
         return 0
     if cmd == "init":
         found = lib.configured()
-        root, state = initialize(args.path or (found[0] if found else DEFAULT_LIBRARY), dry_run, args.yes)
+        # A dry run for a front end reports an occupied directory; it never
+        # changes anything, so it needs no confirmation.
+        root, state = initialize(args.path or (found[0] if found else DEFAULT_LIBRARY), dry_run,
+                                 args.yes or (args.json and dry_run))
+        if args.json:
+            print(json.dumps(dict(path=str(root), state=state, dry_run=dry_run), indent=4))
+            return 0
         print(describe(root, state, dry_run) if found is None or found[0] != root else
               f"Android Library at {root}")
         print(f"Container Storage at {root / lib.STORAGE}")

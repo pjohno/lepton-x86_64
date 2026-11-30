@@ -187,6 +187,7 @@ itself refuses damaged files, older versions and apps that need a newer
 Android. Remove a refused update with `discard`:
 
 ```bash
+leptron inspect ~/Downloads/game-new.apk  # what a file is, and newer/older/same as the library
 leptron info com.example.game      # what is installed, staged or refused
 leptron discard com.example.game   # drop a staged or refused update
 ```

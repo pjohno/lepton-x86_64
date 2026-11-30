@@ -314,6 +314,74 @@ class LibraryTests(LibraryCase):
         lib.initialize(path, allow_existing_files=True)
         self.assertEqual((path / lib.STORAGE / "save").read_text(), "kept")
 
+    def inspect_json(self, path, check=True):
+        result = self.cli("inspect", str(path), "--json", check=check)
+        return json.loads(result.stdout) if result.returncode == 0 else result
+
+    def test_inspect_relates_a_file_to_the_library_without_changing_it(self):
+        lib.settings_path().unlink()
+        first = self.apk("game v1.apk")
+        report = self.inspect_json(first)
+        self.assertEqual((report["package"], report["version_code"], report["format"], report["relation"],
+                          report["library"]), (package, 1, ".apk", "new", None))
+        self.root = lib.initialize(self.root)
+        self.assertEqual(self.inspect_json(first)["relation"], "new")
+        self.install(first)
+        before = self.snapshot(self.root)
+        cases = {
+            "installed": first,
+            "newer": self.apk("game v2.apk", 2),
+            "same-version": self.apk("rebuilt.apk", 1, key="b"),
+            "format": self.bundle("game.apkm", 3),
+        }
+        for kind, path in cases.items():
+            with self.subTest(kind):
+                report = self.inspect_json(path)
+                self.assertEqual(report["relation"], kind)
+                self.assertEqual(report["library_apk"], str(self.root / package / f"{package}.apk"))
+                self.assertEqual(report["library_version"]["version_code"], 1)
+                self.assertEqual(report["refusal"] is not None, kind in {"same-version", "format"})
+        self.assertEqual(self.snapshot(self.root), before)  # inspecting changes nothing
+        self.install(cases["newer"], "update")
+        self.assertEqual(self.inspect_json(cases["newer"])["relation"], "staged")
+        self.assertEqual(self.inspect_json(cases["newer"])["staged_version"]["version_code"], 2)
+        self.promote()
+        older = self.inspect_json(first)
+        self.assertEqual(older["relation"], "older")
+        self.assertIn("downgrade refused (library has 2, incoming 1)", older["refusal"])
+        self.assertIn("older than the library's version", self.cli("inspect", str(first)).stdout)
+        damaged = self.home / "damaged.apk"
+        damaged.write_bytes(b"not a zip")
+        result = self.inspect_json(damaged, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("leptron:", result.stderr)
+
+    def test_status_and_init_json_for_front_ends(self):
+        status = json.loads(self.cli("status", "--json").stdout)
+        self.assertEqual(status, dict(configured=True, path=str(self.root), available=True, reason=None,
+                                      default=str(self.home / "Android_Library")))
+        self.root.rename(self.home / "away")
+        status = json.loads(self.cli("status", "--json").stdout)
+        self.assertEqual((status["configured"], status["available"]), (True, False))
+        self.assertIn("Reconnect", status["reason"])
+        lib.forget()
+        self.assertEqual(json.loads(self.cli("status", "--json").stdout)["configured"], False)
+        occupied = self.occupied("Card")
+        before = self.snapshot(occupied)
+        for path, state in ((self.home / "New", "missing"), (occupied, "occupied"), (self.home / "away", "library")):
+            report = json.loads(self.cli("init", "--path", str(path), "--dry-run", "--json").stdout)
+            self.assertEqual((report["path"], report["state"], report["dry_run"]), (str(path), state, True))
+        self.assertFalse((self.home / "New").exists())
+        self.assertEqual(self.snapshot(occupied), before)
+        self.assertIsNone(lib.configured())
+        # Without --dry-run the confirmation is still required.
+        refused = self.cli("init", "--path", str(occupied), "--json", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--yes", refused.stderr)
+        report = json.loads(self.cli("init", "--path", str(occupied), "--json", "--yes").stdout)
+        self.assertEqual((report["state"], report["dry_run"]), ("occupied", False))
+        self.assertEqual(lib.library(), occupied)
+
     def test_mount_filesystem_reads_the_innermost_mount(self):
         card = self.home / "media/My Card"
         (card / "inner").mkdir(parents=True)
@@ -1003,7 +1071,7 @@ with open(os.environ["RECORD"], "a") as log:
     log.write(json.dumps(dict(tool=os.environ.get("TOOL") or os.path.basename(sys.argv[0]), argv=sys.argv[1:],
                               apply_only=os.environ.get("LEPTON_LIBRARY_APPLY_ONLY"))) + "\n")
 '''
-COMMANDS = {"init", "status", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
+COMMANDS = {"init", "status", "inspect", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
             "discard", "recover", "restore-apk", "reinstall", "uninstall", "config"}
 
 
