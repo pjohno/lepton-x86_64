@@ -90,7 +90,8 @@ From a terminal, use [`leptron`](#manage-sideloaded-apps-with-android-library),
 as at the top of this page. Without a terminal:
 
 1. Double-tap **Leptron: Install Game** and pick the game's `.apk` or
-   `.apkm`.
+   `.apkm`. If the computer has several Steam accounts, tap the one the game
+   is for.
 2. When asked, **exit Steam** (Steam menu > Exit) and tap **Steam is closed**.
    Lepton never closes or starts Steam itself.
 3. Start Steam again. The game is under **Non-Steam games**, with Lepton already
@@ -159,7 +160,9 @@ files is used only after you confirm (or with `--yes`); its files are kept.
 `install` prints the app's package name (here `com.example.game`); `list`
 shows every app in the library. Exit Steam
 before `add-to-steam`, then start Steam again: the game is under
-**Non-Steam games**. To play without Steam, run `leptron run
+**Non-Steam games**. With several Steam accounts, add `--userdata
+~/.steam/root/userdata/<account ID>`; without it `add-to-steam` lists the
+accounts and stops. To play without Steam, run `leptron run
 com.example.game`. APKM bundles work the same way. Add OBB files with
 `--obb main.123.com.example.game.obb`.
 

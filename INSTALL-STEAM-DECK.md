@@ -323,14 +323,20 @@ closes with it, so the add-game window needs only taps:
    bundle (`.apkm`) and confirm the name (this is checked while Steam is still
    running). On a base bundle an `.apkm` must include x86_64 code (no ARM64
    translation) and must not need Google services.
-2. When asked, **exit Steam yourself**: Steam menu (top left) > Exit, or
+2. **If this computer has more than one Steam account**, tap the account the
+   game is for. The list shows each account's profile name and account ID,
+   which tells apart accounts with the same name; an account whose name Steam
+   hasn't recorded is shown by its ID. With one account this step is skipped.
+   Cancel stops without changing anything.
+3. When asked, **exit Steam yourself**: Steam menu (top left) > Exit, or
    right-click the Steam taskbar icon > Exit. Wait until both have gone, then
    tap **Steam is closed**.
-3. When it reports success, it is **safe to start Steam again**. The game appears
-   under Non-Steam games with the Lepton tool selected.
+4. When it reports success, it is **safe to start Steam again**. The game appears
+   under Non-Steam games, for the chosen account, with the Lepton tool selected.
 
-Lepton never closes or starts Steam itself. If Steam is still running at step 2,
-nothing is changed; close Steam and try again.
+Lepton never closes or starts Steam itself. If Steam is still running at step 3,
+nothing is changed; close Steam and try again. If no Steam account is found,
+start Steam once and sign in, exit it, and try again.
 
 **Adding back a game whose shortcut you deleted.** Steam can take a while to
 save a deleted shortcut; until it does, adding the same file again reports
@@ -342,7 +348,10 @@ game data; choose a different name to start fresh.
 
 From a terminal, with Steam exited: `~/.local/share/lepton-commands/lepton-add-game ~/Downloads/my-game.apk`
 (add `--dry-run` to check first, which also works while Steam runs, and
-`--name "Title"` to change the Steam name).
+`--name "Title"` to change the Steam name). With several Steam accounts, add
+`--userdata ~/.steam/root/userdata/<account ID>`; without it the command lists
+the accounts and stops. `leptron add-to-steam PACKAGE` takes the same
+`--userdata` option.
 
 **Touch input**: in the game's controller layout enable
 Controller Settings > Edit Layout > Default Action Set > Always-On Command >

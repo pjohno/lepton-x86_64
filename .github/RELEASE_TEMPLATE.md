@@ -87,4 +87,15 @@ for details, including installing by double-click.
   Wayland have been tested, and SELinux-enforcing systems need the one-time policy module (see
   Supported hardware).
 
-<!-- Maintainer: replace this comment with the changes since the previous release. -->
+## Changes since the previous release
+
+- **Several Steam accounts on one computer**
+  ([#43](https://github.com/pjohno/lepton-x86_64/issues/43)): **Leptron:
+  Install Game** no longer fails with "Found 3 Steam users; specify
+  --userdata". With more than one Steam account it shows a tap-only list of
+  the accounts, by profile name and account ID; with one account it uses it
+  without asking. Cancelling the list changes nothing. The Google Play and
+  Google game tools use the same list. In a terminal, `leptron add-to-steam`
+  without `--userdata` now lists the accounts and the option to choose one.
+
+<!-- Maintainer: add the other changes since the previous release to the list above, and empty it after publishing. -->

@@ -99,9 +99,10 @@ launcher app, only Android's own Play Store and home screen.
   ```
 
   Add `--dry-run` to check first (this works while Steam runs). With several
-  Steam accounts, add `--userdata ~/.steam/root/userdata/<number>`;
-  `lepton-add-game --list-users` lists them. The desktop tool asks which account
-  to use.
+  Steam accounts, add `--userdata ~/.steam/root/userdata/<account ID>`;
+  without it the command lists the accounts and stops. The desktop tools
+  (Google Play and **Lepton: Add Google game**) show a list of the accounts, by
+  profile name and account ID, when there is more than one.
 
 Steam must be **fully closed** while its library is changed. Lepton asks you to
 exit Steam (Steam menu > Exit), refuses to change anything while Steam still

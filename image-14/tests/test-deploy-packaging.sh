@@ -114,6 +114,8 @@ done
 tar -xOf "$archive" ./tools/customize/internal/private_storage.py | cmp - "$repo/image-14/scripts/internal/private_storage.py"
 # The Leptron icon the installer gives the desktop and menu entries.
 tar -xOf "$archive" ./compat_tool/artwork/leptron-icon.svg | cmp - "$repo/extra/artwork/leptron-icon-black.svg"
+# The Steam account choice the add-game and Google GUIs source.
+tar -xOf "$archive" ./compat_tool/tools/lepton-steam-account.sh | cmp - "$repo/compat_tool/tools/lepton-steam-account.sh"
 
 tar -xOf "$archive" ./compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so > "$work/packaged-shim.so"
 cmp "$shim" "$work/packaged-shim.so"
@@ -187,6 +189,7 @@ grep -Fq '"from_oslist" "android"' "$vdf"
 [[ -x "$dest/compat_tool/tools/android-library-runtime" && -f "$dest/compat_tool/tools/android_library.py" && -f "$dest/compat_tool/tools/lepton_steam.py" ]]
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-run-apk")" == "$dest/tests/runtime/run-apk.sh" ]]
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game-gui")" == "$dest/compat_tool/tools/lepton-add-game-gui" ]]
+[[ -f "$dest/compat_tool/tools/lepton-steam-account.sh" ]]
 grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-add-game-gui\"" "$deck_home/.local/share/applications/lepton-x86_64-add-game.desktop"
 for entry in add-game:'Install Game' gpu-check:'Check Graphics' manage-installs:'Manage Installs'; do
     file="$deck_home/.local/share/applications/lepton-x86_64-${entry%%:*}.desktop"

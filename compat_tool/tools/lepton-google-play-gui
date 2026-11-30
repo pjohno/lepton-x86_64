@@ -76,7 +76,10 @@ Wait until the Steam window and its taskbar icon have gone.
 Then tap "Steam is closed". The touchscreen keeps working without Steam.
 This tool never closes or starts Steam.'
 
-[[ -f "$ADD_GAME" ]] || fail_box "lepton-add-game not found next to this tool ($TOOLS)."
+[[ -f "$ADD_GAME" && -f "$TOOLS/lepton-steam-account.sh" ]] ||
+    fail_box "lepton-add-game or lepton-steam-account.sh not found next to this tool ($TOOLS)."
+# shellcheck source=SCRIPTDIR/lepton-steam-account.sh
+source "$TOOLS/lepton-steam-account.sh"
 
 if [[ "$MODE" == offer ]]; then
     ask 'Would you like to add Google Play to your Steam library?
@@ -87,31 +90,16 @@ You can do this later with "Lepton: Add Google Play to Steam".' 'Add to Steam' '
     MODE=add
 fi
 
-# ---- Steam user (several accounts: the user picks; never guessed) ----
-USER_ARGS=()
-users="$(python3 "$ADD_GAME" --list-users 2>&1)" || fail_box "Cannot read Steam's users:
-
-$users"
-mapfile -t user_rows <<< "$users"
-[[ -n "${user_rows[0]:-}" ]] || fail_box 'No Steam user found. Start Steam once and sign in, exit it, then try again.'
-if ((${#user_rows[@]} > 1)); then
-    args=()
-    for row in "${user_rows[@]}"; do
-        if [[ "$UI" == zenity ]]; then args+=(FALSE "${row%%$'\t'*}" "${row#*$'\t'}")
-        else args+=("${row%%$'\t'*}" "${row#*$'\t'}" off); fi
-    done
-    if [[ "$UI" == zenity ]]; then
-        userdata="$(zenity --list --radiolist --title="$TITLE" --text='Add Google Play for which Steam account?' \
-            --column= --column=Folder --column=Account --hide-column=2 --print-column=2 \
-            --width=520 --height=320 "${args[@]}" 2>/dev/null)" || exit 0
-    else
-        userdata="$(kdialog --title "$TITLE" --radiolist 'Add Google Play for which Steam account?' "${args[@]}")" || exit 0
-    fi
-    [[ -n "$userdata" ]] || exit 0
-    USER_ARGS=(--userdata "$userdata")
-else
-    userdata="${user_rows[0]%%$'\t'*}"
-fi
+# ---- Steam account (several: the user picks; never guessed) ----
+# Every call that reads or changes this account's shortcut names it.
+if [[ "$MODE" == artwork ]]; then prompt='Import Google Play artwork for which Steam account?'
+else prompt='Add Google Play for which Steam account?'; fi
+account_rc=0
+choose_steam_account "$ADD_GAME" "$UI" "$TITLE" "$prompt" || account_rc=$?
+((account_rc != 1)) || exit 0
+((account_rc == 0)) || fail_box "$STEAM_ACCOUNT_ERROR"
+userdata="$STEAM_USERDATA"
+USER_ARGS=(--userdata "$userdata")
 
 # This user's Google Play shortcut: AppID ("-" if none) and artwork present.
 shortcut_status() {

@@ -310,6 +310,9 @@ install -m 755 "$repo/compat_tool/tools/lepton-install-bundle" \
     "$tmp/payload/compat_tool/tools/lepton-install-bundle"
 install -m 755 "$repo/compat_tool/tools/lepton-add-game-gui" \
     "$tmp/payload/compat_tool/tools/lepton-add-game-gui"
+# Steam account choice, sourced by the add-game and Google GUIs.
+install -m 644 "$repo/compat_tool/tools/lepton-steam-account.sh" \
+    "$tmp/payload/compat_tool/tools/lepton-steam-account.sh"
 install -m 755 "$repo/compat_tool/tools/lepton-in-terminal" \
     "$tmp/payload/compat_tool/tools/lepton-in-terminal"
 install -m 755 "$repo/compat_tool/tools/lepton-play" \
@@ -409,7 +412,9 @@ for tool in lepton-add-game lepton-release-manager lepton-manage-installs lepton
     python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$tmp/payload/compat_tool/tools/$tool"
 done
 grep -Fq 'no-force-stop' "$tmp/payload/compat_tool/liblepton/google_games.sh"
-for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compat_tool/tools/lepton-controller-hotplug-experiment; do
+for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compat_tool/tools/lepton-controller-hotplug-experiment \
+              compat_tool/tools/lepton-steam-account.sh compat_tool/tools/lepton-add-game-gui \
+              compat_tool/tools/lepton-google-game-gui compat_tool/tools/lepton-google-play-gui; do
     bash -n "$tmp/payload/$script"
 done
 

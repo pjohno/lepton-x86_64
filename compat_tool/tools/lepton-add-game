@@ -26,7 +26,7 @@ import zlib
 
 # Shared Steam shortcut reading lives next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lepton_steam import cstr, manage_module, read_binary, steam_running, steam_users  # noqa: E402
+from lepton_steam import cstr, describe_user, manage_module, read_binary, steam_running, steam_users  # noqa: E402
 
 LEGACY_TOOL = "lepton_x86_64_dev"
 LEGACY_INSTALL = Path.home() / ".local/share/lepton-x86_64-dev"
@@ -376,21 +376,31 @@ def atomic_replace(path, payload):
             os.unlink(temp)
 
 
+def account_choices(users):
+    return "\n".join("  --userdata %s   %s" % (shlex.quote(str(user)), describe_user(user, name))
+                     for user, name in users)
+
+
 def select_user(requested):
     """The Steam userdata directory to change: --userdata, or the only user.
-    Several users and no choice: refuse (never guess an account)."""
-    users = [user for user, _ in steam_users(STEAM)]
+    Several users and no choice: refuse (never guess an account). A chosen
+    account that is no longer there is an error, never replaced by another."""
+    users = steam_users(STEAM)
     if requested:
         selected = requested.expanduser().resolve()
-        if selected not in [p.resolve() for p in users]:
-            fail("--userdata must point to an existing numeric Steam user directory")
+        if selected not in [p.resolve() for p, _ in users]:
+            fail("The Steam account folder %s is not one of this Steam's accounts (%s); it may have been "
+                 "removed. Nothing was changed.%s" % (
+                     requested, STEAM / "userdata",
+                     ("\nChoose one of:\n" + account_choices(users)) if users else ""))
         return selected
     if len(users) == 1:
-        return users[0]
+        return users[0][0]
     if not users:
-        fail("No Steam user found in %s; start Steam once and sign in, exit it, then try again"
+        fail("No Steam account found in %s. Start Steam, sign in, exit Steam, then try again"
              % (STEAM / "userdata"))
-    fail("Found %d Steam users; specify --userdata" % len(users))
+    fail("Found %d Steam accounts; choose the one to add the shortcut to with --userdata:\n%s"
+         % (len(users), account_choices(users)))
 
 
 def legacy_launch_options(hotplug):
@@ -642,7 +652,8 @@ def add_game(locks):
                         help="With --google-play: print each Steam user's Google Play shortcut "
                         "(USERDATA<TAB>APPID<TAB>NAME, APPID '-' if none) and its artwork; changes nothing")
     parser.add_argument("--list-users", action="store_true",
-                        help="Print the Steam users (USERDATA<TAB>NAME), then exit")
+                        help="Print the Steam accounts (USERDATA<TAB>ACCOUNT_ID<TAB>PROFILE_NAME; the name "
+                        "is empty when Steam has not recorded it), then exit")
     parser.add_argument("--hotplug", action="store_true",
                         help="Enable experimental /dev/input mount and live gamepad hotplug")
     parser.add_argument("--print-appid", action="store_true",
@@ -650,7 +661,8 @@ def add_game(locks):
     parser.add_argument("--dry-run", action="store_true",
                         help="Validate shortcut and compatibility mapping without modifying Steam files")
     parser.add_argument("--userdata", type=Path,
-                        help="Steam userdata/<id> directory (required if multiple users)")
+                        help="Steam userdata/<id> directory (required if there are several Steam accounts; "
+                        "--list-users lists them)")
     parser.add_argument("--tool-id", default=TOOL,
                         help="Steam compatibility-tool ID (default: this install, currently %s)" % TOOL)
     parser.add_argument("--install-dir", type=Path,
@@ -663,8 +675,8 @@ def add_game(locks):
         fail("--import requires a normal APK shortcut")
     if args.list_users:
         STEAM = manage_module().steam_root()
-        for user, label in steam_users(STEAM):
-            print("%s\t%s" % (user, label))
+        for user, name in steam_users(STEAM):
+            print("%s\t%s\t%s" % (user, user.name, name))
         return
     if args.google_play:
         if args.apk is not None or args.name or args.runtime_profile:

@@ -95,23 +95,42 @@ def read_binary(data, spans=None):
     return root, data, end - 1
 
 
+STEAM_ID64_BASE = 76561197960265728
+
+
+def vdf_text_value(block, key):
+    """KEY's string value in a text VDF block ("" if absent), with Steam's
+    backslash escapes undone and control characters made spaces."""
+    match = re.search(r'"%s"\s*"((?:[^"\\\n]|\\.)*)"' % re.escape(key), block, re.I)
+    if not match:
+        return ""
+    value = re.sub(r"\\(.)", lambda m: {"n": " ", "t": " "}.get(m.group(1), m.group(1)), match.group(1))
+    return " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", value).split())
+
+
 def steam_users(steam):
-    """[(userdata directory, label)] of this Steam's numeric users; the label
-    is the account's name from config/loginusers.vdf when it is known."""
+    """[(userdata directory, profile name)] of this Steam's numeric users. The
+    name is the profile (persona) name from config/loginusers.vdf, else the
+    login name, else "" when Steam has not recorded either. The directory's
+    name is the account ID, which tells apart accounts with the same name."""
     userdata = steam / "userdata"
-    users = sorted(p for p in userdata.iterdir() if p.is_dir() and p.name.isdigit()) if userdata.is_dir() else []
+    users = sorted((p for p in userdata.iterdir() if p.is_dir() and p.name.isdigit()),
+                   key=lambda p: int(p.name)) if userdata.is_dir() else []
     names = {}
     try:
         text = (steam / "config/loginusers.vdf").read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
     for match in re.finditer(r'"(\d{17})"\s*\{([^{}]*)\}', text):
-        persona = re.search(r'"PersonaName"\s*"([^"\n]*)"', match.group(2), re.I)
-        account = re.search(r'"AccountName"\s*"([^"\n]*)"', match.group(2), re.I)
-        label = (persona.group(1) if persona else "") or (account.group(1) if account else "")
+        label = vdf_text_value(match.group(2), "PersonaName") or vdf_text_value(match.group(2), "AccountName")
         if label:
-            names[str(int(match.group(1)) - 76561197960265728)] = label
-    return [(user, names.get(user.name, "Steam user " + user.name)) for user in users]
+            names[str(int(match.group(1)) - STEAM_ID64_BASE)] = label
+    return [(user, names.get(user.name, "")) for user in users]
+
+
+def describe_user(user, name):
+    """How an account is shown to people: its name and account ID."""
+    return "%s (account ID %s)" % (name, user.name) if name else "Steam account ID %s" % user.name
 
 
 def shortcuts_for(target):

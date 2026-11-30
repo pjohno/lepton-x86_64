@@ -57,7 +57,10 @@ show() {  # show info|error TEXT
     fi
 }
 
-[[ -f "$ADD_GAME" ]] || { show error "lepton-add-game not found next to this launcher ($TOOLS)."; exit 1; }
+[[ -f "$ADD_GAME" && -f "$TOOLS/lepton-steam-account.sh" ]] ||
+    { show error "lepton-add-game or lepton-steam-account.sh not found next to this launcher ($TOOLS)."; exit 1; }
+# shellcheck source=SCRIPTDIR/lepton-steam-account.sh
+source "$TOOLS/lepton-steam-account.sh"
 
 apk="$(pick_apk)" || exit 0
 [[ -n "$apk" ]] || exit 0
@@ -66,14 +69,26 @@ default_name="${default_name%.*}"
 name="$(ask_name "$default_name")" || exit 0
 [[ -n "$name" ]] || name="$default_name"
 
+# The Steam account: the only one, or the one the user picks (never guessed).
+# Both the check and the change name it, so they always use the same account.
+account_rc=0
+choose_steam_account "$ADD_GAME" "$UI" "$TITLE" "Add \"$name\" for which Steam account?" || account_rc=$?
+if ((account_rc == 1)); then
+    exit 0
+elif ((account_rc != 0)); then
+    show error "$STEAM_ACCOUNT_ERROR"
+    exit 1
+fi
+USER_ARGS=(--userdata "$STEAM_USERDATA")
+
 # Validate before touching Steam (a dry run works while Steam is running).
-if ! check="$(python3 "$ADD_GAME" "$apk" --name "$name" --dry-run 2>&1)"; then
+if ! check="$(python3 "$ADD_GAME" "$apk" --name "$name" "${USER_ARGS[@]}" --dry-run 2>&1)"; then
     show error "Cannot add this game:
 
 $check"
     exit 1
 fi
-confirm "Ready to add \"$name\" to Steam.
+confirm "Ready to add \"$name\" to Steam for $STEAM_ACCOUNT.
 
 Now exit Steam yourself:
   - Steam window: Steam menu (top left) > Exit, or
@@ -88,10 +103,10 @@ MAIN_PID=$$
 # Only the main process cleans up (bash also runs EXIT traps in $(...) subshells).
 trap '[[ "$BASHPID" == "$MAIN_PID" ]] && rm -f -- "$log"' EXIT
 rc=0
-python3 "$ADD_GAME" "$apk" --name "$name" > "$log" 2>&1 || rc=$?
+python3 "$ADD_GAME" "$apk" --name "$name" "${USER_ARGS[@]}" > "$log" 2>&1 || rc=$?
 
 if [[ "$rc" == 0 ]]; then
-    show info "\"$name\" was added to Steam (Non-Steam games).
+    show info "\"$name\" was added to Steam (Non-Steam games) for $STEAM_ACCOUNT.
 
 It is now safe to start Steam again.
 

@@ -455,6 +455,57 @@ class LibraryTests(LibraryCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue(apk.is_file())
 
+    def test_add_to_steam_with_several_steam_accounts(self):
+        """leptron add-to-steam through the real lepton-add-game, with two
+        disposable Steam accounts: no guess without --userdata, and only the
+        chosen account's shortcuts change (issue #43)."""
+        _, _, apk, _ = self.install(self.apk("game.apk"))
+        steam, install = self.home / "Steam", self.home / "tool"
+        (install / "compat_tool/tools").mkdir(parents=True)
+        (install / "compat_tool/tools/lepton-gamescope-bridge").touch()
+        (steam / "compatibilitytools.d").mkdir(parents=True)
+        (steam / "compatibilitytools.d/lepton_test.vdf").write_text(
+            f'"compatibilitytools"\n{{\n "install_path" "{install}/compat_tool"\n}}\n')
+        (steam / "config").mkdir()
+        (steam / "config/config.vdf").write_text('"CompatToolMapping"\n{\n}\n')
+        (steam / "config/loginusers.vdf").write_text(
+            '"users"\n{\n\t"76561197960266184"\n\t{\n\t\t"PersonaName"\t\t"Player Two"\n\t}\n}\n')
+        first, second = steam / "userdata/123", steam / "userdata/456"
+        for user in (first, second):
+            (user / "config").mkdir(parents=True)
+        (self.home / "config/lepton-x86_64").mkdir(parents=True, exist_ok=True)
+        (self.home / "config/lepton-x86_64/default.env").write_text(
+            f"LEPTON_X86_TOOL_ID=lepton_test\nLEPTON_X86_INSTALL_DIR={install}\n")
+
+        def snapshot():
+            return {str(p.relative_to(steam)): p.read_bytes() for p in sorted(steam.rglob("*")) if p.is_file()}
+
+        before = snapshot()
+        with patch.dict(os.environ, {"LEPTON_STEAM_ROOT": str(steam)}):
+            refused = self.cli("add-to-steam", package, check=False)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("Found 2 Steam accounts; choose the one to add the shortcut to with --userdata",
+                          refused.stderr)
+            self.assertIn(f"--userdata {first}   Steam account ID 123", refused.stderr)
+            self.assertIn(f"--userdata {second}   Player Two (account ID 456)", refused.stderr)
+            gone = self.cli("add-to-steam", package, "--userdata", str(steam / "userdata/999"), check=False)
+            self.assertNotEqual(gone.returncode, 0)
+            self.assertIn("is not one of this Steam's accounts", gone.stderr)
+            checked = self.cli("add-to-steam", package, "--userdata", str(second), "--dry-run")
+            self.assertIn("PASS", checked.stdout)
+            self.assertEqual(snapshot(), before)
+            import lepton_steam
+            if lepton_steam.steam_running():
+                self.skipTest("Steam is running on this computer; the change itself is covered by "
+                              "test-add-game-tool-selection.py")
+            self.cli("add-to-steam", package, "--userdata", str(second))
+        changed = {key for key, value in snapshot().items() if before.get(key) != value}
+        self.assertEqual(changed, {"userdata/456/config/shortcuts.vdf", "config/config.vdf"})
+        shortcut = lib.load_app(self.root, package)[2]
+        entries = list(lepton_steam.read_binary((second / "config/shortcuts.vdf").read_bytes())[0].values())
+        self.assertEqual([(e["AppName"], e["Exe"]) for e in entries], [(package, f'"{shortcut}"')])
+        self.assertEqual(shortcut, apk)
+
     def test_restore_is_a_library_file_transaction(self):
         first = self.apk("v1.apk")
         directory, _, apk, _ = self.install(first)
