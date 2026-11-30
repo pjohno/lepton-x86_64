@@ -79,8 +79,19 @@ function lepton_managed_resolve()
     exec {LEPTON_LIBRARY_LOCKFD}<"$LEPTON_LIBRARY_ROOT"
     flock -sn "$LEPTON_LIBRARY_LOCKFD" ||
         die "The Android Library is busy (leptron is changing it). Try again when it has finished."
-    DETAILS="$(lepton_library_helper app "$1" 2>&1)" ||
-        die "The Android Library could not check this game. Nothing was changed." "${DETAILS##*$'\n'}"
+    # Values come on stdout, one per line; messages on stderr are logged
+    # (for example a finished interrupted update), and the last one explains
+    # a failure.
+    local MESSAGES MESSAGE_FILE
+    MESSAGE_FILE="$(mktemp)"
+    if ! DETAILS="$(lepton_library_helper app "$1" 2>"$MESSAGE_FILE")"; then
+        MESSAGES="$(cat -- "$MESSAGE_FILE")"
+        rm -f -- "$MESSAGE_FILE"
+        die "The Android Library could not check this game. Nothing was changed." "${MESSAGES##*$'\n'}"
+    fi
+    MESSAGES="$(cat -- "$MESSAGE_FILE")"
+    rm -f -- "$MESSAGE_FILE"
+    [[ -z "$MESSAGES" ]] || println "$MESSAGES"
     [[ -n "$DETAILS" ]] || return 0
     {
         IFS= read -r LEPTON_MANAGED_APP

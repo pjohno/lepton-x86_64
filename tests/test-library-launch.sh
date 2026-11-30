@@ -93,6 +93,38 @@ rm -rf "$work/SD Card"
 mv "$work/elsewhere" "$work/SD Card"
 out="$(resolve "$managed")" && grep -qx "managed=$library/org.example.game" <<< "$out" || fail "reconnected library unused"
 
+# An interrupted library file transaction (power lost while leptron update's
+# accepted APK replaced the library APK): the launch finishes it, as leptron
+# recover does, and starts the new version. Before the fix the launch stopped
+# with "Interrupted library update" before reaching any recovery.
+python3 -B - "$repo/compat_tool/tools" "$library" <<'PY'
+import os, sys, uuid
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import android_library as lib
+app = Path(sys.argv[2]) / "org.example.game"
+_, old, apk = lib.load_app(app.parent, app.name)
+pending = app / lib.JOURNAL
+pending.mkdir(mode=0o700)
+(pending / apk.name).write_bytes(b"PK version 2")
+lib.atomic_json(pending / "config.json", dict(old, version_name="2", version_code=2,
+    sha256=lib.sha256(pending / apk.name), revision=uuid.uuid4().hex, launchable_activity=".PlayTwo",
+    pending_obb={}))
+try:
+    lib.load_app(app.parent, app.name)
+    raise SystemExit("journal not detected")
+except lib.Interrupted:
+    pass
+PY
+out="$(resolve "$managed" 2>&1)" || fail "launch stopped at an interrupted library update: $out"
+grep -q 'Finished an interrupted library update for org.example.game' <<< "$out" || fail "recovery not reported"
+grep -qx "managed=$library/org.example.game" <<< "$out" || fail "recovered app not managed"
+grep -qx 'activity=.PlayTwo' <<< "$out" || fail "recovered launch did not use the new version"
+[[ "$(cat "$managed")" == "PK version 2" && ! -e "$library/org.example.game/.update" ]] || fail "journal not committed"
+[[ "$(cat "$library/org.example.game/.previous/org.example.game.apk")" == "PK test" ]] || fail "previous APK not kept"
+# A second launch finds nothing left to do.
+out="$(resolve "$managed" 2>&1)" && ! grep -q 'Finished an interrupted' <<< "$out" || fail "recovered twice"
+
 # A damaged configuration does not stop unrelated launches.
 cp "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json" "$work/settings.json"
 echo '{' > "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"
@@ -112,4 +144,4 @@ if out="$(source "$LEPTON_DIR/android_library.sh"; lepton_managed_profile "$prof
 fi
 grep -q 'belongs to an Android Library app' <<< "$out" || fail "unclear managed-profile error"
 
-echo "PASS: managed launches need the library; unmanaged, Steam and Google Play launches continue without Container Storage; nothing created on a missing drive; reconnection; damaged settings; managed profile reuse"
+echo "PASS: managed launches need the library; unmanaged, Steam and Google Play launches continue without Container Storage; nothing created on a missing drive; reconnection; damaged settings; managed profile reuse; interrupted library update finished at launch"

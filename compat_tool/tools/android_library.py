@@ -29,6 +29,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -825,6 +826,24 @@ def restore_previous(directory, config, apk, dry_run):
     return previous
 
 
+def finish_interrupted(root, package, wait=600):
+    """Finish an interrupted library file transaction (.update) of PACKAGE,
+    as leptron recover does, before the app is read. The app's own lock keeps
+    a second launch of it waiting; commit_update is idempotent."""
+    if not PACKAGE.fullmatch(package):
+        raise ValueError(f"Invalid Android package: {package}")
+    directory = root / package
+    if not exists(directory / JOURNAL):
+        return False
+    real_dir(directory)
+    with lock(directory, True, wait=wait):
+        if not exists(directory / JOURNAL):
+            return False
+        commit_update(directory)
+    print(f"Finished an interrupted library update for {package}", file=sys.stderr)
+    return True
+
+
 def runtime_app(root, target):
     """For a launch of TARGET: None if it is not a library APK, else the saved
     shared-folder option, the app directory, the OBB directory and the
@@ -835,6 +854,7 @@ def runtime_app(root, target):
         raise ValueError(f"Managed APK path must contain real files and directories: {raw}")
     if path.parent.parent != root or path.suffix not in FORMATS:
         return None
+    finish_interrupted(root, path.parent.name)
     directory, config, apk = load_app(root, path.parent.name, verify=True)
     if apk != path:
         raise ValueError(f"Expected the managed APK at {apk}")
