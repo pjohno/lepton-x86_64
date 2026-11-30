@@ -253,6 +253,7 @@ the location first:
 | Other files, no marker | Warning listing what is there. On a terminal it asks; otherwise it refuses unless `--yes` is given. Without confirmation nothing changes |
 | Marker unreadable, wrong schema, no identity, or no Container Storage | Error; the marker is never replaced |
 | On FAT32, exFAT or NTFS (including `fuseblk`) | Error before anything is created |
+| The top folder of a drive or partition (a mount point, such as `/run/media/deck/MySDCard`), empty or not | Error naming a folder inside it (`.../Android_Library`); `--yes` does not override it. An existing library there is still adopted |
 
 Initialising only ever adds the marker and `Container Storage` (an existing
 real `Container Storage` folder is kept as it is). Existing files are never
@@ -267,6 +268,24 @@ parent) from `/proc/self/mountinfo` and refuses `vfat`, `msdos`, `exfat`,
 `ntfs`, `ntfs3` and `fuseblk` (ntfs-3g, exfat-fuse) before creating anything.
 On any other filesystem that cannot create the marker's hard link, the
 error says so and nothing is left behind.
+
+**Not at the top of a drive.** A new library always gets a folder of its own,
+so its files never mix with the rest of a card or partition. `init` reads the
+mount points from the same `/proc/self/mountinfo` and refuses a location that
+is one, with `--yes` too; any other folder name inside it is fine.
+`init --dry-run --json` reports such a location as state `mount-root` with a
+`suggestion` (`<location>/Android_Library`); Leptron: Install Game offers to
+create that folder. A library created at a drive's top folder before this
+check keeps working: `status`, `list`, launches, `forget` and adopting it
+again with `init --path` are unaffected, and nothing is moved or deleted.
+
+**Listing apps.** `list` and `status` show a directory as an app only if its
+name is a package name and it holds that package's `.apk` or `.apkm`, a
+library transaction (`.update`, `.candidate`, `.previous`) or a
+`config.json` that is unreadable or names the package. Such entries that are
+damaged or interrupted are reported as errors. Files, symbolic links and other
+folders whose names merely look like package names (`notes.txt`,
+`com.example.backup`) are ignored.
 
 ## Launcher changes outside the library
 

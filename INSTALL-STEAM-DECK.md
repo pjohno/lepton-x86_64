@@ -332,7 +332,10 @@ closes with it, so the add-game window needs only taps:
    `~/Android_Library` (preselected), or another folder, for example on an
    ext4 SD card. A folder that already holds other files is never used
    silently: you can create a new `Android_Library` folder inside it, or,
-   after a warning, use the folder itself (its files are kept).
+   after a warning, use the folder itself (its files are kept). If you pick
+   the top folder of an SD card or another drive, it offers to create an
+   `Android_Library` folder there instead; the card's top folder itself is
+   never used.
 3. The game is checked and copied into the library. Your downloaded file is
    not changed, and once this succeeds the game no longer needs it.
 4. Confirm the name shown in Steam (the app's own name is suggested).
@@ -682,7 +685,10 @@ installation and updates when it next launches.
 
 **Library on an SD card.** The card must use a Linux filesystem: ext4, which
 is what SteamOS's own Format SD card uses, or btrfs. A FAT32, exFAT or NTFS
-card is refused, and nothing is created on it.
+card is refused, and nothing is created on it. The library goes in a folder
+on the card, such as `/run/media/deck/MySDCard/Android_Library`, never in
+the card's top folder. A library already at the top of a card keeps working,
+and `leptron forget` still releases it; nothing is moved.
 
 **SD card removed.** Library apps stop with a message naming the missing
 library. Other Lepton games and Google Play keep working, without Container

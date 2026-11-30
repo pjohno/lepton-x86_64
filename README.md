@@ -169,7 +169,9 @@ leptron init --path "/run/media/deck/MySDCard/Android_Library"
 An existing library there is used as it is. A folder that already holds other
 files is used only after you confirm (or with `--yes`); its files are kept.
 The library needs a Linux filesystem such as ext4 (how SteamOS formats SD
-cards) or btrfs; FAT32, exFAT and NTFS drives are refused.
+cards) or btrfs; FAT32, exFAT and NTFS drives are refused. It needs a folder
+of its own: the top folder of a drive (`/run/media/deck/MySDCard`) is refused,
+even with `--yes`.
 
 `install` prints the app's package name (here `com.example.game`); `list`
 shows every app in the library. Exit Steam

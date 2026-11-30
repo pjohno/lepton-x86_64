@@ -21,11 +21,15 @@ Since `v0.4.0-leptron-1`, the last bundle tested on hardware:
 | `leptron inspect`, `status --json`, `init --json` | `3cd383d` | `test-android-library.py` (every relation, nothing changed) | Through Install Game |
 | Install Game installs into the Android Library | `1290dee` | `test-install-game-gui.py`: the real GUI, `leptron`, library and `lepton-add-game` with scripted dialogs | Checklists C, D, E |
 | Unmanaged shortcuts no longer created; docs present one system | `b012a00` | `test-add-game-tool-selection.py` (refused outside the library; library apps and `--unmanaged`), `test-library-launch.sh` (legacy launches) | Checklist F |
+| A new library is refused at a drive's top folder (also with `--yes`), with the corrected path; Install Game offers `Android_Library` inside; `list`/`status` ignore unrelated package-like names | `c107645` | `test-android-library.py` (empty and occupied mount points, `--yes`, `--dry-run --json`, custom names, an existing top-level library still listed, adopted and forgotten, unrelated items ignored, damaged and interrupted entries reported), `test-install-game-gui.py` (SD card top folder declined and accepted) | Checklist B |
 
 ### Automated results (2026-11-30, at `b012a00` with this commit's test update)
 
 Fedora 44 host, `image-14/tests/run-workflow-tests.sh`:
 
+- Rerun at `c107645` (drive top-folder refusal and listings): same result,
+  443 Python unit tests (5 new), 86 shell-test PASS lines; the only failure is
+  still `test_interrupted_am_with_stale_lock` (below).
 - Every test passed except `test-source-reset.py`
   `test_interrupted_am_with_stale_lock`, which fails the same way on `main`
   (checked in a clean `main` worktree) and is unrelated to these changes. The
@@ -199,6 +203,15 @@ pass or fail, with the bundle ID, in the pull request.
 - A folder with other files: "Create folder inside", then "Use this folder"
   after the warning; the files are unchanged.
 - An exFAT (or FAT32) card: refused with the ext4 message; nothing created.
+- The SD card's top folder (`/run/media/deck/<card>`), picked in Install
+  Game: it offers "Create folder inside"; accepting creates
+  `<card>/Android_Library` and uses it; "Choose another folder" returns to
+  the location choice with nothing created. Try an empty card and one with
+  files. `leptron init --path /run/media/deck/<card> --yes` is refused and
+  names `.../Android_Library`.
+- A library already at a card's top folder (made with an earlier bundle):
+  `leptron status` and `list` show only its apps (not the card's other
+  folders), games launch, `leptron forget` works; nothing is moved.
 - Card removed: library games stop with the reconnect message; legacy games,
   Steam games and Google Play start; reinsert and play.
 
