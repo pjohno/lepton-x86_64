@@ -229,17 +229,43 @@ def print_status(found):
     return int(failed)
 
 
-def library_for_import(dry_run):
-    """The library, creating the default one on first use."""
+def initialize(path, dry_run, yes):
+    """Create or adopt the library at PATH. A directory that already holds
+    other files is used only after the user confirms, here or with --yes."""
+    state = lib.location_state(Path(os.path.abspath(path.expanduser())))
+    try:
+        return lib.initialize(path, dry_run, allow_existing_files=yes), state
+    except lib.NeedsConfirmation as exc:
+        if dry_run or not sys.stdin.isatty():
+            raise ValueError(f"{exc} Nothing was changed. To use it anyway, run again with --yes; or choose "
+                             "another location with leptron init --path DIR.") from None
+        print(f"WARNING: {exc}", file=sys.stderr)
+        try:
+            answer = input(f"Initialise the Android Library in {exc.path}? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in {"y", "yes"}:
+            raise ValueError("Not initialised; nothing was changed.") from None
+        return lib.initialize(path, dry_run, allow_existing_files=True), state
+
+
+def describe(root, state, dry_run):
+    if state == "library":
+        return f"{'Would use' if dry_run else 'Using'} the existing Android Library at {root}"
+    return (f"{'Would create' if dry_run else 'Created'} the Android Library at {root}"
+            + (" (alongside the files already there)" if state == "occupied" else ""))
+
+
+def library_for_import(dry_run, yes):
+    """The library, creating (or adopting) the default one on first use."""
     root = lib.library()
     if root is not None:
         return root
-    if lib.exists(DEFAULT_LIBRARY) and not (DEFAULT_LIBRARY / lib.MARKER).is_file():
-        raise ValueError(f"{DEFAULT_LIBRARY} already exists and is not an Android Library. Choose a location "
-                         "with leptron init --path DIR.")
-    print(f"Creating the Android Library at {DEFAULT_LIBRARY} (to choose another location, run "
-          "leptron init --path DIR first)")
-    return lib.initialize(DEFAULT_LIBRARY, dry_run)
+    print(f"No Android Library is configured; setting one up at {DEFAULT_LIBRARY} (to choose another "
+          "location, run leptron init --path DIR first)")
+    root, state = initialize(DEFAULT_LIBRARY, dry_run, yes)
+    print(describe(root, state, dry_run))
+    return root
 
 
 def main():
@@ -248,6 +274,8 @@ def main():
     init = commands.add_parser("init", help=f"Choose the library location (default {DEFAULT_LIBRARY})")
     init.add_argument("--path", type=Path)
     init.add_argument("--dry-run", action="store_true")
+    init.add_argument("--yes", action="store_true",
+                      help="Initialise even if the directory already holds other files (they are kept)")
     commands.add_parser("status", help="Show the library, Container Storage and apps")
     commands.add_parser("list", help="List apps and check their library files")
     commands.add_parser("forget", help="Stop using the configured library; no files are deleted")
@@ -259,6 +287,10 @@ def main():
         action.add_argument("--dry-run", action="store_true")
         if name == "update":
             action.add_argument("--replace-same-version", action="store_true")
+        else:
+            action.add_argument("--yes", action="store_true",
+                                help="On first use, set up the default library even if that directory "
+                                     "already holds other files (they are kept)")
     for name, description in {
         "info": "Show versions, staged updates, profiles, Steam shortcuts and shared folders",
         "run": "Launch in a standalone profile",
@@ -309,12 +341,13 @@ def main():
         return 0
     if cmd == "init":
         found = lib.configured()
-        root = lib.initialize(args.path or (found[0] if found else DEFAULT_LIBRARY), dry_run)
-        print(f"{'Proposed library' if dry_run else 'Android Library'} at {root}")
+        root, state = initialize(args.path or (found[0] if found else DEFAULT_LIBRARY), dry_run, args.yes)
+        print(describe(root, state, dry_run) if found is None or found[0] != root else
+              f"Android Library at {root}")
         print(f"Container Storage at {root / lib.STORAGE}")
         return 0
     if cmd == "install":
-        root = library_for_import(dry_run)
+        root = library_for_import(dry_run, args.yes)
     else:
         root = lib.library()
         if root is None:

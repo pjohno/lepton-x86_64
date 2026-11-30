@@ -189,13 +189,65 @@ def library():
     return found[0]
 
 
-def initialize(path, dry_run=False):
+def location_state(path):
+    """What is at a proposed library location: "missing", "empty", "library"
+    (a valid library marker) or "occupied" (other files, no marker). Reads
+    only. A damaged marker is an error: it is never replaced."""
+    if not exists(path):
+        return "missing"
+    real_dir(path)
+    marker = path / MARKER
+    if exists(marker):
+        try:
+            state = read_json(marker)
+            if not isinstance(state.get("id"), str) or not state["id"]:
+                raise ValueError("it has no library identity")
+            real_dir(path / STORAGE)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{path} has a damaged or incomplete Android Library marker ({MARKER}): {exc}. "
+                             "Nothing was changed. Restore the library from a backup, or choose another "
+                             "location.") from exc
+        return "library"
+    with os.scandir(path) as entries:
+        return "occupied" if any(True for _ in entries) else "empty"
+
+
+class NeedsConfirmation(ValueError):
+    """The location already holds other files; initialising there needs consent."""
+
+    def __init__(self, path):
+        with os.scandir(path) as entries:
+            names = sorted(entry.name for entry in entries)
+        shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+        self.path = path
+        super().__init__(
+            f"{path} already contains files and is not an Android Library ({len(names)} item(s): {shown}). "
+            f"Initialising it adds {MARKER} and a \"{STORAGE}\" folder that every Android app can read and "
+            "write; existing files are not moved, changed or deleted.")
+
+
+def initialize(path, dry_run=False, allow_existing_files=False):
+    """Create or adopt the library at PATH and remember it. An existing
+    library is adopted unchanged. A directory holding other files raises
+    NeedsConfirmation unless ALLOW_EXISTING_FILES; nothing is changed then.
+    Only the directory itself, the marker and Container Storage are ever
+    created, so existing files are never deleted, replaced or moved."""
     path = Path(os.path.abspath(path.expanduser()))
     validate_root(path)
     if path != path.resolve() or path.is_symlink():
         raise ValueError(f"Library location must use real directories: {path}")
     conf = settings_path()
+
+    def check_location():
+        state = location_state(path)
+        if state == "occupied" and not allow_existing_files:
+            raise NeedsConfirmation(path)
+        return state
+
     if dry_run:
+        found = configured()
+        if found is None or found[0] != path:
+            check_location()
         return path
     conf.parent.mkdir(parents=True, exist_ok=True)
     with lock(conf.parent, True):
@@ -206,23 +258,45 @@ def initialize(path, dry_run=False):
                                  "to use another location; no files are deleted.")
             check_available(*found)
             return path
-        # Only the library directory itself is created, so a mistyped path or
-        # a disconnected drive does not produce a chain of directories.
-        if not path.parent.is_dir():
-            raise ValueError(f"Parent directory does not exist: {path.parent}. Connect the drive or create it first.")
-        path.mkdir(mode=0o700, exist_ok=True)
-        real_dir(path)
-        with lock(path, True):
-            marker = path / MARKER
-            if exists(marker):
-                state = read_json(marker)
-                real_dir(path / STORAGE)
-            else:
-                (path / STORAGE).mkdir(mode=0o700, exist_ok=True)
-                real_dir(path / STORAGE)
-                state = {"schema_version": 1, "id": uuid.uuid4().hex}
-                atomic_json(marker, state)
-            atomic_json(conf, dict(state, path=str(path)))
+        created = []
+        try:
+            if check_location() == "missing":
+                # Only the library directory itself is created, so a mistyped
+                # path or a disconnected drive does not produce a chain of
+                # directories.
+                if not path.parent.is_dir():
+                    raise ValueError(f"Parent directory does not exist: {path.parent}. Connect the drive or "
+                                     "create it first.")
+                path.mkdir(mode=0o700)
+                created.append(path)
+            real_dir(path)
+            with lock(path, True):
+                # Checked again now that no other leptron can change it.
+                if check_location() == "library":
+                    state = read_json(path / MARKER)
+                else:
+                    if not exists(path / STORAGE):
+                        (path / STORAGE).mkdir(mode=0o700)
+                        created.append(path / STORAGE)
+                    real_dir(path / STORAGE)
+                    state = {"schema_version": 1, "id": uuid.uuid4().hex}
+                    marker = path / MARKER
+                    # Never replaces a marker: link fails if one appeared.
+                    with tempfile.NamedTemporaryFile(dir=path, prefix=".metadata-") as out:
+                        out.write((json.dumps(state, indent=4) + "\n").encode())
+                        out.flush()
+                        os.fsync(out.fileno())
+                        os.link(out.name, marker)
+                    created.append(marker)
+                    sync_dir(path)
+                atomic_json(conf, dict(state, path=str(path)))
+        except BaseException:
+            # Undo only what this call created, and only while it is still
+            # empty: files that were already there are never touched.
+            for item in reversed(created):
+                with contextlib.suppress(OSError):
+                    item.unlink() if item.name == MARKER else item.rmdir()
+            raise
     return path
 
 

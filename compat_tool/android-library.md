@@ -235,6 +235,25 @@ Other cases:
 - **Changing the association.** `leptron forget` removes the settings
   file only. `init --path` adopts an existing library by its marker.
 
+### Choosing a location
+
+`init`, and the first `install` (which sets up `~/Android_Library`), look at
+the location first:
+
+| Location | Result |
+| --- | --- |
+| Does not exist | Created (only that directory; its parent must exist) |
+| Empty directory | Initialised |
+| Valid library (marker and Container Storage) | Adopted; nothing in it changes |
+| Other files, no marker | Warning listing what is there. On a terminal it asks; otherwise it refuses unless `--yes` is given. Without confirmation nothing changes |
+| Marker unreadable, wrong schema, no identity, or no Container Storage | Error; the marker is never replaced |
+
+Initialising only ever adds the marker and `Container Storage` (an existing
+real `Container Storage` folder is kept as it is). Existing files are never
+moved, changed or deleted. The marker is written with a hard link, which fails
+rather than replace a marker that appeared meanwhile. If initialisation fails
+part way, it removes only the directories and marker it created.
+
 ## Launcher changes outside the library
 
 Each has a focused test:

@@ -143,18 +143,189 @@ class LibraryTests(LibraryCase):
         self.assertIn(str(self.home / "Android_Library"), result.stdout)
         self.assertFalse((self.home / "Android_Library").exists())
         result = self.cli("install", str(self.apk("first.apk")))
-        self.assertIn("Creating the Android Library at", result.stdout)
+        self.assertIn(f"Created the Android Library at {self.home / 'Android_Library'}", result.stdout)
         self.assertEqual(lib.library(), self.home / "Android_Library")
         self.assertTrue((self.home / "Android_Library" / package / f"{package}.apk").is_file())
 
-    def test_first_import_does_not_adopt_an_unrelated_directory(self):
+    def snapshot(self, path):
+        """Every name, type and content under PATH, to prove nothing changed."""
+        result = {}
+        for item in sorted(path.rglob("*")):
+            key = str(item.relative_to(path))
+            result[key] = ("link", os.readlink(item)) if item.is_symlink() else (
+                ("dir", oct(item.stat().st_mode)) if item.is_dir() else ("file", item.read_bytes()))
+        return result
+
+    def occupied(self, name="Android_Library"):
+        lib.settings_path().unlink(missing_ok=True)
+        path = self.home / name
+        (path / "Photos").mkdir(parents=True)
+        (path / "notes.txt").write_text("mine")
+        (path / "Photos/cat.jpg").write_bytes(b"jpeg")
+        (path / ".hidden").write_text("dot")
+        (path / "link").symlink_to("notes.txt")
+        return path
+
+    def test_init_creates_a_missing_or_empty_directory(self):
         lib.settings_path().unlink()
-        (self.home / "Android_Library").mkdir()
-        (self.home / "Android_Library/notes.txt").write_text("mine")
-        result = self.cli("install", str(self.apk("first.apk")), check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("is not an Android Library", result.stderr)
-        self.assertEqual(sorted(p.name for p in (self.home / "Android_Library").iterdir()), ["notes.txt"])
+        missing = self.home / "New Library"
+        self.assertEqual(lib.location_state(missing), "missing")
+        result = self.cli("init", "--path", str(missing))
+        self.assertIn(f"Created the Android Library at {missing}", result.stdout)
+        self.assertEqual(sorted(p.name for p in missing.iterdir()), sorted([lib.MARKER, lib.STORAGE]))
+        self.assertEqual(lib.library(), missing)
+        lib.forget()
+        empty = self.home / "Empty"
+        empty.mkdir()
+        self.assertEqual(lib.location_state(empty), "empty")
+        self.cli("init", "--path", str(empty))
+        self.assertEqual(lib.library(), empty)
+        self.assertEqual(lib.location_state(empty), "library")
+
+    def test_init_adopts_a_valid_library_unchanged(self):
+        self.install(self.apk("v1.apk"))
+        (self.root / lib.STORAGE / "save.txt").write_text("kept")
+        before = self.snapshot(self.root)
+        lib.forget()
+        result = self.cli("init", "--path", str(self.root))
+        self.assertIn(f"Using the existing Android Library at {self.root}", result.stdout)
+        self.assertEqual(self.snapshot(self.root), before)
+        self.assertEqual(lib.library(), self.root)
+        # The first install adopts an existing default library the same way.
+        lib.forget()
+        default = self.home / "Android_Library"
+        self.root.rename(default)
+        before = self.snapshot(default)
+        result = self.cli("install", str(self.apk("other.apk", pkg="org.example.other")))
+        self.assertIn(f"Using the existing Android Library at {default}", result.stdout)
+        self.assertEqual(lib.library(), default)
+        after = self.snapshot(default)
+        self.assertEqual({key: value for key, value in after.items() if key in before}, before)
+        self.assertTrue(all(key.startswith("org.example.other") for key in set(after) - set(before)))
+
+    def test_non_empty_directory_needs_confirmation(self):
+        for command in (("init", "--path", "{path}"), ("install", str(self.apk("first.apk")))):
+            with self.subTest(command=command[0]):
+                path = self.occupied()
+                before = self.snapshot(path)
+                argv = [arg.format(path=path) for arg in command]
+                with self.assertRaises(lib.NeedsConfirmation):
+                    lib.initialize(path)
+                for extra in ((), ("--dry-run",)):
+                    # No terminal: refused with a clear warning; nothing changes.
+                    result = self.cli(*argv, *extra, check=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("already contains files and is not an Android Library", result.stderr)
+                    self.assertIn("notes.txt", result.stderr)
+                    self.assertIn("--yes", result.stderr)
+                    self.assertEqual(self.snapshot(path), before)
+                    self.assertIsNone(lib.configured())
+                result = self.cli(*argv, "--yes")
+                self.assertIn("alongside the files already there", result.stdout)
+                self.assertEqual(lib.library(), path)
+                after = self.snapshot(path)
+                self.assertEqual({key: value for key, value in after.items() if key in before}, before)
+                added = {key.split("/")[0] for key in set(after) - set(before)}
+                expected = {lib.MARKER, lib.STORAGE} | ({package} if command[0] == "install" else set())
+                self.assertEqual(added, expected)
+                lib.forget()
+                (self.home / "Android_Library").rename(self.home / f"done-{command[0]}")
+
+    def test_interactive_confirmation(self):
+        path = self.occupied()
+        before = self.snapshot(path)
+        argv = [str(tools / "leptron"), "init", "--path", str(path)]
+        for answer in ("", "n\n", "no\n"):
+            result = self.run_leptron_tty(argv, answer)
+            self.assertNotEqual(result[0], 0, answer)
+            self.assertIn("WARNING:", result[1])
+            self.assertIn("nothing was changed", result[1])
+            self.assertEqual(self.snapshot(path), before)
+            self.assertIsNone(lib.configured())
+        result = self.run_leptron_tty(argv, "y\n")
+        self.assertEqual(result[0], 0, result[1])
+        self.assertEqual(lib.library(), path)
+        self.assertEqual((path / "notes.txt").read_text(), "mine")
+
+    def run_leptron_tty(self, argv, answer):
+        """Run leptron's main() in-process with stdin pretending to be a terminal."""
+        loader = importlib.machinery.SourceFileLoader("leptron_cli", str(tools / "leptron"))
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cli)
+        stdin, stderr, stdout = io.StringIO(answer), io.StringIO(), io.StringIO()
+        stdin.isatty = lambda: True
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdin", stdin), \
+                contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
+            try:
+                code = cli.main()
+            except ValueError as exc:
+                print(f"leptron: {exc}", file=sys.stderr)
+                code = 1
+        return code, stderr.getvalue() + stdout.getvalue()
+
+    def test_damaged_marker_is_an_error_and_never_replaced(self):
+        lib.settings_path().unlink()
+        cases = {
+            "not json": "{broken",
+            "wrong schema": json.dumps({"schema_version": 7, "id": "x"}),
+            "no identity": json.dumps({"schema_version": 1}),
+            "not an object": "[]",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                marker = self.root / lib.MARKER
+                marker.write_text(text)
+                before = self.snapshot(self.root)
+                for args in (("init", "--path", str(self.root)), ("init", "--path", str(self.root), "--yes")):
+                    result = self.cli(*args, check=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("damaged or incomplete Android Library marker", result.stderr)
+                    self.assertEqual(self.snapshot(self.root), before)
+                with self.assertRaisesRegex(ValueError, "damaged"):
+                    lib.initialize(self.root, allow_existing_files=True)
+                self.assertIsNone(lib.configured())
+        # A marker that is a directory, or a library without Container Storage.
+        marker.unlink()
+        marker.mkdir()
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            lib.initialize(self.root, allow_existing_files=True)
+        marker.rmdir()
+        lib.atomic_json(marker, {"schema_version": 1, "id": "abc"})
+        (self.root / lib.STORAGE).rmdir()
+        before = self.snapshot(self.root)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            lib.initialize(self.root, allow_existing_files=True)
+        self.assertEqual(self.snapshot(self.root), before)
+
+    def test_init_refuses_a_file_and_keeps_existing_container_storage(self):
+        lib.settings_path().unlink()
+        target = self.home / "file"
+        target.write_text("not a directory")
+        with self.assertRaisesRegex(ValueError, "real directory"):
+            lib.initialize(target, allow_existing_files=True)
+        self.assertEqual(target.read_text(), "not a directory")
+        # A leftover Container Storage folder is kept as it is, never replaced.
+        path = self.home / "Leftover"
+        (path / lib.STORAGE).mkdir(parents=True)
+        (path / lib.STORAGE / "save").write_text("kept")
+        with self.assertRaises(lib.NeedsConfirmation):
+            lib.initialize(path)
+        lib.initialize(path, allow_existing_files=True)
+        self.assertEqual((path / lib.STORAGE / "save").read_text(), "kept")
+
+    def test_failed_initialisation_removes_only_what_it_created(self):
+        lib.settings_path().unlink()
+        path = self.occupied("Mixed")
+        before = self.snapshot(path)
+        with patch.object(lib, "atomic_json", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                lib.initialize(path, allow_existing_files=True)
+        self.assertEqual(self.snapshot(path), before)
+        missing = self.home / "Fresh"
+        with patch.object(lib, "atomic_json", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                lib.initialize(missing)
+        self.assertFalse(missing.exists())
 
     def test_update_is_staged_until_android_accepts_it(self):
         first, new = self.apk("game v1.apk"), self.apk("game v2.apk", 2)
