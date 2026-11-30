@@ -656,6 +656,10 @@ Android profiles. A Steam shortcut's profile stays in
 `~/.local/share/lepton-compat-data/<package>`. Each is a separate Android
 installation and updates when it next launches.
 
+**Library on an SD card.** The card must use a Linux filesystem: ext4, which
+is what SteamOS's own Format SD card uses, or btrfs. A FAT32, exFAT or NTFS
+card is refused, and nothing is created on it.
+
 **SD card removed.** Library apps stop with a message naming the missing
 library. Other Lepton games and Google Play keep working, without Container
 Storage. Nothing is created at the card's mount point. Put the card back and

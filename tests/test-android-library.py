@@ -7,6 +7,7 @@ Package metadata comes from a stand-in for the bundled apk-info-extractor
 needed. A stand-in apksigner covers the optional host signature check.
 """
 import contextlib
+import errno
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -312,6 +313,57 @@ class LibraryTests(LibraryCase):
             lib.initialize(path)
         lib.initialize(path, allow_existing_files=True)
         self.assertEqual((path / lib.STORAGE / "save").read_text(), "kept")
+
+    def test_mount_filesystem_reads_the_innermost_mount(self):
+        card = self.home / "media/My Card"
+        (card / "inner").mkdir(parents=True)
+        escaped = str(card).replace(" ", "\\040")
+        mountinfo = self.home / "mountinfo"
+        mountinfo.write_text(f"36 1 0:1 / / rw - btrfs /dev/a rw\n"
+                             f"37 36 8:1 / {escaped} rw,nosuid - exfat /dev/mmcblk0p1 rw\n"
+                             f"38 37 8:2 / {escaped}/inner rw - ext4 /dev/b rw\n")
+        self.assertEqual(lib.mount_filesystem(card / "Android_Library", mountinfo), "exfat")  # not yet created
+        self.assertEqual(lib.mount_filesystem(card / "inner/x", mountinfo), "ext4")
+        self.assertEqual(lib.mount_filesystem(self.home / "media/My Cardigan", mountinfo), "btrfs")
+        self.assertIsNone(lib.mount_filesystem(card, self.home / "missing"))
+        self.assertIsNotNone(lib.mount_filesystem(self.home))  # this computer's own table
+
+    def test_fat_exfat_and_ntfs_are_refused_before_anything_changes(self):
+        lib.settings_path().unlink()
+        occupied = self.occupied("Card")
+        empty = self.home / "Empty"
+        empty.mkdir()
+        before = self.snapshot(self.home)
+        for kind, label in (("vfat", "FAT32"), ("exfat", "exFAT"), ("ntfs3", "NTFS"), ("fuseblk", "NTFS or exFAT")):
+            for path in (self.home / "New", empty, occupied):
+                for dry_run in (False, True):
+                    with self.subTest(kind=kind, path=path.name, dry_run=dry_run), \
+                            patch.object(lib, "mount_filesystem", return_value=kind):
+                        with self.assertRaisesRegex(ValueError, f"{label} filesystem.*ext4 or btrfs.*Nothing was "
+                                                    "changed"):
+                            lib.initialize(path, dry_run=dry_run, allow_existing_files=True)
+        # Through leptron, for init and for the first install's default library.
+        for argv in (["init", "--path", str(empty), "--yes"], ["install", str(self.apk("game.apk")), "--yes"]):
+            with patch.object(lib, "mount_filesystem", return_value="exfat"):
+                code, output = self.run_leptron_tty([str(tools / "leptron"), *argv], "")
+            self.assertEqual(code, 1, output)
+            self.assertIn("exFAT filesystem (exfat)", output)
+        (self.home / "game.apk").unlink()
+        self.assertEqual(self.snapshot(self.home), before)
+        self.assertIsNone(lib.configured())
+
+    def test_marker_link_failure_is_explained_and_leaves_nothing(self):
+        lib.settings_path().unlink()
+        occupied = self.occupied("Kept")
+        before = self.snapshot(self.home)
+        for path in (self.home / "Fresh", occupied):
+            with self.subTest(path=path.name), \
+                    patch.object(lib.os, "link", side_effect=OSError(errno.EPERM, "Operation not permitted")):
+                with self.assertRaisesRegex(ValueError, "Cannot create the library marker .*Operation not "
+                                            "permitted.*ext4 or btrfs.*Nothing was left behind"):
+                    lib.initialize(path, allow_existing_files=True)
+            self.assertEqual(self.snapshot(self.home), before)
+        self.assertIsNone(lib.configured())
 
     def test_failed_initialisation_removes_only_what_it_created(self):
         lib.settings_path().unlink()

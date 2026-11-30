@@ -247,12 +247,21 @@ the location first:
 | Valid library (marker and Container Storage) | Adopted; nothing in it changes |
 | Other files, no marker | Warning listing what is there. On a terminal it asks; otherwise it refuses unless `--yes` is given. Without confirmation nothing changes |
 | Marker unreadable, wrong schema, no identity, or no Container Storage | Error; the marker is never replaced |
+| On FAT32, exFAT or NTFS (including `fuseblk`) | Error before anything is created |
 
 Initialising only ever adds the marker and `Container Storage` (an existing
 real `Container Storage` folder is kept as it is). Existing files are never
 moved, changed or deleted. The marker is written with a hard link, which fails
 rather than replace a marker that appeared meanwhile. If initialisation fails
 part way, it removes only the directories and marker it created.
+
+**Filesystems.** The library needs a Linux filesystem with hard links and Unix
+permissions: ext4 (SteamOS formats SD cards as ext4), btrfs, xfs or f2fs.
+`init` reads the filesystem type of the location (or its nearest existing
+parent) from `/proc/self/mountinfo` and refuses `vfat`, `msdos`, `exfat`,
+`ntfs`, `ntfs3` and `fuseblk` (ntfs-3g, exfat-fuse) before creating anything.
+On any other filesystem that cannot create the marker's hard link, the
+error says so and nothing is left behind.
 
 ## Launcher changes outside the library
 

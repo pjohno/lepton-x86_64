@@ -190,6 +190,47 @@ def library():
     return found[0]
 
 
+# Filesystems that cannot hold a library: no hard links (the marker is
+# created with one, so it never replaces another) and no Unix permissions
+# (the library keeps its own files private). fuseblk is how ntfs-3g and
+# exfat-fuse appear.
+UNSUPPORTED_FILESYSTEMS = {"vfat": "FAT32", "msdos": "FAT", "fat": "FAT", "exfat": "exFAT", "ntfs": "NTFS",
+                           "ntfs3": "NTFS", "fuseblk": "NTFS or exFAT"}
+FILESYSTEM_ADVICE = ("The Android Library needs a Linux filesystem such as ext4 or btrfs, because it uses hard "
+                     "links and Unix permissions. Choose a location on such a drive, or reformat the card as "
+                     "ext4 (on a Steam Deck: Settings > System > Format SD card), which erases it.")
+
+
+def mount_filesystem(path, mountinfo="/proc/self/mountinfo"):
+    """The filesystem type of the mount that holds PATH (or its nearest
+    existing parent), from MOUNTINFO; None if it cannot be read."""
+    probe = Path(os.path.abspath(path))
+    while not os.path.lexists(probe) and probe != probe.parent:
+        probe = probe.parent
+    probe = probe.resolve()
+    best, kind = None, None
+    try:
+        with open(mountinfo, encoding="utf-8", errors="surrogateescape") as mounts:
+            for line in mounts:
+                fields, _, rest = line.partition(" - ")
+                fields, rest = fields.split(), rest.split()
+                if len(fields) < 5 or not rest:
+                    continue
+                point = Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4]))
+                if (point == probe or point in probe.parents) and (best is None or len(point.parts) >= len(best.parts)):
+                    best, kind = point, rest[0]
+    except OSError:
+        return None
+    return kind
+
+
+def check_filesystem(path):
+    kind = mount_filesystem(path)
+    if kind in UNSUPPORTED_FILESYSTEMS:
+        raise ValueError(f"{path} is on a {UNSUPPORTED_FILESYSTEMS[kind]} filesystem ({kind}). "
+                         f"{FILESYSTEM_ADVICE} Nothing was changed.")
+
+
 def location_state(path):
     """What is at a proposed library location: "missing", "empty", "library"
     (a valid library marker) or "occupied" (other files, no marker). Reads
@@ -237,6 +278,7 @@ def initialize(path, dry_run=False, allow_existing_files=False):
     validate_root(path)
     if path != path.resolve() or path.is_symlink():
         raise ValueError(f"Library location must use real directories: {path}")
+    check_filesystem(path)
     conf = settings_path()
 
     def check_location():
@@ -287,7 +329,14 @@ def initialize(path, dry_run=False, allow_existing_files=False):
                         out.write((json.dumps(state, indent=4) + "\n").encode())
                         out.flush()
                         os.fsync(out.fileno())
-                        os.link(out.name, marker)
+                        try:
+                            os.link(out.name, marker)
+                        except FileExistsError:
+                            raise
+                        except OSError as exc:
+                            # A filesystem the check above did not recognise.
+                            raise ValueError(f"Cannot create the library marker in {path}: {exc.strerror}. "
+                                             f"{FILESYSTEM_ADVICE} Nothing was left behind.") from exc
                     created.append(marker)
                     sync_dir(path)
                 atomic_json(conf, dict(state, path=str(path)))
