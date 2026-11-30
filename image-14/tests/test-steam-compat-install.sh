@@ -188,8 +188,10 @@ grep -Fq '"commandline" "/lepton-x86_64-entry %verb% --"' "$steam_dir/toolmanife
 HOME="$home" python3 "$steam_dir/compat_tool/tools/lepton-add-game" --dry-run --userdata "$steam/userdata/1" \
     "$repo/README.md" > "$work/add-game.out" 2>&1 && fail 'add-game accepted a non-APK'
 cp "$out/lepton-x86_64-v0.1.0-alpha.tar.gz" "$work/game.apk"
+# A placeholder file outside any Android Library: only the internal route
+# takes one; this checks the tool's registration, not the library.
 HOME="$home" python3 "$steam_dir/compat_tool/tools/lepton-add-game" --dry-run --userdata "$steam/userdata/1" \
-    "$work/game.apk" > "$work/add-game.out" 2>&1 || { cat "$work/add-game.out"; fail 'add-game with a steam-compat tool'; }
+    --unmanaged "$work/game.apk" > "$work/add-game.out" 2>&1 || { cat "$work/add-game.out"; fail 'add-game with a steam-compat tool'; }
 grep -q 'PASS: shortcut and compatibility mapping are valid' "$work/add-game.out"
 
 # 7. Updates of a self-contained install stay there; a kept backup is not

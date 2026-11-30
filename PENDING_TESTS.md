@@ -1,8 +1,52 @@
-# Android Library release validation
+# Release validation: Leptron and the Android Library
 
 Use a disposable library and profiles. Keep the logs, package versions,
 Steam AppIDs and bundle checksums with the release review. Move the final
 results into the pull request before merging.
+
+Functionality is frozen for this release candidate: what follows is
+validation. The checklist is [at the end](#release-validation-checklist).
+
+## Changes in this release candidate
+
+Since `v0.4.0-leptron-1`, the last bundle tested on hardware:
+
+| Change | Commit | Automated coverage | Hardware |
+| --- | --- | --- | --- |
+| Confirmation before initialising a library in a folder with other files; `--yes`; damaged markers are errors | `e63d3b8` | `test-android-library.py` (missing, empty, valid, occupied, damaged; interactive and `--yes`; rollback) | Checklist B |
+| Leptron names and icon for the desktop and menu entries; upgrade replaces them | `71b859e` | `test-deploy-packaging.sh`, `test-release-install.sh` (names, icon, upgrade from old names, no duplicates) | Checklist A |
+| Steam account choice in the desktop tools, issue #43 | `b4b6a09` | `test-steam-account-choice.sh`, `test-add-game-tool-selection.py`, `test-google-play-gui.sh`, `test-google-game-gui.sh`, `test-android-library.py` (`add-to-steam` with two accounts) | Checklist D |
+| An interrupted library update is finished by the next launch | `1183f60` | `test-library-launch.sh` (real launcher functions and runtime helper; failed before the fix) | Checklist E |
+| FAT32, exFAT and NTFS library locations refused with a clear error | `b60f2d3` | `test-android-library.py` (mount table parsing, every refused type, link failure leaves nothing) | Checklist B |
+| `leptron inspect`, `status --json`, `init --json` | `3cd383d` | `test-android-library.py` (every relation, nothing changed) | Through Install Game |
+| Install Game installs into the Android Library | `1290dee` | `test-install-game-gui.py`: the real GUI, `leptron`, library and `lepton-add-game` with scripted dialogs | Checklists C, D, E |
+| Unmanaged shortcuts no longer created; docs present one system | `b012a00` | `test-add-game-tool-selection.py` (refused outside the library; library apps and `--unmanaged`), `test-library-launch.sh` (legacy launches) | Checklist F |
+
+### Automated results (2026-11-30, at `b012a00` with this commit's test update)
+
+Fedora 44 host, `image-14/tests/run-workflow-tests.sh`:
+
+- Every test passed except `test-source-reset.py`
+  `test_interrupted_am_with_stale_lock`, which fails the same way on `main`
+  (checked in a clean `main` worktree) and is unrelated to these changes. The
+  suite stops at the first failure, so the tests after it were run separately
+  with the same commands: all passed.
+- 86 shell-test PASS lines; 438 Python unit tests in 29 files, with one
+  failure (above) and 8 skipped. The skips are optional real-integration tests
+  that need a real bundle, Google inputs or a Podman image
+  (`LEPTON_TEST_COMPLETE_BUNDLE`, `LEPTON_TEST_BASE_BUNDLE`,
+  `LEPTON_TEST_BASE_STAGE`/`LEPTON_TEST_GOOGLE_INPUTS`,
+  `LEPTON_TEST_PODMAN_IMAGE`).
+- `test-install-game-gui.py` (12 tests): first install with the default
+  library; an existing library with an APKM (kdialog); a custom location,
+  an occupied folder (new folder inside, the folder itself after a warning,
+  declined); a refused location chosen again; cancelling at the name, the
+  account list and "exit Steam" (the app stays in the library); the same file
+  again (no duplicate; a second, non-default account); a newer file staged
+  from the GUI, another update from the command line, the shortcut's AppID and
+  the Android profile kept, the downloaded file deleted; an older, damaged,
+  same-version and other-format file refused with nothing changed; Steam still
+  running; an unavailable library; no Steam account.
 
 ## Build and install a candidate
 
@@ -13,7 +57,7 @@ Packaging refuses an extractor without it.
 
 ```bash
 make -C compat_tool/liblepton/apk_extractor install-native
-bundle_id=v0.4.0-android-library-test4
+bundle_id=v0.4.0-library-unified-1
 bundle_dir="$HOME/lepton-test-bundles"
 bash image-14/scripts/internal/deploy-compat-x86_64.sh --package-only --execute \
   --stage-dir "$VALIDATED_STAGE" --bundle-dir "$bundle_dir" --bundle-id "$bundle_id"
@@ -126,9 +170,75 @@ drive in a path with spaces, standing in for an SD card.
 
 ### Legacy regressions
 
-- Existing unmanaged APK and APKM profiles, Steam-distributed apps, secondary
-  Steam libraries (now aliased when under `/mnt`), existing OBB support,
-  existing profiles and fingerprint checks, hardware video acceleration.
-  Unmanaged APK and APKM launches passed on Fedora AMD in this round.
-- A profile created by the library refuses an unmanaged launch of the same
-  package with a clear message.
+- Existing shortcuts to downloaded APK and APKM files (made by earlier
+  versions), Steam-distributed apps, secondary Steam libraries (now aliased
+  when under `/mnt`), existing OBB support, existing profiles and fingerprint
+  checks, hardware video acceleration. Such launches passed on Fedora AMD in
+  the previous round.
+- A profile created by the library refuses a launch of the same package from
+  a copy of the APK outside the library, with a clear message.
+
+## Release validation checklist
+
+Run on a Steam Deck (SteamOS, Gaming and Desktop Mode) unless marked. Record
+pass or fail, with the bundle ID, in the pull request.
+
+**A. Installation and upgrade**
+- Fresh install on a Deck that never had Lepton: the four Leptron entries on
+  the desktop and in the menu, with the Leptron icon; only `leptron` in
+  `~/.local/bin`.
+- Upgrade over a Deck with `v0.3.0` or `v0.4.0-leptron-1`: the old Lepton
+  entries are replaced, not duplicated; existing games still launch.
+- Leptron: Tool Update, Check Graphics and Manage Installs open and work;
+  Manage Installs removes an older install and keeps game data.
+
+**B. Library location**
+- First Install Game with the default `~/Android_Library`.
+- Another folder on an ext4 SD card (`/run/media/deck/...`): created, used,
+  survives a reboot.
+- A folder with other files: "Create folder inside", then "Use this folder"
+  after the warning; the files are unchanged.
+- An exFAT (or FAT32) card: refused with the ext4 message; nothing created.
+- Card removed: library games stop with the reconnect message; legacy games,
+  Steam games and Google Play start; reinsert and play.
+
+**C. Install Game, one Steam account (touch only, no keyboard)**
+- New APK and new APKM: installed, named, "exit Steam", shortcut in Gaming
+  Mode; first launch installs; delete the downloaded file and launch again.
+- `leptron list` and `leptron info` show the games; `leptron run` launches a
+  separate standalone profile (its saves separate from Steam's).
+- The same file again: "Add to Steam" says it is already in Steam; nothing
+  duplicated.
+- A newer version through Install Game, then another through `leptron
+  update`: staged, installed on the next Steam launch, saves kept; the Steam
+  AppID, artwork, controller layout and launch options unchanged.
+- An older version: refused, nothing changed.
+- Cancel at the name, and at "Steam is closed": the game stays in the
+  library and Install Game says how to add it later.
+- Tap "Steam is closed" with Steam still running: refused, Steam unchanged.
+
+**D. Several Steam accounts (issue #43)**
+- Two signed-in accounts: the list shows both names and IDs; add a game for
+  the second account only; it appears only there. Cancel the list: nothing
+  changes. The same game for the other account: a second shortcut there.
+- Two accounts with the same profile name, if available.
+- Google Play (GApps candidate): the account list, then the add and artwork
+  import for the chosen account.
+
+**E. Recovery**
+- Interrupted Android installation (Stop during the first launch after an
+  update): the next launch completes it with the data kept.
+- Interrupted library file update: power off (or kill `leptron`) while a
+  promoted update replaces the library APK; the next launch from Steam
+  finishes it and plays the new version.
+
+**F. Legacy and other routes**
+- A shortcut made by an earlier version straight to a downloaded APK still
+  launches with its saves; nothing in it was changed.
+- A Steam-distributed Android app (if available) launches.
+- Google Play (GApps candidate): sign-in, an installed game, Container
+  Storage; not imported into the library.
+
+**G. Desktop PCs (Fedora, experimental)**
+- KDE Plasma (kdialog) and GNOME (zenity): Install Game end to end,
+  including the account list with two accounts.

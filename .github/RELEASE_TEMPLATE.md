@@ -89,6 +89,31 @@ for details, including installing by double-click.
 
 ## Changes since the previous release
 
+- **The Android Library: one place for your sideloaded games.** Both
+  **Leptron: Install Game** and the new `leptron` command install APK and
+  APKM files into the Android Library (`~/Android_Library`, or a folder you
+  choose the first time, such as an ext4 SD card). Android installs each game
+  natively and keeps its data when it is updated: choosing a newer file in
+  Install Game, or `leptron update`, stages an update, and a refused update or
+  an older file changes nothing. Steam shortcuts point to the library's copy,
+  so the downloaded file is no longer needed. A game's Steam shortcut and
+  `leptron run` use separate Android profiles.
+- **Shortcuts from earlier versions keep working.** Steam shortcuts that
+  earlier versions of Install Game made straight to a downloaded APK still
+  launch, with their saves; Leptron never changes or deletes them, and no
+  longer creates new ones. Installing such a game into the library gives it a
+  new shortcut and a new Android profile. Steam-distributed Android games and
+  Google Play are not affected.
+- **Leptron name and shortcuts.** The desktop and menu entries are now
+  **Leptron: Install Game**, **Tool Update**, **Check Graphics** and **Manage
+  Installs**, with the Leptron icon; upgrading replaces the old entries.
+  `leptron` is the only command added to your `PATH`. The Steam compatibility
+  tool keeps its name.
+- **Library safety.** A folder that already holds other files becomes the
+  library only after you confirm, and its files are kept. FAT32, exFAT and
+  NTFS drives are refused before anything is created. An update interrupted
+  while the library's files were being replaced is finished by the next
+  launch.
 - **Several Steam accounts on one computer**
   ([#43](https://github.com/pjohno/lepton-x86_64/issues/43)): **Leptron:
   Install Game** no longer fails with "Found 3 Steam users; specify
