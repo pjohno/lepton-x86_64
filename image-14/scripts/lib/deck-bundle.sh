@@ -328,10 +328,13 @@ install -m 755 "$repo/compat_tool/tools/lepton-google-game-gui" \
     "$tmp/payload/compat_tool/tools/lepton-google-game-gui"
 install -m 755 "$repo/compat_tool/tools/lepton-google-play-gui" \
     "$tmp/payload/compat_tool/tools/lepton-google-play-gui"
-# Lepton: Install / Update / Repair and the release keys it trusts; the
+# Leptron: Tool Update and the release keys it trusts; the
 # installer copies both to ~/.local/share/lepton-release-manager.
 install -m 755 "$repo/compat_tool/tools/lepton-release-manager" \
     "$tmp/payload/compat_tool/tools/lepton-release-manager"
+# The Leptron icon for the desktop and menu entries the installer adds.
+install -D -m 644 "$repo/extra/artwork/leptron-icon-black.svg" \
+    "$tmp/payload/compat_tool/artwork/leptron-icon.svg"
 # Client customisation (stage, inject, adb, sysbake, package) reuses this
 # bundle's compiled assets and helpers. None needs an AOSP checkout.
 install -m 755 "$repo/compat_tool/tools/lepton-customize" \

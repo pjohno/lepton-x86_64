@@ -112,6 +112,8 @@ for file in compat_tool/tools/lepton-customize compat_tool/tools/lepton_customiz
 done
 
 tar -xOf "$archive" ./tools/customize/internal/private_storage.py | cmp - "$repo/image-14/scripts/internal/private_storage.py"
+# The Leptron icon the installer gives the desktop and menu entries.
+tar -xOf "$archive" ./compat_tool/artwork/leptron-icon.svg | cmp - "$repo/extra/artwork/leptron-icon-black.svg"
 
 tar -xOf "$archive" ./compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so > "$work/packaged-shim.so"
 cmp "$shim" "$work/packaged-shim.so"
@@ -186,6 +188,12 @@ grep -Fq '"from_oslist" "android"' "$vdf"
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-run-apk")" == "$dest/tests/runtime/run-apk.sh" ]]
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game-gui")" == "$dest/compat_tool/tools/lepton-add-game-gui" ]]
 grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-add-game-gui\"" "$deck_home/.local/share/applications/lepton-x86_64-add-game.desktop"
+for entry in add-game:'Install Game' gpu-check:'Check Graphics' manage-installs:'Manage Installs'; do
+    file="$deck_home/.local/share/applications/lepton-x86_64-${entry%%:*}.desktop"
+    grep -Fqx "Name=Leptron: ${entry#*:}" "$file"
+    grep -Fqx "Icon=$deck_home/.local/share/lepton-release-manager/leptron-icon.svg" "$file"
+done
+cmp -s "$repo/extra/artwork/leptron-icon-black.svg" "$deck_home/.local/share/lepton-release-manager/leptron-icon.svg"
 grep -Fq -- '--gpu-check --execute' "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
 grep -Fq "lepton-in-terminal\" \"$deck_home/.local/share/lepton-commands/lepton-run-apk\"" "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
 not grep -q -- '--hold' "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
@@ -408,7 +416,7 @@ if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$pla
 grep -Fq 'lepton-add-game --google-play --tool-id lepton_gapps_gapps_fixture' "$work/gapps-install.log"
 not grep -q 'Google Play' "$work/install.log"
 not compgen -G "$deck_home/.local/share/applications/lepton-x86_64-google-*" > /dev/null
-# In a window opened for the user (also from Install / Update / Repair, which
+# In a window opened for the user (also from Leptron: Tool Update, which
 # sets LEPTON_NO_DIALOGS), a GApps update offers it; declining changes nothing.
 mkdir -p "$work/play-bin"
 cat > "$work/play-bin/zenity" <<'SH'

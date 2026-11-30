@@ -87,8 +87,8 @@ launcher app, only Android's own Play Store and home screen.
 ### Adding it
 
 - **While installing a GApps bundle:** when the installer runs in a window
-  opened for you (double-tapped installer, or **Lepton: Install / Update /
-  Repair**), it asks **Would you like to add Google Play to your Steam
+  opened for you (double-tapped installer, or **Leptron: Tool
+  Update**), it asks **Would you like to add Google Play to your Steam
   library?** Declining changes nothing else; the bundle is installed either way.
   It asks only if no Google Play shortcut exists yet, so updates don't ask again.
 - **Later:** double-tap **Lepton: Add Google Play to Steam (<bundle>)**, or in a
@@ -147,7 +147,7 @@ to leave that game. Use the game's own menu to exit, or Steam's Stop.
 
 All games installed through Google Play share **one** Android profile: the
 Google Play shortcut's `compatdata/<AppID>/baked`. Each Steam shortcut has its
-own Android profile. A game added with **Lepton: Add Android game** or **Add
+own Android profile. A game added with **Leptron: Install Game** or **Add
 Google game** runs in its own separate Android, so it:
 - does not see games installed through Google Play, and Google Play does not
   see it;
@@ -226,7 +226,7 @@ Run for each GApps candidate bundle. Record the bundle ID, AppID and results.
 Automated tests cannot cover these steps; do not report them as passed unless
 they were performed on a Deck.
 
-1. Install the GApps bundle (desktop icon or Install / Update / Repair).
+1. Install the GApps bundle (desktop icon or Leptron: Tool Update).
 2. Accept **Would you like to add Google Play to your Steam library?**, exit
    Steam when asked, and check the success message.
 3. Import downloaded SteamGridDB artwork (some kinds, skip others).

@@ -102,7 +102,7 @@ for path in "$steam"/compatibilitytools.d/lepton*.vdf "$HOME"/.local/bin/lepton-
     add "$path"
 done
 add "$HOME/.config/lepton-x86_64"
-add "$share/lepton-release-manager"   # Lepton: Install / Update / Repair
+add "$share/lepton-release-manager"   # Leptron: Tool Update
 add "$share/lepton-commands"          # links used by the menu entries
 add "$HOME/Downloads/lepton-deck-bundles"
 game_data=()

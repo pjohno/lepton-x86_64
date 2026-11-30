@@ -39,7 +39,7 @@ touch "$steam/compatibilitytools.d/lepton_x86_64_a.vdf" "$steam/compatibilitytoo
 ln -s "$share/lepton_x86_64_a/compat_tool/tools/lepton-add-game" "$home/.local/bin/lepton-add-game"
 ln -s "$share/lepton_x86_64_a/compat_tool/tools/leptron" "$home/.local/bin/leptron"
 mkdir -p "$share/lepton-commands"; ln -s "$share/lepton_x86_64_a/compat_tool/tools/lepton-play" "$share/lepton-commands/lepton-play"
-# Lepton: Install / Update / Repair (outside the versioned installs).
+# Leptron: Tool Update (outside the versioned installs).
 mkdir -p "$share/lepton-release-manager"; touch "$share/lepton-release-manager/lepton-release-manager" \
     "$share/applications/lepton-release-manager.desktop" "$home/Desktop/lepton-release-manager.desktop"
 ln -s "$share/lepton-release-manager/lepton-release-manager" "$home/.local/bin/lepton-release-manager"

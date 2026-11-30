@@ -59,7 +59,7 @@ OBSOLETE_COMMANDS = dict({name: (relative,) for name, relative in LINKS.items()}
                             "lepton-release-manager": ("lepton-release-manager/lepton-release-manager",)})
 DESKTOP_ENTRIES = ("lepton-x86_64-add-game.desktop", "lepton-x86_64-gpu-check.desktop",
                    "lepton-x86_64-manage-installs.desktop")
-TITLE = "Lepton: Manage installs"
+TITLE = "Leptron: Manage Installs"
 LEGACY, STEAM_COMPAT = "legacy", "steam-compat"
 REGISTRATION = "compatibilitytool.vdf"
 # A steam-compat install's registration while it is a backup or being removed:

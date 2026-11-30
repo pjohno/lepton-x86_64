@@ -9,7 +9,7 @@ set -Euo pipefail
 
 TOOLS="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")"
 ADD_GAME="$TOOLS/lepton-add-game"
-TITLE='Lepton: Add Android game'
+TITLE='Leptron: Install Game'
 
 # LEPTON_DIALOG=zenity|kdialog selects the dialog tool explicitly.
 if [[ -n "${LEPTON_DIALOG:-}" ]]; then

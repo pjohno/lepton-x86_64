@@ -77,11 +77,11 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
    changed. Add `--steam-compat` to install it instead as a self-contained tool
    in Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton
    ([details](INSTALL-STEAM-DECK.md#installing-into-steams-compatibility-tool-folder-optional)).
-4. **Check graphics:** double-tap **Lepton: Check graphics** on the desktop. It
+4. **Check graphics:** double-tap **Leptron: Check Graphics** on the desktop. It
    should report the AMD (RADV) driver.
 
 Later versions, updates and repairs: double-tap
-**Lepton: Install / Update / Repair**
+**Leptron: Tool Update**
 ([details](INSTALL-STEAM-DECK.md#later-versions-updates-and-repair)).
 
 ## Add and play a game
@@ -89,7 +89,7 @@ Later versions, updates and repairs: double-tap
 From a terminal, use [`leptron`](#manage-sideloaded-apps-with-android-library),
 as at the top of this page. Without a terminal:
 
-1. Double-tap **Lepton: Add Android game** and pick the game's `.apk` or
+1. Double-tap **Leptron: Install Game** and pick the game's `.apk` or
    `.apkm`.
 2. When asked, **exit Steam** (Steam menu > Exit) and tap **Steam is closed**.
    Lepton never closes or starts Steam itself.
@@ -120,7 +120,7 @@ install games there, play them, go back to Android's home screen with
 Steam + D-pad Left (Esc), and start another game. Steam's Stop ends the
 session. All games installed this way share that one shortcut's Android data,
 which keeps them, the Google sign-in and their saves between launches.
-Shortcuts added with **Lepton: Add Android game** keep their own separate
+Shortcuts added with **Leptron: Install Game** keep their own separate
 Android. You can import Steam artwork you have downloaded. A game being in the
 Play Store doesn't mean it runs: ARM translation and Play Integrity limit many
 games ([details](GAPPS.md#google-play-in-steam)).
@@ -222,7 +222,7 @@ that overrides them.
 
 ### Library and unmanaged apps
 
-Apps you add with **Lepton: Add Android game**
+Apps you add with **Leptron: Install Game**
 keep working as before, as do Steam-distributed games and apps installed from
 Google Play. The library doesn't take over existing profiles: installing an
 APK you already play creates a new, separate profile. `leptron status`

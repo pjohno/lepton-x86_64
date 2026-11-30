@@ -53,7 +53,7 @@ guarantee application playback. Consult the release's recorded hardware results.
 
 The installer needs an internet connection; it doesn't need root or a password.
 
-**Later versions:** open **Lepton: Install / Update / Repair** from the desktop or
+**Later versions:** open **Leptron: Tool Update** from the desktop or
 the application menu.
 
 See [INSTALL-STEAM-DECK.md](https://github.com/pjohno/lepton-x86_64/blob/{{COMMIT}}/INSTALL-STEAM-DECK.md)

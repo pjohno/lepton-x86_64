@@ -661,9 +661,21 @@ python3 "$DEST/compat_tool/tools/lepton-manage-installs" --remove-obsolete-comma
 pass "Tools for the menu entries: $private_bin"
 
 # Menu (and desktop) entries: usable without a keyboard. They use the
-# private links, so they always follow the default (latest) install.
+# private links, so they always follow the default (latest) install. Their
+# file names never change, so an update replaces the entries in place.
 apps="$DATA_HOME/applications"
 mkdir -p -- "$apps"
+# The Leptron icon lives outside every versioned install (beside Leptron: Tool
+# Update), so removing an install never leaves the entries without it.
+# Bundles without the artwork keep the generic system icons.
+icon_add=applications-games icon_check=video-display icon_manage=edit-delete icon_update=system-software-update
+if [[ -f "$DEST/compat_tool/artwork/leptron-icon.svg" ]]; then
+    icon_home="$DATA_HOME/lepton-release-manager"
+    mkdir -p -- "$icon_home"
+    install -m 644 "$DEST/compat_tool/artwork/leptron-icon.svg" "$icon_home/.leptron-icon.svg.new"
+    mv -f -- "$icon_home/.leptron-icon.svg.new" "$icon_home/leptron-icon.svg"
+    icon_add="$icon_home/leptron-icon.svg" icon_check="$icon_add" icon_manage="$icon_add" icon_update="$icon_add"
+fi
 if command -v konsole >/dev/null 2>&1; then
     check_exec="konsole -e \"$private_bin/lepton-in-terminal\" \"$private_bin/lepton-run-apk\" --gpu-check --execute"; check_terminal=false
 else
@@ -672,30 +684,30 @@ fi
 cat > "$apps/lepton-x86_64-add-game.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Lepton: Add Android game
+Name=Leptron: Install Game
 Comment=Add an APK to Steam with the Lepton x86_64 compatibility tool
 Exec="$private_bin/lepton-add-game-gui"
-Icon=applications-games
+Icon=$icon_add
 Terminal=false
 Categories=Game;
 DESKTOP
 cat > "$apps/lepton-x86_64-gpu-check.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Lepton: Check graphics
+Name=Leptron: Check Graphics
 Comment=Boot Android once and check the selected graphics driver
 Exec=$check_exec
-Icon=video-display
+Icon=$icon_check
 Terminal=$check_terminal
 Categories=Game;
 DESKTOP
 cat > "$apps/lepton-x86_64-manage-installs.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Lepton: Remove installs
+Name=Leptron: Manage Installs
 Comment=Remove old Lepton x86_64 installs and backups
 Exec="$private_bin/lepton-manage-installs" --gui
-Icon=edit-delete
+Icon=$icon_manage
 Terminal=false
 Categories=Game;
 DESKTOP
@@ -705,9 +717,9 @@ if [[ -d "$desktop_dir" ]]; then
         install -m 755 "$apps/$entry" "$desktop_dir/$entry"
     done
 fi
-pass "Menu entries: Lepton: Add Android game, Lepton: Check graphics, Lepton: Remove installs"
+pass "Menu entries: Leptron: Install Game, Leptron: Check Graphics, Leptron: Manage Installs"
 
-# Lepton: Install / Update / Repair lives outside every versioned install, so it
+# Leptron: Tool Update lives outside every versioned install, so it
 # keeps working when all of them are removed. An older bundle never replaces a
 # newer copy; files are replaced by rename, so a running copy is unaffected.
 manager_src="$DEST/compat_tool/tools/lepton-release-manager"
@@ -730,17 +742,17 @@ if [[ -f "$manager_src" ]]; then
         cat > "$apps/lepton-release-manager.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Lepton: Install / Update / Repair
+Name=Leptron: Tool Update
 Comment=Install, update or repair Lepton x86_64 from its GitHub releases
 Exec="$manager_home/lepton-release-manager"
-Icon=system-software-update
+Icon=$icon_update
 Terminal=false
 Categories=Game;
 DESKTOP
         [[ ! -d "$desktop_dir" ]] || install -m 755 "$apps/lepton-release-manager.desktop" "$desktop_dir/lepton-release-manager.desktop"
-        pass "Lepton: Install / Update / Repair (version $new_version) in $manager_home"
+        pass "Leptron: Tool Update (version $new_version) in $manager_home"
     else
-        info "Kept the newer Lepton: Install / Update / Repair (version $old_version) in $manager_home"
+        info "Kept the newer Leptron: Tool Update (version $old_version) in $manager_home"
     fi
 fi
 if [[ "$HAS_GAPPS" == true ]]; then
@@ -835,11 +847,11 @@ if [[ -n "$BACKUP" ]]; then
         # Saved app profiles (e.g. Google sign-in) live inside the install.
         KEEP_PREVIOUS=true
         info "Previous copy kept at $BACKUP: it contains saved app profiles (e.g. Google sign-in)."
-        info 'Remove it with "Lepton: Remove installs" once they are no longer needed.'
+        info 'Remove it with "Leptron: Manage Installs" once they are no longer needed.'
     elif python3 "$installed_manage" --remove "$(basename -- "$BACKUP")" --execute >/dev/null; then
         pass 'Previous copy removed'
     else
-        info "Could not remove the previous copy at $BACKUP; use \"Lepton: Remove installs\""
+        info "Could not remove the previous copy at $BACKUP; use \"Leptron: Manage Installs\""
     fi
 fi
 if ((${#REMOVE_IDS[@]})); then
@@ -850,7 +862,7 @@ elif [[ "$INTERACTIVE" == true ]]; then
         --prompt "Installed $TOOL_NAME. Optionally remove older Lepton installs:" || true
 fi
 # GApps installs: offer the Google Play shortcut. Only in a window opened for
-# the user (desktop icon or Install / Update / Repair) with dialogs available;
+# the user (desktop icon or Leptron: Tool Update) with dialogs available;
 # otherwise never wait for input, just print the command (below). An existing
 # Google Play shortcut is never changed, so upgrades do not ask again.
 GOOGLE_PLAY_HINT=false
@@ -881,11 +893,11 @@ expected_driver='SwiftShader: software rendering'
 cat <<EOF
 
 Next steps (desktop icons or application menu > Games; no typing needed)
-  1. "Lepton: Check graphics" (about a minute; should report $expected_driver)
-  2. "Lepton: Add Android game": pick an APK; exit Steam when asked,
+  1. "Leptron: Check Graphics" (about a minute; should report $expected_driver)
+  2. "Leptron: Install Game": pick an APK; exit Steam when asked,
      then start Steam again once it reports success
   3. In the game's controller layout enable Touchscreen Native Support
-  4. "Lepton: Install / Update / Repair": later versions, updates and repair
+  4. "Leptron: Tool Update": later versions, updates and repair
 In a terminal: leptron install GAME.apk, then (with Steam exited)
               leptron add-to-steam PACKAGE; leptron --help lists the rest
 Graphics check in a terminal: $private_bin/lepton-run-apk --gpu-check --execute
@@ -901,5 +913,5 @@ Google Play in Steam (optional; this is a GApps install):
 EOF
 fi
 if [[ -n "$BACKUP" && "$KEEP_PREVIOUS" == true ]]; then
-    printf '\nPrevious install kept at %s (remove it with "Lepton: Remove installs").\n' "$BACKUP"
+    printf '\nPrevious install kept at %s (remove it with "Leptron: Manage Installs").\n' "$BACKUP"
 fi

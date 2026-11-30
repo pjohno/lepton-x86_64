@@ -435,7 +435,7 @@ the IDs.
 
 A bundle can also be installed on the build computer itself. The local wrapper
 uses the Deck installer with a persistent `local-desktop` installation profile: it registers the Steam compatibility tool and adds
-**Lepton: Add Android game** to the application menu.
+**Leptron: Install Game** to the application menu.
 
 Local installs now launch directly through host Wayland by default, without
 nested Gamescope. Phase 2 requests native fullscreen and negotiates physical buffer dimensions
