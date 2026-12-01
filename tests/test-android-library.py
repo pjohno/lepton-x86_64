@@ -913,6 +913,131 @@ class LibraryTests(LibraryCase):
         self.assertFalse(self.root.exists())
 
 
+@contextlib.contextmanager
+def without_file_digest():
+    """Python 3.9 and 3.10, as on older SteamOS and distributions: no
+    hashlib.file_digest (v0.4.0-beta.1 APKM installs failed on it)."""
+    saved = hashlib.__dict__.get("file_digest")
+    if saved:
+        del hashlib.file_digest
+    try:
+        yield
+    finally:
+        if saved:
+            hashlib.file_digest = saved
+
+
+class ChecksumTests(LibraryCase):
+    """APK and APKM installs and their SHA-256 checks on every supported Python."""
+
+    def library_files(self):
+        return sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*")
+                      if lib.STORAGE not in path.relative_to(self.root).parts)
+
+    def test_sha256_reads_files_in_chunks(self):
+        chunk = 1 << 20
+        with without_file_digest():
+            for size in (0, 1, chunk - 1, chunk, chunk + 1, 3 * chunk + 17):
+                path = self.home / f"data-{size}"
+                data = os.urandom(size)
+                path.write_bytes(data)
+                self.assertEqual(lib.sha256(path), hashlib.sha256(data).hexdigest(), size)
+
+    def test_apk_and_apkm_install_without_file_digest(self):
+        with without_file_digest():
+            apk = self.apk("game.apk", pkg="org.example.single")
+            _, config, active, _ = self.install(apk)
+            self.assertEqual(config["sha256"], hashlib.sha256(apk.read_bytes()).hexdigest())
+            self.assertEqual(active.read_bytes(), apk.read_bytes())
+            self.assertEqual(config["apks"], {"base.apk": config["sha256"]})
+            lib.load_app(self.root, "org.example.single", verify=True)
+
+            bundle = self.bundle("game.apkm", 1)
+            directory, config, active, _ = self.install(bundle)
+            self.assertEqual(config["sha256"], hashlib.sha256(bundle.read_bytes()).hexdigest())
+            with zipfile.ZipFile(bundle) as archive:
+                self.assertEqual(config["apks"], {name: hashlib.sha256(archive.read(name)).hexdigest()
+                                                  for name in ("base.apk", "split_config.x86_64.apk")})
+            self.install(self.bundle("game v2.apkm", 2), "update")
+            lib.load_candidate(directory, config, verify=True)
+            self.promote()
+            self.assertEqual(lib.load_app(self.root, package, verify=True)[1]["version_code"], 2)
+
+    def test_checksum_validation_detects_changed_files(self):
+        directory, config, apk, _ = self.install(self.bundle("v1.apkm", 1))
+        self.install(self.bundle("v2.apkm", 2), "update")
+        staged = directory / lib.CANDIDATE / apk.name
+
+        def flip_last_byte(path):  # same size, different contents
+            data = bytearray(path.read_bytes())
+            data[-1] ^= 0xff
+            path.write_bytes(bytes(data))
+
+        flip_last_byte(staged)
+        with self.assertRaisesRegex(ValueError, "Staged APK contents differ"):
+            lib.load_candidate(directory, config, verify=True)
+        flip_last_byte(apk)
+        with self.assertRaisesRegex(ValueError, "APK contents differ from library metadata"):
+            lib.load_app(self.root, package, verify=True)
+        # A further update refuses to build on a library APK that changed.
+        with self.assertRaisesRegex(ValueError, "APK contents differ"):
+            self.install(self.bundle("v3.apkm", 3), "update")
+
+    def test_failed_imports_leave_no_library_entries(self):
+        damaged = self.home / "damaged.apkm"
+        whole = self.bundle("whole.apkm", 1).read_bytes()
+        damaged.write_bytes(whole[:len(whole) // 2])
+        failures = {
+            "truncated APKM": (damaged, None),
+            "mismatched split": (self.bundle("mixed.apkm", 1, pkg="org.other.app"), None),
+            # The v0.4.0-beta.1 failure: an error other than ValueError while hashing.
+            "APK hash error": (self.apk("game.apk"), AttributeError("no file_digest")),
+            "APKM hash error": (self.bundle("game.apkm", 1), AttributeError("no file_digest")),
+            "APKM interrupted": (self.bundle("game.apkm", 1), OSError("power loss")),
+        }
+        before = self.library_files()
+        for label, (source, error) in failures.items():
+            with self.subTest(label):
+                real_sha256, real_rename = lib.sha256, os.rename
+
+                def failing_sha256(path):
+                    if isinstance(error, AttributeError):
+                        raise error
+                    return real_sha256(path)
+
+                def failing_rename(src, dst):
+                    if isinstance(error, OSError) and Path(dst) == self.root / package:
+                        raise error  # power loss as the new entry is published
+                    return real_rename(src, dst)
+
+                with patch.object(lib, "sha256", failing_sha256), patch.object(lib.os, "rename", failing_rename), \
+                        self.assertRaises(type(error) if error else ValueError):
+                    self.install(source)
+                self.assertEqual(self.library_files(), before)
+                self.assertEqual(lib.app_entries(self.root), [])
+        self.assertNotIn(package, self.cli("list").stdout)
+        # The command line reports a bad file without a traceback and adds nothing.
+        result = self.cli("install", str(damaged), check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(result.stderr.startswith("leptron: "), result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(self.library_files(), before)
+
+    def test_failed_update_keeps_the_library_app_unchanged(self):
+        directory, _, apk, _ = self.install(self.bundle("v1.apkm", 1))
+        before = self.library_files()
+        damaged = self.home / "damaged.apkm"
+        whole = self.bundle("v2.apkm", 2).read_bytes()
+        damaged.write_bytes(whole[:len(whole) // 2])
+        with self.assertRaises(ValueError):
+            self.install(damaged, "update")
+        with patch.object(lib, "sha256", side_effect=AttributeError("no file_digest")), \
+                self.assertRaises(AttributeError):
+            self.install(self.bundle("v2.apkm", 2), "update")
+        self.assertEqual(self.library_files(), before)
+        self.assertIsNone(lib.load_candidate(directory, lib.load_app(self.root, package, verify=True)[1]))
+
+
 class FakeAndroid:
     """Android's package manager, as far as the runtime installer sees it."""
     timeout = 5

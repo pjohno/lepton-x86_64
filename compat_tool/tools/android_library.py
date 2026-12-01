@@ -460,8 +460,13 @@ def library_state(library_id, path=None):
 # Files ----------------------------------------------------------------------
 
 def sha256(path):
+    """SHA-256 of PATH, read in 1 MiB chunks. Not hashlib.file_digest: that
+    needs Python 3.11, and Lepton supports Python 3.9 (see README.md)."""
+    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def copy_file(source, target):
