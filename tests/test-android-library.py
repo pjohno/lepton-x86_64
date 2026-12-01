@@ -67,12 +67,20 @@ class LibraryCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
+        self.proc = self.home / "proc"
+        self.proc.mkdir()
+        self.runtime = self.home / "run"
+        self.runtime.mkdir(mode=0o700)
         self.extractor = script(self.home / "extractor", EXTRACTOR)
         self.signer = script(self.home / "apksigner", APKSIGNER)
         env = patch.dict(os.environ, {"HOME": temp.name, "XDG_CONFIG_HOME": str(self.home / "config"),
                                       "LEPTON_APK_EXTRACTOR": str(self.extractor), "LEPTON_APKSIGNER": "none",
                                       # Never the real Podman: no Lepton container exists here.
-                                      "LEPTON_PODMAN": str(self.home / "no-podman")})
+                                      "LEPTON_PODMAN": str(self.home / "no-podman"),
+                                      "LEPTON_PROC_ROOT": str(self.proc),
+                                      "XDG_RUNTIME_DIR": str(self.runtime),
+                                      "XDG_DATA_HOME": str(self.home / "data"),
+                                      "XDG_CACHE_HOME": str(self.home / "cache")})
         env.start()
         self.addCleanup(env.stop)
         self.root = lib.initialize(self.home / "Android Library")
@@ -1349,7 +1357,7 @@ class CommandTests(LibraryCase):
         listed = set(re.findall(r"(?m)^    ([a-z][a-z-]*)", result.stdout))
         self.assertEqual(listed, COMMANDS)
         repo = tools.parents[1]
-        for doc in ("README.md", "INSTALL-STEAM-DECK.md", "compat_tool/android-library.md", "PENDING_TESTS.md",
+        for doc in ("README.md", "INSTALL-STEAM-DECK.md", "compat_tool/android-library.md", "image-14/docs/release-integration.md",
                     "compat_tool/tools/leptron"):
             text = (repo / doc).read_text()
             used = set(re.findall(r"\bleptron ([a-z][a-z-]*)", text))

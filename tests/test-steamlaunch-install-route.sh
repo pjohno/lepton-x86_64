@@ -4,6 +4,7 @@
 # the APK is inside a folder mounted into the container; otherwise adb install.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$repo/tests/lib/assert-status.sh"
 lib="$repo/compat_tool/liblepton/liblepton.sh"
 eval "$(sed -n '/^function apk_path_in_container()/,/^}/p' "$lib")"
 eval "$(sed -n '/^function host_path_in_container()/,/^}/p' "$lib")"
@@ -18,10 +19,10 @@ export STEAM_COMPAT_LIBRARY_PATHS="$work/Steam/steamapps:$work/lib2:$work/link-l
 apk_path_in_container "$work/Steam/steamapps/common/Game/game.apk"     # client path
 apk_path_in_container "$work/lib2/common/G2/game.apk"                  # second library
 apk_path_in_container "$work/link-lib/common/G3/game.apk"              # visible at the mounted (link) path
-! apk_path_in_container "$work/real-lib/common/G3/game.apk"            # resolved path is not mounted
-! apk_path_in_container "$work/Downloads/2048.apk"                     # non-Steam shortcut location
-! apk_path_in_container "$work/Steam2/game.apk"                        # prefix look-alike
-! STEAM_COMPAT_CLIENT_INSTALL_PATH='' STEAM_COMPAT_LIBRARY_PATHS='' apk_path_in_container "$work/Steam/x.apk"
+assert_status 1 apk_path_in_container "$work/real-lib/common/G3/game.apk"            # resolved path is not mounted
+assert_status 1 apk_path_in_container "$work/Downloads/2048.apk"                     # non-Steam shortcut location
+assert_status 1 apk_path_in_container "$work/Steam2/game.apk"                        # prefix look-alike
+STEAM_COMPAT_CLIENT_INSTALL_PATH='' STEAM_COMPAT_LIBRARY_PATHS='' assert_status 1 apk_path_in_container "$work/Steam/x.apk"
 
 # install_app gates Valve's shortcut on it; the adb fallback remains.
 grep -Fq 'elif is_steamlaunch && apk_path_in_container "${APK_PATH}" &&' "$lib"

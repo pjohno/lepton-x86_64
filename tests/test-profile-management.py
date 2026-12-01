@@ -108,8 +108,8 @@ class ProfileCase(library_tests.LibraryCase):
         self.user.mkdir(parents=True)
         self.other_user = self.steam / "userdata/456/config"
         self.other_user.mkdir(parents=True)
-        (home / "run").mkdir(mode=0o700)
-        (home / "proc").mkdir()
+        (home / "run").mkdir(mode=0o700, exist_ok=True)
+        (home / "proc").mkdir(exist_ok=True)
         self.mountinfo = home / "mountinfo"
         self.mountinfo.write_text(MOUNTINFO)
         self.podman_log = home / "podman.log"

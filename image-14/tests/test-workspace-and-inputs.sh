@@ -6,6 +6,7 @@
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+source "$REPO/tests/lib/assert-status.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf -- "$TMP"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
@@ -68,10 +69,9 @@ step='lepton_create_workspace group/setgid handling'
 (
     source "$REPO/image-14/scripts/lib/workspace.sh"
     lepton_create_workspace "$parent/ws/nested"
-    for dir in "$parent/ws/nested"; do
-        [[ "$(stat -c %g "$dir")" == "$(id -g)" ]]
-        [[ "$(stat -c %A "$dir")" != *s* && "$(stat -c %A "$dir")" != *S* ]]
-    done
+    dir="$parent/ws/nested"
+    [[ "$(stat -c %g "$dir")" == "$(id -g)" ]]
+    [[ "$(stat -c %A "$dir")" != *s* && "$(stat -c %A "$dir")" != *S* ]]
     lepton_create_workspace "$parent/ws/nested"   # idempotent on an existing folder
 )
 
@@ -150,8 +150,8 @@ step='Widevine check/inject'
 (
     source "$FAKE/image-14/scripts/lib/google-services.sh"
     widevine_check "$TMP/wv/good"
-    if widevine_check "$TMP/wv/none" 2>/dev/null; then exit 1; fi
-    if widevine_check "$TMP/wv" 2>/dev/null; then exit 1; fi   # no vendor.img
+    assert_status 1 widevine_check "$TMP/wv/none" 2>/dev/null
+    assert_status 1 widevine_check "$TMP/wv" 2>/dev/null   # no vendor.img
     rootfs="$TMP/wv/rootfs"
     mkdir -p "$rootfs/vendor"
     widevine_inject "$rootfs" "$TMP/wv/good" "$TMP/wv/prov"
@@ -162,7 +162,7 @@ step='Widevine check/inject'
     (cd "$rootfs" && sha256sum --quiet -c "$TMP/wv/prov/SHA256SUMS")
     grep -q 'L3' "$TMP/wv/prov/COMPONENTS.txt"
     grep -q 'vendor.img' "$TMP/wv/prov/SOURCE-IMAGES.sha256"
-    if widevine_inject "$rootfs" "$TMP/wv/good" "$TMP/wv/prov2" 2>/dev/null; then exit 1; fi  # no overwrite
+    assert_status 1 widevine_inject "$rootfs" "$TMP/wv/good" "$TMP/wv/prov2" 2>/dev/null  # no overwrite
 )
 rm -- "$payload/lib64/libcrypto.so"
 make_vendor "$payload" "$TMP/wv/incomplete"
@@ -170,7 +170,7 @@ step='Widevine inject accepted an incomplete APEX'
 (
     source "$FAKE/image-14/scripts/lib/google-services.sh"
     mkdir -p "$TMP/wv/rootfs2/vendor"
-    if widevine_inject "$TMP/wv/rootfs2" "$TMP/wv/incomplete" "$TMP/wv/prov3" 2>"$TMP/wv/err"; then exit 1; fi
+    assert_status 1 widevine_inject "$TMP/wv/rootfs2" "$TMP/wv/incomplete" "$TMP/wv/prov3" 2>"$TMP/wv/err"
     grep -Fq 'Widevine APEX lacks lib64/libcrypto.so' "$TMP/wv/err"
     [[ ! -e "$TMP/wv/rootfs2/vendor/apex" ]]
 )
