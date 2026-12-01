@@ -29,6 +29,7 @@ EXIT_STEAM = ("Steam must be closed for this, because it rewrites its shortcuts 
               "Exit Steam completely (Steam menu > Exit; in Desktop Mode also check the system tray), "
               "then choose Retry. This tool never closes or starts Steam.")
 TYPES = {"library": "Android Library game", "legacy": "sideloaded APK (before the library)",
+         "google-game": "Google game (Add Google Game, outside the library)",
          "google-play": "SHARED: Google Play and every game installed from it", "steam-game": "Steam game",
          "unknown": "unknown app"}
 STATES = {"ok": "", "orphaned": "orphaned", "in-use": "running", "ambiguous": "needs your check to delete",

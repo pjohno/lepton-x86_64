@@ -433,6 +433,7 @@ def describe_profile(profile):
 
 
 PROFILE_TYPES = {"library": "Android Library app", "legacy": "sideloaded APK (before the library)",
+                 "google-game": "Google game (Add Google Game, outside the library)",
                  "google-play": "Google Play (all games installed from Google Play)",
                  "steam-game": "Steam game", "unknown": "unknown app"}
 PROFILE_STATUS = {"ok": "in use by a shortcut or app", "orphaned": "ORPHANED", "in-use": "running",

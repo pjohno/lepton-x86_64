@@ -37,8 +37,10 @@ import lepton_steam as steam_files
 
 FINGERPRINT = "lepton-runtime-fingerprint"
 RECEIPT = "lepton-managed.json"
-# What the launcher creates in a profile folder. Nothing else there is ours.
+# What the launcher creates in a profile folder. Nothing else there is ours,
+# except Add Google Game's record of the game (GApps installs), a small file.
 OWNED = ("baked", "internal", "external", "lepton-apkm", "media0")
+GOOGLE_GAME = "lepton-google-game"
 TRASH = ".lepton-removing"
 # Files Proton keeps in compatdata. A folder holding them is not only ours.
 PROTON = ("pfx", "version", "config_info", "tracked_files", "pfx.lock")
@@ -473,7 +475,7 @@ def identify(directory):
     except PermissionError:
         problem = "the folder cannot be read"
         return {"owned": [], "identified": False, "problems": [problem], "blockers": [problem], "trash": False,
-                "fingerprint": None, "managed": None, "others": [], "evidence": None}
+                "fingerprint": None, "managed": None, "others": [], "evidence": None, "google_game": False}
     except OSError:
         return None
     owned = sorted(names & set(OWNED))
@@ -511,10 +513,12 @@ def identify(directory):
     elif not trash and "baked" not in owned:
         problems.append("it has no baked/ folder with a Lepton runtime fingerprint (only " +
                         ", ".join(f"{name}/" for name in owned) + ")")
-    others = sorted(names - set(OWNED) - {TRASH})
+    google_game = GOOGLE_GAME in names and (directory / GOOGLE_GAME).is_file() and \
+        not (directory / GOOGLE_GAME).is_symlink()
+    others = sorted(names - set(OWNED) - {TRASH} - ({GOOGLE_GAME} if google_game else set()))
     problems = blockers + problems
     return {"owned": owned, "trash": trash, "fingerprint": fingerprint, "managed": managed, "problems": problems,
-            "blockers": blockers, "evidence": evidence,
+            "blockers": blockers, "evidence": evidence, "google_game": google_game,
             "identified": not problems and (evidence is not None or trash), "others": others}
 
 
@@ -586,6 +590,8 @@ def describe(directory, location, steam_library, env, index, owners):
         kind = "library"
     elif google_play:
         kind = "google-play"
+    elif found["google_game"]:
+        kind = "google-game"  # Add Google Game: its own profile, outside the library
     elif appid is not None and appid < steam_files.SHORTCUT_APPID:
         kind = "steam-game"
     elif package:
@@ -627,7 +633,7 @@ def describe(directory, location, steam_library, env, index, owners):
         "launch": "steam" if location == "steam" else "standalone", "package": package, "name": name or package,
         "identified": found["identified"], "problems": found["problems"], "blockers": found["blockers"],
         "evidence": found["evidence"], "owned": found["owned"],
-        "other_files": found["others"], "fingerprint": found["fingerprint"],
+        "other_files": found["others"], "google_game": found["google_game"], "fingerprint": found["fingerprint"],
         "tool": env.tool(found["fingerprint"]) if found["fingerprint"] else None,
         "library": library, "receipts": index.get(str(path), []),
         "shortcuts": shortcuts, "shortcut_exists": (bool(shortcuts) if env.shortcuts_complete else None)
@@ -829,6 +835,9 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
             plan.delete(path / name, path, {"baked": "Android data, installed app and accounts",
                                             "external": "the profile's shared storage",
                                             "internal": "app data"}.get(name, "Lepton files"))
+        if profile.get("google_game"):
+            # Reset keeps it: Google Sign-in lists the game by it.
+            plan.delete(path / GOOGLE_GAME, path, "Add Google Game's record of the game")
         for name in profile["other_files"]:
             plan.keep(path / name, "not created by Lepton")
         plan.add("rmdir", path=str(path), label="the profile folder, if nothing else is in it")

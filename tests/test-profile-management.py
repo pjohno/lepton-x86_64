@@ -550,6 +550,37 @@ class ProfileOperationTests(ProfileCase):
     def leptron_reset_in_process(self, key):
         profiles.execute(lambda world: profiles.profile_plan(world, profiles.discover(world)[0], key, "reset"))
 
+    def test_google_games_are_listed_reset_and_removed_with_their_record(self):
+        """Add Google Game (GApps) keeps a game in its shortcut's compatdata with
+        a record file. It is its own type; reset keeps the record (Google
+        Sign-in lists the game by it), remove deletes it with the profile, and
+        a deleted shortcut makes it an orphan like any other."""
+        self.world()
+        apk = self.home / "Downloads/Game.apk"
+        apk.parent.mkdir(parents=True, exist_ok=True)
+        apk.write_bytes(b"apk")
+        appid = self.shortcut(self.user, self.steam_appid(apk, "Sign-in Game"), "Sign-in Game", apk)
+        game = self.profile(self.compat / str(appid), package="com.example.signin")
+        (game / profiles.GOOGLE_GAME).write_text(f"{apk}\nSign-in Game\n")
+        found, _ = self.listing()
+        profile = found[f"steam-{appid}"]
+        self.assertEqual((profile["type"], profile["status"], profile["name"], profile["package"]),
+                         ("google-game", "ok", "Sign-in Game", "com.example.signin"))
+        self.assertEqual(profile["other_files"], [])
+        self.leptron("profiles", "reset", f"steam-{appid}", "--yes")
+        self.assertTrue((game / profiles.GOOGLE_GAME).is_file())
+        self.assertEqual(os.listdir(game / "baked"), [profiles.FINGERPRINT])
+        self.leptron("profiles", "remove", f"steam-{appid}", "--yes")
+        self.assertFalse(game.exists())
+        # Its shortcut deleted: an orphan, which clean removes; Google Play stays.
+        game = self.profile(self.compat / str(appid), package="com.example.signin")
+        (game / profiles.GOOGLE_GAME).write_text(f"{apk}\nSign-in Game\n")
+        lepton_steam.remove_shortcuts(self.user / "shortcuts.vdf", {appid})
+        self.assertEqual(self.listing()[0][f"steam-{appid}"]["status"], "orphaned")
+        self.leptron("profiles", "clean", "--yes")
+        self.assertFalse(game.exists())
+        self.assertTrue(self.google.is_dir() and apk.is_file())
+
     def test_remove_keeps_unrelated_files_and_folders(self):
         self.world()
         (self.managed / "notes.txt").write_text("mine")
