@@ -44,7 +44,8 @@ ui, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 kinds = ({"--file-selection": "file", "--entry": "entry", "--question": "question", "--list": "list",
           "--info": "info", "--error": "error"} if ui == "zenity" else
          {"--getopenfilename": "file", "--getexistingdirectory": "folder", "--inputbox": "entry",
-          "--yesno": "question", "--radiolist": "list", "--msgbox": "info", "--error": "error"})
+          "--yesno": "question", "--radiolist": "list", "--checklist": "list", "--msgbox": "info",
+          "--error": "error"})
 kind = next((value for key, value in kinds.items() if key in args), "unknown")
 if kind == "file" and "--directory" in args:
     kind = "folder"

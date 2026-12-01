@@ -23,6 +23,7 @@ Since `v0.4.0-leptron-1`, the last bundle tested on hardware:
 | Unmanaged shortcuts no longer created; docs present one system | `b012a00` | `test-add-game-tool-selection.py` (refused outside the library; library apps and `--unmanaged`), `test-library-launch.sh` (legacy launches) | Checklist F |
 | A new library is refused at a drive's top folder (also with `--yes`), with the corrected path; Install Game offers `Android_Library` inside; `list`/`status` ignore unrelated package-like names | `c107645` | `test-android-library.py` (empty and occupied mount points, `--yes`, `--dry-run --json`, custom names, an existing top-level library still listed, adopted and forgotten, unrelated items ignored, damaged and interrupted entries reported), `test-install-game-gui.py` (SD card top folder declined and accepted) | Checklist B |
 | `LEPTON_RESET_APP_DATA=true` resets Android Library games (was refused) through the same reset as `leptron profiles reset`; a notice when the game closes says to remove the option; folders owned by subordinate IDs are moved in Podman's namespace (also fixes `profiles reset`/`remove` on the Deck) | this branch | `test-launch-reset.sh` (real launcher functions and runtime helper: library files, splits, OBBs, Container Storage, shortcut, artwork and other profiles kept; refused while running, mounted, busy, unavailable, linked, under `apply`, without Podman; option left enabled), `test-profile-management.py` (same result as `profiles reset`; refusals; rename fallback), `test-keep-app-data.sh`, `test-persistence-subuid.sh` (real Podman, subordinate-UID folders) | Checklist E |
+| Manage Games: profiles of earlier releases recognised (Lepton 3 and pre-fingerprint layouts); "needs your check" vs "NOT SAFE TO DELETE" with reasons; Open folder; Delete it anyway (`--force`) after a warning; Delete several profiles (one plan); leftover mounts of stopped containers; processes named | this branch | `test-profile-management.py` (`LegacyProfileTests`, look-alikes, several IDs, mount recovery and the whole-folder mount check), `test-manage-games-gui.py` (unsafe opened never deleted, warning declined and accepted, several with zenity and kdialog) | Checklist H |
 
 ### Automated results (2026-11-30, at `b012a00` with this commit's test update)
 
@@ -325,3 +326,15 @@ On the `feature/library-management` branch, not in this release candidate:
   after reboot the profile shows "removal interrupted"; clean finishes it.
 - `podman ps -a` before and after: only stopped containers of removed
   profiles disappear; nothing else changes.
+- Stale data from earlier versions (keep a copy of `compatdata` first):
+  profiles of games tested with `v0.1`-`v0.3` alphas or Valve's Lepton
+  appear with their package; leftovers whose shortcut is gone are offered
+  by "Find and clean". Folders marked "needs your check" show why; **Open
+  the folder** opens Dolphin there; **Delete it anyway** warns, lists only
+  Lepton's folders, and keeps any other file. A compatdata folder that
+  also has a Proton prefix shows "NOT SAFE TO DELETE" and offers no
+  deletion.
+- **Delete several profiles…**: tick five or more stale profiles,
+  including one needing a check; one warning, one list, one confirmation;
+  only those go. A running game, Google Play and unsafe folders are not
+  offered.

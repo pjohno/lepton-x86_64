@@ -777,10 +777,13 @@ three pages:
   data, remove one of its profiles, remove its Steam shortcut, uninstall it
   (keeping its saves) or remove it completely.
 - **Android profiles.** Every Lepton Android profile: library games (from
-  Steam or `leptron run`), APK shortcuts made before the library, Steam
-  games, and the shared Google Play profile, which is clearly marked. Tap
-  one for its folder and state, or to reset or delete it. "Find and clean
-  orphaned profiles" appears when there are any.
+  Steam or `leptron run`), APK shortcuts made before the library, games
+  set up with earlier Lepton releases, Steam games, and the shared Google
+  Play profile, which is clearly marked. Tap one to open its folder in the
+  file manager, see its details, or reset or delete it. **Delete several
+  profiles…** lets you tick many at once and confirm them together, for
+  example the leftovers of games you tested with earlier versions. "Find
+  and clean orphaned profiles" appears when there are any.
 - **Android Library.** Its location and the space used by games and
   Container Storage. You can open the folder, clean up orphaned profiles,
   reset or remove the library, forget it, or choose a new location.
@@ -820,10 +823,21 @@ shortcut are `steam-<AppID>`, and those of `leptron run` are
 - A running game's profile is never changed. Neither is any profile while a
   game is starting, while something is mounted inside it, or while Lepton
   cannot ask Podman. Quit the game and try again.
-- Only folders that are certainly Lepton's are deleted. Proton prefixes and
-  Steam's other `compatdata` folders are never touched. A folder that only
-  looks like Lepton data is listed as "not Lepton's for certain" and kept.
+- Folders are recognised by what Lepton writes in them, including the
+  layout of earlier Lepton releases. A folder Lepton can't be sure about is
+  marked **needs your check**, with the reasons. It is never deleted
+  automatically. You can open it, check it, then choose **Delete it
+  anyway**: after a warning and the usual list, only the folders Lepton
+  creates in it are deleted.
+- A folder marked **NOT SAFE TO DELETE** holds Proton files, a link where
+  Lepton keeps a folder, or can't be read. Nothing in it is ever deleted,
+  not even with "Delete it anyway". Manage Games shows why and can open it.
+  Proton prefixes and Steam's other `compatdata` folders are never touched.
   Files you put inside a profile folder are kept, and so is the folder.
+- If a profile is "in use" because something is still mounted in it after a
+  crash, Manage Games removes the game's stopped Android container first,
+  and deletes nothing if the mount remains. Restarting the Deck clears
+  leftover mounts.
 - A library or Steam library on a disconnected SD card is never treated as
   gone. Its games and profiles are kept until the card is back. An empty
   mount point is never taken for the library.

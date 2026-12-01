@@ -97,13 +97,82 @@ class ManageGamesTests(ManageGamesCase):
         self.assertFalse(self.google.exists())
         self.assertTrue(self.managed.exists())
 
-    def test_ambiguous_folders_are_only_explained(self):
+    def xdg_open(self):
+        log = self.home / "xdg-open.log"
+        profile_tests.library_tests.script(self.home / "bin/xdg-open",
+                                           f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{log}'\n")
+        return log
+
+    def test_unsafe_folders_are_explained_and_opened_never_deleted(self):
         self.world()
         (self.legacy / "pfx").mkdir()
+        log = self.xdg_open()
+        before = profile_tests.tree(self.legacy)
         self.gui([{"kind": "list", "match": "What would you like", "output": "profiles"},
-                  {"kind": "list", "match": "Android profiles:", "output": "steam-3000000001"}])
-        self.assertTrue(any("does not delete it" in text for text in self.texts("info")))
-        self.assertTrue((self.legacy / "baked").is_dir())
+                  {"kind": "list", "match": "Android profiles:", "output": "steam-3000000001"},
+                  {"kind": "list", "match": "NOT SAFE TO DELETE", "output": "open"}])
+        menu = next(text for text in self.texts("list") if "NOT SAFE TO DELETE" in text)
+        self.assertIn("Proton files", menu)
+        self.assertNotIn("remove", menu.split("\n"))
+        self.assertNotIn("force", menu.split("\n"))
+        self.assertIn("are not safe to delete", next(text for text in self.texts("list") if "Android profiles:" in text))
+        self.assertEqual(log.read_text().split(), [str(self.legacy)])
+        self.assertEqual(profile_tests.tree(self.legacy), before)
+
+    def ambiguous(self):
+        folder = self.compat / "3000000040"
+        (folder / "baked").mkdir(parents=True)
+        (folder / "baked/leftover").write_text("?")
+        (folder / "internal/org.x.y").mkdir(parents=True)
+        (folder / "notes.txt").write_text("mine")
+        return folder
+
+    def test_an_ambiguous_folder_is_deleted_only_after_the_warning(self):
+        self.world()
+        folder = self.ambiguous()
+        before = profile_tests.tree(folder)
+        self.gui([{"kind": "list", "match": "What would you like", "output": "profiles"},
+                  {"kind": "list", "match": "Android profiles:", "output": "steam-3000000040"},
+                  {"kind": "list", "match": "cannot be sure", "output": "force"},
+                  {"kind": "question", "match": "cannot be sure these folders", "rc": 1}])
+        self.assertEqual(profile_tests.tree(folder), before)  # declined: nothing changed
+        self.assertIn("not the layout of an earlier Lepton release",
+                      next(text for text in self.texts("list") if "cannot be sure" in text))
+        self.gui([{"kind": "list", "match": "What would you like", "output": "profiles"},
+                  {"kind": "list", "match": "Android profiles:", "output": "steam-3000000040"},
+                  {"kind": "list", "match": "cannot be sure", "output": "force"},
+                  {"kind": "question", "match": "cannot be sure these folders", "rc": 0}])
+        confirmation = next(text for text in self.texts("question") if "Will delete" in text)
+        self.assertIn(str(folder / "baked"), confirmation)
+        self.assertIn("--ok-label=Delete anyway", confirmation)
+        self.assertEqual(os.listdir(folder), ["notes.txt"])  # only Lepton's folders went
+        self.assertTrue(self.legacy.exists() and self.managed.exists())
+
+    def several(self, ui):
+        self.world()
+        folder = self.ambiguous()
+        (self.store / "pfx").mkdir()  # unsafe: never offered
+        separator = "|" if ui == "zenity" else "\n"
+        self.gui([{"kind": "list", "match": "What would you like", "output": "profiles"},
+                  {"kind": "list", "match": "Android profiles:", "output": "select"},
+                  {"kind": "list", "match": "Tick the profiles",
+                   "output": separator.join(["steam-3000000001", "steam-3000000040"])},
+                  {"kind": "question", "match": "cannot be sure these folders", "rc": 0}], ui=ui)
+        offered = next(text for text in self.texts("list") if "Tick the profiles" in text)
+        self.assertNotIn("steam-1234560", offered)
+        self.assertNotIn(f"steam-{lepton_steam.google_play_appid()}", offered)
+        confirmation = next(text for text in self.texts("question") if "Will delete" in text)
+        self.assertIn("Delete 2 profile(s)", confirmation)
+        self.assertFalse(self.legacy.exists())
+        self.assertEqual(os.listdir(folder), ["notes.txt"])
+        self.assertTrue(self.managed.exists() and self.google.exists() and self.store.exists())
+        self.assertTrue((self.proton / "pfx/drive_c").is_dir())
+
+    def test_several_profiles_are_picked_and_deleted_together(self):
+        self.several("zenity")
+
+    def test_several_profiles_with_kdialog(self):
+        self.several("kdialog")
 
     def test_library_page_cleans_orphans_with_kdialog(self):
         self.world()

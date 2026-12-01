@@ -256,9 +256,11 @@ class DiscoveryTests(ProfileCase):
         self.assertEqual(len(ids), 2)  # the same AppID in two libraries keeps two IDs
         self.assertEqual({found[key]["steam_library"] for key in ids}, {str(self.steam), str(self.sd_steam)})
 
-    def test_damaged_metadata_and_look_alikes_are_ambiguous(self):
+    def test_damaged_metadata_and_look_alikes_are_ambiguous_or_unsafe(self):
         self.app()
-        no_fingerprint = self.profile(self.compat / "3000000004", fingerprint=None)
+        no_evidence = self.compat / "3000000004"
+        (no_evidence / "baked").mkdir(parents=True)
+        (no_evidence / "baked/something").write_text("?")
         damaged = self.profile(self.compat / "3000000005", managed=True)
         (damaged / "baked" / profiles.RECEIPT).write_text("{not json")
         mixed = self.profile(self.compat / "3000000006")
@@ -269,25 +271,40 @@ class DiscoveryTests(ProfileCase):
         linked = self.profile(self.compat / "3000000007")
         profiles.remove_tree(linked / "external")
         (linked / "external").symlink_to(outside)
-        reset_before = self.compat / "3000000008"  # what LEPTON_RESET_APP_DATA leaves
+        reset_before = self.compat / "3000000008"  # what the old LEPTON_RESET_APP_DATA left
         (reset_before / "internal/org.x.y").mkdir(parents=True)
+        bad_fingerprint = self.profile(self.compat / "3000000009", fingerprint="not a fingerprint")
         found, _ = self.listing()
-        for key, problem in (("3000000004", "fingerprint"), ("3000000005", "receipt"),
-                             ("3000000006", "Proton"), ("3000000007", "symbolic link"),
-                             ("3000000008", "no baked")):
+        for key, status, problem in (("3000000004", "ambiguous", "not the layout"),
+                                     ("3000000005", "ambiguous", "receipt"),
+                                     ("3000000006", "unsafe", "Proton"),
+                                     ("3000000007", "unsafe", "symbolic link"),
+                                     ("3000000008", "ambiguous", "no baked"),
+                                     ("3000000009", "ambiguous", "damaged Lepton runtime fingerprint")):
             profile = found[f"steam-{key}"]
-            self.assertEqual(profile["status"], "ambiguous", key)
+            self.assertEqual(profile["status"], status, key)
             self.assertIn(problem, " ".join(profile["problems"]), key)
+            self.assertEqual(bool(profile["blockers"]), status == "unsafe", key)
+            self.assertIsNone(profile["orphaned"], key)  # never an orphan without positive evidence
         before = tree(self.compat), tree(outside)
         self.leptron("profiles", "clean", "--yes")
         self.assertEqual((tree(self.compat), tree(outside)), before)  # never deleted automatically
-        result = self.leptron("profiles", "remove", "steam-3000000007", "--force", "--yes", check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(tree(outside), before[1])
-        # --force removes only Lepton's own folders from a look-alike.
-        (no_fingerprint / "keep.txt").write_text("keep")
-        self.leptron("profiles", "remove", "steam-3000000004", "--force", "--yes")
-        self.assertEqual(os.listdir(no_fingerprint), ["keep.txt"])
+        # Unsafe folders are refused even with --force; nothing is changed.
+        for key in ("steam-3000000006", "steam-3000000007"):
+            result = self.leptron("profiles", "remove", key, "--force", "--yes", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not safe to delete", result.stderr)
+        self.assertEqual((tree(self.compat), tree(outside)), before)
+        # Ambiguous ones are removed only with --force, and only Lepton's own folders.
+        self.assertIn("never deleted automatically",
+                      self.leptron("profiles", "remove", "steam-3000000004", "--yes", check=False).stderr)
+        self.assertNotEqual(self.leptron("profiles", "reset", "steam-3000000004", "--yes", check=False).returncode, 0)
+        self.assertEqual((tree(self.compat), tree(outside)), before)
+        (no_evidence / "keep.txt").write_text("keep")
+        self.leptron("profiles", "remove", "steam-3000000004", "steam-3000000008", "--force", "--yes")
+        self.assertEqual(os.listdir(no_evidence), ["keep.txt"])
+        self.assertFalse(reset_before.exists())
+        self.assertTrue((mixed / "pfx").is_dir() and (outside / "precious").is_file())
 
     def test_unreadable_shortcuts_make_no_orphans(self):
         self.profile(self.compat / "3000000001", package="org.example.legacy")
@@ -295,6 +312,134 @@ class DiscoveryTests(ProfileCase):
         found, data = self.listing()
         self.assertEqual(found["steam-3000000001"]["status"], "ok")
         self.assertIn("could not be read", " ".join(data["warnings"]))
+
+
+class LegacyProfileTests(ProfileCase):
+    """Profiles left by earlier releases, before runtime fingerprints: Valve's
+    Lepton 3 (baked overlays, media0, no internal/) and this port before
+    2026-11-09 (also app_install_complete and internal/PACKAGE)."""
+
+    def lepton3(self, path, package="org.example.old"):
+        baked = path / "baked"
+        (baked / "data_overlay/system").mkdir(parents=True)
+        (baked / "data_overlay/system/packages.xml").write_text(package)
+        (baked / "data_overlay/data/locked").mkdir(parents=True, mode=0o000)
+        (baked / "app_overlay").mkdir()
+        (baked / "app_overlay/base.apk").write_text("apk")
+        (baked / "data_workdir/work").mkdir(parents=True)
+        (baked / "app_hash").write_text("hash")
+        (baked / "app_mount_dir").write_text(f"/data/app/~~abc==/{package}-xyz==")
+        (path / "media0/Android/data" / package).mkdir(parents=True)
+        (path / "media0/Pictures").mkdir()
+        (path / "media0/Pictures/photo.png").write_text("mine")
+        return path
+
+    def early_port(self, path, package="org.example.port"):
+        baked = path / "baked"
+        (baked / "data_overlay/system").mkdir(parents=True)
+        (baked / "app_overlay").mkdir()
+        (baked / "app_install_complete").write_text("")
+        (path / "internal" / package).mkdir(parents=True)
+        (path / "external/Android/data" / package).mkdir(parents=True)
+        (path / "external/Documents").mkdir()
+        (path / "external/Documents/note.txt").write_text("my note")
+        return path
+
+    def test_earlier_releases_are_recognised(self):
+        self.app()
+        old = self.lepton3(self.compat / "3000000030")
+        port = self.early_port(self.compat / "3000000031")
+        workdir_only = self.compat / "3000000032"  # a crash left only a work folder
+        (workdir_only / "baked/data_workdir/work").mkdir(parents=True)
+        wrong_kind = self.lepton3(self.compat / "3000000033")
+        profiles.remove_tree(wrong_kind / "baked/app_hash")
+        (wrong_kind / "baked/app_hash").mkdir()  # not what Lepton writes: no evidence
+        linked_overlay = self.compat / "3000000034"
+        (linked_overlay / "baked/app_overlay").mkdir(parents=True)
+        (linked_overlay / "baked/data_overlay").symlink_to(self.home)
+        found, _ = self.listing()
+        for key, package in (("3000000030", "org.example.old"), ("3000000031", "org.example.port")):
+            profile = found[f"steam-{key}"]
+            self.assertEqual((profile["status"], profile["type"], profile["package"]), ("orphaned", "legacy", package))
+            self.assertIn("earlier Lepton release", profile["evidence"])
+            self.assertEqual(profile["problems"], [])
+        for key in ("3000000032", "3000000033", "3000000034"):
+            self.assertEqual(found[f"steam-{key}"]["status"], "ambiguous", key)
+        # Recognised orphans are cleaned (remove: the whole profile); the
+        # rest is kept, untouched.
+        kept = {key: tree(self.compat / key) for key in ("3000000032", "3000000033")}
+        self.leptron("profiles", "clean", "--yes")
+        self.assertFalse(old.exists() or port.exists())
+        for key, before in kept.items():
+            self.assertEqual(tree(self.compat / key), before)
+        self.assertTrue((linked_overlay / "baked/data_overlay").is_symlink())
+        self.assertTrue(self.home.is_dir())
+
+    def test_reset_of_an_earlier_release_keeps_its_shared_files(self):
+        self.app()
+        old = self.lepton3(self.compat / "3000000030")
+        self.leptron("profiles", "reset", "steam-3000000030", "--yes")
+        self.assertEqual(os.listdir(old / "baked"), [])
+        self.assertEqual((old / "media0/Pictures/photo.png").read_text(), "mine")
+        self.assertFalse((old / "media0/Android").exists())
+
+    def test_several_profiles_are_removed_as_one_plan(self):
+        self.world()
+        old = self.lepton3(self.compat / "3000000030")
+        unknown = self.compat / "3000000035"
+        (unknown / "internal/org.x.y").mkdir(parents=True)
+        keys = ["steam-3000000030", "steam-3000000001", "steam-3000000035"]
+        plan = json.loads(self.leptron("profiles", "remove", *keys, "--dry-run", "--json", check=False).stdout)
+        self.assertTrue(any("never deleted automatically" in item for item in plan["refusals"]))
+        plan = json.loads(self.leptron("profiles", "remove", *keys, "--force", "--dry-run", "--json").stdout)
+        self.assertEqual(plan["refusals"], [])
+        self.assertEqual(plan["target"], ",".join(keys))
+        self.leptron("profiles", "remove", *keys, "--force", "--yes", "--expect", plan["digest"])
+        self.assertFalse(old.exists() or self.legacy.exists() or unknown.exists())
+        for kept in (self.managed, self.standalone, self.google, self.store, self.proton, self.unrelated):
+            self.assertTrue(kept.is_dir(), kept)
+        # One unsafe profile among them refuses the whole plan.
+        mixed = self.lepton3(self.compat / "3000000036")
+        (mixed / "pfx").mkdir()
+        result = self.leptron("profiles", "remove", "steam-3000000036", f"steam-{self.appid}", "--force", "--yes",
+                              check=False)
+        self.assertIn("not safe to delete", result.stderr)
+        self.assertTrue((mixed / "baked/data_overlay").is_dir() and self.managed.is_dir())
+
+    def test_a_leftover_mount_of_a_stopped_container_is_recovered(self):
+        self.world()
+        key = f"steam-{self.appid}"
+        ns = self.home / "ns-mountinfo"
+        ns.write_text(f"9 1 0:5 / {self.managed}/baked/merged rw - overlay overlay rw\n")
+        os.environ["PODMAN_FAKE_NS_MOUNTINFO"] = str(ns)
+        # No stopped container to explain it: refused, with advice.
+        result = self.leptron("profiles", "remove", key, "--yes", check=False)
+        self.assertIn("restart the Steam Deck", result.stderr)
+        # Its stopped container is removed first; still mounted: nothing deleted.
+        lib.atomic_json(self.containers, [{"Names": ["lepton-old"], "State": "exited",
+                                           "Labels": {"STEAM_COMPAT_DATA_PATH": str(self.managed)}}])
+        before = tree(self.managed)
+        result = self.leptron("profiles", "remove", key, "--yes", check=False)
+        self.assertIn("is mounted inside", result.stderr)
+        self.assertEqual(tree(self.managed), before)
+        # Removing the container released the mount: removed.
+        lib.atomic_json(self.containers, [{"Names": ["lepton-old"], "State": "exited",
+                                           "Labels": {"STEAM_COMPAT_DATA_PATH": str(self.managed)}}])
+        podman = self.home / "podman"
+        podman.write_text(podman.read_text().replace(
+            "elif args[:1] == [\"rm\"]:", "elif args[:1] == [\"rm\"]:\n    open(os.environ[\"PODMAN_FAKE_NS_MOUNTINFO\"], \"w\").close()"))
+        self.leptron("profiles", "remove", key, "--yes")
+        self.assertFalse(self.managed.exists())
+        del os.environ["PODMAN_FAKE_NS_MOUNTINFO"]
+
+    def test_processes_using_a_profile_are_named(self):
+        self.world()
+        process = self.home / "proc/778"
+        process.mkdir()
+        (process / "environ").write_bytes(b"STEAM_COMPAT_DATA_PATH=" + bytes(self.managed) + b"\0")
+        (process / "comm").write_text("reaper\n")
+        found, _ = self.listing()
+        self.assertIn("process 778 (reaper) uses it", found[f"steam-{self.appid}"]["in_use_reasons"])
 
 
 class ProfileOperationTests(ProfileCase):

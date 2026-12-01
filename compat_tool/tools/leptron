@@ -17,7 +17,8 @@ leaves the installed version and its data unchanged.
 Cleaning up (each shows what it would do with --dry-run, and asks first):
   leptron profiles list                   every Lepton Android profile, its size and state
   leptron profiles reset PROFILE          start a game afresh: delete its Android data
-  leptron profiles remove PROFILE         delete a profile and its folder
+  leptron profiles remove PROFILE...      delete profiles and their folders (--force: also folders
+                                          Lepton can't be sure of; never Proton's or linked ones)
   leptron profiles clean                  remove profiles whose shortcut or app is gone
   leptron uninstall PACKAGE --purge       remove an app with its profiles and shortcuts
   leptron library reset | remove          empty the library, or remove it altogether
@@ -419,8 +420,13 @@ def describe_profile(profile):
                  f"(fingerprint {(profile['fingerprint'] or 'none')[:16]})")
     lines.append(f"  In use:      {profile['in_use']}" +
                  (f" ({'; '.join(profile['in_use_reasons'])})" if profile["in_use_reasons"] else ""))
+    if profile.get("evidence"):
+        lines.append(f"  Identified:  by its {profile['evidence']}")
+    for problem in profile["blockers"]:
+        lines.append(f"  Never deleted: {problem}")
     for problem in profile["problems"]:
-        lines.append(f"  Not deleted automatically: {problem}")
+        if problem not in profile["blockers"]:
+            lines.append(f"  Not deleted automatically (profiles remove --force can): {problem}")
     for name in profile["other_files"]:
         lines.append(f"  Other file (kept): {name}")
     return "\n".join(lines)
@@ -430,7 +436,9 @@ PROFILE_TYPES = {"library": "Android Library app", "legacy": "sideloaded APK (be
                  "google-play": "Google Play (all games installed from Google Play)",
                  "steam-game": "Steam game", "unknown": "unknown app"}
 PROFILE_STATUS = {"ok": "in use by a shortcut or app", "orphaned": "ORPHANED", "in-use": "running",
-                  "ambiguous": "not positively Lepton's (never deleted automatically)",
+                  "ambiguous": "not positively Lepton's (never deleted automatically; profiles remove --force "
+                               "after checking it)",
+                  "unsafe": "not safe to delete (Proton files, links or unreadable; never deleted)",
                   "interrupted": "an earlier removal was interrupted (profiles clean finishes it)",
                   "library-unavailable": "its Android Library is not connected"}
 
@@ -681,14 +689,16 @@ def main():
                                 "interrupted removals"}.items():
         action = actions.add_parser(name, help=text)
         if name != "clean":
-            action.add_argument("profile", help="Profile ID (from profiles list) or folder")
+            action.add_argument("profile", nargs="+", help="Profile IDs (from profiles list) or folders; several "
+                                                           "are shown and confirmed as one plan")
             action.add_argument("--shared", action="store_true",
                                 help="Confirm the shared Google Play profile (every Google Play game and the "
                                      "Google sign-in)")
         if name == "remove":
             action.add_argument("--force", action="store_true",
                                 help="Also a folder that is not positively Lepton's: only the folders Lepton "
-                                     "creates in it are deleted")
+                                     "creates in it are deleted. Never one with Proton files, links where "
+                                     "Lepton keeps a folder, or that cannot be read")
         plan_options(action)
     group = commands.add_parser("library", help="Reset or remove the Android Library itself")
     actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
