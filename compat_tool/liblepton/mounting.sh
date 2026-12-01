@@ -739,6 +739,14 @@ function setup_mounts()
             for ROOT in "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" "${HOST_LIBRARY_PATHS[@]}" "${STEAM_COMPAT_DATA_PATH:-}"; do
                 [[ -n "$ROOT" ]] || continue
                 ROOT="$(realpath -m -- "$ROOT")"
+                # leptron run's profile is LIBRARY/compatdata/PACKAGE. Only its
+                # external/ (and its overlay's upper layer) is mounted, never the
+                # profile folder or anything else of the library.
+                if [[ "$ROOT" == "${STEAM_COMPAT_DATA_PATH:+$(realpath -m -- "$STEAM_COMPAT_DATA_PATH")}" &&
+                      "$ROOT" == "$LEPTON_LIBRARY_ROOT/compatdata/"?* && "${ROOT#"$LEPTON_LIBRARY_ROOT/compatdata/"}" != */* &&
+                      -d "$LEPTON_LIBRARY_ROOT/compatdata" && ! -L "$LEPTON_LIBRARY_ROOT/compatdata" ]]; then
+                    continue
+                fi
                 if [[ "$ROOT" == / || "$ROOT" == "$LEPTON_LIBRARY_ROOT" ||
                       "$ROOT" == "$LEPTON_LIBRARY_ROOT/"* || "$LEPTON_LIBRARY_ROOT" == "$ROOT/"* ]]; then
                     die "Android Library must be outside Steam and Android profile mount paths: $ROOT"

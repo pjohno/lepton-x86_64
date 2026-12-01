@@ -711,11 +711,15 @@ Lepton bundle: no Java and no Android SDK.
 `~/.config/lepton-x86_64/android-library.json`. Keep the drive mounted at
 the same path; Steam shortcuts point to the APK inside it. Choose a location
 outside Steam's library folders and Lepton's profile folders. The library
-holds the APKs, OBB files, per-app settings and Container Storage, but no
-Android profiles. A Steam shortcut's profile stays in
-`steamapps/compatdata/<AppID>`, and `leptron run` uses
-`~/.local/share/lepton-compat-data/<package>`. Each is a separate Android
-installation and updates when it next launches.
+holds the APKs, OBB files, per-app settings, Container Storage and the
+profiles of `leptron run`, in `compatdata/<package>`. A Steam shortcut's
+profile stays in Steam's `steamapps/compatdata/<AppID>`. Each is a separate
+Android installation and updates when it next launches. `leptron run
+--data-root DIR` uses `DIR/<package>` instead. A `leptron run` profile made
+before v0.4.0-beta.1 in `~/.local/share/lepton-compat-data/<package>` is
+used where it is if it belongs to this library and app, and nothing is
+moved. If Leptron can't tell, `leptron run` stops and explains how to choose
+with `--data-root`.
 
 **Library on an SD card.** The card must use a Linux filesystem: ext4, which
 is what SteamOS's own Format SD card uses, or btrfs. A FAT32, exFAT or NTFS
@@ -820,7 +824,10 @@ In a terminal, add `--dry-run` to any of these commands to see the list
 without changing anything. Without `--yes`, the command asks before going
 ahead. `leptron profiles list` shows the profile IDs; profiles of a Steam
 shortcut are `steam-<AppID>`, and those of `leptron run` are
-`standalone-<package>`.
+`standalone-<package>`, with a short suffix when the same package has
+profiles in more than one place (two libraries, or the library and the old
+location). Profiles of a library on a removed SD card are not listed and are
+never changed.
 
 ### Safety
 

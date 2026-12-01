@@ -24,6 +24,7 @@ Functionality is frozen: what follows is validation. The checklist is
 | GApps entries renamed **Leptron: Add Google Game**, **Google Sign-in**, **Add Google Play to Steam**, **Google Play Artwork** (bundle suffix kept), with new icons (G badge and +, person, play, picture; light, dark, black; SVG and PNG), in every bundle; older bundles keep generic icons | this branch | `test-deploy-packaging.sh` (icons in the archive and installed; names and icons of the four entries; reinstall without duplicates; two GApps bundles and the base bundle side by side; removing one keeps the others' entries), `test-release-install.sh`, `test-google-play-gui.sh` (dialog title) | Checklist J |
 | `lepton-customize` dropped `compat_tool/artwork`, so customised (GApps, NDK) bundles had no Leptron icons and their installer put generic icons back on the shared entries | this branch | `test-customize.py` (artwork kept in the stage; failed before the fix) | Checklist J |
 | Add Google Game profiles listed as `google-game`; remove deletes their record file, reset keeps it | this branch | `test-profile-management.py` (`test_google_games_are_…`) | Checklist J |
+| `leptron run`/`apply` keep the profile in `<library>/compatdata/<package>`; an old-location profile that belongs to the library is used in place, an uncertain one stops with the `--data-root` choices; `--data-root` still wins. Discovery, IDs, sizes, clean, purge and library reset/remove cover library `compatdata`, never deleting it as a whole. The launcher allows exactly that profile location inside the library | this branch | `test-android-library.py` (`test_run_and_apply_choose_the_same_profile`: every selection case, a library path with a space), `test-profile-management.py` (`LibraryProfileTests`: three profiles of one package, two libraries, sizes, uninstalled app, clean, purge, reset/remove with ambiguous, linked and unrelated entries, disconnected card, linked `compatdata`), `test-shared-folders.sh` (mounts and refusals with the profile in the library; misplaced profiles refused) | Checklist K |
 | Release notes, documentation | this branch | — | — |
 
 The launch option reset for library games (`c54cd8c`) and stale-profile
@@ -403,3 +404,26 @@ Part of this release (PR #45 and #46):
 - Existing Google Play and Add Google Game shortcuts after upgrading: the
   same AppIDs, artwork and saves; the sign-in is kept when the runtime
   fingerprint is unchanged.
+
+**K. `leptron run` profiles in the library (Deck and one desktop)**
+- With the library in `~/Android_Library`: `leptron run <game>` creates
+  `~/Android_Library/compatdata/<package>`; play, quit, run again: saves
+  kept. `leptron apply` after `leptron update` updates that same profile
+  (check `leptron info`: one standalone receipt).
+- Library on an ext4 SD card in a folder with a space: the same; remove the
+  card: `leptron run` stops with the reconnect message; Manage Games no
+  longer lists that profile and offers nothing for it; reinsert.
+- A Deck with a `leptron run` profile from beta.0 in
+  `~/.local/share/lepton-compat-data/<package>`: `leptron run` says it is
+  using the existing profile and the saves are there; nothing is created in
+  the library. Remove that profile's receipt by hand (disposable copy):
+  `leptron run` stops with the two `--data-root` choices.
+- `leptron run <game> --data-root ~/elsewhere`: uses `~/elsewhere/<package>`.
+- Manage Games: the profile shows as `leptron run`, with its size; reset and
+  delete work; "Find and clean" offers it after `leptron uninstall` of the
+  game; the library page shows "leptron run data". Reset and remove the
+  library: `compatdata` goes only when empty.
+- Shared folders and Container Storage visible in a `leptron run` game whose
+  profile is in the library; `LEPTON_SHARED_FOLDERS` naming the library is
+  refused.
+- Steam shortcuts and their `compatdata` are unchanged throughout.

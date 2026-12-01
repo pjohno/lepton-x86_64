@@ -256,7 +256,13 @@ that overrides them.
 ### Steam, standalone launches and older shortcuts
 
 A game's Steam shortcut and `leptron run` use the same library APK but
-separate Android profiles, so their saves are separate.
+separate Android profiles, so their saves are separate. The Steam shortcut's
+profile is in Steam's `compatdata`. `leptron run` (and `leptron apply`)
+keep theirs in the library, in `compatdata/<package>`, so it moves with the
+library to an SD card. A `leptron run` profile made by an earlier version in
+`~/.local/share/lepton-compat-data` keeps being used where it is when it
+belongs to this library; nothing is moved. When Leptron can't tell, it stops
+and shows the two `--data-root` choices.
 
 Steam-distributed Android games and apps installed from Google Play are not
 part of the library and work as before. Steam shortcuts that earlier versions

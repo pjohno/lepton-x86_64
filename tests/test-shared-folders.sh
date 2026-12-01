@@ -586,9 +586,35 @@ LEPTON_PROFILE_EXTERNAL_STORAGE= LEPTON_SHARED_FOLDERS=none run_mounts || fail "
 mounted_at "$ext" /lepton/profile-external || fail "common storage profile alias missing"
 link_is /lepton/profile-external "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0" || fail "legacy alias not replaced"
 grep -qx kept "$ext/keep.txt" || fail "existing profile storage was changed"
+
+# leptron run's profile inside the library (ROOT/compatdata/PACKAGE, since
+# v0.4.0-beta.1): Container Storage and the default folders as for any game,
+# the profile's own storage mounted, the library itself never; neither the
+# library, its compatdata nor the profile can be shared.
+export STEAM_COMPAT_DATA_PATH="$LEPTON_LIBRARY_ROOT/compatdata/org.example.game"
+mkdir -p "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media" "$STEAM_COMPAT_DATA_PATH/external"
+printf 'in library\n' > "$STEAM_COMPAT_DATA_PATH/external/keep.txt"
+ext="$STEAM_COMPAT_DATA_PATH/external"
+run_mounts || fail "launch with the profile in the library stopped"
+shared "Container Storage" "$storage" || fail "Container Storage missing for a profile in the library"
+shared Documents "$HOME/Documents" || fail "default folders missing for a profile in the library"
+! grep -qF "source=$LEPTON_LIBRARY_ROOT," "$work/mounts" || fail "entire library was exposed"
+! grep -qF "source=$LEPTON_LIBRARY_ROOT/compatdata," "$work/mounts" || fail "every leptron run profile was exposed"
+grep -qx 'in library' "$STEAM_COMPAT_DATA_PATH/external/keep.txt" || fail "profile storage in the library was changed"
+snapshot > "$work/links.good"
+invalid "Profiles=$LEPTON_LIBRARY_ROOT/compatdata" "holds Lepton's own data"
+invalid "Game=$STEAM_COMPAT_DATA_PATH/external" "holds Lepton's own data"
+# Anywhere else in the library a profile is still refused: only the reserved
+# compatdata/PACKAGE place is mounted this way.
+for misplaced in "$LEPTON_LIBRARY_ROOT/org.example.game/profile" "$LEPTON_LIBRARY_ROOT/compatdata/a/b" \
+                 "$LEPTON_LIBRARY_ROOT"; do
+    mkdir -p "$misplaced"
+    if STEAM_COMPAT_DATA_PATH="$misplaced" run_mounts; then fail "profile accepted at $misplaced"; fi
+    grep -q 'Android Library must be outside' "$work/messages" || fail "unclear refusal for $misplaced"
+done
 (
     is_sysbake() { return 0; }
     LEPTON_SHARED_FOLDERS=none run_mounts || fail "sysbake mount setup stopped"
     [[ "$(count_mounts)" == 0 ]] || fail "sysbake received a shared-folder mount"
 )
-echo "PASS: managed Container Storage, optional override, reserved name, protected library and sysbake exclusion"
+echo "PASS: managed Container Storage, optional override, reserved name, protected library, leptron run profile inside the library, and sysbake exclusion"

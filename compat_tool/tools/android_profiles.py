@@ -564,8 +564,17 @@ def candidates(env, index):
                 for child in sorted(compat.iterdir(), key=lambda path: path.name):
                     if child.name.isdigit() and is_real_dir(child):
                         yield child, "steam", apps
-    root = standalone_root()
-    if is_real_dir(root):
+    # leptron run's profiles: in each connected library's compatdata (the
+    # default since v0.4.0-beta.1), and in the old default location. Each
+    # entry is checked on its own; a library's compatdata folder itself is
+    # never a profile, and a link there is not followed.
+    roots = [standalone_root()]
+    for library in env.known:
+        if library["available"] and library.get("path"):
+            roots.append(Path(library["path"]) / lib.PROFILES)
+    for root in roots:
+        if not is_real_dir(root):
+            continue
         with contextlib.suppress(OSError):
             for child in sorted(root.iterdir()):
                 if is_real_dir(child):
@@ -718,6 +727,12 @@ def discover(env):
         if profile is not None:
             profiles.append(profile)
     assign_ids(profiles)
+    # leptron run profiles of one package (in several libraries, or the old
+    # location) share one shader cache: it goes only with the last of them.
+    for profile in profiles:
+        profile["shader_cache_shared"] = profile["location"] == "standalone" and sum(
+            1 for other in profiles if other["location"] == "standalone"
+            and Path(other["path"]).name == Path(profile["path"]).name) > 1
     return profiles, [{"receipt": str(receipt), "profile": profile} for receipt, profile in stale]
 
 
@@ -846,7 +861,9 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
             # entry in it: a link there leads to something not Lepton's.
             root = Path(os.path.realpath(standalone_shaders()))
             shaders = root / path.name
-            if is_real_dir(shaders):
+            if profile.get("shader_cache_shared"):
+                plan.keep(shaders, "shader cache, shared with another leptron run profile of the same app")
+            elif is_real_dir(shaders):
                 plan.delete(shaders, root, "shader cache")
             elif os.path.lexists(shaders):
                 plan.keep(shaders, "not a real folder (a symbolic link is never followed)")
@@ -1054,6 +1071,12 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
         for entry in sorted(Path(root).iterdir()):
             if entry.name == TRASH or ROOT_TEMPORARY.fullmatch(entry.name):
                 plan.delete(entry, root, "leftovers of an interrupted library operation")
+            elif entry.name == lib.PROFILES and is_real_dir(entry):
+                # leptron run's profiles, each removed above when it belongs to
+                # this library; never deleted as a whole.
+                if mode == "remove":
+                    plan.add("rmdir", path=str(entry), label="the leptron run profiles folder, if nothing else "
+                                                             "is in it")
             elif entry.name in (lib.MARKER, lib.STORAGE) or lib.is_app_entry(entry):
                 continue
             else:

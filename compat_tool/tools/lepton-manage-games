@@ -518,7 +518,8 @@ def library_page():
         status = report("status", "--json")
         if status["configured"] and status["available"]:
             text = (f"Android Library: {status['path']}\nGames: {human(status['apps_size'])}; Container "
-                    f"Storage: {human(status['storage_size'])}")
+                    f"Storage: {human(status['storage_size'])}; leptron run data: "
+                    f"{human(status.get('profiles_size'))}")
         elif status["configured"]:
             text = f"Android Library: {status['path']} (NOT CONNECTED)\n{status['reason']}"
         else:

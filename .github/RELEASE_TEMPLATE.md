@@ -107,6 +107,13 @@ compatibility tool keeps the name Lepton.
 - **Interruptions recovered.** An update interrupted while the library's
   files were being replaced, or while Android was installing, is finished by
   the next launch.
+- **`leptron run` keeps its data in the library.** A game played with
+  `leptron run` (no Steam) keeps its Android profile in the library's
+  `compatdata/<package>` folder, so it moves with the library, for example
+  to an SD card. A profile from an earlier version, in
+  `~/.local/share/lepton-compat-data`, keeps being used where it is when it
+  belongs to the library; nothing is moved. Steam games keep their data in
+  Steam's folders, as before.
 - **ARM64 games** (in bundles with NDK translation you build yourself): the
   library's ARM64 apps are prepared for translation after every
   installation and update.

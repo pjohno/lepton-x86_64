@@ -154,6 +154,8 @@ class ProfileCase(library_tests.LibraryCase):
                 receipt["library"] = {"id": self.library_id, "path": str(self.root)}
             lib.atomic_json(baked / profiles.RECEIPT, receipt)
             index = self.root / package / ".profiles"
+            if not index.parent.is_dir():
+                return path  # its app is not (or no longer) in the library: no receipt there
             index.mkdir(exist_ok=True)
             lib.atomic_json(index / (lib.profile_key(baked.resolve()) + ".json"), dict(
                 schema_version=1, profile=str(path.resolve()), kind="steam", state="applied",
@@ -960,6 +962,132 @@ class LibraryTests(ProfileCase):
                          (self.library_id, str(self.root), False, True))
         self.leptron("library", "reset", "--path", str(self.root), "--yes")
         self.assertFalse(self.managed.exists())
+
+
+class LibraryProfileTests(ProfileCase):
+    """leptron run's profiles in the library (ROOT/compatdata/PACKAGE, since
+    v0.4.0-beta.1), beside those in the old default location."""
+
+    def in_library(self, root=None, package=PACKAGE, library_id=None):
+        root = root or self.root
+        receipt_library = self.receipt_library
+        if library_id is not None:
+            self.receipt_library = False
+        profile = self.profile(root / lib.PROFILES / package, package=package, managed=True)
+        self.receipt_library = receipt_library
+        if library_id is not None:
+            receipt = lib.read_json(profile / "baked" / profiles.RECEIPT)
+            receipt["library"] = {"id": library_id, "path": str(root)}
+            lib.atomic_json(profile / "baked" / profiles.RECEIPT, receipt)
+        return profile
+
+    def second_library(self):
+        """Another library, used before (known), on an SD card."""
+        lib.forget()
+        (self.home / "SD Card").mkdir()
+        card = lib.initialize(self.home / "SD Card/Android_Library")
+        card_id = lib.marker_id(card)
+        lib.forget()
+        lib.initialize(self.root)
+        return card, card_id
+
+    def test_library_profiles_are_found_with_unambiguous_ids(self):
+        self.world()  # also a leptron run profile in the old location
+        mine = self.in_library()
+        card, card_id = self.second_library()
+        theirs = self.in_library(card, library_id=card_id)
+        found, _ = self.listing()
+        standalone = {key: item for key, item in found.items() if item["location"] == "standalone"}
+        self.assertEqual({item["path"] for item in standalone.values()},
+                         {str(mine), str(theirs), str(self.standalone.resolve())})
+        self.assertEqual(len(standalone), 3)  # same package three times: three distinct IDs
+        self.assertTrue(all(key.startswith(f"standalone-{PACKAGE}-") for key in standalone))
+        by_path = {item["path"]: item for item in standalone.values()}
+        self.assertEqual(by_path[str(mine)]["library"]["id"], self.library_id)
+        self.assertEqual(by_path[str(theirs)]["library"]["id"], card_id)
+        self.assertEqual({item["type"] for item in standalone.values()}, {"library"})
+        self.assertEqual(by_path[str(mine)]["launch"], "standalone")
+        # The size reported for the library's profiles counts them once.
+        status = json.loads(self.leptron("status", "--json").stdout)
+        self.assertEqual(status["profiles_size"], profiles.disk_usage(self.root / lib.PROFILES)[0])
+        self.assertEqual(status["apps_size"], sum(profiles.disk_usage(d)[0] for d in lib.app_entries(self.root)))
+        # Removing one of them touches nothing else; the shared shader cache stays.
+        shaders = profiles.standalone_shaders() / PACKAGE
+        (shaders / "cache").mkdir(parents=True)
+        key = next(k for k, item in standalone.items() if item["path"] == str(theirs))
+        self.leptron("profiles", "remove", key, "--yes")
+        self.assertFalse(theirs.exists())
+        self.assertTrue(mine.is_dir() and self.standalone.is_dir() and shaders.is_dir())
+        self.assertTrue((card / lib.PROFILES).is_dir())  # the folder itself is never removed this way
+
+    def test_profiles_outlive_their_app_and_are_cleaned_as_orphans(self):
+        self.world()
+        mine = self.in_library()
+        (mine / "notes.txt").write_text("mine")
+        self.leptron("uninstall", PACKAGE, "--remove-shortcuts", "--yes")  # keeps profiles
+        self.assertTrue(mine.is_dir())
+        found, _ = self.listing()
+        profile = next(item for item in found.values() if item["path"] == str(mine))
+        self.assertEqual(profile["orphaned"], "its app is no longer in the Android Library")
+        self.leptron("profiles", "clean", "--yes")
+        self.assertEqual(os.listdir(mine), ["notes.txt"])  # only Lepton's folders went
+        self.assertTrue((self.root / lib.PROFILES).is_dir())
+
+    def test_purge_reset_and_remove_take_library_profiles_but_not_others(self):
+        self.world()
+        mine = self.in_library()
+        compat = self.root / lib.PROFILES
+        unknown = compat / "org.example.unknown"
+        (unknown / "internal/org.example.unknown").mkdir(parents=True)  # ambiguous: no baked/
+        (compat / "readme.txt").write_text("not Lepton's")
+        outside = self.home / "outside"
+        outside.mkdir()
+        (outside / "precious").write_text("precious")
+        (compat / "com.example.link").symlink_to(outside)
+        self.leptron("uninstall", PACKAGE, "--purge", "--yes")
+        self.assertFalse(mine.exists())
+        self.assertTrue(unknown.is_dir() and (compat / "readme.txt").is_file())
+        mine = self.in_library(package="org.example.second")
+        plan = json.loads(self.leptron("library", "remove", "--dry-run", "--json").stdout)
+        deleted = [action["path"] for action in plan["actions"] if action["type"] == "delete"]
+        self.assertNotIn(str(compat), deleted)  # never the whole folder
+        self.assertTrue(all(not path.startswith(str(unknown)) for path in deleted))
+        self.leptron("library", "remove", "--yes")
+        self.assertFalse(mine.exists())
+        self.assertEqual(sorted(os.listdir(compat)), ["com.example.link", "org.example.unknown", "readme.txt"])
+        self.assertEqual((outside / "precious").read_text(), "precious")
+        # An empty compatdata is removed with the library.
+        lib.initialize(self.root, allow_existing_files=True)
+        for name in ("com.example.link", "readme.txt"):
+            (compat / name).unlink()
+        profiles.remove_tree(unknown)
+        self.in_library(package="org.example.third", library_id=lib.marker_id(self.root))  # the new library
+        self.leptron("library", "remove", "--yes")
+        self.assertFalse(compat.exists())
+
+    def test_a_disconnected_card_hides_its_profiles_and_changes_nothing(self):
+        self.world()
+        card, card_id = self.second_library()
+        theirs = self.in_library(card, library_id=card_id)
+        before = tree(card)
+        card.parent.rename(self.home / "card-away")
+        found, _ = self.listing()
+        self.assertFalse(any(item["path"].startswith(str(card)) for item in found.values()))
+        self.leptron("profiles", "clean", "--yes")
+        self.assertEqual(tree(self.home / "card-away/Android_Library"), before)
+        (self.home / "card-away").rename(card.parent)
+        self.assertTrue(any(item["path"] == str(theirs) for item in self.listing()[0].values()))
+
+    def test_a_linked_compatdata_folder_is_not_followed(self):
+        self.world()
+        outside = self.home / "outside"
+        self.profile(outside / PACKAGE)  # no library receipt names it
+        (self.root / lib.PROFILES).symlink_to(outside)
+        found, _ = self.listing()
+        self.assertFalse(any(item["path"].startswith(str(outside)) for item in found.values()))
+        self.leptron("profiles", "clean", "--yes")
+        self.leptron("library", "reset", "--yes")
+        self.assertTrue((outside / PACKAGE / "baked").is_dir())
 
 
 class SteamFileTests(ProfileCase):
