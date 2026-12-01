@@ -1,4 +1,9 @@
-# Leptron
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="extra/artwork/leptron-logo-dark.svg">
+    <img src="extra/artwork/leptron-logo-light.svg" alt="Leptron" width="360">
+  </picture>
+</h1>
 
 **Run Android games and applications on Linux and Steam Deck.**
 
