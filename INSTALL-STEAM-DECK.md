@@ -770,9 +770,15 @@ shortcut in Steam once you no longer need it. A profile created by the
 library can't be launched from a copy of the APK outside it, and Lepton says
 so instead of changing it.
 
-**Steam and standalone launches.** A game's Steam shortcut and `leptron run`
-use the same library APK but separate Android profiles, so their saves and
-settings are separate. Updates reach each profile on its next launch.
+**Steam and standalone launches.** Adding a game to Steam (Install Game, or
+`leptron add-to-steam`) and playing it without Steam (`leptron run`) are two
+alternatives; neither needs the other. They use the same library APK but
+separate Android profiles: Steam's `steamapps/compatdata/<AppID>` and the
+library's `compatdata/<package>`. Their saves, settings, installed app data
+and Google sign-ins are separate, and adding a game you played with `leptron
+run` to Steam starts a new profile rather than moving or sharing the old one.
+An update made in the library reaches each profile on its next launch. Both
+show in **Leptron: Manage Games** and `leptron profiles list`.
 
 ## Removing games, Android data and the library
 

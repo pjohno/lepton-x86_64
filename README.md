@@ -7,26 +7,16 @@
 
 **Run Android games and applications on Linux and Steam Deck.**
 
-```bash
-leptron install ~/Downloads/game.apk
-
-# Optionally add the application to Steam
-leptron add-to-steam com.example.game
-
-# Or launch directly without Steam
-leptron run com.example.game
-```
-
 Leptron runs Android 14 in a container on your computer. Each app can be a
 normal Steam shortcut: you press Play, and Android starts, shows the game
 (full screen in Gaming Mode, in a window in Desktop Mode) with the Deck's
 controls and touchscreen, and keeps its saves between launches. Apps update
 without losing their data, and you don't need Java or the Android SDK.
 
-Without a terminal, the **Leptron: Install Game** desktop shortcut does the
-same: both install into one place, the
-[Android Library](#manage-sideloaded-apps-with-android-library), and manage
-the game the same way afterwards.
+Without a terminal, the **Leptron: Install Game** desktop shortcut installs
+into the same place, the
+[Android Library](#manage-sideloaded-apps-with-android-library), and adds the
+game to Steam (option 1 [below](#two-ways-to-play-a-game)).
 
 Leptron builds upon [Valve's Lepton](https://gitlab.steamos.cloud/frame-public/lepton)
 and the [Waydroid](https://waydro.id) project. It ports Lepton to x86_64 PCs
@@ -46,6 +36,54 @@ list of compatibility tools shows the name **Lepton**.
 > **You provide the games.** This repository contains source code and build
 > recipes only: no Android images, Steam binaries, apps or APKs. Releases
 > contain a ready-built base bundle (see [Install](#install-on-a-steam-deck)).
+
+## Two ways to play a game
+
+Install the game's file into the [Android Library](#manage-sideloaded-apps-with-android-library),
+then choose **either** option. `leptron install` prints the game's Android
+package name (here `com.example.game`), which the other commands use; the
+file name doesn't matter.
+
+### Option 1: play through Steam
+
+```bash
+leptron install ~/Downloads/my-game.apk
+leptron add-to-steam com.example.game
+```
+
+Exit Steam before `add-to-steam`, then start Steam again and play the game
+from your library under **Non-Steam games**, in Gaming Mode or Desktop Mode.
+
+### Option 2: play directly, without Steam
+
+```bash
+leptron install ~/Downloads/my-game.apk
+leptron run com.example.game
+```
+
+This starts the game straight away; Steam isn't needed, and the game doesn't
+have to be added to Steam first.
+
+### Game data and saves
+
+Both options use the same APK in the Android Library, but each has its own
+Android profile (the folder holding the
+installed app, saves, settings and sign-ins):
+
+- **Steam:** Steam's `steamapps/compatdata/<AppID>/`, managed by Steam.
+- **Without Steam (`leptron run`):** `<Android Library>/compatdata/<package>/`,
+  for example `~/Android_Library/compatdata/com.example.game/`. A profile
+  that an earlier version made in `~/.local/share/lepton-compat-data/` is
+  still used where it is ([details](#steam-standalone-launches-and-older-shortcuts)).
+
+Saves, settings, installed app data and Google sign-ins are **not** shared
+between the two. Adding a game you have been playing with `leptron run` to
+Steam does not move or share its profile: the Steam shortcut starts a new
+one. Likewise, `leptron run` of a game you play from Steam starts its own
+profile. The APK is shared, so an update (`leptron update`) is made once in
+the library, and each profile installs it the next time it starts. Both
+profiles appear in **Leptron: Manage Games** and in `leptron profiles list`,
+where you can reset or delete either.
 
 ## What you need
 
@@ -105,8 +143,9 @@ Installs**.
 ## Add and play a game
 
 **Leptron: Install Game** and the [`leptron`](#manage-sideloaded-apps-with-android-library)
-command (as at the top of this page) are two ways into the same Android
-Library. Without a terminal:
+command ([two ways to play](#two-ways-to-play-a-game)) are two ways into the
+same Android Library. Install Game adds the game to Steam (option 1); to play
+a game without Steam, use `leptron run` (option 2). Without a terminal:
 
 1. Double-tap **Leptron: Install Game** and pick the game's `.apk` or
    `.apkm`. The first time, choose where the Android Library goes:
@@ -166,11 +205,15 @@ its signature and keeps its data. You don't need Java or the Android SDK.
 In Konsole (Steam Deck Desktop Mode) or a Fedora terminal:
 
 ```bash
-leptron install ~/Downloads/game.apk
-leptron add-to-steam com.example.game
+leptron install ~/Downloads/my-game.apk   # prints the package name, e.g. com.example.game
+leptron add-to-steam com.example.game     # option 1: play through Steam
+leptron run com.example.game              # option 2: play without Steam
 leptron list
 leptron info com.example.game
 ```
+
+`add-to-steam` and `run` are alternatives, not steps: use either or both, and
+remember that each keeps its own saves ([two ways to play](#two-ways-to-play-a-game)).
 
 The first install creates the library at `~/Android_Library`. To use another
 place, such as an SD card, run this once before installing:
@@ -191,14 +234,15 @@ shows every app in the library. Exit Steam
 before `add-to-steam`, then start Steam again: the game is under
 **Non-Steam games**. With several Steam accounts, add `--userdata
 ~/.steam/root/userdata/<account ID>`; without it `add-to-steam` lists the
-accounts and stops. To play without Steam, run `leptron run
-com.example.game`. APKM bundles work the same way. Add OBB files with
+accounts and stops. To play without Steam instead, run `leptron run
+com.example.game`; nothing has to be added to Steam first. APKM bundles work
+the same way. Add OBB files with
 `--obb main.123.com.example.game.obb`.
 
 ### Updating an app
 
 ```bash
-leptron update ~/Downloads/game-new.apk
+leptron update ~/Downloads/my-game-v2.apk
 ```
 
 The update is staged. Android installs it the next time each profile
@@ -214,7 +258,7 @@ itself refuses damaged files, older versions and apps that need a newer
 Android. Remove a refused update with `discard`:
 
 ```bash
-leptron inspect ~/Downloads/game-new.apk  # what a file is, and newer/older/same as the library
+leptron inspect ~/Downloads/my-game-v2.apk  # what a file is, and newer/older/same as the library
 leptron info com.example.game      # what is installed, staged or refused
 leptron discard com.example.game   # drop a staged or refused update
 ```
@@ -256,10 +300,11 @@ that overrides them.
 ### Steam, standalone launches and older shortcuts
 
 A game's Steam shortcut and `leptron run` use the same library APK but
-separate Android profiles, so their saves are separate. The Steam shortcut's
-profile is in Steam's `compatdata`. `leptron run` (and `leptron apply`)
-keep theirs in the library, in `compatdata/<package>`, so it moves with the
-library to an SD card. A `leptron run` profile made by an earlier version in
+separate Android profiles, so their saves are separate
+([two ways to play](#two-ways-to-play-a-game)). The Steam shortcut's profile
+is in Steam's `compatdata`. `leptron run` (and `leptron apply`) keep theirs
+in the library, in `compatdata/<package>`, so it moves with the library to
+an SD card. A `leptron run` profile made by an earlier version in
 `~/.local/share/lepton-compat-data` keeps being used where it is when it
 belongs to this library; nothing is moved. When Leptron can't tell, it stops
 and shows the two `--data-root` choices.
