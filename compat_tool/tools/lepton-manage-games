@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Leptron: Manage Games. Touch-friendly management of the Android Library's
+games, every Lepton Android profile, and the library itself, for Steam Deck
+Desktop Mode.
+
+It is a front end to leptron and makes no decision of its own: lists come
+from leptron's JSON reports (status, list, profiles list), and every
+destructive action first shows leptron's plan (--dry-run --json: what is
+deleted, what is kept, how much space is freed), then runs the same command
+with --yes --expect DIGEST, which leptron refuses if anything changed in
+the meantime. All discovery, safety checks and deletion happen in leptron.
+
+Uses zenity (or kdialog, or LEPTON_DIALOG=zenity|kdialog) so nothing has to
+be typed. It never closes or starts Steam: when Steam's shortcuts must
+change, it asks the user to exit Steam.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+TOOLS = Path(__file__).resolve().parent
+LEPTRON = TOOLS / "leptron"
+TITLE = "Leptron: Manage Games"
+EXIT_STEAM = ("Steam must be closed for this, because it rewrites its shortcuts when it exits.\n\n"
+              "Exit Steam completely (Steam menu > Exit; in Desktop Mode also check the system tray), "
+              "then choose Retry. This tool never closes or starts Steam.")
+TYPES = {"library": "Android Library game", "legacy": "sideloaded APK (before the library)",
+         "google-play": "SHARED: Google Play and every game installed from it", "steam-game": "Steam game",
+         "unknown": "unknown app"}
+STATES = {"ok": "", "orphaned": "orphaned", "in-use": "running", "ambiguous": "not Lepton's for certain",
+          "interrupted": "removal interrupted", "library-unavailable": "library not connected"}
+
+
+class Cancelled(Exception):
+    pass
+
+
+def human(size):
+    value = float(size or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+
+
+# Dialogs ------------------------------------------------------------------
+
+def dialog_tool():
+    choice = os.environ.get("LEPTON_DIALOG")
+    if choice:
+        if choice not in ("zenity", "kdialog"):
+            sys.exit("LEPTON_DIALOG must be zenity or kdialog")
+        return choice
+    for tool in ("zenity", "kdialog"):
+        if shutil.which(tool):
+            return tool
+    sys.exit("Neither zenity nor kdialog is available; use leptron profiles and leptron uninstall in a terminal.")
+
+
+UI = None
+
+
+def run_dialog(args):
+    return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def show(kind, text):
+    if UI == "zenity":
+        run_dialog(["zenity", "--" + kind, "--title=" + TITLE, "--no-markup", "--width=640", "--text=" + text])
+    else:
+        run_dialog(["kdialog", "--title", TITLE, "--error" if kind == "error" else "--msgbox", text])
+
+
+def ask(text, ok, cancel="Cancel"):
+    if UI == "zenity":
+        args = ["zenity", "--question", "--title=" + TITLE, "--no-markup", "--width=640", "--text=" + text,
+                "--ok-label=" + ok, "--cancel-label=" + cancel]
+    else:
+        args = ["kdialog", "--title", TITLE, "--yes-label", ok, "--no-label", cancel, "--yesno", text]
+    return run_dialog(args).returncode == 0
+
+
+def choose(text, rows, ok="Open"):
+    """The tag of the row tapped, or None. ROWS: [(tag, label)]."""
+    if not rows:
+        return None
+    if UI == "zenity":
+        args = ["zenity", "--list", "--radiolist", "--title=" + TITLE, "--text=" + text, "--column=",
+                "--column=Tag", "--column=Choice", "--hide-column=2", "--print-column=2", "--width=760",
+                "--height=460", "--ok-label=" + ok, "--cancel-label=Back"]
+        for index, (tag, label) in enumerate(rows):
+            args += ["TRUE" if index == 0 else "FALSE", tag, label]
+    else:
+        args = ["kdialog", "--title", TITLE, "--radiolist", text]
+        for index, (tag, label) in enumerate(rows):
+            args += [tag, label, "on" if index == 0 else "off"]
+    result = run_dialog(args)
+    picked = result.stdout.strip().split("|")[0]
+    return picked if result.returncode == 0 and picked else None
+
+
+def pick_folder(start):
+    if UI == "zenity":
+        args = ["zenity", "--file-selection", "--directory", "--title=" + TITLE + ": choose a folder for the "
+                "Android Library", "--filename=" + str(start) + "/"]
+    else:
+        args = ["kdialog", "--title", TITLE + ": choose a folder for the Android Library", "--getexistingdirectory",
+                str(start)]
+    result = run_dialog(args)
+    return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
+
+
+# leptron ------------------------------------------------------------------
+
+def leptron(*args):
+    """(exit status, standard output, error message without "leptron: ")."""
+    result = subprocess.run([sys.executable, str(LEPTRON), *args], text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    return result.returncode, result.stdout, result.stderr.replace("leptron: ", "").strip()
+
+
+def report(*args):
+    status, output, error = leptron(*args)
+    if status:
+        show("error", error or output)
+        raise Cancelled
+    return json.loads(output)
+
+
+def summary(plan, intro):
+    lines = [intro, ""]
+    deletions = [action for action in plan["actions"] if action["type"] in ("delete", "artwork")]
+    if deletions:
+        lines.append(f"Will delete ({human(plan['bytes'])} freed):")
+        for action in deletions[:12]:
+            lines.append(f"  • {action.get('label', '')}: {action['path']} ({human(action.get('bytes'))})")
+        if len(deletions) > 12:
+            lines.append(f"  … and {len(deletions) - 12} more")
+    for action in plan["actions"]:
+        if action["type"] == "shortcut":
+            lines.append(f"Will remove the Steam shortcut \"{action['name']}\" (Steam account ID {action['user']})")
+        elif action["type"] == "forget":
+            lines.append(f"Will stop using the Android Library at {action['path']}")
+        elif action["type"] == "container":
+            lines.append(f"Will remove the stopped Android container {action['name']}")
+    if plan["kept"]:
+        lines += ["", "Will keep:"]
+        for item in plan["kept"][:10]:
+            lines.append(f"  • {item['path']} ({item['reason']})")
+        if len(plan["kept"]) > 10:
+            lines.append(f"  … and {len(plan['kept']) - 10} more")
+    for note in plan["notes"]:
+        lines += ["", note]
+    lines += ["", "This cannot be undone."]
+    return "\n".join(lines)
+
+
+def confirm_and_run(args, intro, ok="Delete"):
+    """Show leptron's plan for ARGS, ask, then carry out exactly that plan.
+    True when it was carried out."""
+    while True:
+        plan = report(*args, "--dry-run", "--json")
+        refusals = plan["refusals"]
+        if any("Exit Steam" in refusal for refusal in refusals):
+            if not ask(EXIT_STEAM, "Retry"):
+                return False
+            continue
+        if refusals:
+            show("error", intro + "\n\nNot possible:\n" + "\n".join(refusals) + "\n\nNothing was changed.")
+            return False
+        if not plan["actions"]:
+            show("info", "Nothing to do. " + " ".join(plan["notes"]))
+            return False
+        if not ask(summary(plan, intro), ok):
+            return False
+        status, output, error = leptron(*args, "--yes", "--json", "--expect", plan["digest"])
+        if status == 0:
+            result = json.loads(output)
+            message = f"Done. {human(result['bytes'])} freed."
+            if plan["requires_steam_closed"]:
+                message += " You can start Steam again."
+            show("info", message)
+            return True
+        if "Exit Steam" in error:
+            if not ask(EXIT_STEAM, "Retry"):
+                return False
+            continue
+        if "has changed since it was shown" in error:
+            show("info", "Something changed in the meantime, so nothing was deleted. Please review it again.")
+            continue
+        show("error", error or output)
+        return False
+
+
+# Pages --------------------------------------------------------------------
+
+def profile_label(profile):
+    state = STATES.get(profile["status"], profile["status"])
+    size = human(profile["size"]) + ("" if profile["size_complete"] else "+")
+    name = profile["name"] or profile["package"] or "unknown app"
+    where = "Steam" if profile["launch"] == "steam" else "leptron run"
+    return f"{name} — {TYPES[profile['type']]} ({where}) — {size}" + (f" — {state}" if state else "")
+
+
+def profile_details(profile):
+    lines = [profile_label(profile), "", f"Folder: {profile['path']}", f"Profile ID: {profile['id']}"]
+    if profile["package"]:
+        lines.append(f"Package: {profile['package']}")
+    for shortcut in profile["shortcuts"]:
+        lines.append(f"Steam shortcut: \"{shortcut['name']}\" (AppID {shortcut['appid']})")
+    if profile["shortcut_exists"] is False:
+        lines.append("Steam shortcut: deleted")
+    if profile["library"]:
+        library = profile["library"]
+        lines.append(f"Android Library: {library['path'] or 'unknown'}"
+                     f"{'' if library['available'] else ' (not connected)'}")
+    if profile["orphaned"]:
+        lines.append(f"Orphaned: {profile['orphaned']}")
+    if profile["in_use_reasons"]:
+        lines.append("In use: " + "; ".join(profile["in_use_reasons"]))
+    for problem in profile["problems"]:
+        lines.append(f"Not deleted automatically: {problem}")
+    if profile["tool"]:
+        lines.append(f"Created by: {profile['tool']}")
+    return "\n".join(lines)
+
+
+def profile_menu(profile):
+    while True:
+        rows = [("details", "View details and folder")]
+        if profile["status"] in ("ambiguous",):
+            show("info", profile_details(profile) + "\n\nLepton cannot be sure this folder is only its own, so "
+                 "it does not delete it. Check it in the file manager.")
+            return
+        if profile["status"] != "in-use":
+            rows += [("reset", "Reset game data (the app is installed again on the next launch)"),
+                     ("remove", "Delete this profile and its folder")]
+        choice = choose(profile_label(profile), rows)
+        if choice is None:
+            return
+        if choice == "details":
+            show("info", profile_details(profile))
+            continue
+        args = ["profiles", choice, profile["id"]]
+        if profile["shared"]:
+            if not ask("This is the shared Google Play profile. It holds EVERY game installed from Google Play, "
+                       "their saves and your Google sign-in. Continue?", "Continue"):
+                continue
+            args.append("--shared")
+        intro = (f"Reset {profile['name'] or profile['id']}: delete its Android data (the installed app, saves, "
+                 "sign-ins). The Steam shortcut, the library APK and your files in the profile's shared "
+                 "storage are kept." if choice == "reset" else
+                 f"Delete the profile of {profile['name'] or profile['id']} and its folder. The Steam shortcut "
+                 "and the library APK are kept.")
+        if confirm_and_run(args, intro):
+            return
+
+
+def profiles_page():
+    while True:
+        data = report("profiles", "list", "--json")
+        rows = [(profile["id"], profile_label(profile)) for profile in data["profiles"]]
+        orphans = sum(1 for profile in data["profiles"] if profile["status"] in ("orphaned", "interrupted"))
+        if orphans or data["stale_receipts"]:
+            rows.insert(0, ("clean", f"Find and clean orphaned profiles ({orphans} found)"))
+        if not rows:
+            show("info", "No Lepton Android profiles were found.")
+            return
+        text = "Android profiles: each holds one game's Android data (Google Play's holds all its games)."
+        if data["warnings"]:
+            text += "\n" + "\n".join(data["warnings"][:2])
+        choice = choose(text, rows)
+        if choice is None:
+            return
+        if choice == "clean":
+            confirm_and_run(["profiles", "clean"], "Remove profiles whose Steam shortcut was deleted or whose "
+                            "app is no longer in the library. Shared Google Play, Steam games, profiles of a "
+                            "disconnected library and folders that are not Lepton's for certain are kept.")
+            continue
+        profile_menu(next(profile for profile in data["profiles"] if profile["id"] == choice))
+
+
+def game_status(app):
+    if app["error"]:
+        return "damaged"
+    state = (f"installed in {app['installed_profiles']} profile(s)" if app["installed_profiles"]
+             else "not yet installed")
+    if app["candidate"]:
+        state += ", update " + ("refused" if app["candidate"]["rejected"] else "staged")
+    return state
+
+
+def game_menu(app, game_profiles):
+    package = app["package"]
+    name = app["name"]
+    while True:
+        rows = [("details", "View details"),
+                ("reset", "Reset game data"),
+                ("remove-profile", "Remove an installed profile"),
+                ("remove-shortcut", "Remove its Steam shortcut"),
+                ("uninstall", "Uninstall the game (keep saves)"),
+                ("purge", "Completely remove the game and all its data")]
+        choice = choose(f"{name} ({package}) — {app['version_name'] or '-'} — {game_status(app)}", rows)
+        if choice is None:
+            return
+        if choice == "details":
+            status, output, error = leptron("info", package)
+            show("info", output if status == 0 else error)
+        elif choice in ("reset", "remove-profile"):
+            if not game_profiles:
+                show("info", f"{name} has no Android profile yet.")
+                continue
+            picked = game_profiles[0]["id"] if len(game_profiles) == 1 else choose(
+                f"Which profile of {name}?", [(profile["id"], profile_label(profile)) for profile in game_profiles])
+            profile = next((item for item in game_profiles if item["id"] == picked), None)
+            if profile is None:
+                continue
+            mode = "reset" if choice == "reset" else "remove"
+            intro = (f"Reset {name} in {profile['path']}: delete its Android data (saves, sign-ins). It is "
+                     "installed again on its next launch." if mode == "reset" else
+                     f"Delete this profile of {name} ({profile['path']}). The game stays in the library.")
+            if confirm_and_run(["profiles", mode, profile["id"]], intro):
+                return
+        elif choice == "remove-shortcut":
+            if confirm_and_run(["remove-from-steam", package], f"Remove {name}'s Steam shortcut. The game and "
+                               "its saves are kept; Leptron: Install Game can add it to Steam again.", "Remove"):
+                return
+        elif choice == "uninstall":
+            if confirm_and_run(["uninstall", package, "--remove-shortcuts"],
+                               f"Uninstall {name}: delete its library files (APK, OBB files, staged and previous "
+                               "versions) and its Steam shortcuts. Its Android profiles (saves) are kept; "
+                               "\"Find and clean orphaned profiles\" removes them later.", "Uninstall"):
+                return
+        elif choice == "purge":
+            if confirm_and_run(["uninstall", package, "--purge"],
+                               f"Completely remove {name}: its library files, every Android profile of it "
+                               "(saves, sign-ins), its Steam shortcuts and their artwork.", "Remove everything"):
+                return
+
+
+def games_page():
+    while True:
+        status = report("status", "--json")
+        if not status["configured"]:
+            show("info", "There is no Android Library yet. Install a game with Leptron: Install Game.")
+            return
+        if not status["available"]:
+            show("error", status["reason"])
+            return
+        apps = report("list", "--json")["apps"]
+        found = report("profiles", "list", "--json")["profiles"]
+        if not apps:
+            show("info", "The Android Library has no games.")
+            return
+        rows = []
+        for app in apps:
+            mine = [profile for profile in found if profile["type"] == "library" and profile["package"] == app["package"]]
+            used = app["size"] + sum(profile["size"] or 0 for profile in mine)
+            rows.append((app["package"], f"{app['name']} ({app['package']}) — {app['version_name'] or '-'} — "
+                                         f"{game_status(app)} — {human(used)}"))
+        choice = choose("Games in the Android Library", rows)
+        if choice is None:
+            return
+        app = next(item for item in apps if item["package"] == choice)
+        game_menu(app, [profile for profile in found if profile["type"] == "library"
+                        and profile["package"] == choice])
+
+
+def choose_location(status):
+    if status["configured"]:
+        if not ask(f"The Android Library is at {status['path']}. To use another location, Leptron first stops "
+                   "using this one. Nothing is deleted; its games stay there.", "Stop using it"):
+            return
+        status_code, _, error = leptron("forget")
+        if status_code:
+            show("error", error)
+            return
+    folder = pick_folder(Path.home())
+    if not folder:
+        return
+    while True:
+        check = report("init", "--path", folder, "--dry-run", "--json")
+        if check["state"] == "mount-root":
+            if not ask(f"{folder} is the top folder of a drive. The library needs a folder of its own there. "
+                       f"Use {check['suggestion']}?", "Use it"):
+                return
+            folder = check["suggestion"]
+            continue
+        break
+    if check["state"] == "occupied" and not ask(f"{folder} already holds other files. They are kept. Use it for "
+                                                "the Android Library?", "Use it"):
+        return
+    status_code, output, error = leptron("init", "--path", folder, "--yes")
+    show("info" if status_code == 0 else "error", output if status_code == 0 else error)
+
+
+def library_page():
+    while True:
+        status = report("status", "--json")
+        if status["configured"] and status["available"]:
+            text = (f"Android Library: {status['path']}\nGames: {human(status['apps_size'])}; Container "
+                    f"Storage: {human(status['storage_size'])}")
+        elif status["configured"]:
+            text = f"Android Library: {status['path']} (NOT CONNECTED)\n{status['reason']}"
+        else:
+            text = "No Android Library is set up."
+        rows = []
+        if status["configured"] and status["available"]:
+            rows += [("open", "Open the library folder"),
+                     ("clean", "Find and clean orphaned profiles"),
+                     ("reset", "Reset the library (remove every game, keep the empty library)"),
+                     ("remove", "Remove the library")]
+        if status["configured"]:
+            rows.append(("forget", "Forget the library (nothing is deleted)"))
+        rows.append(("location", "Choose a new library location"))
+        choice = choose(text, rows)
+        if choice is None:
+            return
+        if choice == "open":
+            subprocess.Popen(["xdg-open", status["path"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif choice == "clean":
+            confirm_and_run(["profiles", "clean"], "Remove orphaned profiles: their Steam shortcut was deleted or "
+                            "their app is no longer in the library.")
+        elif choice in ("reset", "remove"):
+            # Closing this question keeps Container Storage: only an explicit choice deletes it.
+            delete_storage = ask("Also delete Container Storage? It is shared with every game and may hold "
+                                 "your own files (documents, downloads). It is kept unless you choose "
+                                 "Delete it too.", "Delete it too", "Keep it")
+            args = ["library", choice] + (["--delete-container-storage"] if delete_storage else [])
+            intro = ("Reset the Android Library: uninstall every game with its profiles, Steam shortcuts and "
+                     "artwork. The empty library stays usable." if choice == "reset" else
+                     "Remove the Android Library: every game with its profiles and shortcuts, then the library "
+                     "itself, so a new one can be set up elsewhere. Files at its location that are not the "
+                     "library's are kept.")
+            confirm_and_run(args, intro, "Reset" if choice == "reset" else "Remove")
+        elif choice == "forget":
+            if ask(f"Stop using the Android Library at {status['path']}? Nothing is deleted.", "Forget it"):
+                status_code, output, error = leptron("forget")
+                show("info" if status_code == 0 else "error", output if status_code == 0 else error)
+        elif choice == "location":
+            choose_location(status)
+
+
+def main():
+    global UI
+    UI = dialog_tool()
+    pages = {"games": games_page, "profiles": profiles_page, "library": library_page}
+    while True:
+        choice = choose("What would you like to manage?",
+                        [("games", "Installed games"), ("profiles", "Android profiles (game data and saves)"),
+                         ("library", "Android Library location and storage")], ok="Open")
+        if choice is None:
+            return 0
+        try:
+            pages[choice]()
+        except Cancelled:
+            continue
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -134,6 +134,7 @@ check("Name=Leptron: Tool Update" in entry and str(manager) in entry, "manager m
 check(sorted(p.name for p in (home / ".local/bin").iterdir()) == ["leptron"], "leptron is the only command on PATH")
 SHORTCUTS = {"lepton-x86_64-add-game": "Leptron: Install Game", "lepton-x86_64-gpu-check": "Leptron: Check Graphics",
              "lepton-x86_64-manage-installs": "Leptron: Manage Installs",
+             "lepton-x86_64-manage-games": "Leptron: Manage Games",
              "lepton-release-manager": "Leptron: Tool Update"}
 icon = share / "lepton-release-manager/leptron-icon.svg"
 check(icon.read_bytes() == (repo / "extra/artwork/leptron-icon-black.svg").read_bytes(), "Leptron icon installed")

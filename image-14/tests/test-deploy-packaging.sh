@@ -191,7 +191,10 @@ grep -Fq '"from_oslist" "android"' "$vdf"
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game-gui")" == "$dest/compat_tool/tools/lepton-add-game-gui" ]]
 [[ -f "$dest/compat_tool/tools/lepton-steam-account.sh" ]]
 grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-add-game-gui\"" "$deck_home/.local/share/applications/lepton-x86_64-add-game.desktop"
-for entry in add-game:'Install Game' gpu-check:'Check Graphics' manage-installs:'Manage Installs'; do
+grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-manage-games\"" "$deck_home/.local/share/applications/lepton-x86_64-manage-games.desktop"
+[[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-manage-games")" == "$dest/compat_tool/tools/lepton-manage-games" ]]
+[[ -f "$dest/compat_tool/tools/android_profiles.py" ]]
+for entry in add-game:'Install Game' gpu-check:'Check Graphics' manage-installs:'Manage Installs' manage-games:'Manage Games'; do
     file="$deck_home/.local/share/applications/lepton-x86_64-${entry%%:*}.desktop"
     grep -Fqx "Name=Leptron: ${entry#*:}" "$file"
     grep -Fqx "Icon=$deck_home/.local/share/lepton-release-manager/leptron-icon.svg" "$file"

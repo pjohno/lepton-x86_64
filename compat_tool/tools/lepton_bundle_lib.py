@@ -566,6 +566,9 @@ Then use the new desktop/menu entries (no typing needed):
   "Leptron: Install Game"      installs an APK/APKM into the Android Library
                                and adds it to Steam; asks you to exit Steam,
                                then says when it is safe to start Steam again
+  "Leptron: Manage Games"      resets or removes games, their Android data
+                               and saves, cleans up orphaned profiles, and
+                               resets, removes or moves the Android Library
   "Leptron: Manage Installs"   removes old installs and backups
 Terminal equivalents:
   ~/.local/share/lepton-commands/lepton-run-apk --gpu-check --execute
