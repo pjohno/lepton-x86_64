@@ -610,6 +610,31 @@ class ProfileOperationTests(ProfileCase):
         self.assertFalse(any(call[:2] == ["system", "reset"] for call in self.podman_calls()))
         self.assertFalse(self.managed.exists())
 
+    def test_a_linked_shader_cache_is_never_followed(self):
+        """leptron run's shader cache (~/.cache/lepton-shadercache/PACKAGE) is
+        deleted with its profile, but a link there is never resolved: its
+        target is not Lepton's."""
+        self.world()
+        outside = self.home / "Projects"
+        outside.mkdir()
+        (outside / "thesis.tex").write_text("precious")
+        shaders = profiles.standalone_shaders()
+        shaders.mkdir(parents=True)
+        (shaders / PACKAGE).symlink_to(outside)
+        plan = json.loads(self.leptron("profiles", "remove", f"standalone-{PACKAGE}", "--dry-run", "--json").stdout)
+        self.assertNotIn(str(outside), json.dumps(plan["actions"]))
+        self.leptron("profiles", "remove", f"standalone-{PACKAGE}", "--yes")
+        self.assertEqual((outside / "thesis.tex").read_text(), "precious")
+        self.assertTrue((shaders / PACKAGE).is_symlink())
+        self.assertFalse(self.standalone.exists())
+        # A real shader cache folder is deleted with the profile.
+        self.profile(self.standalone, managed=True)
+        (shaders / PACKAGE).unlink()
+        (shaders / PACKAGE / "cache").mkdir(parents=True)
+        self.leptron("profiles", "remove", f"standalone-{PACKAGE}", "--yes")
+        self.assertFalse((shaders / PACKAGE).exists())
+        self.assertTrue(outside.is_dir())
+
     def test_symlinks_inside_a_profile_are_not_followed(self):
         self.world()
         outside = self.home / "outside"
@@ -791,6 +816,28 @@ class LibraryTests(ProfileCase):
         self.assertTrue(self.google.is_dir() and self.legacy.is_dir() and self.proton.is_dir())
         self.assertEqual(lib.library(), self.root)
         self.app()  # usable again
+
+    def uninstalled_before(self, mode):
+        """uninstall keeps profiles; a later library reset or remove must still
+        take them, or they would be left behind for good: once the library is
+        forgotten they count as "library not connected" and clean keeps them."""
+        apk = self.world()
+        self.leptron("uninstall", PACKAGE, "--remove-shortcuts", "--yes")
+        self.assertTrue(self.managed.is_dir() and self.standalone.is_dir())
+        plan = json.loads(self.leptron("library", mode, "--dry-run", "--json").stdout)
+        deleted = {action["path"] for action in plan["actions"] if action["type"] == "delete"}
+        self.assertTrue(any(path.startswith(str(self.managed) + "/") for path in deleted), deleted)
+        self.leptron("library", mode, "--yes")
+        self.assertFalse(self.managed.exists() or self.standalone.exists())
+        for kept in (self.legacy, self.google, self.store, self.proton, self.unrelated):
+            self.assertTrue(kept.is_dir(), kept)
+        self.assertFalse(apk.exists())
+
+    def test_reset_includes_profiles_of_apps_uninstalled_before(self):
+        self.uninstalled_before("reset")
+
+    def test_remove_includes_profiles_of_apps_uninstalled_before(self):
+        self.uninstalled_before("remove")
 
     def test_reset_can_keep_shortcuts_for_reinstalling(self):
         apk = self.world()

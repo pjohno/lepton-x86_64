@@ -833,9 +833,14 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
             plan.keep(path / name, "not created by Lepton")
         plan.add("rmdir", path=str(path), label="the profile folder, if nothing else is in it")
         if profile["location"] == "standalone":
-            shaders = Path(os.path.realpath(standalone_shaders() / path.name))
+            # Only the cache folder's location is resolved, never the app's
+            # entry in it: a link there leads to something not Lepton's.
+            root = Path(os.path.realpath(standalone_shaders()))
+            shaders = root / path.name
             if is_real_dir(shaders):
-                plan.delete(shaders, shaders.parent, "shader cache")
+                plan.delete(shaders, root, "shader cache")
+            elif os.path.lexists(shaders):
+                plan.keep(shaders, "not a real folder (a symbolic link is never followed)")
     for receipt in profile["receipts"]:
         plan.add("receipt", path=receipt)
     if profile["shortcuts"] and mode == "remove":
@@ -1014,10 +1019,19 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
     if os.path.realpath(root) != str(root) or Path(root).is_symlink():
         plan.refuse(f"{root} must be given as a real path, without symbolic links")
         return plan
+    packages = set()
     for directory in lib.app_entries(root):
         package = directory.name
+        packages.add(package)
         app_actions(plan, env, profiles, root, library_id, package, True, not keep_shortcuts, not keep_shortcuts,
                     keep_shortcuts)
+    # Profiles of apps uninstalled before (uninstall keeps them). Left here,
+    # they would outlive the library: once it is forgotten they count as
+    # "library not connected" and clean never takes them.
+    belong, _ = managed_profiles_of(profiles, library_id)
+    for profile in belong:
+        if profile["package"] not in packages:
+            profile_actions(plan, profile, env, "remove")
     storage = root / lib.STORAGE
     if delete_storage:
         with contextlib.suppress(OSError):
