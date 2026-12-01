@@ -337,9 +337,14 @@ install -m 755 "$repo/compat_tool/tools/lepton-google-play-gui" \
 # installer copies both to ~/.local/share/lepton-release-manager.
 install -m 755 "$repo/compat_tool/tools/lepton-release-manager" \
     "$tmp/payload/compat_tool/tools/lepton-release-manager"
-# The Leptron icon for the desktop and menu entries the installer adds.
+# The Leptron icon for the desktop and menu entries the installer adds, and
+# its badged variants for the utilities (install, update, manage, check).
 install -D -m 644 "$repo/extra/artwork/leptron-icon-black.svg" \
     "$tmp/payload/compat_tool/artwork/leptron-icon.svg"
+for badge in add update manage check; do
+    install -m 644 "$repo/extra/artwork/utilities/leptron-$badge-black.svg" \
+        "$tmp/payload/compat_tool/artwork/leptron-$badge.svg"
+done
 # Client customisation (stage, inject, adb, sysbake, package) reuses this
 # bundle's compiled assets and helpers. None needs an AOSP checkout.
 install -m 755 "$repo/compat_tool/tools/lepton-customize" \

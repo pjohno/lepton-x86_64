@@ -258,7 +258,8 @@ The installer:
 7. adds **Leptron: Install Game**, **Leptron: Manage Games**, **Leptron: Check
    Graphics** and **Leptron: Manage Installs** to the desktop and the
    application menu (Games), with the
-   Leptron icon; GApps
+   Leptron icon (Install Game, Check Graphics and Manage Installs carry a +,
+   display or spanner badge; Leptron: Tool Update an up-and-down arrow); GApps
    bundles also add **Lepton: Add Google game**, **Lepton: Google sign-in**,
    **Lepton: Add Google Play to Steam** and **Lepton: Google Play artwork**
    (see [GAPPS.md](GAPPS.md));

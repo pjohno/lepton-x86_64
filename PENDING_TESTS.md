@@ -281,6 +281,10 @@ On the `feature/library-management` branch, not in this release candidate:
 - Upgrade: **Leptron: Manage Games** appears once on the desktop and in the
   menu, opens by touch in Desktop Mode, and disappears when Manage Installs
   removes the last install. No profile is changed by the upgrade.
+- Icons: Manage Games has the plain Leptron icon; Install Game (+), Tool
+  Update (arrows), Manage Installs (spanner) and Check Graphics (display)
+  have their badges, in the menu and on the desktop, after a fresh install
+  and after upgrading over the previous test bundle.
 - Installed games: sizes and states shown; details match `leptron info`.
 - Reset a game started from Steam: confirmation lists `baked`, `internal` and
   `external/Android` and keeps the shortcut and shared files; the next
