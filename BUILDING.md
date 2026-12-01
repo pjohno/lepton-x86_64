@@ -461,7 +461,7 @@ It first checks this computer (`compat_tool/tools/lepton-host-check`, which
 only reads and never installs anything) and stops if something is missing:
 
 - **Podman** (rootless), **Gamescope**, **setfattr** (package `attr`),
-  **Python 3**, and **zenity** or **kdialog**;
+  **Python 3** (3.9 or newer), and **zenity** or **kdialog**;
 - **Android Binder (BinderFS)** support in the kernel. Lepton never loads
   kernel modules; check with `grep binder /proc/filesystems`;
 - the **native Steam** package, started once. Flatpak Steam cannot start

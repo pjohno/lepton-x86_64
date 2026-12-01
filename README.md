@@ -96,6 +96,8 @@ where you can reset or delete either.
 
 **Desktop PCs** with a **Wayland** desktop can install Leptron too. On Fedora
 GNOME and KDE Plasma, games run full screen with mouse and keyboard input.
+Leptron's tools need the system's **Python 3.9 or newer** (SteamOS 3 already
+has it; so do Debian 11, Ubuntu 22.04, RHEL 9 and later). No newer Python is needed.
 
 Steam Deck / AMD RADV is the established hardware-accelerated path. Intel Gen9
 (Skylake) and newer have experimental ANV/Iris support **only in bundles containing
@@ -466,6 +468,18 @@ installable bundle in five commands, on an x86_64 Linux computer with about
 
 ```bash
 bash image-14/tests/run-workflow-tests.sh
+```
+
+**Python compatibility.** Everything the bundle ships (`compat_tool/`, its
+inline `python3` snippets and `tests/runtime/{unpack-apkm,read-gsf-id}.py`) runs
+on the host's own Python and must work on **Python 3.9**. Don't use newer APIs
+such as `hashlib.file_digest` or `tomllib` (3.11), `match` statements,
+`zip(strict=)` or `X | Y` annotations evaluated at run time (3.10). Fedora's
+Python is newer, so also run the affected tests under 3.9, for example:
+
+```bash
+podman run --rm -v "$PWD:/src:ro,Z" -w /src -e PYTHONDONTWRITEBYTECODE=1 \
+    docker.io/library/python:3.9-slim python3 tests/test-android-library.py
 ```
 
 To check a built image, boot it and run an APK with `tests/runtime/run-apk.sh`
