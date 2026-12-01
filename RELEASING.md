@@ -106,7 +106,7 @@ commit (the bundle records the commit and whether the tree was clean):
 ```bash
 bash image-14/scripts/internal/deploy-compat-x86_64.sh --package-only --execute \
   --stage-dir "$VALIDATED_STAGE" --bundle-dir "$RELEASE_BUNDLE_DIR" \
-  --bundle-id v0.1.1-alpha
+  --bundle-id v0.4.0-beta.1
 ```
 
 This refreshes host runtime scripts and injected launcher hooks in a temporary
