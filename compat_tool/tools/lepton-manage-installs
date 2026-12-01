@@ -49,6 +49,7 @@ LINKS = {
     "lepton-add-game-gui": "compat_tool/tools/lepton-add-game-gui",
     "lepton-in-terminal": "compat_tool/tools/lepton-in-terminal",
     "lepton-manage-installs": "compat_tool/tools/lepton-manage-installs",
+    "lepton-manage-games": "compat_tool/tools/lepton-manage-games",
     "lepton-play": "compat_tool/tools/lepton-play",
     "lepton-run-apk": "tests/runtime/run-apk.sh",
 }
@@ -58,7 +59,7 @@ OBSOLETE_COMMANDS = dict({name: (relative,) for name, relative in LINKS.items()}
                          **{"lepton-library": ("compat_tool/tools/lepton-library",),
                             "lepton-release-manager": ("lepton-release-manager/lepton-release-manager",)})
 DESKTOP_ENTRIES = ("lepton-x86_64-add-game.desktop", "lepton-x86_64-gpu-check.desktop",
-                   "lepton-x86_64-manage-installs.desktop")
+                   "lepton-x86_64-manage-installs.desktop", "lepton-x86_64-manage-games.desktop")
 TITLE = "Leptron: Manage Installs"
 LEGACY, STEAM_COMPAT = "legacy", "steam-compat"
 REGISTRATION = "compatibilitytool.vdf"

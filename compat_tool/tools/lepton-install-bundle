@@ -648,6 +648,7 @@ ln -sfn -- "$DEST/tests/runtime/run-apk.sh" "$private_bin/lepton-run-apk"
 ln -sfn -- "$DEST/compat_tool/tools/lepton-add-game-gui" "$private_bin/lepton-add-game-gui"
 ln -sfn -- "$DEST/compat_tool/tools/lepton-in-terminal" "$private_bin/lepton-in-terminal"
 ln -sfn -- "$DEST/compat_tool/tools/lepton-manage-installs" "$private_bin/lepton-manage-installs"
+ln -sfn -- "$DEST/compat_tool/tools/lepton-manage-games" "$private_bin/lepton-manage-games"
 ln -sfn -- "$DEST/compat_tool/tools/lepton-play" "$private_bin/lepton-play"
 if [[ -x "$DEST/compat_tool/tools/leptron" ]]; then
     mkdir -p -- "$bin_dir"
@@ -665,16 +666,26 @@ pass "Tools for the menu entries: $private_bin"
 # file names never change, so an update replaces the entries in place.
 apps="$DATA_HOME/applications"
 mkdir -p -- "$apps"
-# The Leptron icon lives outside every versioned install (beside Leptron: Tool
-# Update), so removing an install never leaves the entries without it.
-# Bundles without the artwork keep the generic system icons.
-icon_add=applications-games icon_check=video-display icon_manage=edit-delete icon_update=system-software-update
-if [[ -f "$DEST/compat_tool/artwork/leptron-icon.svg" ]]; then
+# The Leptron icons live outside every versioned install (beside Leptron: Tool
+# Update), so removing an install never leaves the entries without them.
+# Install Game, Tool Update, Manage Installs and Check Graphics use the icon
+# with a badge (+, arrows, spanner, display); Manage Games the plain icon.
+# Bundles without the artwork keep the generic system icons; bundles with only
+# the plain icon use it everywhere.
+icon_add=applications-games icon_check=video-display icon_manage=edit-delete icon_games=applications-games
+icon_update=system-software-update
+artwork="$DEST/compat_tool/artwork"
+if [[ -f "$artwork/leptron-icon.svg" ]]; then
     icon_home="$DATA_HOME/lepton-release-manager"
     mkdir -p -- "$icon_home"
-    install -m 644 "$DEST/compat_tool/artwork/leptron-icon.svg" "$icon_home/.leptron-icon.svg.new"
-    mv -f -- "$icon_home/.leptron-icon.svg.new" "$icon_home/leptron-icon.svg"
-    icon_add="$icon_home/leptron-icon.svg" icon_check="$icon_add" icon_manage="$icon_add" icon_update="$icon_add"
+    for name in icon add update manage check; do
+        [[ -f "$artwork/leptron-$name.svg" ]] || continue
+        install -m 644 "$artwork/leptron-$name.svg" "$icon_home/.leptron-$name.svg.new"
+        mv -f -- "$icon_home/.leptron-$name.svg.new" "$icon_home/leptron-$name.svg"
+    done
+    icon_games="$icon_home/leptron-icon.svg"
+    badged() { if [[ -f "$artwork/leptron-$1.svg" ]]; then printf '%s' "$icon_home/leptron-$1.svg"; else printf '%s' "$icon_games"; fi; }
+    icon_add="$(badged add)" icon_update="$(badged update)" icon_manage="$(badged manage)" icon_check="$(badged check)"
 fi
 if command -v konsole >/dev/null 2>&1; then
     check_exec="konsole -e \"$private_bin/lepton-in-terminal\" \"$private_bin/lepton-run-apk\" --gpu-check --execute"; check_terminal=false
@@ -711,13 +722,24 @@ Icon=$icon_manage
 Terminal=false
 Categories=Game;
 DESKTOP
+cat > "$apps/lepton-x86_64-manage-games.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Leptron: Manage Games
+Comment=Reset, remove and clean up Android games, their data and the Android Library
+Exec="$private_bin/lepton-manage-games"
+Icon=$icon_games
+Terminal=false
+Categories=Game;
+DESKTOP
 desktop_dir="$HOME/Desktop"
 if [[ -d "$desktop_dir" ]]; then
-    for entry in lepton-x86_64-add-game.desktop lepton-x86_64-gpu-check.desktop lepton-x86_64-manage-installs.desktop; do
+    for entry in lepton-x86_64-add-game.desktop lepton-x86_64-gpu-check.desktop lepton-x86_64-manage-installs.desktop \
+                 lepton-x86_64-manage-games.desktop; do
         install -m 755 "$apps/$entry" "$desktop_dir/$entry"
     done
 fi
-pass "Menu entries: Leptron: Install Game, Leptron: Check Graphics, Leptron: Manage Installs"
+pass "Menu entries: Leptron: Install Game, Leptron: Manage Games, Leptron: Check Graphics, Leptron: Manage Installs"
 
 # Leptron: Tool Update lives outside every versioned install, so it
 # keeps working when all of them are removed. An older bundle never replaces a

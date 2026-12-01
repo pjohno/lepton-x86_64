@@ -13,13 +13,20 @@ Routine use:
 Updates are installed by Android on each profile's next launch (or apply).
 Android checks the signature and keeps the app's data. A refused update
 leaves the installed version and its data unchanged.
+
+Cleaning up (each shows what it would do with --dry-run, and asks first):
+  leptron profiles list                   every Lepton Android profile, its size and state
+  leptron profiles reset PROFILE          start a game afresh: delete its Android data
+  leptron profiles remove PROFILE         delete a profile and its folder
+  leptron profiles clean                  remove profiles whose shortcut or app is gone
+  leptron uninstall PACKAGE --purge       remove an app with its profiles and shortcuts
+  leptron library reset | remove          empty the library, or remove it altogether
 """
 import argparse
 import json
 import os
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -187,7 +194,7 @@ def print_info(report):
           "precedence over saved settings.")
 
 
-def location_report(found):
+def location_report(found, sizes=False):
     """The library location as data (status --json)."""
     if found is None:
         return dict(configured=False, path=None, available=False, reason=None, default=str(DEFAULT_LIBRARY))
@@ -197,8 +204,15 @@ def location_report(found):
         reason = None
     except lib.Unavailable as exc:
         reason = str(exc)
-    return dict(configured=True, path=str(root), available=reason is None, reason=reason,
-                default=str(DEFAULT_LIBRARY))
+    report = dict(configured=True, path=str(root), available=reason is None, reason=reason,
+                  default=str(DEFAULT_LIBRARY), apps_size=None, storage_size=None)
+    if reason is None and sizes:
+        # The library's own folders only: a library at the top of a drive
+        # shares it with other files, which are not the library's.
+        import android_profiles as profiles
+        report["apps_size"] = sum(profiles.disk_usage(directory)[0] for directory in lib.app_entries(root))
+        report["storage_size"] = profiles.disk_usage(root / lib.STORAGE)[0]
+    return report
 
 
 RELATIONS = {
@@ -350,6 +364,219 @@ def library_for_import(dry_run, yes):
     return root
 
 
+def apps_report(root):
+    """Every library app as data (list --json), for Leptron: Manage Games."""
+    import android_profiles as profiles
+    apps = []
+    for directory in lib.app_entries(root):
+        entry = {"package": directory.name, "name": directory.name, "error": None, "apk": None,
+                 "version_name": None, "version_code": None, "format": None, "candidate": None,
+                 "steam_shortcuts": [], "profiles": 0, "installed_profiles": 0,
+                 "size": profiles.disk_usage(directory)[0]}
+        try:
+            _, config, apk = lib.load_app(root, directory.name)
+            candidate = lib.load_candidate(directory, config)
+            receipts = lib.profile_receipts(directory)
+            entry.update(name=config["name"], apk=str(apk), version_name=config["version_name"],
+                         version_code=config["version_code"], format=config["format"],
+                         candidate=candidate and dict(version_name=candidate["config"]["version_name"],
+                                                      version_code=candidate["config"]["version_code"],
+                                                      rejected=bool(candidate["rejected"])),
+                         steam_shortcuts=list(lib.steam_shortcuts(apk)), profiles=len(receipts),
+                         installed_profiles=sum(1 for item in receipts if item.get("installed_version") is not None))
+        except (OSError, ValueError) as exc:
+            entry["error"] = str(exc)
+        apps.append(entry)
+    return apps
+
+
+def describe_profile(profile):
+    """One profile, for profiles info."""
+    import android_profiles as profiles
+    lines = [f"{profile['name'] or '(unnamed)'}  [{profile['id']}]",
+             f"  Folder:      {profile['path']}",
+             f"  Type:        {PROFILE_TYPES[profile['type']]}" + (" (shared)" if profile["shared"] else ""),
+             f"  Package:     {profile['package'] or 'unknown'}",
+             f"  Status:      {PROFILE_STATUS[profile['status']]}" +
+             (f": {profile['orphaned']}" if profile["orphaned"] else "")]
+    if profile["steam_appid"] is not None:
+        lines.append(f"  Steam AppID: {profile['steam_appid']} (in the Steam library {profile['steam_library']})")
+    for shortcut in profile["shortcuts"]:
+        lines.append(f"  Shortcut:    \"{shortcut['name']}\" (Steam account ID {shortcut['user']}) -> "
+                     f"{shortcut['exe']}{'' if shortcut['target_exists'] else ' (missing)'}")
+    if profile["shortcut_exists"] is False:
+        lines.append("  Shortcut:    none (deleted in Steam)")
+    if profile["library"]:
+        library = profile["library"]
+        lines.append(f"  Library:     {library['path'] or 'unknown location'} "
+                     f"({'available' if library['available'] else 'NOT AVAILABLE'}"
+                     f"{'' if library['configured'] else ', not the configured library'})")
+    if profile["apk_exists"] is not None:
+        lines.append(f"  App file:    {'present' if profile['apk_exists'] else 'missing'}")
+    size = profiles.human(profile["size"]) + ("" if profile["size_complete"] else " or more")
+    lines.append(f"  Disk use:    {size}")
+    lines.append(f"  Runtime:     {profile['tool'] or 'no installed tool'} "
+                 f"(fingerprint {(profile['fingerprint'] or 'none')[:16]})")
+    lines.append(f"  In use:      {profile['in_use']}" +
+                 (f" ({'; '.join(profile['in_use_reasons'])})" if profile["in_use_reasons"] else ""))
+    for problem in profile["problems"]:
+        lines.append(f"  Not deleted automatically: {problem}")
+    for name in profile["other_files"]:
+        lines.append(f"  Other file (kept): {name}")
+    return "\n".join(lines)
+
+
+PROFILE_TYPES = {"library": "Android Library app", "legacy": "sideloaded APK (before the library)",
+                 "google-play": "Google Play (all games installed from Google Play)",
+                 "steam-game": "Steam game", "unknown": "unknown app"}
+PROFILE_STATUS = {"ok": "in use by a shortcut or app", "orphaned": "ORPHANED", "in-use": "running",
+                  "ambiguous": "not positively Lepton's (never deleted automatically)",
+                  "interrupted": "an earlier removal was interrupted (profiles clean finishes it)",
+                  "library-unavailable": "its Android Library is not connected"}
+
+
+def print_profiles(data):
+    import android_profiles as profiles
+    if not data["profiles"]:
+        print("No Lepton Android profiles found.")
+    for profile in data["profiles"]:
+        size = profiles.human(profile["size"]) + ("" if profile["size_complete"] else "+")
+        print(f"{profile['id']:<40} {profile['type']:<12} {profile['status']:<20} {size:>10}  "
+              f"{profile['name'] or ''}" + (f" ({profile['package']})" if profile["package"] and
+                                            profile["package"] != profile["name"] else ""))
+    for item in data["stale_receipts"]:
+        print(f"Receipt of a missing profile: {item['profile']} (profiles clean removes it)")
+    for warning in data["warnings"]:
+        print(f"Note: {warning}")
+
+
+def run_plan(args, make_plan, library_root=None, libraries=()):
+    """Show a plan, ask, and carry it out: --dry-run only shows it; --yes
+    goes ahead (checking --expect, the digest a front end showed); in a
+    terminal the user is asked; otherwise it is refused."""
+    import android_profiles as profiles
+    expected = getattr(args, "expect", None)
+    if args.dry_run or not args.yes:
+        plan = make_plan(profiles.Environment(extra_libraries=libraries))
+        if args.json:
+            print(json.dumps(plan.as_json(), indent=4))
+            return 0
+        profiles.print_plan(plan, True)
+        if args.dry_run:
+            return 1 if plan.refusals else 0
+        if plan.refusals:
+            raise ValueError("Nothing was changed.")
+        if not plan.actions:
+            return 0
+        if not sys.stdin.isatty():
+            raise ValueError("Nothing was changed. Confirm with --yes.")
+        try:
+            answer = input("Go ahead? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in {"y", "yes"}:
+            raise ValueError("Cancelled; nothing was changed.")
+        expected = plan.digest
+    plan, messages = profiles.execute(make_plan, expected, library_root, libraries)
+    if args.json:
+        print(json.dumps({"schema_version": 1, "done": True, "digest": plan.digest, "messages": messages,
+                          "bytes": plan.bytes}, indent=4))
+        return 0
+    for message in messages:
+        print(message)
+    print(f"Done: {profiles.human(plan.bytes)} freed." if plan.actions else "Nothing to do.")
+    return 0
+
+
+def plan_options(action):
+    action.add_argument("--dry-run", action="store_true", help="Show what would be deleted and kept; change nothing")
+    action.add_argument("--yes", action="store_true", help="Go ahead without asking")
+    action.add_argument("--json", action="store_true", help="Print the plan (or with --yes the result) as JSON")
+    action.add_argument("--expect", metavar="DIGEST",
+                        help="With --yes: go ahead only if the plan's digest is still DIGEST")
+
+
+def profiles_command(args):
+    import android_profiles as profiles
+    if args.action in {"list", "info"}:
+        env = profiles.Environment(sizes=not getattr(args, "no_sizes", False))
+        found, stale = profiles.discover(env)
+        data = profiles.report(env, found, stale)
+        if args.action == "info":
+            profile = profiles.find(found, args.profile)
+            print(json.dumps(profile, indent=4) if args.json else describe_profile(profile))
+        else:
+            print(json.dumps(data, indent=4)) if args.json else print_profiles(data)
+        return 0
+    if args.action == "clean":
+        return run_plan(args, lambda env: profiles.clean_plan(env, *profiles.discover(env)))
+    return run_plan(args, lambda env: profiles.profile_plan(
+        env, profiles.discover(env)[0], args.profile, args.action, args.shared, getattr(args, "force", False)))
+
+
+def library_command(args):
+    import android_profiles as profiles
+    if args.path is not None:
+        root = Path(os.path.abspath(args.path.expanduser()))
+    else:
+        found = lib.configured()
+        if found is None:
+            raise ValueError("No Android Library is configured. Give the library's folder with --path.")
+        root = found[0]
+    if lib.marker_id(root) is None:
+        raise ValueError(f"No connected Android Library at {root} (no valid {lib.MARKER}). If it is on a "
+                         "removable drive, connect it first; an empty mount point is never taken for the "
+                         "library. Nothing was changed.")
+    return run_plan(args, lambda env: profiles.library_plan(
+        env, profiles.discover(env)[0], root, args.action, args.delete_container_storage, args.keep_shortcuts),
+        library_root=root, libraries=(root,))
+
+
+def uninstall_command(args, root):
+    import android_profiles as profiles
+    import lepton_steam
+    if not lib.PACKAGE.fullmatch(args.package) or not lib.is_app_entry(root / args.package):
+        raise ValueError(f"{args.package} is not in the Android Library at {root}")
+    purge = args.purge
+    if args.remove_artwork and not (args.remove_shortcuts or purge):
+        raise ValueError("--remove-artwork removes the artwork of the shortcuts it removes; add "
+                         "--remove-shortcuts (or use --purge)")
+
+    def make_plan(env):
+        plan = profiles.Plan("uninstall", args.package)
+        if lepton_steam.steam_running():
+            plan.refuse("Exit Steam before removing library apps. Steam may have unsaved shortcuts.")
+        profiles.app_actions(plan, env, profiles.discover(env)[0], root, lib.marker_id(root), args.package,
+                             args.remove_profiles or purge, args.remove_shortcuts or purge,
+                             args.remove_artwork or purge)
+        plan.notes.append("Container Storage is kept.")
+        return plan
+
+    if not args.dry_run and not args.yes and not sys.stdin.isatty() and not args.json:
+        raise ValueError(f"Removal deletes the APK, OBBs and library configuration at {root / args.package}"
+                         f"{', and the options chosen' if purge or args.remove_profiles or args.remove_shortcuts else ''}"
+                         ". Android profiles and Container Storage are kept unless asked. Confirm with --yes.")
+    return run_plan(args, make_plan, library_root=root)
+
+
+def remove_from_steam_command(args, root):
+    import android_profiles as profiles
+    import lepton_steam
+    if not lib.PACKAGE.fullmatch(args.package) or not lib.is_app_entry(root / args.package):
+        raise ValueError(f"{args.package} is not in the Android Library at {root}")
+
+    def make_plan(env):
+        plan = profiles.Plan("remove-from-steam", args.package)
+        if not profiles.shortcut_actions(plan, env, profiles.library_apk(root, args.package), args.remove_artwork):
+            plan.notes.append(f"No Steam shortcut points to {args.package}.")
+        plan.notes.append("The app and its Android profiles are kept; leptron add-to-steam adds it again.")
+        if plan.requires_steam_closed and lepton_steam.steam_running():
+            plan.refuse("Exit Steam first: Steam rewrites its shortcuts when it exits.")
+        return plan
+
+    return run_plan(args, make_plan)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -364,12 +591,14 @@ def main():
                            "as JSON; with --dry-run an occupied directory or the top folder of a drive is "
                            "reported instead of refused")
     commands.add_parser("status", help="Show the library, Container Storage and apps").add_argument(
-        "--json", action="store_true", help="Print only the library location and whether it is available")
+        "--json", action="store_true", help="Print only the library location, whether it is available and "
+                                            "the disk space its apps and Container Storage use")
     inspect = commands.add_parser("inspect", help="Show an APK or APKM file's identity and how it relates to "
                                   "the library; changes nothing")
     inspect.add_argument("file", type=Path)
     inspect.add_argument("--json", action="store_true")
-    commands.add_parser("list", help="List apps and check their library files")
+    commands.add_parser("list", help="List apps and check their library files").add_argument(
+        "--json", action="store_true", help="Print the apps as JSON")
     commands.add_parser("forget", help="Stop using the configured library; no files are deleted")
     for name in ("install", "update"):
         action = commands.add_parser(name, help="Copy an APK or APKM into the library" if name == "install" else
@@ -392,7 +621,7 @@ def main():
         "recover": "Finish an interrupted library file transaction",
         "restore-apk": "Make the previous library APK active again (installed apps are not downgraded)",
         "reinstall": "Reinstall the current APK in each profile on its next launch, keeping data",
-        "uninstall": "Remove library files while keeping Android profiles and Container Storage",
+        "uninstall": "Remove library files; with options also its profiles, Steam shortcuts and artwork",
         "config": "Inspect and edit per-app shared folders",
     }.items():
         action = commands.add_parser(name, help=description)
@@ -401,8 +630,20 @@ def main():
             action.add_argument("--json", action="store_true")
         else:
             action.add_argument("--dry-run", action="store_true")
-        if name in {"uninstall", "restore-apk"}:
+        if name == "restore-apk":
             action.add_argument("--yes", action="store_true", help="Confirm the file operation")
+        if name == "uninstall":
+            action.add_argument("--yes", action="store_true", help="Go ahead without asking")
+            action.add_argument("--json", action="store_true", help="Print the plan (or result) as JSON")
+            action.add_argument("--expect", metavar="DIGEST", help=argparse.SUPPRESS)
+            action.add_argument("--remove-profiles", action="store_true",
+                                help="Also delete the app's Android profiles (saves, sign-ins)")
+            action.add_argument("--remove-shortcuts", action="store_true",
+                                help="Also remove Steam shortcuts to the app (Steam must be closed)")
+            action.add_argument("--remove-artwork", action="store_true",
+                                help="With --remove-shortcuts: also delete those shortcuts' Steam artwork")
+            action.add_argument("--purge", action="store_true",
+                                help="All of the above: reclaim all storage the app uses")
         if name in {"run", "apply"}:
             action.add_argument("--tool")
             action.add_argument("--data-root", type=Path)
@@ -420,12 +661,58 @@ def main():
             add.add_argument("--path", type=Path, required=True)
             add.add_argument("--read-only", action="store_true")
             actions.add_parser("share-remove").add_argument("name")
+    action = commands.add_parser("remove-from-steam", help="Remove the app's Steam shortcuts (Steam must be "
+                                 "closed); the app and its profiles are kept")
+    action.add_argument("package")
+    action.add_argument("--remove-artwork", action="store_true", help="Also delete those shortcuts' Steam artwork")
+    plan_options(action)
+    group = commands.add_parser("profiles", help="List, reset and remove Android profiles (game data)")
+    actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
+    listing = actions.add_parser("list", help="Every Lepton profile: type, state, size")
+    listing.add_argument("--json", action="store_true")
+    listing.add_argument("--no-sizes", action="store_true", help="Skip measuring disk use (faster)")
+    info = actions.add_parser("info", help="Everything known about one profile")
+    info.add_argument("profile", help="Profile ID (from profiles list) or folder")
+    info.add_argument("--json", action="store_true")
+    for name, text in {"reset": "Delete the game's Android data (app, saves, sign-ins) so it starts afresh; "
+                                "the shortcut, library APK and the profile's shared files are kept",
+                       "remove": "Delete the profile and its Lepton folder; the shortcut and library APK are kept",
+                       "clean": "Remove orphaned profiles (shortcut deleted, app uninstalled) and finish "
+                                "interrupted removals"}.items():
+        action = actions.add_parser(name, help=text)
+        if name != "clean":
+            action.add_argument("profile", help="Profile ID (from profiles list) or folder")
+            action.add_argument("--shared", action="store_true",
+                                help="Confirm the shared Google Play profile (every Google Play game and the "
+                                     "Google sign-in)")
+        if name == "remove":
+            action.add_argument("--force", action="store_true",
+                                help="Also a folder that is not positively Lepton's: only the folders Lepton "
+                                     "creates in it are deleted")
+        plan_options(action)
+    group = commands.add_parser("library", help="Reset or remove the Android Library itself")
+    actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
+    for name, text in {"reset": "Uninstall every app with its profiles and shortcuts; the empty library stays",
+                       "remove": "Reset, then remove the library marker and setting, so a new library can "
+                                 "be made elsewhere"}.items():
+        action = actions.add_parser(name, help=text)
+        action.add_argument("--path", type=Path, help="The library's folder (default: the configured library); "
+                                                      "also a library used before, such as one at the top of "
+                                                      "an SD card")
+        action.add_argument("--delete-container-storage", action="store_true",
+                            help="Also delete Container Storage, which may hold your own files (kept by default)")
+        action.add_argument("--keep-shortcuts", action="store_true", help="Keep the apps' Steam shortcuts")
+        plan_options(action)
     args = parser.parse_args()
     cmd = args.command
+    if cmd == "profiles":
+        return profiles_command(args)
+    if cmd == "library":
+        return library_command(args)
     dry_run = getattr(args, "dry_run", False)
     if cmd == "status":
         if args.json:
-            print(json.dumps(location_report(lib.configured()), indent=4))
+            print(json.dumps(location_report(lib.configured(), sizes=True), indent=4))
             return 0
         return print_status(lib.configured())
     if cmd == "inspect":
@@ -476,9 +763,16 @@ def main():
                       "you pass --name.")
             print(f"Next: leptron add-to-steam {package}, or leptron run {package}")
         return 0
-    exclusive = (cmd in {"recover", "reinstall", "uninstall", "restore-apk", "config", "discard"} and not dry_run
+    if cmd == "uninstall":
+        return uninstall_command(args, root)
+    if cmd == "remove-from-steam":
+        return remove_from_steam_command(args, root)
+    exclusive = (cmd in {"recover", "reinstall", "restore-apk", "config", "discard"} and not dry_run
                  and getattr(args, "action", "") != "show")
     with lib.lock(root, exclusive):
+        if cmd == "list" and args.json:
+            print(json.dumps({"schema_version": 1, "library": str(root), "apps": apps_report(root)}, indent=4))
+            return 0
         if cmd == "list":
             failed = False
             for directory in lib.app_entries(root):
@@ -501,7 +795,7 @@ def main():
                 lib.commit_update(directory)
             print(f"{'Would finish' if dry_run else 'Finished'} the library file transaction for {args.package}")
             return 0
-        directory, config, apk = lib.load_app(root, args.package, verify=cmd not in {"uninstall", "info"})
+        directory, config, apk = lib.load_app(root, args.package, verify=cmd != "info")
         if cmd == "info":
             report = app_report(root, directory, config, apk)
             if args.json:
@@ -531,20 +825,6 @@ def main():
                 lib.atomic_json(directory / "config.json", dict(config, revision=uuid.uuid4().hex))
             print(f"{'Would schedule' if dry_run else 'Scheduled'} reinstallation on the next launch of each "
                   "managed profile. App data is kept.")
-        elif cmd == "uninstall":
-            if list(lib.steam_shortcuts(apk, removing=True)):
-                raise ValueError("Steam still points to this APK. Remove the shortcut in Steam and exit Steam first.")
-            if not dry_run:
-                if not args.yes:
-                    raise ValueError(f"Removal deletes the APK, OBBs and library configuration at {directory}. "
-                                     "Android profiles and Container Storage are kept. Confirm with --yes.")
-                lib.require_unmounted(directory)
-                trash = root / (".removed-" + uuid.uuid4().hex)
-                directory.rename(trash)
-                lib.sync_dir(root)
-                shutil.rmtree(trash)
-            print(f"{'Would remove' if dry_run else 'Removed'} {directory}. Android profiles and Container "
-                  "Storage are preserved.")
         elif cmd == "config":
             edit_config(args, root, directory, config)
         else:

@@ -98,6 +98,7 @@ The installer also adds these entries to the application menu and the desktop:
 | --- | --- |
 | **Leptron: Tool Update** | Later versions, updates and repair (below) |
 | **Leptron: Install Game** | Add an APK or APKM to Steam |
+| **Leptron: Manage Games** | Reset or remove games and their saves, clean up leftover game data, reset, remove or move the Android Library ([details](#removing-games-android-data-and-the-library)) |
 | **Leptron: Check Graphics** | Check the selected graphics driver |
 | **Leptron: Manage Installs** | Remove old installs |
 
@@ -254,9 +255,11 @@ The installer:
    `lepton-run-apk`, `lepton-manage-installs` and others) into
    `~/.local/share/lepton-commands/`. It removes the `lepton-*` commands
    earlier versions put in `~/.local/bin` (only links into Lepton installs);
-7. adds **Leptron: Install Game**, **Leptron: Check Graphics** and **Leptron:
-   Manage Installs** to the desktop and the application menu (Games), with the
-   Leptron icon; GApps
+7. adds **Leptron: Install Game**, **Leptron: Manage Games**, **Leptron: Check
+   Graphics** and **Leptron: Manage Installs** to the desktop and the
+   application menu (Games), with the
+   Leptron icon (Install Game, Check Graphics and Manage Installs carry a +,
+   display or spanner badge; Leptron: Tool Update an up-and-down arrow); GApps
    bundles also add **Lepton: Add Google game**, **Lepton: Google sign-in**,
    **Lepton: Add Google Play to Steam** and **Lepton: Google Play artwork**
    (see [GAPPS.md](GAPPS.md));
@@ -643,8 +646,11 @@ profile is reused whenever the runtime fingerprint matches. Otherwise the
 profile is refused and preserved, never migrated or reset automatically
 ([details](GAPPS.md#saved-data-and-separate-profiles)).
 
-To explicitly discard **only the selected game's `baked/` Android profile**,
-stop the game, back it up, then launch once with
+To start a game afresh, use **Leptron: Manage Games** or `leptron profiles
+reset` ([below](#removing-games-android-data-and-the-library)): it shows what
+is deleted first, and works without editing launch options. The older way
+remains. To explicitly discard **only the selected game's `baked/` Android
+profile**, stop the game, back it up, then launch once with
 `LEPTON_RESET_APP_DATA=true %command%` and remove that option immediately.
 This removes installed code, Android-private saves and Android system state in
 `baked/`. It retains `external/` shared storage and legacy `internal/` files;
@@ -736,6 +742,107 @@ so instead of changing it.
 use the same library APK but separate Android profiles, so their saves and
 settings are separate. Updates reach each profile on its next launch.
 
+## Removing games, Android data and the library
+
+You never need to delete anything in Steam's `compatdata` by hand. Open
+**Leptron: Manage Games** (desktop or Games menu) and choose one of its
+three pages:
+
+- **Installed games.** Each library game, with its version, where it is
+  installed and the space it uses. Tap a game to view its details, reset its
+  data, remove one of its profiles, remove its Steam shortcut, uninstall it
+  (keeping its saves) or remove it completely.
+- **Android profiles.** Every Lepton Android profile: library games (from
+  Steam or `leptron run`), APK shortcuts made before the library, Steam
+  games, and the shared Google Play profile, which is clearly marked. Tap
+  one for its folder and state, or to reset or delete it. "Find and clean
+  orphaned profiles" appears when there are any.
+- **Android Library.** Its location and the space used by games and
+  Container Storage. You can open the folder, clean up orphaned profiles,
+  reset or remove the library, forget it, or choose a new location.
+
+Before deleting anything, it shows what will be deleted, what will be kept
+and how much space is freed, and it asks. If anything changed in the
+meantime, it shows the new list instead. When Steam shortcuts change, it
+asks you to exit Steam, and it never closes or starts Steam itself.
+
+### What each choice does
+
+| Choice | Command | Deletes | Keeps |
+| --- | --- | --- | --- |
+| **Reset game data** | `leptron profiles reset ID` | The installed app and its Android data: saves, sign-ins, settings | The Steam shortcut, the library APK, your files in the profile's shared storage (Documents, Download…). The next launch installs the game again |
+| **Remove profile** | `leptron profiles remove ID` | The whole Android profile and its folder | The Steam shortcut (launching it starts a new, empty profile) and the library APK |
+| **Remove Steam shortcut** | `leptron remove-from-steam PACKAGE` | The game's Steam shortcuts | The game and its saves |
+| **Uninstall** | `leptron uninstall PACKAGE --remove-shortcuts` | The library files (APK, OBB files, staged and previous versions) and the Steam shortcuts | The Android profiles (saves). They then show as orphaned |
+| **Remove completely** | `leptron uninstall PACKAGE --purge` | All of the above, every Android profile of the game, and its Steam artwork | Container Storage |
+| **Clean orphaned profiles** | `leptron profiles clean` | Profiles whose Steam shortcut was deleted or whose game was uninstalled | Google Play, Steam games, profiles of a library whose drive is not connected, and anything not certainly Lepton's |
+| **Forget library** | `leptron forget` | Nothing: Leptron stops using the library | All files |
+| **Reset library** | `leptron library reset` | Every game, with its profiles and shortcuts | The empty library, ready for new games, and Container Storage |
+| **Remove library** | `leptron library remove` | As reset, then the library's marker and setting | Container Storage, and every file at its location that is not the library's |
+
+`leptron uninstall PACKAGE` with no options still deletes only the library
+files and refuses while a Steam shortcut uses them, as before. Container
+Storage may hold your own files, so it is deleted only when you choose
+**Delete it too** in Manage Games, or add `--delete-container-storage`.
+
+In a terminal, add `--dry-run` to any of these commands to see the list
+without changing anything. Without `--yes`, the command asks before going
+ahead. `leptron profiles list` shows the profile IDs; profiles of a Steam
+shortcut are `steam-<AppID>`, and those of `leptron run` are
+`standalone-<package>`.
+
+### Safety
+
+- A running game's profile is never changed. Neither is any profile while a
+  game is starting, while something is mounted inside it, or while Lepton
+  cannot ask Podman. Quit the game and try again.
+- Only folders that are certainly Lepton's are deleted. Proton prefixes and
+  Steam's other `compatdata` folders are never touched. A folder that only
+  looks like Lepton data is listed as "not Lepton's for certain" and kept.
+  Files you put inside a profile folder are kept, and so is the folder.
+- A library or Steam library on a disconnected SD card is never treated as
+  gone. Its games and profiles are kept until the card is back. An empty
+  mount point is never taken for the library.
+- The shared Google Play profile is never cleaned automatically. Deleting it
+  needs an extra confirmation (`--shared`), because it holds every game
+  installed from Google Play and your Google sign-in.
+- Steam shortcuts are changed only while Steam is closed. The previous
+  `shortcuts.vdf` is kept next to it as `shortcuts.vdf.leptron-backup`.
+- If a removal is interrupted (power loss, for example), the profile shows
+  "removal interrupted". Running the same command again, or **Clean orphaned
+  profiles**, finishes it.
+
+### Recovering from a library at the top of an SD card
+
+Earlier versions allowed an Android Library directly at the top of a card,
+for example `/run/media/deck/MySDCard`. New libraries can't be made there
+any more, but an existing one keeps working. To remove it and start again
+without touching the card's Steam games or other files:
+
+1. Quit all games.
+2. Open **Leptron: Manage Games** > **Android Library** > **Remove the
+   library**, and keep Container Storage unless you are sure it holds
+   nothing you need.
+3. Check the list it shows. The games, their profiles and shortcuts, and the
+   library marker go. The card's `steamapps` folder and anything else that
+   isn't the library's are listed under "Will keep". Confirm, after exiting
+   Steam if it asks.
+4. Choose **Choose a new library location**, or run `leptron init --path
+   "/run/media/deck/MySDCard/Android_Library"`, then install the games
+   again with **Leptron: Install Game**.
+
+The same in Konsole:
+
+```bash
+leptron library remove --dry-run      # what goes and what stays
+leptron library remove                # asks, then removes it
+leptron init --path "/run/media/deck/MySDCard/Android_Library"
+```
+
+If you already used `leptron forget` on that library, name it:
+`leptron library remove --path /run/media/deck/MySDCard`. The top folder of
+the card itself is never removed.
+
 ## Starting again from a clean slate
 
 To remove every Lepton install and trace from a Deck, run from the build
@@ -748,7 +855,11 @@ bash image-14/scripts/deck-clean-slate.sh --deck-ip 192.168.1.50 --execute   # r
 
 It removes installs, backups, Steam tool registrations, settings, command links,
 menu/desktop icons, downloaded bundles and stopped Lepton containers. Android app
-data (game saves) is kept unless you add `--game-data`. Delete the game shortcuts
+data (game saves) is kept unless you add `--game-data`. That option recognises
+game data as `leptron profiles` does, deletes only the folders Lepton creates,
+and lists look-alikes that it keeps. To remove only games and their data, use
+[Leptron: Manage Games](#removing-games-android-data-and-the-library)
+instead. Delete the game shortcuts
 in Steam yourself and restart Steam afterwards. On the Deck itself, use `--local`
 instead of `--deck-ip`.
 

@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Steam shortcut discovery shared by lepton-add-game and the Android Library.
 
-Only reads Steam's files. Writing shortcuts stays in lepton-add-game.
+Reads Steam's files. Adding shortcuts stays in lepton-add-game; removing one
+(remove_shortcuts, for leptron's uninstall and library reset) is here, and
+only while Steam is not running.
 """
 import importlib.machinery
 import importlib.util
@@ -9,8 +11,18 @@ import os
 from pathlib import Path
 import re
 import struct
+import tempfile
+import zlib
 
 TOOLS = Path(__file__).resolve().parent
+# Non-Steam shortcut AppIDs have the top bit set; store games never do.
+SHORTCUT_APPID = 0x80000000
+GOOGLE_PLAY_NAME = "Google Play (Lepton)"
+
+
+def proc_root():
+    # LEPTON_PROC_ROOT lets the tests describe processes without running any.
+    return Path(os.environ.get("LEPTON_PROC_ROOT") or "/proc")
 
 
 def manage_module():
@@ -28,7 +40,7 @@ def steam_root(required=True):
 
 
 def steam_running():
-    for entry in Path("/proc").iterdir():
+    for entry in proc_root().iterdir():
         if not entry.name.isdigit():
             continue
         try:
@@ -47,9 +59,11 @@ def cstr(data, index):
     return data[index:end].decode("utf-8"), end + 1
 
 
-def read_binary(data, spans=None):
+def read_binary(data, spans=None, entries=None):
     """Return shortcuts data, existing entry names, and root closing offset.
-    If given, spans receives {(entry, key): (start, end)} of string values."""
+    If given, spans receives {(entry, key): (start, end)} of string values,
+    and entries the list [(name, start, value start, end)] of the top-level
+    shortcut entries, in file order."""
     if not data:
         return {}, b"", 0
     if data[:11] != b"\x00shortcuts\x00":
@@ -58,13 +72,17 @@ def read_binary(data, spans=None):
     def node(pos, path=()):
         fields = {}
         while pos < len(data):
+            start = pos
             kind = data[pos]
             pos += 1
             if kind == 8:
                 return fields, pos
             key, pos = cstr(data, pos)
             if kind == 0:
+                value_start = pos
                 value, pos = node(pos, path + (key,))
+                if entries is not None and not path:
+                    entries.append((key, start, value_start, pos))
             elif kind == 1:
                 start = pos
                 value, pos = cstr(data, pos)
@@ -153,3 +171,139 @@ def shortcuts_for(target):
             if exe and Path(exe).resolve() == target:
                 yield {"user": user.name, "appid": entry.get("appid"), "name": entry.get("AppName"),
                        "launch_options": entry.get("LaunchOptions", "")}
+
+
+def shortcut_appid(target, name):
+    """The AppID Steam gives a non-Steam shortcut to TARGET named NAME. It
+    stays the same when the shortcut is renamed in Steam afterwards."""
+    return zlib.crc32(('"' + str(target) + '"' + name).encode("utf-8")) | SHORTCUT_APPID
+
+
+def google_play_target():
+    """The Google Play shortcut's target (lepton-add-game --google-play)."""
+    return Path.home() / ".local/share/lepton-google-play/google-play.lepton-launch"
+
+
+def google_play_appid():
+    return shortcut_appid(google_play_target(), GOOGLE_PLAY_NAME)
+
+
+def library_folders(steam):
+    """[(steamapps directory, available)] of every Steam library: Steam's own
+    and those listed in libraryfolders.vdf. A library on a disconnected drive
+    (or an empty mount point) is listed as unavailable, never skipped."""
+    found = [steam]
+    try:
+        text = (steam / "steamapps/libraryfolders.vdf").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    for match in re.finditer(r'"path"\s*"((?:[^"\\\n]|\\.)*)"', text, re.I):
+        path = Path(re.sub(r"\\(.)", r"\1", match.group(1)))
+        if path.is_absolute() and path not in found:
+            found.append(path)
+    result, seen = [], set()
+    for path in found:
+        apps = path / "steamapps"
+        key = os.path.realpath(apps)
+        if key in seen:
+            continue
+        seen.add(key)
+        # An empty mount point has no steamapps folder: unavailable.
+        result.append((apps, apps.is_dir()))
+    return result
+
+
+def all_shortcuts(steam):
+    """(shortcuts, complete): every non-Steam shortcut of every local Steam
+    account, as {"user", "appid", "name", "exe", "launch_options", "vdf"}.
+    COMPLETE is False when an account's shortcuts.vdf could not be read, so
+    a missing shortcut is then no evidence that it was deleted."""
+    result, complete = [], True
+    for user, _ in steam_users(steam):
+        vdf = user / "config/shortcuts.vdf"
+        if not vdf.exists() and not vdf.is_symlink():
+            continue
+        try:
+            if vdf.is_symlink() or not vdf.is_file():
+                raise ValueError("not a regular file")
+            entries, _, _ = read_binary(vdf.read_bytes())
+        except (OSError, ValueError, UnicodeError):
+            complete = False
+            continue
+        for entry in entries.values():
+            if isinstance(entry, dict) and isinstance(entry.get("appid"), int):
+                result.append({"user": user.name, "appid": entry["appid"], "name": entry.get("AppName", ""),
+                               "exe": entry.get("Exe", "").strip('"'),
+                               "launch_options": entry.get("LaunchOptions", ""), "vdf": str(vdf)})
+    return result, complete
+
+
+ARTWORK_SUFFIXES = ("", "p", "_hero", "_logo", "_icon")
+ARTWORK_EXTENSIONS = ("png", "jpg", "jpeg", "webp", "ico")
+
+
+def artwork_files(steam, user, appid):
+    """Steam library images of the non-Steam shortcut APPID of USER: files in
+    its config/grid named after that AppID only. Store games' artwork (AppIDs
+    without the shortcut bit) is never returned."""
+    if not isinstance(appid, int) or appid < SHORTCUT_APPID:
+        return []
+    grid = steam / "userdata" / str(user) / "config/grid"
+    if grid.is_symlink() or not grid.is_dir():
+        return []
+    names = {f"{appid}{suffix}.{ext}" for suffix in ARTWORK_SUFFIXES for ext in ARTWORK_EXTENSIONS}
+    names.add(f"{appid}.json")  # the logo position Steam saves
+    return sorted(grid / name for name in names
+                  if (grid / name).is_file() and not (grid / name).is_symlink())
+
+
+def remove_shortcuts(vdf, appids, expected=None):
+    """Remove the shortcut entries with these APPIDS from one account's
+    shortcuts.vdf, atomically, renumbering the remaining entries as Steam
+    does. EXPECTED, if given, maps an AppID to the target its shortcut must
+    still have; an entry whose target changed is kept. Returns the removed
+    AppIDs. A copy of the previous file is kept as shortcuts.vdf.leptron-backup.
+    Steam must not be running: it rewrites this file from memory on exit."""
+    if steam_running():
+        raise ValueError("Exit Steam first: Steam rewrites its shortcuts when it exits, which would undo "
+                         "the change. Nothing was changed.")
+    vdf = Path(vdf)
+    if vdf.is_symlink() or not vdf.is_file():
+        raise ValueError(f"Expected Steam's shortcuts file at {vdf}")
+    data = vdf.read_bytes()
+    spans = []
+    entries, _, _ = read_binary(data, entries=spans)
+    if len(spans) != len(entries):
+        raise ValueError(f"Unexpected fields in {vdf}; refusing to edit it. Nothing was changed.")
+    removed, kept = [], []
+    for name, start, value_start, end in spans:
+        entry = entries.get(name)
+        appid = entry.get("appid") if isinstance(entry, dict) else None
+        target = (entry.get("Exe", "").strip('"') if isinstance(entry, dict) else "")
+        if appid in appids and (expected is None or appid not in expected or
+                                os.path.realpath(target) == os.path.realpath(expected[appid])):
+            removed.append(appid)
+        else:
+            kept.append((start, value_start, end))
+    if not removed:
+        return []
+    body = b"".join(b"\x00" + str(index).encode() + b"\x00" + data[value_start:end]
+                    for index, (_, value_start, end) in enumerate(kept))
+    trailer = data[spans[-1][3]:]  # the map's closing byte(s)
+    payload = b"\x00shortcuts\x00" + body + trailer
+    read_binary(payload)  # never write a file this parser cannot read back
+    mode = vdf.stat().st_mode & 0o777
+    backup = vdf.with_name(vdf.name + ".leptron-backup")
+    for target, content in ((backup, data), (vdf, payload)):
+        fd, temp = tempfile.mkstemp(prefix=".leptron-", dir=vdf.parent)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(content)
+                out.flush()
+                os.fsync(out.fileno())
+            os.chmod(temp, mode)
+            os.replace(temp, target)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
+    return removed

@@ -55,7 +55,7 @@ echo 'level 7' > "$home/.local/share/Steam/steamapps/compatdata/2000000000/baked
 mkdir -p "$home/.steam" && ln -s ../.local/share/Steam "$home/.steam/root"
 env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" PATH="$work/bin:$PATH" \
     LEPTON_SKIP_HOST_CHECK=1 python3 -B - "$repo" "$out" "$home" <<'PY'
-import hashlib, importlib.machinery, importlib.util, json, os, subprocess, sys
+import hashlib, importlib.machinery, importlib.util, json, os, re, subprocess, sys
 from pathlib import Path
 repo, out, home = (Path(p) for p in sys.argv[1:])
 loader = importlib.machinery.SourceFileLoader("rm", str(repo / "compat_tool/tools/lepton-release-manager"))
@@ -134,9 +134,17 @@ check("Name=Leptron: Tool Update" in entry and str(manager) in entry, "manager m
 check(sorted(p.name for p in (home / ".local/bin").iterdir()) == ["leptron"], "leptron is the only command on PATH")
 SHORTCUTS = {"lepton-x86_64-add-game": "Leptron: Install Game", "lepton-x86_64-gpu-check": "Leptron: Check Graphics",
              "lepton-x86_64-manage-installs": "Leptron: Manage Installs",
+             "lepton-x86_64-manage-games": "Leptron: Manage Games",
              "lepton-release-manager": "Leptron: Tool Update"}
 icon = share / "lepton-release-manager/leptron-icon.svg"
 check(icon.read_bytes() == (repo / "extra/artwork/leptron-icon-black.svg").read_bytes(), "Leptron icon installed")
+# The utilities use the icon with a badge; Manage Games the plain icon.
+ICONS = {"lepton-x86_64-add-game": "add", "lepton-x86_64-gpu-check": "check",
+         "lepton-x86_64-manage-installs": "manage", "lepton-x86_64-manage-games": "icon",
+         "lepton-release-manager": "update"}
+for badge in ("add", "update", "manage", "check"):
+    check((share / ("lepton-release-manager/leptron-%s.svg" % badge)).read_bytes() ==
+          (repo / ("extra/artwork/utilities/leptron-%s-black.svg" % badge)).read_bytes(), "%s icon installed" % badge)
 
 def check_shortcuts():
     """Exactly one entry per shortcut in the menu and on the desktop, with the
@@ -147,7 +155,8 @@ def check_shortcuts():
         for name, title in SHORTCUTS.items():
             text = (folder / (name + ".desktop")).read_text()
             check(text.count("Name=") == 1 and "Name=%s\n" % title in text, "%s name: %s" % (name, text))
-            check("Icon=%s\n" % icon in text, "%s icon: %s" % (name, text))
+            check("Icon=%s\n" % (share / ("lepton-release-manager/leptron-%s.svg" % ICONS[name])) in text,
+                  "%s icon: %s" % (name, text))
             check("Lepton:" not in text, "old name left in " + name)
 
 check_shortcuts()
@@ -168,9 +177,10 @@ check(sorted(p.name for p in (steam / "compatibilitytools.d").glob("*.vdf")) ==
 for folder in (share / "applications", home / "Desktop"):
     for name in SHORTCUTS:
         path = folder / (name + ".desktop")
-        path.write_text(path.read_text().replace("Name=Leptron: ", "Name=Lepton: ").replace(
-            "Icon=%s" % icon, "Icon=applications-games"))
-icon.unlink()
+        text = path.read_text().replace("Name=Leptron: ", "Name=Lepton: ")
+        path.write_text(re.sub(r"Icon=.*", "Icon=applications-games", text))
+for old_icon in (share / "lepton-release-manager").glob("leptron-*.svg"):
+    old_icon.unlink()
 check(M.install(new, "lepton_x86_64_v0_1_0_alpha", UI(), T, keys=None) is True, "upgrade failed")
 check_shortcuts()
 

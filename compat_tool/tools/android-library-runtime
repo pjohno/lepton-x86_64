@@ -299,6 +299,12 @@ def profile_install(root, package, baked, context, obb):
         index.mkdir(mode=0o700, exist_ok=True)
         lib.real_dir(index)
         save = lambda: lib.atomic_json(receipt, state)  # noqa: E731
+        # The library this profile belongs to, so profile management can name
+        # it while its drive is disconnected.
+        library_id = lib.marker_id(root)
+        if library_id and (state.get("library") or {}).get("id") != library_id:
+            state["library"] = {"id": library_id, "path": str(root)}
+            save()
         try:
             report("applying")
             android.wait_ready()

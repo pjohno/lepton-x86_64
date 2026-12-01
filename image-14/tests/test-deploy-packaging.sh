@@ -114,6 +114,9 @@ done
 tar -xOf "$archive" ./tools/customize/internal/private_storage.py | cmp - "$repo/image-14/scripts/internal/private_storage.py"
 # The Leptron icon the installer gives the desktop and menu entries.
 tar -xOf "$archive" ./compat_tool/artwork/leptron-icon.svg | cmp - "$repo/extra/artwork/leptron-icon-black.svg"
+for badge in add update manage check; do
+    tar -xOf "$archive" "./compat_tool/artwork/leptron-$badge.svg" | cmp - "$repo/extra/artwork/utilities/leptron-$badge-black.svg"
+done
 # The Steam account choice the add-game and Google GUIs source.
 tar -xOf "$archive" ./compat_tool/tools/lepton-steam-account.sh | cmp - "$repo/compat_tool/tools/lepton-steam-account.sh"
 
@@ -191,12 +194,20 @@ grep -Fq '"from_oslist" "android"' "$vdf"
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game-gui")" == "$dest/compat_tool/tools/lepton-add-game-gui" ]]
 [[ -f "$dest/compat_tool/tools/lepton-steam-account.sh" ]]
 grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-add-game-gui\"" "$deck_home/.local/share/applications/lepton-x86_64-add-game.desktop"
-for entry in add-game:'Install Game' gpu-check:'Check Graphics' manage-installs:'Manage Installs'; do
-    file="$deck_home/.local/share/applications/lepton-x86_64-${entry%%:*}.desktop"
-    grep -Fqx "Name=Leptron: ${entry#*:}" "$file"
-    grep -Fqx "Icon=$deck_home/.local/share/lepton-release-manager/leptron-icon.svg" "$file"
+grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-manage-games\"" "$deck_home/.local/share/applications/lepton-x86_64-manage-games.desktop"
+[[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-manage-games")" == "$dest/compat_tool/tools/lepton-manage-games" ]]
+[[ -f "$dest/compat_tool/tools/android_profiles.py" ]]
+for entry in add-game:add:'Install Game' gpu-check:check:'Check Graphics' manage-installs:manage:'Manage Installs' \
+             manage-games:icon:'Manage Games'; do
+    IFS=: read -r name icon title <<< "$entry"
+    file="$deck_home/.local/share/applications/lepton-x86_64-$name.desktop"
+    grep -Fqx "Name=Leptron: $title" "$file"
+    grep -Fqx "Icon=$deck_home/.local/share/lepton-release-manager/leptron-$icon.svg" "$file"
 done
 cmp -s "$repo/extra/artwork/leptron-icon-black.svg" "$deck_home/.local/share/lepton-release-manager/leptron-icon.svg"
+for badge in add update manage check; do
+    cmp -s "$repo/extra/artwork/utilities/leptron-$badge-black.svg" "$deck_home/.local/share/lepton-release-manager/leptron-$badge.svg"
+done
 grep -Fq -- '--gpu-check --execute' "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
 grep -Fq "lepton-in-terminal\" \"$deck_home/.local/share/lepton-commands/lepton-run-apk\"" "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
 not grep -q -- '--hold' "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
