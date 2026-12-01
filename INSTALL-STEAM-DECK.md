@@ -2,8 +2,10 @@
 
 This guide gets Android games running from Steam on a Steam Deck with AMD
 hardware graphics. Leptron installs the **Lepton** compatibility tool, so
-Steam, the desktop shortcuts and this guide call it Lepton; the `leptron`
-command manages your Android apps. There are two ways to install:
+Steam and this guide call the runtime Lepton; the `leptron` command and the
+five **Leptron:** desktop utilities manage your Android apps. Leptron is in
+beta: the Steam Deck is the main target, and desktop Linux is experimental.
+There are two ways to install:
 
 - **[From GitHub Releases](#install-from-github-releases)**: for most people. No
   SSH, Git or developer tools are needed.
@@ -47,7 +49,7 @@ for Fedora, host requirements and the Gamescope debugging override.
 ## Install from GitHub Releases
 
 Releases are published at <https://github.com/pjohno/lepton-x86_64/releases>.
-Each release of version `VERSION` (for example `v0.1.0-alpha`) has these files:
+Each release of version `VERSION` (for example `v0.4.0-beta.1`) has these files:
 
 | File | Purpose |
 | --- | --- |
@@ -245,10 +247,10 @@ The installer:
    overwrite unless asked to replace), or with `--steam-compat` to
    `~/.steam/root/compatibilitytools.d/<install directory>` (see
    [below](#installing-into-steams-compatibility-tool-folder-optional));
-4. registers the Steam compatibility tool **lepton base-20261104 x86_64 (community)**.
+4. registers the Steam compatibility tool, for example **lepton v0.4.0-beta.1 x86_64 (community)**.
    The version comes first so it shows in Steam's narrow menus; bundles with
    GApps, NDK or Widevine add them after it, for example
-   **lepton v0.2.0-alpha x86_64 (community, GApps + NDK)**;
+   **lepton v0.4.0-beta.1 x86_64 (community, GApps + NDK)**;
 5. writes `~/.config/lepton-x86_64/<tool id>.env` and makes it the default;
 6. links `leptron` into `~/.local/bin`, the only command it puts on your
    `PATH`, and the tools the menu entries use (`lepton-add-game`,
@@ -402,7 +404,7 @@ tool, like a manually installed GE-Proton:
 
 ```text
 ~/.steam/root/compatibilitytools.d/
-└── lepton_x86_64_v0_2_0_alpha/
+└── lepton_x86_64_v0_4_0_beta_1/
     ├── compatibilitytool.vdf      # registers the tool ("install_path" ".")
     ├── toolmanifest.vdf           # starts ./lepton-x86_64-entry %verb%
     ├── lepton-x86_64-entry        # forwards to compat_tool/lepton-x86_64-entry

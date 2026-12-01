@@ -58,7 +58,7 @@ and the release keys into a new directory:
 
 ```bash
 mkdir -p ~/lepton-customize-bootstrap
-tar -xzf ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
+tar -xzf ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
   -C ~/lepton-customize-bootstrap \
   ./compat_tool/tools ./compat_tool/release-keys
 ```
@@ -121,15 +121,15 @@ mkdir -p ~/lepton-work
 
 ~/lepton-customize-bootstrap/compat_tool/tools/lepton-customize \
   --check \
-  --bundle ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
-  --checksum ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz.sha256 \
+  --bundle ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  --checksum ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz.sha256 \
   --stage-dir ~/lepton-work/my-custom-stage
 
 # Repeat with --execute to create the stage.
 ~/lepton-customize-bootstrap/compat_tool/tools/lepton-customize \
   --execute \
-  --bundle ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
-  --checksum ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz.sha256 \
+  --bundle ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  --checksum ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz.sha256 \
   --stage-dir ~/lepton-work/my-custom-stage
 ```
 
@@ -443,13 +443,13 @@ registration assets and source provenance:
 
 ```bash
 lepton-customize restore --execute \
-  --bundle ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
-  --checksum ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz.sha256 \
+  --bundle ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  --checksum ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz.sha256 \
   --stage-dir ~/lepton-work/restored-stage
 
 lepton-customize package --execute \
   --stage-dir ~/lepton-work/restored-stage \
-  --output-dir ~/lepton-work/bundles --bundle-id v0.2.0-alpha-repack
+  --output-dir ~/lepton-work/bundles --bundle-id v0.4.0-beta.1-repack
 ```
 
 Restore uses the same checksum/signature verification and secure extractor as
@@ -473,8 +473,8 @@ the bundle ID does not change the runtime fingerprint.
 ## Compare bundles
 
 ```bash
-lepton-compare-bundles lepton-x86_64-v0.2.0-alpha.tar.gz \
-  ~/lepton-work/bundles/lepton-x86_64-v0.2.0-alpha-repack.tar.gz \
+lepton-compare-bundles lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  ~/lepton-work/bundles/lepton-x86_64-v0.4.0-beta.1-repack.tar.gz \
   [--json report.json] [--all]
 ```
 
@@ -505,8 +505,8 @@ or the stage's own `compat_tool/tools/`). `C=~/lepton-customize-bootstrap/compat
 ```bash
 mkdir -p ~/lepton-work
 $C/lepton-customize --execute \
-  --bundle ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
-  --checksum ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz.sha256 \
+  --bundle ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  --checksum ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz.sha256 \
   --stage-dir ~/lepton-work/base-stage
 $C/lepton-customize inject --execute \
   --stage-dir ~/lepton-work/base-stage --output-stage ~/lepton-work/full-stage \
@@ -515,7 +515,7 @@ $C/lepton-customize inject --execute \
 $C/lepton-customize sysbake --execute --stage-dir ~/lepton-work/full-stage
 $C/lepton-customize package --execute --stage-dir ~/lepton-work/full-stage \
   --output-dir ~/lepton-work/bundles --bundle-id my-full-build
-$C/lepton-compare-bundles ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
+$C/lepton-compare-bundles ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
   ~/lepton-work/bundles/lepton-x86_64-my-full-build.tar.gz
 bash ~/lepton-work/bundles/lepton-x86_64-my-full-build.install.sh
 ```
@@ -524,13 +524,13 @@ bash ~/lepton-work/bundles/lepton-x86_64-my-full-build.install.sh
 
 ```bash
 $C/lepton-customize restore --execute \
-  --bundle ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
-  --checksum ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz.sha256 \
+  --bundle ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  --checksum ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz.sha256 \
   --stage-dir ~/lepton-work/restored-stage
 $C/lepton-customize package --execute --stage-dir ~/lepton-work/restored-stage \
-  --output-dir ~/lepton-work/bundles --bundle-id v0.2.0-alpha-repack
-$C/lepton-compare-bundles ~/Downloads/lepton-x86_64-v0.2.0-alpha.tar.gz \
-  ~/lepton-work/bundles/lepton-x86_64-v0.2.0-alpha-repack.tar.gz
+  --output-dir ~/lepton-work/bundles --bundle-id v0.4.0-beta.1-repack
+$C/lepton-compare-bundles ~/Downloads/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  ~/lepton-work/bundles/lepton-x86_64-v0.4.0-beta.1-repack.tar.gz
 # RESULT: identical Android rootfs, sysbake, xattrs and fingerprint inputs;
 #         differences are confined to launcher/tooling/metadata.
 ```
@@ -637,7 +637,7 @@ Optional real-data checks on Fedora:
 LEPTON_TEST_COMPLETE_BUNDLE=/path/lepton-x86_64-ID.tar.gz [LEPTON_TEST_ALLOW_UNSIGNED=1] \
   python3 -B tests/test-customize-package.py LocalBundleIntegration
 # Workflow A with real Podman, Weston, BinderFS and an Android boot
-LEPTON_TEST_BASE_BUNDLE=/path/lepton-x86_64-v0.2.0-alpha.tar.gz \
+LEPTON_TEST_BASE_BUNDLE=/path/lepton-x86_64-v0.4.0-beta.1.tar.gz \
 LEPTON_TEST_GOOGLE_INPUTS=/path/google-inputs [LEPTON_TEST_COMPONENTS="ndk gapps widevine"] \
   python3 -B tests/test-customize-package.py LocalSysbakeIntegration
 ```

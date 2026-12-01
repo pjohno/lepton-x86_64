@@ -31,12 +31,13 @@ the game the same way afterwards.
 Leptron builds upon [Valve's Lepton](https://gitlab.steamos.cloud/frame-public/lepton)
 and the [Waydroid](https://waydro.id) project. It ports Lepton to x86_64 PCs
 and the Steam Deck and adds the `leptron` command for managing your Android
-apps. Lepton is still the compatibility tool that runs them, so Steam and
-Leptron's desktop shortcuts show the name **Lepton**.
+apps. Lepton is still the compatibility tool that runs them, so Steam's
+list of compatibility tools shows the name **Lepton**.
 
-> **Independent community project.** Leptron is not affiliated with,
-> supported by, or endorsed by Valve. It is experimental. It targets the
-> Steam Deck; other computers are experimental.
+> **Independent community project, in beta.** Leptron is not affiliated
+> with, supported by, or endorsed by Valve. It targets the Steam Deck;
+> desktop Linux, hardware video decoding and the optional components you
+> build yourself (Google Play, ARM64 translation, Widevine) are experimental.
 >
 > **AI Assistance Disclosure.** AI tools have been used to aid development
 > in this repo. I (as author) maintain responsibility for the code, and
@@ -93,6 +94,13 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
 Later versions, updates and repairs: double-tap
 **Leptron: Tool Update**
 ([details](INSTALL-STEAM-DECK.md#later-versions-updates-and-repair)).
+**Leptron: Manage Installs** removes older installs; game data is never
+deleted with them.
+
+The installer adds five desktop and menu entries: **Leptron: Install Game**
+(add a game), **Leptron: Manage Games** (games, their data and the library),
+**Leptron: Tool Update**, **Leptron: Check Graphics** and **Leptron: Manage
+Installs**.
 
 ## Add and play a game
 
@@ -337,8 +345,10 @@ Properties > Launch Options, followed by `%command%`:
   and Intel images with patches 0013 and 0014 use gralloc BLOB buffers without
   host heap access; older images require accessible host DMA-BUF heap access,
   otherwise Codec2 stays off.
-  Software rendering can use BLOB buffers. AVC/video output problems remain;
-  YouTube video playback is not established ([media details](GAPPS.md#media-decoder-selection)).
+  Software rendering can use BLOB buffers
+  ([media details](GAPPS.md#media-decoder-selection)). Video uses Android's
+  software decoders by default; playback in apps such as YouTube is not
+  established.
 - Optional hardware video decoding (VA-API), off by default:
   `LEPTON_VIDEO_HWACCEL=true` in an app's launch options decodes H.264, HEVC
   (including Main10), VP9 and, on AMD, AV1 on the GPU
@@ -369,6 +379,17 @@ Compatibility varies from game to game: see the [tested games](GAMES.md).
   is not supported. With several monitors or
   fractional scaling, Android may get the wrong screen size; set
   `LEPTON_RESOLUTION`.
+- **No migration of earlier games.** Shortcuts made by earlier versions
+  straight to a downloaded APK keep working with their saves, but are not
+  moved into the Android Library. Installing the same game into the library
+  starts a new, separate profile ([details](#steam-standalone-launches-and-older-shortcuts)).
+- **Android data belongs to one Android runtime.** A game's data records the
+  Android image and sysbake that created it (its runtime fingerprint). A
+  Lepton tool with a different runtime refuses to start the game and keeps
+  the data; select the tool that created it, or reset the game's data
+  ([details](INSTALL-STEAM-DECK.md#game-data-between-launches)).
+- **Hardware video decoding** (`LEPTON_VIDEO_HWACCEL=true`) is experimental
+  and tested with VLC; HDR is shown as SDR.
 
 ## Documentation
 

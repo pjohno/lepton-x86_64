@@ -1,7 +1,8 @@
 # Hardware video decoding (VA-API): status
 
-Status on 2026-11-24 for branch `feature/video-vaapi`, ready for review and
-not merged. The branch started from `main` at `39d77f3`. The full
+Status on 2026-11-24, when branch `feature/video-vaapi` (started from `main`
+at `39d77f3`) was finished; it was merged into `main` (PR #38) and is part of
+v0.4.0-beta. The full
 description, results and testing steps are in [video-vaapi.md](video-vaapi.md).
 
 ## Where it stands
