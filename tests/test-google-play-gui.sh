@@ -8,7 +8,7 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 mkdir -p "$work/tools" "$work/bin" "$work/home/Downloads"
-cp "$repo/compat_tool/tools/lepton-google-play-gui" "$work/tools/"
+cp "$repo/compat_tool/tools/lepton-google-play-gui" "$repo/compat_tool/tools/lepton-steam-account.sh" "$work/tools/"
 gui="$work/tools/lepton-google-play-gui"
 U1="$work/Steam/userdata/123" U2="$work/Steam/userdata/456"
 
@@ -47,7 +47,7 @@ case "$1" in
               [[ -n "${NO_ON:-}" && "$text" =~ $NO_ON ]] && exit 1; exit 0 ;;
   --file-selection) answer="$(head -n 1 "$PICKS")"; sed -i 1d "$PICKS"
               [[ "$answer" != CANCEL && -n "$answer" ]] || exit 1; printf '%s\n' "$answer" ;;
-  --list) printf '%s\n' "$LIST_PICK" ;;
+  --list) printf '%s\n' "$@" > "$UI_LOG.list"; printf '%s\n' "$LIST_PICK" ;;
   --info|--error) printf '%s\n---\n' "$text" >> "$UI_LOG.$1" ;;
 esac
 SH
@@ -58,7 +58,7 @@ case " $* " in
   *' --yesno '*) [[ -n "${NO_ON:-}" && "$*" =~ $NO_ON ]] && exit 1; exit 0 ;;
   *' --getopenfilename '*) answer="$(head -n 1 "$PICKS")"; sed -i 1d "$PICKS"
               [[ "$answer" != CANCEL && -n "$answer" ]] || exit 1; printf '%s\n' "$answer" ;;
-  *' --radiolist '*) printf '%s\n' "$LIST_PICK" ;;
+  *' --radiolist '*) printf '%s\n' "$@" > "$UI_LOG.radiolist"; printf '%s\n' "$LIST_PICK" ;;
 esac
 SH
 printf '#!/bin/sh\necho steam >> "$UI_LOG.steam"\n' > "$work/bin/steam"
@@ -67,7 +67,7 @@ reset() { rm -f "$work/log" "$work/ui"* "$work/status"; : > "$work/picks"; }
 picks() { printf '%s\n' "$@" > "$work/picks"; }
 run() { env HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" LEPTON_DIALOG="${UI:-zenity}" LOG="$work/log" \
             UI_LOG="$work/ui" STATUS="$work/status" PICKS="$work/picks" U1="$U1" \
-            USERS="${USERS:-$U1	Player One
+            USERS="${USERS-$U1	123	Player One
 }" "$@" bash "$gui" ${GUI_ARGS:-}; }
 calls() { grep -c -- "$1" "$work/log" || true; }
 
@@ -78,35 +78,51 @@ grep -q 'Would you like to add Google Play to your Steam library' "$work/ui.full
 
 # Accepted; artwork skipped: validate, ask for Steam to be closed, then add.
 reset; NO_ON='Optional: Steam library artwork' GUI_ARGS=--offer run
-grep -qx -- '--google-play --dry-run' "$work/log"
-grep -qx -- '--google-play' "$work/log"
-[[ "$(calls '--userdata')" == 0 ]]
+grep -qx -- "--google-play --userdata $U1 --dry-run" "$work/log"
+grep -qx -- "--google-play --userdata $U1" "$work/log"
+# One account: used without a list, but named in every call that uses it.
+[[ ! -e "$work/ui.list" ]]
+[[ "$(grep -vc -- '--list-users\|--status' "$work/log")" == "$(calls "--userdata $U1")" ]]
 grep -q 'Steam must be fully closed before Lepton changes its library' "$work/ui.full"
 # The user confirms Steam is closed before Steam's files are changed.
-[[ "$(grep -n 'Ready to add' "$work/ui" | cut -d: -f1)" -lt "$(grep -n '^CHANGE --google-play$' "$work/ui" | cut -d: -f1)" ]]
+[[ "$(grep -n 'Ready to add' "$work/ui" | cut -d: -f1)" -lt "$(grep -n "^CHANGE --google-play --userdata $U1\$" "$work/ui" | cut -d: -f1)" ]]
 grep -q 'Google Play (Lepton) was added to Steam' "$work/ui.--info"
 grep -q 'safe to start Steam again' "$work/ui.--info"
-not_order=$(awk '/--google-play --dry-run/{d=NR} /^--google-play$/{a=NR} END{print (d<a)?"ok":"bad"}' "$work/log")
+not_order=$(awk '/--google-play --userdata .* --dry-run/{d=NR} /^--google-play --userdata [^ ]*$/{a=NR} END{print (d<a)?"ok":"bad"}' "$work/log")
 [[ "$not_order" == ok ]]
 
 # Several Steam accounts: the user picks one, and every call names it.
-reset; USERS="$U1	Player One
-$U2	Player Two
+reset; USERS="$U1	123	Player One
+$U2	456	Player Two
 " LIST_PICK="$U2" NO_ON='Optional: Steam library artwork' run
 grep -qx -- "--google-play --userdata $U2 --dry-run" "$work/log"
 grep -qx -- "--google-play --userdata $U2" "$work/log"
 [[ "$(grep -c -- '--userdata' "$work/log")" == 2 ]]
-reset; USERS="$U1	Player One
-$U2	Player Two
+grep -Fqx -- '--text=Add Google Play for which Steam account?' "$work/ui.list"
+[[ "$(grep -A2 -Fx "$U2" "$work/ui.list" | tr '\n' '|')" == "$U2|Player Two|456|" ]]
+reset; USERS="$U1	123	Player One
+$U2	456	Player Two
 " LIST_PICK='' run
-[[ "$(calls '--google-play --dry-run')" == 0 ]] || fail 'no account chosen but continued'
+[[ "$(calls '--dry-run')" == 0 ]] || fail 'no account chosen but continued'
+[[ ! -e "$work/ui.--error" ]] || fail 'cancelling the account list showed an error'
+# The second account already has Google Play: its status, not the first's, is used.
+reset; printf '%s\t-\t\n%s\t3000000002\tPlay Two\t\n' "$U1" "$U2" > "$work/status"
+USERS="$U1	123	Sam
+$U2	456	Sam
+" LIST_PICK="$U2" NO_ON='Import Steam library artwork for it now' run
+grep -q 'already in your Steam library ("Play Two")' "$work/ui.--info"
+[[ "$(grep -A2 -Fx "$U1" "$work/ui.list" | tr '\n' '|')" == "$U1|Sam|123|" ]]
+# No Steam account: start Steam and sign in.
+reset; USERS='' run && fail 'no account accepted' || true
+grep -q 'No Steam account was found' "$work/ui.--error"
+[[ "$(calls '--google-play')" == 0 ]]
 
 # Artwork: portrait chosen, horizontal skipped, a bad hero then skipped,
 # logo chosen, icon skipped. One import call with only the valid files.
 reset; picks "$work/home/Downloads/cover.png" CANCEL "$work/home/Downloads/bad.png" \
              "$work/home/Downloads/logo.png" CANCEL
 NO_ON='cannot be used as the Hero' run
-grep -qx -- "--google-play --artwork-only --artwork portrait=$work/home/Downloads/cover.png --artwork logo=$work/home/Downloads/logo.png" "$work/log"
+grep -qx -- "--google-play --userdata $U1 --artwork-only --artwork portrait=$work/home/Downloads/cover.png --artwork logo=$work/home/Downloads/logo.png" "$work/log"
 grep -q 'steamgriddb.com/game/5451976' "$work/ui.full"
 grep -q 'Lepton does not download or include artwork' "$work/ui.full"
 grep -q 'Artwork imported. It is now safe to start Steam again' "$work/ui.--info"
@@ -118,10 +134,10 @@ grep -q 'Artwork imported. It is now safe to start Steam again' "$work/ui.--info
 reset; printf '%s\t3000000001\tMy Store\tportrait,hero\n' "$U1" > "$work/status"
 picks CANCEL "$work/home/Downloads/new-hero.png" CANCEL CANCEL   # horizontal, hero, logo, icon
 NO_ON='already has a Portrait' run
-[[ "$(calls '^--google-play$')" == 0 ]] && [[ "$(calls '--dry-run$')" == 0 ]]
+[[ "$(calls "^--google-play --userdata $U1\$")" == 0 ]] && [[ "$(calls '--dry-run$')" == 0 ]]
 grep -q 'already in your Steam library ("My Store")' "$work/ui.--info"
 grep -q 'already has a Hero' "$work/ui.full"
-grep -qx -- "--google-play --artwork-only --artwork hero=$work/home/Downloads/new-hero.png --replace-artwork hero" "$work/log"
+grep -qx -- "--google-play --userdata $U1 --artwork-only --artwork hero=$work/home/Downloads/new-hero.png --replace-artwork hero" "$work/log"
 reset; printf '%s\t3000000001\tGoogle Play (Lepton)\t\n' "$U1" > "$work/status"
 NO_ON='Import Steam library artwork for it now' run
 [[ "$(wc -l < "$work/log")" == 2 ]]   # list users + status only
@@ -133,7 +149,7 @@ reset; printf '%s\t3000000001\tGoogle Play (Lepton)\t\n' "$U1" > "$work/status"
 picks CANCEL CANCEL CANCEL CANCEL "$work/home/Downloads/icon.png"
 GUI_ARGS=--artwork run
 grep -q 'Steam must be fully closed' "$work/ui.full"
-grep -qx -- "--google-play --artwork-only --artwork icon=$work/home/Downloads/icon.png" "$work/log"
+grep -qx -- "--google-play --userdata $U1 --artwork-only --artwork icon=$work/home/Downloads/icon.png" "$work/log"
 reset; printf '%s\t3000000001\tGoogle Play (Lepton)\t\n' "$U1" > "$work/status"
 NO_ON='Steam must be fully closed' GUI_ARGS=--artwork run
 [[ "$(calls '--artwork-only')" == 0 ]]
@@ -143,13 +159,26 @@ NO_ON='Steam must be fully closed' GUI_ARGS=--artwork run
 reset; if FAKE_ADD_FAIL=1 run; then fail 'add failure reported success'; fi
 grep -q "Steam's shortcuts were not changed" "$work/ui.--error"
 reset; NO_ON='Ready to add' run
-[[ "$(calls '^--google-play$')" == 0 ]]
+[[ "$(calls "^--google-play --userdata $U1\$")" == 0 ]]
 grep -q 'Google Play was not added' "$work/ui.--info"
 
 # kdialog works too.
 reset; UI=kdialog NO_ON='Optional: Steam library artwork' run
-grep -qx -- '--google-play' "$work/log"
+grep -qx -- "--google-play --userdata $U1" "$work/log"
+reset; UI=kdialog USERS="$U1	123	Player One
+$U2	456	
+" LIST_PICK="$U2" NO_ON='Optional: Steam library artwork' run
+grep -qx -- "--google-play --userdata $U2" "$work/log"
+[[ "$(tr '\n' '|' < "$work/ui.radiolist")" == "--title|Lepton: Google Play|--radiolist|Add Google Play for which Steam account?|$U1|Player One (account ID 123)|off|$U2|Steam account ID 456|off|" ]]
+# Artwork later for the second account: the prompt says so and the import names it.
+reset; printf '%s\t-\t\n%s\t3000000002\tGoogle Play (Lepton)\t\n' "$U1" "$U2" > "$work/status"
+picks CANCEL CANCEL CANCEL CANCEL "$work/home/Downloads/icon.png"
+UI=kdialog USERS="$U1	123	Player One
+$U2	456	Player Two
+" LIST_PICK="$U2" GUI_ARGS=--artwork run
+grep -Fqx 'Import Google Play artwork for which Steam account?' "$work/ui.radiolist"
+grep -qx -- "--google-play --userdata $U2 --artwork-only --artwork icon=$work/home/Downloads/icon.png" "$work/log"
 
 [[ ! -e "$work/ui.steam" ]] || fail 'GUI started Steam'
 grep -Eq '^[^#]*\bsteam\b +-' "$gui" && fail 'GUI invokes steam'
-echo 'PASS: Google Play GUI: offer, add after Steam is closed, accounts, optional/invalid/existing artwork, later import, failures, kdialog; never runs Steam'
+echo 'PASS: Google Play GUI: offer, add after Steam is closed, accounts (one, several, same or no names, none, cancel), optional/invalid/existing artwork, later import, failures, kdialog; never runs Steam'

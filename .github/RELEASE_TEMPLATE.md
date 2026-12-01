@@ -1,8 +1,12 @@
-# Lepton x86_64 {{VERSION}}
+# Leptron {{VERSION}}
 
-**Experimental.** Lepton x86_64 is a community Steam compatibility tool that runs
-Android 14 games (APK and APKM) from Steam on x86_64 Linux. It is not made or
-supported by Valve.
+**Run Android games and applications on Linux and Steam Deck.**
+
+**Experimental.** Leptron is an independent community project that runs
+Android 14 games and apps (APK and APKM) on x86_64 Linux, from Steam or with
+the `leptron` command. It builds on Valve's Lepton, installed as a Steam
+compatibility tool, and on Waydroid. It is not affiliated with or endorsed by
+Valve.
 
 - Version: `{{VERSION}}`
 - Source commit: `{{COMMIT}}`
@@ -49,7 +53,7 @@ guarantee application playback. Consult the release's recorded hardware results.
 
 The installer needs an internet connection; it doesn't need root or a password.
 
-**Later versions:** open **Lepton: Install / Update / Repair** from the desktop or
+**Later versions:** open **Leptron: Tool Update** from the desktop or
 the application menu.
 
 See [INSTALL-STEAM-DECK.md](https://github.com/pjohno/lepton-x86_64/blob/{{COMMIT}}/INSTALL-STEAM-DECK.md)
@@ -83,4 +87,40 @@ for details, including installing by double-click.
   Wayland have been tested, and SELinux-enforcing systems need the one-time policy module (see
   Supported hardware).
 
-<!-- Maintainer: replace this comment with the changes since the previous release. -->
+## Changes since the previous release
+
+- **The Android Library: one place for your sideloaded games.** Both
+  **Leptron: Install Game** and the new `leptron` command install APK and
+  APKM files into the Android Library (`~/Android_Library`, or a folder you
+  choose the first time, such as an ext4 SD card). Android installs each game
+  natively and keeps its data when it is updated: choosing a newer file in
+  Install Game, or `leptron update`, stages an update, and a refused update or
+  an older file changes nothing. Steam shortcuts point to the library's copy,
+  so the downloaded file is no longer needed. A game's Steam shortcut and
+  `leptron run` use separate Android profiles.
+- **Shortcuts from earlier versions keep working.** Steam shortcuts that
+  earlier versions of Install Game made straight to a downloaded APK still
+  launch, with their saves; Leptron never changes or deletes them, and no
+  longer creates new ones. Installing such a game into the library gives it a
+  new shortcut and a new Android profile. Steam-distributed Android games and
+  Google Play are not affected.
+- **Leptron name and shortcuts.** The desktop and menu entries are now
+  **Leptron: Install Game**, **Tool Update**, **Check Graphics** and **Manage
+  Installs**, with the Leptron icon; upgrading replaces the old entries.
+  `leptron` is the only command added to your `PATH`. The Steam compatibility
+  tool keeps its name.
+- **Library safety.** A folder that already holds other files becomes the
+  library only after you confirm, and its files are kept. FAT32, exFAT and
+  NTFS drives are refused before anything is created. An update interrupted
+  while the library's files were being replaced is finished by the next
+  launch.
+- **Several Steam accounts on one computer**
+  ([#43](https://github.com/pjohno/lepton-x86_64/issues/43)): **Leptron:
+  Install Game** no longer fails with "Found 3 Steam users; specify
+  --userdata". With more than one Steam account it shows a tap-only list of
+  the accounts, by profile name and account ID; with one account it uses it
+  without asking. Cancelling the list changes nothing. The Google Play and
+  Google game tools use the same list. In a terminal, `leptron add-to-steam`
+  without `--userdata` now lists the accounts and the option to choose one.
+
+<!-- Maintainer: add the other changes since the previous release to the list above, and empty it after publishing. -->

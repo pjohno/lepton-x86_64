@@ -290,7 +290,7 @@ function lepton_array_has()
 function lepton_shared_protected_paths()
 {
     local P
-    for P in "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
+    for P in "${LEPTON_LIBRARY_CONFIGURED:-}" "${LEPTON_LIBRARY_ROOT:-}" "${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64" "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
              "${LEPTON_DIR:+${LEPTON_DIR}/..}" "${LEPTON_DATA_DIR:-}" \
              "${XDG_DATA_HOME:-${HOME}/.local/share}/lepton-compat-data"; do
         [[ -n "${P}" ]] && PROTECTED+=("$(realpath -m -- "${P}")")
@@ -443,6 +443,10 @@ function lepton_shared_name_ok()
         ERRORS+=("'${ITEM}': '${NAME}' can't be a shared-storage folder name. Give a plain name, as Name=/path (no / \\ : * ? \" < > |, not starting with . or -, at most 64 characters)")
         return 1
     fi
+    if [[ -n "${LEPTON_LIBRARY_CONFIGURED:-}${LEPTON_LIBRARY_ROOT:-}" && "${NAME,,}" == "container storage" ]]; then
+        ERRORS+=("'${ITEM}': Container Storage is reserved by the Android Library")
+        return 1
+    fi
     if lepton_array_has "${NAME,,}" "${LEPTON_SHARED_RESERVED_NAMES[@]}"; then
         ERRORS+=("'${ITEM}': ${NAME} is kept for Android's app data; give it another name, as Books=/path")
         return 1
@@ -556,6 +560,18 @@ function lepton_shared_link_is_ours()
     return 1
 }
 
+# Android's init mounts tmpfs over these, hiding host paths mounted there.
+LEPTON_SHARED_HIDDEN_ROOTS=(/mnt /tmp)
+
+function lepton_android_hides()
+{
+    local ROOT
+    for ROOT in "${LEPTON_SHARED_HIDDEN_ROOTS[@]}"; do
+        [[ "$1" != "$ROOT"/* ]] || return 0
+    done
+    return 1
+}
+
 # Bring shared storage folder TARGET (the profile's /data/media/0) in line
 # with LEPTON_SHARED_FOLDERS. Checks the whole option, and every link it would
 # change, before changing anything.
@@ -564,6 +580,10 @@ function setup_shared_folders()
     local TARGET="$1" ENTRY NAME HOST GUEST MODE STATE KIND LINK
     local SHARED_FOLDER_ENTRIES=() ACTIVE=() PROBLEMS=() DEFAULT_NAMES=() PAIR
     lepton_shared_folder_entries || die "Launch stopped: fix the LEPTON_SHARED_FOLDERS launch option. Shared folders unchanged."
+    # Container Storage, independent of the optional folders above.
+    local LIBRARY_ENTRY
+    LIBRARY_ENTRY="$(lepton_library_storage_entry)"
+    [[ -z "${LIBRARY_ENTRY}" ]] || SHARED_FOLDER_ENTRIES+=("${LIBRARY_ENTRY}")
     for PAIR in "${LEPTON_SHARED_FOLDER_DEFAULTS[@]}"; do DEFAULT_NAMES+=("${PAIR%%:*}"); done
 
     # A link that is not Lepton's, where a folder is to be shared, would stop
@@ -640,8 +660,8 @@ function setup_mounts()
 
     local APP_ID="$(get_app_id)"
 
-    if is_app; then
-        BASE_APK=base.apk
+    BASE_APK=base.apk
+    if ! lepton_managed_app && is_app; then
         APP_APK_DIR="$(dirname "$(get_apk_path)")"
         # x86_64 port: an unpacked .apkm already has base.apk; its splits share
         # the package ID, so the rename-to-base.apk search must not run.
@@ -656,7 +676,7 @@ function setup_mounts()
                 fi
             done
         fi
-    else
+    elif ! lepton_managed_app; then
         APP_APK_DIR="$(get_baked_app_data_dir)/app_lowerdir"
         mkdir -p "${APP_APK_DIR}"
     fi
@@ -713,6 +733,19 @@ function setup_mounts()
         mkdir -p "${LEPTON_DATA_DIR}"
         podman_mount_entry "${LEPTON_DATA_DIR}" "${LEPTON_DATA_DIR}" rw
 
+        if [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]]; then
+            local ROOT HOST_LIBRARY_PATHS=()
+            IFS=: read -ra HOST_LIBRARY_PATHS <<< "${STEAM_COMPAT_LIBRARY_PATHS:-}"
+            for ROOT in "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" "${HOST_LIBRARY_PATHS[@]}" "${STEAM_COMPAT_DATA_PATH:-}"; do
+                [[ -n "$ROOT" ]] || continue
+                ROOT="$(realpath -m -- "$ROOT")"
+                if [[ "$ROOT" == / || "$ROOT" == "$LEPTON_LIBRARY_ROOT" ||
+                      "$ROOT" == "$LEPTON_LIBRARY_ROOT/"* || "$LEPTON_LIBRARY_ROOT" == "$ROOT/"* ]]; then
+                    die "Android Library must be outside Steam and Android profile mount paths: $ROOT"
+                fi
+            done
+        fi
+
         # Also mount the whole STEAM_COMPAT_CLIENT_INSTALL_PATH into the container to avoid having to do path translations
         if [[ -n "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" ]]; then
             podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" rw
@@ -748,19 +781,33 @@ function setup_mounts()
         setup_shared_folders "${TARGET_PATH}"
         if [[ -d "${STEAM_COMPAT_DATA_PATH:-}" ]]; then
             local GUEST_EXTERNAL_PATH="${STEAM_COMPAT_DATA_PATH}/external"
-            if [[ -n "${LEPTON_PROFILE_EXTERNAL_STORAGE:-}" ]]; then
-                [[ "$LEPTON_PROFILE_EXTERNAL_STORAGE" == /lepton/* && "$LEPTON_PROFILE_EXTERNAL_STORAGE" != *'/../'* && "$LEPTON_PROFILE_EXTERNAL_STORAGE" != */.. ]] || die 'Invalid profile external-storage path'
-                # Android mounts its own /mnt during init. Experimental profiles
-                # stored on host /mnt need a guest alias outside that subtree.
-                GUEST_EXTERNAL_PATH="$LEPTON_PROFILE_EXTERNAL_STORAGE"
+            local EXTERNAL_ALIAS="${LEPTON_PROFILE_EXTERNAL_STORAGE:-}"
+            local MEDIA_PATH="$(data_mount_path)/media/0"
+            if [[ -z "$EXTERNAL_ALIAS" ]] && {
+                [[ -L "$MEDIA_PATH" && "$(readlink -- "$MEDIA_PATH")" == /lepton/profile-external ]] ||
+                lepton_android_hides "$GUEST_EXTERNAL_PATH";
+            }; then
+                # The alias mounts the same directory elsewhere, so existing
+                # external files stay in place.
+                EXTERNAL_ALIAS=/lepton/profile-external
+                if [[ -L "$MEDIA_PATH" && "$(readlink -- "$MEDIA_PATH")" == "$GUEST_EXTERNAL_PATH" ]]; then
+                    ln -sfnT -- "$EXTERNAL_ALIAS" "$MEDIA_PATH" || die "Could not update Lepton's external-storage link"
+                fi
+            fi
+            if [[ -n "$EXTERNAL_ALIAS" ]]; then
+                [[ "$EXTERNAL_ALIAS" == /lepton/* && "$EXTERNAL_ALIAS" != *'/../'* && "$EXTERNAL_ALIAS" != */.. ]] || die 'Invalid profile external-storage path'
+                # Shared folders and library OBBs use their own /lepton paths.
+                EXTERNAL_ALIAS="$(realpath -sm -- "$EXTERNAL_ALIAS")"
+                [[ "$EXTERNAL_ALIAS" != /lepton && "$EXTERNAL_ALIAS" != /lepton/shared &&
+                   "$EXTERNAL_ALIAS" != /lepton/shared/* && "$EXTERNAL_ALIAS" != /lepton/managed-obb &&
+                   "$EXTERNAL_ALIAS" != /lepton/managed-obb/* ]] || die "External-storage alias overlaps Lepton's shared-folder mounts"
+                GUEST_EXTERNAL_PATH="$EXTERNAL_ALIAS"
                 podman_mount_entry "${STEAM_COMPAT_DATA_PATH}/external" "$GUEST_EXTERNAL_PATH" rw
             elif ! host_path_in_container "${GUEST_EXTERNAL_PATH}"; then
                 # x86_64 port: profiles outside Steam's folders (lepton-play)
                 # are not otherwise mounted, which left /data/media/0 dangling:
                 # no shared storage and no OBB link. Mount it at its own path
                 # so the existing link stays valid.
-                [[ "${GUEST_EXTERNAL_PATH}" != /mnt/* ]] ||
-                    println "WARNING: Android hides host /mnt; shared storage for a profile in ${STEAM_COMPAT_DATA_PATH} will not work. Keep the profile outside /mnt." >&2
                 podman_mount_entry "${GUEST_EXTERNAL_PATH}" "${GUEST_EXTERNAL_PATH}" rw
             fi
             safe_storage_link "$GUEST_EXTERNAL_PATH" "$(data_mount_path)/media/0" || die "Shared storage preserved; launch stopped"
@@ -775,7 +822,7 @@ function setup_mounts()
         fi
     fi
 
-    if ! is_sysbake; then
+    if ! is_sysbake && ! lepton_managed_app; then
         local APP_WORKDIR="$(app_workdir)"
         local APP_OVERLAY_UPPERDIR="$(app_datadir)"
         mkdir -p "${APP_WORKDIR}"
@@ -789,7 +836,9 @@ function setup_mounts()
         fi
     fi
 
-    if [[ -n "${LEPTON_MOUNT_OBB_DIR:-}" ]]; then
+    if lepton_managed_app; then
+        lepton_managed_mounts
+    elif [[ -n "${LEPTON_MOUNT_OBB_DIR:-}" ]]; then
         podman_mount_entry "${LEPTON_MOUNT_OBB_DIR}" "/${APP_MOUNT_TARGET}/obb" ro
     fi
 
@@ -870,7 +919,7 @@ function generate_app_launch_rc()
         APP_MOUNT_TARGET="$(get_app_mount_dir)"
     fi
 
-    if ! is_app_baked && [[ "${BASE_APK}" != "base.apk" ]]; then
+    if ! lepton_managed_app && ! is_app_baked && [[ "${BASE_APK}" != "base.apk" ]]; then
         println "on early-init" >>"${APP_LAUNCH_RC}"
         println "    exec -- /system/bin/sh -c \"mv \"/${APP_MOUNT_TARGET#/}/${BASE_APK}\" \"/${APP_MOUNT_TARGET#/}/base.apk\"\"" >>"${APP_LAUNCH_RC}"
         println "    exec -- /system/bin/sh -c \"find \"/${APP_MOUNT_TARGET#/}\" -name '*.apk' -a ! -name 'base.apk' -type f -exec rm -f {} +\"" >>"${APP_LAUNCH_RC}"
@@ -887,7 +936,11 @@ function generate_app_launch_rc()
 
         # Make sure the obb symlink is in order.
         local APP_ID="$(get_app_id)"
-        println "    exec -- /vendor/bin/fix_obb_symlink.sh \"${APP_ID}\"" >>"${APP_LAUNCH_RC}"
+        if lepton_managed_app; then
+            lepton_managed_launch_rc >>"${APP_LAUNCH_RC}"
+        else
+            println "    exec -- /vendor/bin/fix_obb_symlink.sh \"${APP_ID}\"" >>"${APP_LAUNCH_RC}"
+        fi
 
         # Add install commands for vulkan layers
         local HOST_LAYER_INSTALL_SCRIPT="$(prefix "${1:-}")/vulkan_layer_setup.sh"

@@ -1,0 +1,257 @@
+# Release validation: Leptron and the Android Library
+
+Use a disposable library and profiles. Keep the logs, package versions,
+Steam AppIDs and bundle checksums with the release review. Move the final
+results into the pull request before merging.
+
+Functionality is frozen for this release candidate: what follows is
+validation. The checklist is [at the end](#release-validation-checklist).
+
+## Changes in this release candidate
+
+Since `v0.4.0-leptron-1`, the last bundle tested on hardware:
+
+| Change | Commit | Automated coverage | Hardware |
+| --- | --- | --- | --- |
+| Confirmation before initialising a library in a folder with other files; `--yes`; damaged markers are errors | `e63d3b8` | `test-android-library.py` (missing, empty, valid, occupied, damaged; interactive and `--yes`; rollback) | Checklist B |
+| Leptron names and icon for the desktop and menu entries; upgrade replaces them | `71b859e` | `test-deploy-packaging.sh`, `test-release-install.sh` (names, icon, upgrade from old names, no duplicates) | Checklist A |
+| Steam account choice in the desktop tools, issue #43 | `b4b6a09` | `test-steam-account-choice.sh`, `test-add-game-tool-selection.py`, `test-google-play-gui.sh`, `test-google-game-gui.sh`, `test-android-library.py` (`add-to-steam` with two accounts) | Checklist D |
+| An interrupted library update is finished by the next launch | `1183f60` | `test-library-launch.sh` (real launcher functions and runtime helper; failed before the fix) | Checklist E |
+| FAT32, exFAT and NTFS library locations refused with a clear error | `b60f2d3` | `test-android-library.py` (mount table parsing, every refused type, link failure leaves nothing) | Checklist B |
+| `leptron inspect`, `status --json`, `init --json` | `3cd383d` | `test-android-library.py` (every relation, nothing changed) | Through Install Game |
+| Install Game installs into the Android Library | `1290dee` | `test-install-game-gui.py`: the real GUI, `leptron`, library and `lepton-add-game` with scripted dialogs | Checklists C, D, E |
+| Unmanaged shortcuts no longer created; docs present one system | `b012a00` | `test-add-game-tool-selection.py` (refused outside the library; library apps and `--unmanaged`), `test-library-launch.sh` (legacy launches) | Checklist F |
+| A new library is refused at a drive's top folder (also with `--yes`), with the corrected path; Install Game offers `Android_Library` inside; `list`/`status` ignore unrelated package-like names | `c107645` | `test-android-library.py` (empty and occupied mount points, `--yes`, `--dry-run --json`, custom names, an existing top-level library still listed, adopted and forgotten, unrelated items ignored, damaged and interrupted entries reported), `test-install-game-gui.py` (SD card top folder declined and accepted) | Checklist B |
+
+### Automated results (2026-11-30, at `b012a00` with this commit's test update)
+
+Fedora 44 host, `image-14/tests/run-workflow-tests.sh`:
+
+- Rerun at `c107645` (drive top-folder refusal and listings): same result,
+  443 Python unit tests (5 new), 86 shell-test PASS lines; the only failure is
+  still `test_interrupted_am_with_stale_lock` (below).
+- Every test passed except `test-source-reset.py`
+  `test_interrupted_am_with_stale_lock`, which fails the same way on `main`
+  (checked in a clean `main` worktree) and is unrelated to these changes. The
+  suite stops at the first failure, so the tests after it were run separately
+  with the same commands: all passed.
+- 86 shell-test PASS lines; 438 Python unit tests in 29 files, with one
+  failure (above) and 8 skipped. The skips are optional real-integration tests
+  that need a real bundle, Google inputs or a Podman image
+  (`LEPTON_TEST_COMPLETE_BUNDLE`, `LEPTON_TEST_BASE_BUNDLE`,
+  `LEPTON_TEST_BASE_STAGE`/`LEPTON_TEST_GOOGLE_INPUTS`,
+  `LEPTON_TEST_PODMAN_IMAGE`).
+- `test-install-game-gui.py` (12 tests): first install with the default
+  library; an existing library with an APKM (kdialog); a custom location,
+  an occupied folder (new folder inside, the folder itself after a warning,
+  declined); a refused location chosen again; cancelling at the name, the
+  account list and "exit Steam" (the app stays in the library); the same file
+  again (no duplicate; a second, non-default account); a newer file staged
+  from the GUI, another update from the command line, the shortcut's AppID and
+  the Android profile kept, the downloaded file deleted; an older, damaged,
+  same-version and other-format file refused with nothing changed; Steam still
+  running; an unavailable library; no Steam account.
+
+## Build and install a candidate
+
+Package a previously validated Android stage from this checkout. This keeps
+the stage's rootfs and sysbake; no Android rebuild is needed. The library
+needs the extractor's `--json` mode, so rebuild the extractor first.
+Packaging refuses an extractor without it.
+
+```bash
+make -C compat_tool/liblepton/apk_extractor install-native
+bundle_id=v0.4.0-library-unified-1
+bundle_dir="$HOME/lepton-test-bundles"
+bash image-14/scripts/internal/deploy-compat-x86_64.sh --package-only --execute \
+  --stage-dir "$VALIDATED_STAGE" --bundle-dir "$bundle_dir" --bundle-id "$bundle_id"
+cd "$bundle_dir" && sha256sum -c "lepton-x86_64-$bundle_id.tar.gz.sha256"
+```
+
+Fedora (Intel or AMD), from the Wayland session:
+`bash "lepton-x86_64-$bundle_id.install.sh" --install-profile local-desktop`.
+Steam Deck, from Konsole in Desktop Mode, then restart Steam:
+`bash "lepton-x86_64-$bundle_id.install.sh" --install-profile steamos`.
+Use an NDK stage for the ARM64 tests and a GApps stage for Google Play.
+
+## Test APKs
+
+Real apps: the ARM64-only Crossy Road APKM (Unity, extracted libraries) and
+AAAAXY APK (libraries loaded from the APK), plus x86_64 and multi-ABI APKs.
+
+The update fixture (`tests/runtime/build-library-update-fixtures.sh`) still
+needs a JDK and SDK Build Tools to *build*, on a development machine only.
+Copy the whole set to the test machines so all versions share signing keys.
+To make key-rotation variants of an existing fixture with only a Java
+runtime, use AOSP's prebuilt `apksigner.jar`:
+
+```bash
+AS() { java -jar "$AOSP/prebuilts/sdk/tools/linux/lib/apksigner.jar" "$@"; }
+for k in a b c; do keytool -genkeypair -keystore $k.jks -storepass testpass -keypass testpass \
+  -alias $k -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Lepton test $k"; done
+AS rotate --out lineage --old-signer --ks a.jks --ks-pass pass:testpass --new-signer --ks b.jks --ks-pass pass:testpass
+AS sign --ks a.jks --ks-pass pass:testpass --out v1-a.apk v1.apk
+AS sign --ks a.jks --ks-pass pass:testpass --next-signer --ks b.jks --ks-pass pass:testpass \
+  --lineage lineage --out v2-rotated.apk v2.apk
+AS sign --ks c.jks --ks-pass pass:testpass --out v2-c.apk v2.apk   # unrelated key
+```
+
+## Results so far
+
+### This round: SDK-free library, staged updates, managed NDK preparation
+
+Fedora 44, AMD, a disposable copy of the installed `v0.4.0-test-ndk` bundle
+with this branch's launcher, library and extractor. There was no `aapt2`,
+`apksigner` or `LEPTON_ANDROID_BUILD_TOOLS`. The library was on a second
+drive in a path with spaces, standing in for an SD card.
+
+| Test | Result |
+| --- | --- |
+| Import without SDK tools | Crossy Road APKM (180 MB) imported in 3.5 s; `strace` showed only the bundled extractor run, no Java, `aapt2` or `apksigner` |
+| ARM64 managed vs unmanaged (Crossy Road) | Managed: Android verified 7.15.0; 52 SEVL and 52 WFE patched in `libunity.so` in Android's own `/data/app` directory; tiered chosen. The same APKM unmanaged gave identical counts and choice. Second managed launch used tiered from the recorded choice, with no reinstall or re-patching. Unity started and the activity was displayed. Without GApps, its ads and Firebase SDKs log missing Google Play services and continue |
+| ARM64, libraries in the APK (AAAAXY) | Managed and unmanaged both: nothing extracted to patch, light mode kept; the NDK shim was active |
+| Reinstall and update of ARM64 code | Found and fixed: an identical reinstall goes to a new code directory with unpatched libraries, and the code identity now includes the directory. After the fix, relaunching patched the new directory before the app started |
+| Data-preserving update (fixture) | v1 → stage v2 → `apply`: Android accepted it and the library promoted it, keeping v1 in `.previous`. The launch counter went 1 → 2 → 3 across updates and launches |
+| Refused updates | Wrong key and unrelated key C: Android refused (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), the active APK and installed version were unchanged, `info` showed the refusal, the next launch played the installed version with its data, and `discard` removed it. Downgrade, truncated file and damaged member were refused on the host (the damaged-member traceback was found and fixed) |
+| Signing-key rotation | v1 (key A) → v2 with lineage A→B: Android accepted it and kept the data. The optional `apksigner` read the `Signer (minSdkVersion=…)` format. A B-only APK was then accepted, as B is the current signer |
+| Interrupted installation | Installer killed after the package-manager session was recorded: the launch stopped with the profile kept, and the next launch abandoned the session and installed again. Found and fixed: an interrupted identical reinstall had been recorded as committed |
+| Steam Stop | SIGTERM to the process group: HOME sent, Android powered off cleanly, profile retained |
+| Container Storage | Files copied both ways between the host and `/storage/emulated/0/Container Storage` with default sharing |
+| Library drive removed | `status` reported it unavailable. A managed launch through the compatibility entry stopped with "This game is in the Android Library, which is not available", and the desktop dialog showed the reconnect/forget advice. An unmanaged APK launched and logged "Container Storage not shared this launch". Nothing was created at the missing path. After reconnecting, launches and files were back |
+| `forget` and a second library | `forget` kept all files; `init --path` set up a second library and later re-adopted the first by its marker |
+| Host workflow suite | `run-workflow-tests.sh` passed (86 PASS lines) with the repository's environment-dependent Python skips |
+
+### Earlier rounds (SDK-based implementation, before this round's changes)
+
+| Environment | Observed result |
+| --- | --- |
+| Fedora, Intel | Signed APK and APKM updates preserved the launch counter across repeated shutdowns. Both APKM members and the test OBB remained available. Apply-only verified the replacement without opening the app. Interrupting the installer before and after Android's commit recovered the original counter. A regular app with storage access wrote to Container Storage with optional sharing disabled. |
+| Fedora, Intel with disposable Steam files | Created a real shortcut VDF entry and launched through the Steam compatibility entry point with a separate compatdata path. The signed SDK-incompatible update failed in Android. Restoring the library APK and applying a valid signing-key rotation retained the saved counter. Shortcut, mapping and artwork checksums were unchanged. |
+| Fedora, AMD | Updated an APKM library on a mounted ext4 drive. The counter survived the update and restart. An Android-side write appeared in Container Storage with optional sharing off. Simulating a missing drive left the replacement mount-point directory empty. A legacy OBB fixture in a secondary Steam library launched after falling back to streamed installation, and both OBB and Container Storage were visible. |
+| Installed candidate `v0.4.0-android-library-test3` | Package and installer checksums passed. Removing and re-importing a running fixture's library entry after shutdown preserved the Android launch counter and the Container Storage file. |
+
+## Outstanding
+
+### Standard Steam Deck installation (candidate bundle)
+
+- Confirm `leptron --help`, `install`, `update` and `info` work with no
+  Java or SDK Build Tools installed.
+- First `install` creates `~/Android_Library`; `add-to-steam`; launch in Gaming
+  Mode; `update` a newer APK; confirm saved data, Steam AppID, artwork and
+  controller layout are unchanged; Steam Stop ends it cleanly.
+- A refused update in Gaming Mode shows a popup once, then the game plays.
+
+### ARM64 on Steam Deck and Intel
+
+- Repeat the Crossy Road and AAAAXY comparison on an NDK bundle. Update an
+  ARM64 app to a real newer version (not only `reinstall`) and check that the
+  mode is re-evaluated (light while the update installs, then the new
+  choice). Test an ARM64 split APKM update.
+- Early-exit fallback for a managed app in the tiered mode.
+
+### Update failures without SDK Build Tools
+
+- A signed APK whose minimum SDK is above 34 (now refused at `update`; also
+  confirm a hand-edited candidate is refused by Android).
+- Interruption just after Android's commit, on hardware (unit-tested; earlier
+  rounds tested it with the previous code).
+- Several updates staged before a profile has launched, with a Steam and a
+  standalone profile on different installed versions.
+- Power loss during promotion (`recover`).
+
+### External storage on Steam Deck
+
+- Library on a physical SD card; Container Storage read/write from an Android
+  file manager; remove the card: managed apps fail with a popup, unmanaged
+  apps and Google Play start, nothing is created at the mount point; reinsert.
+
+### Google Play (GApps bundle)
+
+- Sign in; install and update an app through the Play Store; Container
+  Storage accessible; Play apps not imported into the library; works with
+  optional sharing off; launches with the library drive removed.
+- Crossy Road with Play services running in the background (no sign-in).
+
+### Legacy regressions
+
+- Existing shortcuts to downloaded APK and APKM files (made by earlier
+  versions), Steam-distributed apps, secondary Steam libraries (now aliased
+  when under `/mnt`), existing OBB support, existing profiles and fingerprint
+  checks, hardware video acceleration. Such launches passed on Fedora AMD in
+  the previous round.
+- A profile created by the library refuses a launch of the same package from
+  a copy of the APK outside the library, with a clear message.
+
+## Release validation checklist
+
+Run on a Steam Deck (SteamOS, Gaming and Desktop Mode) unless marked. Record
+pass or fail, with the bundle ID, in the pull request.
+
+**A. Installation and upgrade**
+- Fresh install on a Deck that never had Lepton: the four Leptron entries on
+  the desktop and in the menu, with the Leptron icon; only `leptron` in
+  `~/.local/bin`.
+- Upgrade over a Deck with `v0.3.0` or `v0.4.0-leptron-1`: the old Lepton
+  entries are replaced, not duplicated; existing games still launch.
+- Leptron: Tool Update, Check Graphics and Manage Installs open and work;
+  Manage Installs removes an older install and keeps game data.
+
+**B. Library location**
+- First Install Game with the default `~/Android_Library`.
+- Another folder on an ext4 SD card (`/run/media/deck/...`): created, used,
+  survives a reboot.
+- A folder with other files: "Create folder inside", then "Use this folder"
+  after the warning; the files are unchanged.
+- An exFAT (or FAT32) card: refused with the ext4 message; nothing created.
+- The SD card's top folder (`/run/media/deck/<card>`), picked in Install
+  Game: it offers "Create folder inside"; accepting creates
+  `<card>/Android_Library` and uses it; "Choose another folder" returns to
+  the location choice with nothing created. Try an empty card and one with
+  files. `leptron init --path /run/media/deck/<card> --yes` is refused and
+  names `.../Android_Library`.
+- A library already at a card's top folder (made with an earlier bundle):
+  `leptron status` and `list` show only its apps (not the card's other
+  folders), games launch, `leptron forget` works; nothing is moved.
+- Card removed: library games stop with the reconnect message; legacy games,
+  Steam games and Google Play start; reinsert and play.
+
+**C. Install Game, one Steam account (touch only, no keyboard)**
+- New APK and new APKM: installed, named, "exit Steam", shortcut in Gaming
+  Mode; first launch installs; delete the downloaded file and launch again.
+- `leptron list` and `leptron info` show the games; `leptron run` launches a
+  separate standalone profile (its saves separate from Steam's).
+- The same file again: "Add to Steam" says it is already in Steam; nothing
+  duplicated.
+- A newer version through Install Game, then another through `leptron
+  update`: staged, installed on the next Steam launch, saves kept; the Steam
+  AppID, artwork, controller layout and launch options unchanged.
+- An older version: refused, nothing changed.
+- Cancel at the name, and at "Steam is closed": the game stays in the
+  library and Install Game says how to add it later.
+- Tap "Steam is closed" with Steam still running: refused, Steam unchanged.
+
+**D. Several Steam accounts (issue #43)**
+- Two signed-in accounts: the list shows both names and IDs; add a game for
+  the second account only; it appears only there. Cancel the list: nothing
+  changes. The same game for the other account: a second shortcut there.
+- Two accounts with the same profile name, if available.
+- Google Play (GApps candidate): the account list, then the add and artwork
+  import for the chosen account.
+
+**E. Recovery**
+- Interrupted Android installation (Stop during the first launch after an
+  update): the next launch completes it with the data kept.
+- Interrupted library file update: power off (or kill `leptron`) while a
+  promoted update replaces the library APK; the next launch from Steam
+  finishes it and plays the new version.
+
+**F. Legacy and other routes**
+- A shortcut made by an earlier version straight to a downloaded APK still
+  launches with its saves; nothing in it was changed.
+- A Steam-distributed Android app (if available) launches.
+- Google Play (GApps candidate): sign-in, an installed game, Container
+  Storage; not imported into the library.
+
+**G. Desktop PCs (Fedora, experimental)**
+- KDE Plasma (kdialog) and GNOME (zenity): Install Game end to end,
+  including the account list with two accounts.

@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Touch-friendly "add Android game to Steam" for Steam Deck Desktop Mode.
+# Leptron: Install Game. Touch-friendly installation of an APK or APKM into
+# the Android Library, and a Steam shortcut for it, for Steam Deck Desktop
+# Mode. It is a front end to leptron: every check and change is made by
+# leptron (status, init, inspect, install, update, add-to-steam), so apps
+# installed here are the same library apps as from the command line.
+#
 # Uses zenity (or kdialog) so nothing has to be typed: Steam's on-screen
 # keyboard disappears once Steam exits. This tool NEVER closes or starts
-# Steam: it asks the user to exit Steam, refuses to change anything while
-# Steam is still running, and then says when it is safe to start Steam.
+# Steam: it asks the user to exit Steam, leptron refuses to change Steam's
+# files while Steam still runs, and the tool then says when it is safe to
+# start Steam again.
 set -Euo pipefail
 
 TOOLS="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")"
-ADD_GAME="$TOOLS/lepton-add-game"
-TITLE='Lepton: Add Android game'
+LEPTRON="$TOOLS/leptron"
+ADD_GAME="$TOOLS/lepton-add-game"  # lists the Steam accounts
+TITLE='Leptron: Install Game'
 
 # LEPTON_DIALOG=zenity|kdialog selects the dialog tool explicitly.
 if [[ -n "${LEPTON_DIALOG:-}" ]]; then
@@ -20,7 +27,7 @@ elif command -v zenity >/dev/null 2>&1; then
 elif command -v kdialog >/dev/null 2>&1; then
     UI=kdialog
 else
-    printf 'Neither zenity nor kdialog is available; use lepton-add-game in a terminal.\n' >&2
+    printf 'Neither zenity nor kdialog is available; use leptron install in a terminal.\n' >&2
     exit 1
 fi
 
@@ -32,6 +39,14 @@ pick_apk() {
         kdialog --title "$TITLE" --getopenfilename "$HOME/Downloads" '*.apk *.APK *.apkm *.APKM|Android apps (*.apk *.apkm)'
     fi
 }
+pick_folder() {  # pick_folder START
+    if [[ "$UI" == zenity ]]; then
+        zenity --file-selection --directory --title="$TITLE: choose a folder for the Android Library" \
+            --filename="$1/" 2>/dev/null
+    else
+        kdialog --title "$TITLE: choose a folder for the Android Library" --getexistingdirectory "$1"
+    fi
+}
 ask_name() {
     if [[ "$UI" == zenity ]]; then
         zenity --entry --title="$TITLE" --text='Name shown in Steam:' --entry-text="$1" 2>/dev/null
@@ -39,41 +54,263 @@ ask_name() {
         kdialog --title "$TITLE" --inputbox 'Name shown in Steam:' "$1"
     fi
 }
-confirm() {  # confirm TEXT OK_LABEL
+confirm() {  # confirm TEXT OK_LABEL [CANCEL_LABEL]
     if [[ "$UI" == zenity ]]; then
-        zenity --question --title="$TITLE" --no-markup --width=460 --text="$1" \
-            --ok-label="$2" --cancel-label=Cancel 2>/dev/null
+        zenity --question --title="$TITLE" --no-markup --width=480 --text="$1" \
+            --ok-label="$2" --cancel-label="${3:-Cancel}" 2>/dev/null
     else
-        kdialog --title "$TITLE" --yes-label "$2" --no-label Cancel --yesno "$1"
+        kdialog --title "$TITLE" --yes-label "$2" --no-label "${3:-Cancel}" --yesno "$1"
     fi
+}
+choose() {  # choose TEXT TAG LABEL [TAG LABEL...]: the tapped TAG; the first is preselected
+    local text="$1" first=TRUE args=() picked
+    shift
+    while (($#)); do
+        if [[ "$UI" == zenity ]]; then
+            args+=("$first" "$1" "$2"); first=FALSE
+        else
+            args+=("$1" "$2" "$([[ "$first" == TRUE ]] && echo on || echo off)"); first=FALSE
+        fi
+        shift 2
+    done
+    if [[ "$UI" == zenity ]]; then
+        picked="$(zenity --list --radiolist --title="$TITLE" --text="$text" --column= --column=Tag --column=Choice \
+            --hide-column=2 --print-column=2 --width=560 --height=300 "${args[@]}" 2>/dev/null)" || return 1
+        picked="${picked%%|*}"
+    else
+        picked="$(kdialog --title "$TITLE" --radiolist "$text" "${args[@]}")" || return 1
+    fi
+    [[ -n "$picked" ]] || return 1
+    printf '%s\n' "$picked"
 }
 show() {  # show info|error TEXT
     if [[ "$UI" == zenity ]]; then
-        zenity "--$1" --title="$TITLE" --no-markup --width=480 --text="$2" 2>/dev/null
+        zenity "--$1" --title="$TITLE" --no-markup --width=500 --text="$2" 2>/dev/null
     elif [[ "$1" == error ]]; then
         kdialog --title "$TITLE" --error "$2"
     else
         kdialog --title "$TITLE" --msgbox "$2"
     fi
+    return 0
+}
+fail_box() { show error "$1"; exit 1; }
+
+# leptron ARGS...: its output (stdout only, so JSON stays parseable), or
+# when it fails its messages, without the "leptron: " prefix.
+leptron() {
+    local out errors error_file rc=0
+    error_file="$(mktemp)"
+    out="$(python3 "$LEPTRON" "$@" 2>"$error_file")" || rc=$?
+    errors="$(cat -- "$error_file")"
+    rm -f -- "$error_file"
+    if ((rc)); then
+        errors="${errors//leptron: /}"
+        printf '%s\n' "${errors:-$out}"
+    else
+        printf '%s\n' "$out"
+    fi
+    return "$rc"
+}
+# field JSON KEY: one value of leptron's JSON output ("" for null).
+field() {
+    python3 -c 'import json, sys
+value = json.loads(sys.argv[1])[sys.argv[2]]
+print("" if value is None else str(value).lower() if isinstance(value, bool) else value)' "$1" "$2"
 }
 
-[[ -f "$ADD_GAME" ]] || { show error "lepton-add-game not found next to this launcher ($TOOLS)."; exit 1; }
+[[ -f "$LEPTRON" && -f "$ADD_GAME" && -f "$TOOLS/lepton-steam-account.sh" ]] ||
+    fail_box "This Leptron install is incomplete (leptron or its helpers are missing in $TOOLS)."
+# shellcheck source=SCRIPTDIR/lepton-steam-account.sh
+source "$TOOLS/lepton-steam-account.sh"
 
+# ---- 1. The game ----
 apk="$(pick_apk)" || exit 0
 [[ -n "$apk" ]] || exit 0
-default_name="$(basename -- "$apk")"
-default_name="${default_name%.*}"
-name="$(ask_name "$default_name")" || exit 0
+
+# ---- 2-3. The Android Library: the configured one, or set one up ----
+status="$(leptron status --json)" || fail_box "Cannot read the Android Library settings:
+
+$status"
+if [[ "$(field "$status" configured)" == true && "$(field "$status" available)" != true ]]; then
+    fail_box "The Android Library at $(field "$status" path) is not available:
+
+$(field "$status" reason)
+
+Connect its drive or SD card and try again. Nothing was changed."
+fi
+
+# init_library PATH: create or adopt the library at PATH, asking before a
+# folder that already holds other files is used, and offering a folder
+# inside a drive's top folder instead. 0 done, 1 cancelled, 2 retry.
+init_library() {
+    local path="$1" plan state out yes=()
+    while :; do
+        plan="$(leptron init --path "$path" --dry-run --json)" || { show error "This folder cannot hold the Android Library:
+
+$plan"; return 2; }
+        state="$(field "$plan" state)"
+        if [[ "$state" == mount-root ]]; then
+            # A new library never goes at the top of a drive, such as an SD
+            # card: leptron refuses it even with --yes.
+            confirm "$path is the top folder of a drive, such as an SD card. The Android Library needs a folder of its own there.
+
+Create a new folder \"Android_Library\" on it for your games?" 'Create folder inside' 'Choose another folder' || return 2
+            path="$(field "$plan" suggestion)"
+            continue
+        fi
+        [[ "$state" == occupied ]] || break
+        if confirm "$path already contains other files, and it is not an Android Library.
+
+Create a new folder \"Android_Library\" inside it for your games?" 'Create folder inside' 'Other choices'; then
+            path="$path/Android_Library"
+            continue
+        fi
+        confirm "WARNING: use $path itself as the Android Library?
+
+Its files are kept: nothing in it is moved, changed or deleted. Leptron adds a .lepton-library.json file and a \"Container Storage\" folder, which every Android app can read and write." \
+            'Use this folder' 'Cancel' || return 1
+        yes=(--yes)
+        break
+    done
+    out="$(leptron init --path "$path" "${yes[@]}")" || { show error "The Android Library could not be set up:
+
+$out"; return 2; }
+    LIBRARY_NOTE="$out"
+    return 0
+}
+
+LIBRARY_NOTE=''
+if [[ "$(field "$status" configured)" != true ]]; then
+    default="$(field "$status" default)"
+    while :; do
+        where="$(choose "Leptron keeps installed games in an Android Library folder. Where should it be?
+
+You can move to another folder later with leptron forget and leptron init." \
+            default "$default (recommended)" \
+            other 'Another folder, for example on an SD card')" || exit 0
+        if [[ "$where" == default ]]; then
+            path="$default"
+        else
+            start="$HOME"
+            [[ -d "/run/media/$(id -un)" ]] && start="/run/media/$(id -un)"
+            path="$(pick_folder "$start")" || continue
+            [[ -n "$path" ]] || continue
+        fi
+        rc=0
+        init_library "$path" || rc=$?
+        ((rc == 2)) && continue
+        ((rc == 0)) || exit 0
+        break
+    done
+fi
+
+# ---- 4. What the file is, compared with the library ----
+report="$(leptron inspect "$apk" --json)" || fail_box "This file cannot be installed:
+
+$report
+
+Nothing was changed."
+package="$(field "$report" package)"
+relation="$(field "$report" relation)"
+version="$(field "$report" version_name) ($(field "$report" version_code))"
+CHANGED=''  # what this run changed in the library, for the cancel message
+
+case "$relation" in
+new)
+    # ---- 5. Install it with leptron's managed installation ----
+    out="$(leptron install "$apk")" || fail_box "Installing into the Android Library failed:
+
+$out
+
+Your file was not changed."
+    CHANGED=installed
+    name="$(field "$report" name)"
+    ;;
+installed | staged)
+    name="$(field "$report" library_name)"
+    note=''
+    [[ "$relation" == staged ]] && note="
+
+Its update to version $version is already staged; Android installs it when the game next starts."
+    confirm "\"$name\" ($package) is already in your Android Library, from this same file.$note
+
+Add it to Steam? Nothing is installed again." 'Add to Steam' || exit 0
+    ;;
+newer)
+    name="$(field "$report" library_name)"
+    library_version="$(python3 -c 'import json, sys
+version = json.loads(sys.argv[1])["library_version"]
+print("%s (%s)" % (version["version_name"] or "-", version["version_code"]))' "$report")"
+    confirm "\"$name\" ($package) is in your Android Library as version $library_version. This file is version $version.
+
+Stage the update? Android installs it the next time the game starts, and keeps the game's data. Until Android accepts it, the library keeps the current version." 'Stage update' || exit 0
+    out="$(leptron update "$apk")" || fail_box "The update could not be staged:
+
+$out
+
+The library and the game were not changed."
+    CHANGED=staged
+    ;;
+*)
+    case "$relation" in
+        older) why='This file is an older version than the one in your Android Library. Android does not downgrade an installed app, so the library keeps its current version.' ;;
+        same-version) why='This file has the same version as the one in your Android Library, but different contents. The library keeps its current APK.' ;;
+        *) why='Your Android Library has this app in the other format (APK or APKM). Changing the format would change its Steam shortcut, so it is refused.' ;;
+    esac
+    fail_box "$why
+
+$(field "$report" refusal)
+
+Nothing was changed."
+    ;;
+esac
+
+not_in_steam() {
+    case "$CHANGED" in
+        installed) show info "${LIBRARY_NOTE:+$LIBRARY_NOTE
+
+}\"$name\" is in your Android Library, but it was not added to Steam.
+
+To add it later, open Leptron: Install Game and choose the same file again, or in a terminal run:
+leptron add-to-steam $package" ;;
+        staged) show info "The update for \"$name\" is staged in your Android Library. Android installs it the next time the game starts." ;;
+    esac
+    exit 0
+}
+
+# ---- 6. The name in Steam ----
+[[ -n "$name" && "$name" != "$package" ]] || { name="$(basename -- "$apk")"; name="${name%.*}"; }
+default_name="$name"
+name="$(ask_name "$default_name")" || not_in_steam
 [[ -n "$name" ]] || name="$default_name"
 
-# Validate before touching Steam (a dry run works while Steam is running).
-if ! check="$(python3 "$ADD_GAME" "$apk" --name "$name" --dry-run 2>&1)"; then
-    show error "Cannot add this game:
+# ---- 7. The Steam account (several: the user picks; never guessed) ----
+account_rc=0
+choose_steam_account "$ADD_GAME" "$UI" "$TITLE" "Add \"$name\" for which Steam account?" || account_rc=$?
+((account_rc != 1)) || not_in_steam
+((account_rc == 0)) || fail_box "$STEAM_ACCOUNT_ERROR"
+account_id="${STEAM_USERDATA##*/}"
 
-$check"
-    exit 1
+# Already in Steam for this account: never a second shortcut.
+existing="$(python3 -c 'import json, sys
+print(next((s["name"] for s in json.loads(sys.argv[1])["steam_shortcuts"] if s["user"] == sys.argv[2]), ""))' \
+    "$report" "$account_id")"
+if [[ -n "$existing" ]]; then
+    [[ "$CHANGED" == staged ]] && extra=' Its update is staged; Android installs it the next time you start the game from Steam.' || extra=''
+    show info "\"$existing\" is already in Steam for $STEAM_ACCOUNT. No second shortcut was added.$extra"
+    exit 0
 fi
-confirm "Ready to add \"$name\" to Steam.
+steam_args=(add-to-steam "$package" --name "$name" --userdata "$STEAM_USERDATA")
+
+# Check before asking the user to close Steam (a dry run works while Steam runs).
+check="$(leptron "${steam_args[@]}" --dry-run)" || fail_box "\"$name\" cannot be added to Steam:
+
+$check
+
+It is in your Android Library; nothing in Steam was changed."
+
+# ---- 8. Steam must be closed ----
+confirm "Ready to add \"$name\" to Steam for $STEAM_ACCOUNT.
 
 Now exit Steam yourself:
   - Steam window: Steam menu (top left) > Exit, or
@@ -81,30 +318,24 @@ Now exit Steam yourself:
 Wait until the Steam window and its taskbar icon have gone.
 
 Then tap \"Steam is closed\". The touchscreen keeps working without Steam.
-This tool never closes or starts Steam." "Steam is closed" || exit 0
+This tool never closes or starts Steam." "Steam is closed" || not_in_steam
 
-log="$(mktemp)"
-MAIN_PID=$$
-# Only the main process cleans up (bash also runs EXIT traps in $(...) subshells).
-trap '[[ "$BASHPID" == "$MAIN_PID" ]] && rm -f -- "$log"' EXIT
-rc=0
-python3 "$ADD_GAME" "$apk" --name "$name" > "$log" 2>&1 || rc=$?
+# ---- 9-10. The shortcut, to the library APK ----
+if ! out="$(leptron "${steam_args[@]}")"; then
+    fail_box "Adding \"$name\" to Steam failed:
 
-if [[ "$rc" == 0 ]]; then
-    show info "\"$name\" was added to Steam (Non-Steam games).
+$out
 
-It is now safe to start Steam again.
+Steam's shortcuts were not changed, and \"$name\" stays in your Android Library. You can start Steam again."
+fi
+show info "\"$name\" was added to Steam (Non-Steam games) for $STEAM_ACCOUNT.
 
-For touch input, open the game's controller layout and enable:
+It is now safe to start Steam again.${LIBRARY_NOTE:+
+
+$LIBRARY_NOTE}
+
+The game runs from your Android Library, so the downloaded file is no longer needed. For touch input, open the game's controller layout and enable:
 Edit Layout > Default Action Set > Always-On Command > System >
 Touchscreen Native Support
 
-$(cat "$log")"
-else
-    show error "Adding the game failed:
-
-$(cat "$log")
-
-Steam's shortcuts were not changed. You can start Steam again."
-    exit 1
-fi
+$out"

@@ -128,6 +128,7 @@ function app_apk_set_matches()
 
 function is_app_baked()
 {
+    ! lepton_managed_app || return 1
     is_app || return 1
     local DIR="$(get_baked_app_data_dir)" CODE STORED_HASH CURRENT_HASH
     [[ -f "$(app_install_complete_path)" ]] || { println "Installation marker present: no" >&2; return 1; }
@@ -163,7 +164,7 @@ function autobake()
 {
     if ! is_system_baked; then
         die "This Lepton tool's files are incomplete (no prepared Android system)." \
-            "Reinstall or repair it with \"Lepton: Install / Update / Repair\" in Desktop Mode."
+            "Reinstall or repair it with \"Leptron: Tool Update\" in Desktop Mode."
     else
         # The depot does not contain xattrs, so we need to restore them from a
         # file. We perform this always in case someone interrupted the process.

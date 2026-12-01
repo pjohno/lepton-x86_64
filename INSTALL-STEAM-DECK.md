@@ -1,7 +1,9 @@
-# Install Lepton on a Steam Deck
+# Install Leptron on a Steam Deck
 
 This guide gets Android games running from Steam on a Steam Deck with AMD
-hardware graphics. There are two ways to install:
+hardware graphics. Leptron installs the **Lepton** compatibility tool, so
+Steam, the desktop shortcuts and this guide call it Lepton; the `leptron`
+command manages your Android apps. There are two ways to install:
 
 - **[From GitHub Releases](#install-from-github-releases)**: for most people. No
   SSH, Git or developer tools are needed.
@@ -94,14 +96,14 @@ The installer also adds these entries to the application menu and the desktop:
 
 | Entry | Use |
 | --- | --- |
-| **Lepton: Install / Update / Repair** | Later versions, updates and repair (below) |
-| **Lepton: Add Android game** | Add an APK or APKM to Steam |
-| **Lepton: Check graphics** | Check the selected graphics driver |
-| **Lepton: Remove installs** | Remove old installs |
+| **Leptron: Tool Update** | Later versions, updates and repair (below) |
+| **Leptron: Install Game** | Add an APK or APKM to Steam |
+| **Leptron: Check Graphics** | Check the selected graphics driver |
+| **Leptron: Manage Installs** | Remove old installs |
 
 ### Later versions, updates and repair
 
-Open **Lepton: Install / Update / Repair**. It lists the releases published on
+Open **Leptron: Tool Update**. It lists the releases published on
 GitHub and offers:
 
 - **Update** an installed version when a newer release exists. During the alpha
@@ -112,7 +114,7 @@ GitHub and offers:
 - **Choose from all published versions.** Each version shows its date, whether
   it's an alpha, its size, and whether it is signed.
 - **Repair an existing installation:** reinstall the same version over it.
-- **Remove installs:** opens **Lepton: Remove installs**.
+- **Manage installs:** opens **Leptron: Manage Installs**.
 
 When you install a version, you choose to install it **alongside** the existing
 ones (a new Steam tool) or to **replace** one of them. Replacing keeps that
@@ -136,8 +138,8 @@ How downloads work:
   installation.
 - GApps, NDK and Widevine add-ons are never downloaded.
 
-After an install, you can remove older installs. You tick which ones in **Lepton:
-Remove installs**, which shows how many Steam shortcuts use each. Nothing is
+After an install, you can remove older installs. You tick which ones in **Leptron:
+Manage Installs**, which shows how many Steam shortcuts use each. Nothing is
 removed without your confirmation, and game data in Steam's `compatdata` folder
 is never deleted.
 
@@ -149,7 +151,7 @@ ID, shortcuts and game data. It can't repair:
 
 In those cases it explains why and changes nothing.
 
-**Lepton: Install / Update / Repair** lives in
+**Leptron: Tool Update** lives in
 `~/.local/share/lepton-release-manager/`, outside the versioned installs, so it
 keeps working after every install is removed. Installing a newer release also
 updates it; an older release never replaces a newer copy of it.
@@ -218,7 +220,7 @@ on the Deck's desktop.
 **Updating an existing install over SSH.** Add `--replace TOOL_ID` to install
 straight away, overwriting that install (its games keep working; no game from
 it may be running). The Deck needs internet access for this, because the
-installer downloads Google's `adb`. Tool IDs are shown by `lepton-manage-installs --list` on
+installer downloads Google's `adb`. Tool IDs are shown by `~/.local/share/lepton-commands/lepton-manage-installs --list` on
 the Deck.
 
 **By USB drive.** Copy the three files into one folder on the Deck.
@@ -247,9 +249,14 @@ The installer:
    GApps, NDK or Widevine add them after it, for example
    **lepton v0.2.0-alpha x86_64 (community, GApps + NDK)**;
 5. writes `~/.config/lepton-x86_64/<tool id>.env` and makes it the default;
-6. links `lepton-add-game`, `lepton-add-game-gui` and `lepton-run-apk` into `~/.local/bin`;
-7. adds **Lepton: Add Android game**, **Lepton: Check graphics** and **Lepton:
-   Remove installs** to the desktop and the application menu (Games); GApps
+6. links `leptron` into `~/.local/bin`, the only command it puts on your
+   `PATH`, and the tools the menu entries use (`lepton-add-game`,
+   `lepton-run-apk`, `lepton-manage-installs` and others) into
+   `~/.local/share/lepton-commands/`. It removes the `lepton-*` commands
+   earlier versions put in `~/.local/bin` (only links into Lepton installs);
+7. adds **Leptron: Install Game**, **Leptron: Check Graphics** and **Leptron:
+   Manage Installs** to the desktop and the application menu (Games), with the
+   Leptron icon; GApps
    bundles also add **Lepton: Add Google game**, **Lepton: Google sign-in**,
    **Lepton: Add Google Play to Steam** and **Lepton: Google Play artwork**
    (see [GAPPS.md](GAPPS.md));
@@ -257,7 +264,7 @@ The installer:
    Steam, asks **Would you like to add Google Play to your Steam library?**
    ([Google Play in Steam](GAPPS.md#google-play-in-steam)). Declining changes
    nothing else. Otherwise it prints the command to add it later
-   (`lepton-add-game --google-play`).
+   (`compat_tool/tools/lepton-add-game --google-play` in the install).
 
 When started from the desktop icon and other Lepton installs exist, the
 installer first asks whether to **install as a new tool** or **replace** one of
@@ -301,41 +308,77 @@ install; `--remove TOOL_ID` (repeatable) removes others after installing;
 
 ### 4. Check graphics
 
-Double-tap **Lepton: Check graphics**, or run
-`~/.local/bin/lepton-run-apk --gpu-check --execute`. This boots Android once
+Double-tap **Leptron: Check Graphics**, or run
+`~/.local/share/lepton-commands/lepton-run-apk --gpu-check --execute`. This boots Android once
 without any app (about a minute) and must end with
 `[PASS] Hardware acceleration: ANGLE on Vulkan/RADV`. On a Steam Deck the
 graphics line names `RADV VANGOGH`.
 
 ### 5. Add a game
 
+Every game you add goes into the **Android Library**, one folder that holds
+your sideloaded games (see [Android Library](#android-library-profiles-and-recovery)).
+**Leptron: Install Game** and the `leptron` command are two ways to use the
+same library: a game added either way is listed by `leptron list` and updated
+the same way.
+
 Steam must be closed while a shortcut is added, and its on-screen keyboard
 closes with it, so the add-game window needs only taps:
 
-1. Double-tap **Lepton: Add Android game**, pick the `.apk` or split-APK
-   bundle (`.apkm`) and confirm the name (this is checked while Steam is still
-   running). On a base bundle an `.apkm` must include x86_64 code (no ARM64
-   translation) and must not need Google services.
-2. When asked, **exit Steam yourself**: Steam menu (top left) > Exit, or
+1. Double-tap **Leptron: Install Game** and pick the `.apk` or split-APK
+   bundle (`.apkm`). On a base bundle an `.apkm` must include x86_64 code (no
+   ARM64 translation) and must not need Google services.
+2. **The first time only**, choose where the Android Library goes:
+   `~/Android_Library` (preselected), or another folder, for example on an
+   ext4 SD card. A folder that already holds other files is never used
+   silently: you can create a new `Android_Library` folder inside it, or,
+   after a warning, use the folder itself (its files are kept). If you pick
+   the top folder of an SD card or another drive, it offers to create an
+   `Android_Library` folder there instead; the card's top folder itself is
+   never used.
+3. The game is checked and copied into the library. Your downloaded file is
+   not changed, and once this succeeds the game no longer needs it.
+4. Confirm the name shown in Steam (the app's own name is suggested).
+5. **If this computer has more than one Steam account**, tap the account the
+   game is for. The list shows each account's profile name and account ID,
+   which tells apart accounts with the same name; an account whose name Steam
+   hasn't recorded is shown by its ID. With one account this step is skipped.
+6. When asked, **exit Steam yourself**: Steam menu (top left) > Exit, or
    right-click the Steam taskbar icon > Exit. Wait until both have gone, then
    tap **Steam is closed**.
-3. When it reports success, it is **safe to start Steam again**. The game appears
-   under Non-Steam games with the Lepton tool selected.
+7. When it reports success, it is **safe to start Steam again**. The game appears
+   under Non-Steam games, for the chosen account, with the Lepton tool selected.
 
-Lepton never closes or starts Steam itself. If Steam is still running at step 2,
-nothing is changed; close Steam and try again.
+Lepton never closes or starts Steam itself. If Steam is still running at step 6,
+Steam's shortcuts are not changed; close Steam and try again. If no Steam
+account is found, start Steam once and sign in, exit it, and try again.
+Cancelling at steps 4 to 6 leaves the game in the library without a Steam
+shortcut; choose the same file again later to add it.
+
+**Choosing a file that is already in the library.** The same file offers to
+add the game to Steam without copying it again; it is never added twice for
+the same Steam account, but you can add it for another account. A **newer
+version** offers to stage an update (below). An **older version** is refused,
+because Android never downgrades an installed app, and so is a file with the
+same version but different contents. Nothing is changed in those cases.
 
 **Adding back a game whose shortcut you deleted.** Steam can take a while to
-save a deleted shortcut; until it does, adding the same file again reports
-"A shortcut for this APK/profile already exists". If that happens, restart
-the Steam Deck (exiting Steam is not always enough) and add it again, or copy
-the file to another folder first. A re-added game uses the current Lepton
-tool automatically, and, if you keep the same name, continues with its saved
-game data; choose a different name to start fresh.
+save a deleted shortcut; until it does, Lepton still sees it and won't add
+another. If that happens, restart the Steam Deck (exiting Steam is not always
+enough) and add it again. A re-added game uses the current Lepton tool
+automatically, and, if you keep the same name, continues with its saved game
+data; choose a different name to start fresh.
 
-From a terminal, with Steam exited: `~/.local/bin/lepton-add-game ~/Downloads/my-game.apk`
-(add `--dry-run` to check first, which also works while Steam runs, and
-`--name "Title"` to change the Steam name).
+From a terminal (Konsole), the same steps are:
+
+```bash
+leptron install ~/Downloads/my-game.apk     # prints the package name
+leptron add-to-steam com.example.game       # with Steam exited
+```
+
+`add-to-steam` takes `--name "Title"`, `--dry-run` (works while Steam runs)
+and, with several Steam accounts, `--userdata ~/.steam/root/userdata/<account ID>`;
+without it the command lists the accounts and stops.
 
 **Touch input**: in the game's controller layout enable
 Controller Settings > Edit Layout > Default Action Set > Always-On Command >
@@ -405,13 +448,14 @@ bash lepton-x86_64-VERSION.install.sh --steam-compat --into TOOL_ID   # or --rep
 
 It keeps the tool ID (so game shortcuts keep working), moves saved app profiles
 (such as a Google sign-in) into the new copy, removes the old standalone
-registration and updates `~/.config/lepton-x86_64/<tool id>.env` and the
-`~/.local/bin` commands. The old copy stays as
+registration and updates `~/.config/lepton-x86_64/<tool id>.env`, `leptron`
+and the menu entries' tools. The old copy stays as
 `~/.local/share/<directory>.previous-<date>` until the move has succeeded; if
 anything fails, the old copy and its registration are put back.
 
-**Uninstalling** works the same for both: **Lepton: Remove installs** or
-`lepton-manage-installs --remove TOOL_ID --execute` removes the folder with its
+**Uninstalling** works the same for both: **Leptron: Manage Installs** or
+`~/.local/share/lepton-commands/lepton-manage-installs --remove TOOL_ID --execute`
+removes the folder with its
 registration (and, for `~/.local/share` installs, the standalone `.vdf`).
 If two installs ever register the same tool ID, Lepton lists both as
 **DUPLICATE TOOL ID**, refuses to replace either, and removes one only when you
@@ -422,24 +466,24 @@ name it by its folder. Restart Steam afterwards.
 Each bundle ID installs as its own Steam tool (`lepton_x86_64_<bundle-id>`, or
 `lepton_gapps_<bundle-id>` with Google apps), so an older install such as
 `~/.local/share/lepton-x86_64-dev` is left alone unless you choose to replace it.
-`lepton-add-game` uses the most recently installed one; pick another with
-`--tool-id <tool id>`.
+New Steam shortcuts use the most recently installed one; pick another with
+`leptron add-to-steam PACKAGE --tool-id <tool id>`.
 
 **Replacing** an install keeps its tool ID and directory, so the games already
 added for it keep working; Steam shows the new bundle's name after a restart.
 Saved app profiles (for example a Google sign-in) are moved into the new copy,
 so nothing is lost; the removal list shows profile counts.
 
-**Removing**: double-tap **Lepton: Remove installs** and tick what to delete.
+**Removing**: double-tap **Leptron: Manage Installs** and tick what to delete.
 It lists every Lepton install in either folder (including older manual ones
 registered with Steam), leftover `.previous-*` backups and unregistered Lepton
 folders, with the number of Steam shortcuts using each. It never lists or
 removes other compatibility tools such as Proton or GE-Proton. In a terminal:
 
 ```bash
-~/.local/bin/lepton-manage-installs --list
-~/.local/bin/lepton-manage-installs --remove TOOL_ID            # shows what would happen
-~/.local/bin/lepton-manage-installs --remove TOOL_ID --execute
+~/.local/share/lepton-commands/lepton-manage-installs --list
+~/.local/share/lepton-commands/lepton-manage-installs --remove TOOL_ID            # shows what would happen
+~/.local/share/lepton-commands/lepton-manage-installs --remove TOOL_ID --execute
 ```
 
 An install that is running a game or test is never replaced or removed. If the
@@ -622,6 +666,75 @@ previous saved board but did not save the latest moves by itself.
 The waits can be changed with
 `LEPTON_STOP_SAVE_WAIT=<seconds>` and `LEPTON_STOP_SHUTDOWN_WAIT=<seconds>`;
 setting both to `0` gives the old instant stop.
+
+## Android Library profiles and recovery
+
+Start with [the Android Library quick start](README.md#manage-sideloaded-apps-with-android-library)
+in Konsole (Desktop Mode) or a Fedora terminal. It needs nothing beyond the
+Lepton bundle: no Java and no Android SDK.
+
+**Where things are.** The library location is remembered in
+`~/.config/lepton-x86_64/android-library.json`. Keep the drive mounted at
+the same path; Steam shortcuts point to the APK inside it. Choose a location
+outside Steam's library folders and Lepton's profile folders. The library
+holds the APKs, OBB files, per-app settings and Container Storage, but no
+Android profiles. A Steam shortcut's profile stays in
+`steamapps/compatdata/<AppID>`, and `leptron run` uses
+`~/.local/share/lepton-compat-data/<package>`. Each is a separate Android
+installation and updates when it next launches.
+
+**Library on an SD card.** The card must use a Linux filesystem: ext4, which
+is what SteamOS's own Format SD card uses, or btrfs. A FAT32, exFAT or NTFS
+card is refused, and nothing is created on it. The library goes in a folder
+on the card, such as `/run/media/deck/MySDCard/Android_Library`, never in
+the card's top folder. A library already at the top of a card keeps working,
+and `leptron forget` still releases it; nothing is moved.
+
+**SD card removed.** Library apps stop with a message naming the missing
+library. Other Lepton games and Google Play keep working, without Container
+Storage. Nothing is created at the card's mount point. Put the card back and
+launch again. To stop using the library (for example, after moving it), run
+`leptron forget`, then `leptron init --path NEW-LOCATION`.
+No files are deleted, and a library that already exists at the new location
+is used as it is.
+
+**A refused update.** Android checks every update's signature and version.
+If it refuses one, that launch stops with the reason, the installed version
+and its data are unchanged, and the next launch plays it. `leptron
+info PACKAGE` shows the refused update; `leptron discard PACKAGE`
+removes it. Lepton never uninstalls an app or resets its data to get past a
+refused update. An APK signed with a new key is accepted only with a valid
+Android signing-key rotation.
+
+**Interrupted updates.** If an update is interrupted (Stop during the
+installation, power loss), the next launch checks what Android actually
+installed and either records it or installs again. If the library's own
+files were being replaced, the next launch finishes that, or run
+`leptron recover PACKAGE`.
+
+**Going back.** `leptron restore-apk PACKAGE --yes` makes the
+previous library APK current again. It is kept after each accepted update.
+Profiles that haven't installed the newer version yet stay on the restored
+one. Profiles that already have the newer version keep it, because Android
+doesn't downgrade apps. Rolling an installed app and its private data back
+needs a backup of the profile made before the update.
+
+**Games added before the Android Library.** Earlier versions of Leptron:
+Install Game (and `lepton-add-game FILE.apk`) made Steam shortcuts that point
+straight to the downloaded file. Those shortcuts keep working with their
+saves, launching from that file; Lepton never deletes or moves them, their
+files or their data. They are not managed by the library, and Lepton no longer
+creates new ones. To bring such a game into the library, install the file
+again (Install Game, or `leptron install` and `leptron add-to-steam`): it gets
+a new shortcut and a new Android profile, separate from the old shortcut's
+saves, because a profile can't yet be converted safely. Remove the old
+shortcut in Steam once you no longer need it. A profile created by the
+library can't be launched from a copy of the APK outside it, and Lepton says
+so instead of changing it.
+
+**Steam and standalone launches.** A game's Steam shortcut and `leptron run`
+use the same library APK but separate Android profiles, so their saves and
+settings are separate. Updates reach each profile on its next launch.
 
 ## Starting again from a clean slate
 

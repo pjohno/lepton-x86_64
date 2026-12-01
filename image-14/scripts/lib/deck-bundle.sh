@@ -145,7 +145,7 @@ done
 
 # Refresh every runtime script together: they share variables (e.g. utils.sh
 # defines STEAM_LOG_PATH for mounting.sh), so mixing old and new copies breaks.
-runtime_scripts=(app_metadata.sh baking.sh completions.sh debug.sh gdb.sh google_games.sh liblepton.sh mounting.sh
+runtime_scripts=(android_library.sh app_metadata.sh baking.sh completions.sh debug.sh gdb.sh google_games.sh liblepton.sh mounting.sh
     networking.sh perfetto.sh performance_debugging.sh properties.sh strace.sh utils.sh vulkan_layers.sh)
 [[ -f "$repo/compat_tool/liblepton/soreplacements.txt" ]] || {
     echo "ERROR: missing Fedora source compat_tool/liblepton/soreplacements.txt" >&2
@@ -275,6 +275,12 @@ if [[ -x "$repo/compat_tool/liblepton/apk_extractor/bin/apk-info-extractor" ]]; 
     install -D -m 755 "$repo/compat_tool/liblepton/apk_extractor/bin/apk-info-extractor" \
         "$tmp/payload/compat_tool/liblepton/apk_extractor/bin/apk-info-extractor"
 fi
+# The Android Library reads package metadata with --json (no Android SDK).
+"$tmp/payload/compat_tool/liblepton/apk_extractor/bin/apk-info-extractor" --json \
+    "$repo/compat_tool/liblepton/apk_extractor/test/SplitConfig.xml" > /dev/null || {
+    echo 'ERROR: the APK metadata extractor lacks --json. Rebuild it: make -C compat_tool/liblepton/apk_extractor install-native' >&2
+    exit 1
+}
 # The persistent test runner also handles split APKM installs. Ship only its
 # source helpers; profiles, APKs and host build workspaces are never included.
 mkdir -p "$tmp/payload/tests/runtime"
@@ -304,10 +310,19 @@ install -m 755 "$repo/compat_tool/tools/lepton-install-bundle" \
     "$tmp/payload/compat_tool/tools/lepton-install-bundle"
 install -m 755 "$repo/compat_tool/tools/lepton-add-game-gui" \
     "$tmp/payload/compat_tool/tools/lepton-add-game-gui"
+# Steam account choice, sourced by the add-game and Google GUIs.
+install -m 644 "$repo/compat_tool/tools/lepton-steam-account.sh" \
+    "$tmp/payload/compat_tool/tools/lepton-steam-account.sh"
 install -m 755 "$repo/compat_tool/tools/lepton-in-terminal" \
     "$tmp/payload/compat_tool/tools/lepton-in-terminal"
 install -m 755 "$repo/compat_tool/tools/lepton-play" \
     "$tmp/payload/compat_tool/tools/lepton-play"
+for tool in leptron android-library-runtime; do
+    install -m 755 "$repo/compat_tool/tools/$tool" "$tmp/payload/compat_tool/tools/$tool"
+done
+for module in android_library.py lepton_steam.py; do
+    install -m 644 "$repo/compat_tool/tools/$module" "$tmp/payload/compat_tool/tools/$module"
+done
 install -m 755 "$repo/compat_tool/tools/lepton-manage-installs" \
     "$tmp/payload/compat_tool/tools/lepton-manage-installs"
 install -m 755 "$repo/compat_tool/tools/lepton-host-check" \
@@ -316,10 +331,13 @@ install -m 755 "$repo/compat_tool/tools/lepton-google-game-gui" \
     "$tmp/payload/compat_tool/tools/lepton-google-game-gui"
 install -m 755 "$repo/compat_tool/tools/lepton-google-play-gui" \
     "$tmp/payload/compat_tool/tools/lepton-google-play-gui"
-# Lepton: Install / Update / Repair and the release keys it trusts; the
+# Leptron: Tool Update and the release keys it trusts; the
 # installer copies both to ~/.local/share/lepton-release-manager.
 install -m 755 "$repo/compat_tool/tools/lepton-release-manager" \
     "$tmp/payload/compat_tool/tools/lepton-release-manager"
+# The Leptron icon for the desktop and menu entries the installer adds.
+install -D -m 644 "$repo/extra/artwork/leptron-icon-black.svg" \
+    "$tmp/payload/compat_tool/artwork/leptron-icon.svg"
 # Client customisation (stage, inject, adb, sysbake, package) reuses this
 # bundle's compiled assets and helpers. None needs an AOSP checkout.
 install -m 755 "$repo/compat_tool/tools/lepton-customize" \
@@ -389,11 +407,14 @@ for script in "${runtime_scripts[@]}"; do
     bash -n "$tmp/payload/compat_tool/liblepton/$script"
 done
 for tool in lepton-add-game lepton-release-manager lepton-manage-installs lepton-customize lepton_customize_inject.py \
-            lepton_customize_package.py lepton_bundle_lib.py lepton-compare-bundles; do
+            lepton_customize_package.py lepton_bundle_lib.py lepton-compare-bundles \
+            leptron android-library-runtime android_library.py lepton_steam.py; do
     python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$tmp/payload/compat_tool/tools/$tool"
 done
 grep -Fq 'no-force-stop' "$tmp/payload/compat_tool/liblepton/google_games.sh"
-for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compat_tool/tools/lepton-controller-hotplug-experiment; do
+for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compat_tool/tools/lepton-controller-hotplug-experiment \
+              compat_tool/tools/lepton-steam-account.sh compat_tool/tools/lepton-add-game-gui \
+              compat_tool/tools/lepton-google-game-gui compat_tool/tools/lepton-google-play-gui; do
     bash -n "$tmp/payload/$script"
 done
 

@@ -214,10 +214,10 @@ class GooglePlayShortcutTests(unittest.TestCase):
         (self.steam / 'config/loginusers.vdf').write_text(
             '"users"\n{\n\t"%d"\n\t{\n\t\t"AccountName"\t\t"acct"\n\t\t"PersonaName"\t\t"Player Two"\n\t}\n}\n'
             % (76561197960265728 + 456))
-        with self.assertRaisesRegex(ValueError, 'Found 2 Steam users; specify --userdata'):
+        with self.assertRaisesRegex(ValueError, 'Found 2 Steam accounts; choose .* with --userdata'):
             self.run_tool('--google-play')
         users = self.run_tool('--list-users').splitlines()
-        self.assertEqual(users, ['%s\tSteam user 123' % self.user, '%s\tPlayer Two' % other])
+        self.assertEqual(users, ['%s\t123\t' % self.user, '%s\t456\tPlayer Two' % other])
         self.run_tool('--google-play', '--userdata', str(other))
         self.assertFalse((self.user / 'config/shortcuts.vdf').exists())
         self.assertEqual(self.shortcuts(other)['0']['appid'], self.expected_appid)

@@ -13,7 +13,8 @@ compat="$home/.local/share/Steam/steamapps/compatdata"
 mkdir -p "$root/compat_tool/tools" "$root/tests/runtime" "$work/bin" "$home/Downloads" \
          "$root/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore"
 touch "$root/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
-cp "$repo/compat_tool/tools/lepton-google-game-gui" "$root/compat_tool/tools/"
+cp "$repo/compat_tool/tools/lepton-google-game-gui" "$repo/compat_tool/tools/lepton-steam-account.sh" "$root/compat_tool/tools/"
+U1="$home/.local/share/Steam/userdata/123" U2="$home/.local/share/Steam/userdata/456"
 gui="$root/compat_tool/tools/lepton-google-game-gui"
 
 # Fake tool entry: records the Steam-style environment, then "runs" until TERM.
@@ -28,6 +29,8 @@ while :; do sleep 0.2; done
 SH
 cat > "$root/compat_tool/tools/lepton-add-game" <<'PY'
 import os, sys
+if '--list-users' in sys.argv:
+    print(os.environ['USERS'], end=''); sys.exit(0)
 if '--print-appid' in sys.argv:
     print(os.environ.get('FAKE_APPID', '3999999999')); sys.exit(0)
 open(os.environ['LOG'], 'a').write('add-game ' + ' '.join(sys.argv[1:]) + '\n')
@@ -45,7 +48,7 @@ echo "zenity $1" >> "$UI_LOG"
 case "$1" in
   --file-selection) printf '%s\n' "$PICK" ;;
   --entry) printf '%s\n' "$NAME_ANSWER" ;;
-  --list) printf '%s\n' "$LIST_PICK" ;;
+  --list) printf '%s\n' "$@" > "$UI_LOG.list"; printf '%s\n' "$LIST_PICK" ;;
   --question) text=''; for a in "$@"; do [[ "$a" == --text=* ]] && text="${a#--text=}"; done
               echo "Q: $text" >> "$UI_LOG"
               [[ -n "${NO_ON:-}" && "$text" == *"$NO_ON"* ]] && exit 1; exit 0 ;;
@@ -59,7 +62,8 @@ printf '#!/bin/sh\necho steam >> "$UI_LOG.steam"\n' > "$work/bin/steam"
 chmod +x "$work/bin/"*
 touch "$home/Downloads/Game.apkm"
 run() { env HOME="$home" PATH="$work/bin:/usr/bin:/bin" LEPTON_DIALOG=zenity LOG="$work/log" UI_LOG="$work/ui" \
-            WAYLAND_DISPLAY=wayland-test "$@" bash "$gui"; }
+            WAYLAND_DISPLAY=wayland-test USERS="$U1	123	Player One
+" "$@" bash "$gui"; }
 reset() { rm -f "$work/log" "$work/ui"*; }
 data="$compat/3999999999"
 
@@ -69,8 +73,9 @@ grep -qx "entry waitforexitandrun -- $home/Downloads/Game.apkm signin=true appid
 grep -qx "entry waitforexitandrun -- $home/Downloads/Game.apkm signin=false appid=3999999999 data=$data nobridge=true" "$work/log"
 grep -qx 'stopped-by-TERM signin=true' "$work/log" && grep -qx 'stopped-by-TERM signin=false' "$work/log"
 [[ "$(cat "$data/lepton-google-game")" == "$home/Downloads/Game.apkm"$'\n''My Game' ]]
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --dry-run" "$work/log"
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged --dry-run" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged" "$work/log"
+[[ ! -e "$work/ui.list" ]]  # one Steam account: no list
 ! grep -q -- '--runtime-profile' "$work/log"
 grep -q 'register ID 3912345678901234567' "$work/ui"
 grep -q 'It is now safe to start Steam again' "$work/ui.--info"
@@ -90,7 +95,25 @@ reset
 if NO_ON='already has saved' FAKE_ADD_FAIL=1 run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game'; then echo 'FAIL: add failure accepted'; exit 1; fi
 grep -q 'Steam is still running. Nothing was changed.' "$work/ui.--error"
 reset; NO_ON='Step 3 of 3' run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' || true
-! grep -qx "add-game $home/Downloads/Game.apkm --name My Game" "$work/log"
+! grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged" "$work/log"
+
+# Several Steam accounts: chosen before Android starts; both calls name it.
+reset; NO_ON='already has saved' run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' USERS="$U1	123	Player One
+$U2	456	Player Two
+" LIST_PICK="$U2"
+grep -Fqx -- '--text=Add "My Game" for which Steam account?' "$work/ui.list"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged --dry-run" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged" "$work/log"
+grep -q 'Step 3 of 3: add "My Game" to Steam for Player Two (account ID 456)' "$work/ui"
+# Cancelled: Android never starts and Steam is not touched.
+reset; run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' USERS="$U1	123	Player One
+$U2	456	Player Two
+" LIST_PICK=''
+[[ ! -e "$work/log" ]] || { echo 'FAIL: continued after the account list was cancelled'; exit 1; }
+# No Steam account: explained before Android starts.
+reset; if run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' USERS=''; then echo 'FAIL: no account accepted'; exit 1; fi
+grep -q 'No Steam account was found' "$work/ui.--error"
+[[ ! -e "$work/log" ]] || { echo 'FAIL: Android started without a Steam account'; exit 1; }
 
 # Sign in again: lists Google games by their marker.
 reset; env HOME="$home" PATH="$work/bin:/usr/bin:/bin" LEPTON_DIALOG=zenity LOG="$work/log" UI_LOG="$work/ui" \
@@ -104,4 +127,4 @@ command rm "$root/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsC
 reset
 if run PICK=x NAME_ANSWER=x; then echo 'FAIL: non-GApps install accepted'; exit 1; fi
 grep -q 'no Google services' "$work/ui.--error"
-echo 'PASS: Google game window (normal path): sign-in and check launches in the shortcut compatdata, TERM stop, GSF ID, normal shortcut, failures, sign-in again'
+echo 'PASS: Google game window (normal path): sign-in and check launches in the shortcut compatdata, TERM stop, GSF ID, normal shortcut, Steam accounts, failures, sign-in again'

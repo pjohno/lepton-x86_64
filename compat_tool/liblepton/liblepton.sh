@@ -22,6 +22,7 @@ MDNS_PUBLISH_PATH="${LEPTON_DIR}/mdns_publisher/bin/lepton-mdns-publish"
 source "${LEPTON_DIR}/utils.sh"
 source "${LEPTON_DIR}/networking.sh"
 source "${LEPTON_DIR}/mounting.sh"
+source "${LEPTON_DIR}/android_library.sh"
 source "${LEPTON_DIR}/app_metadata.sh"
 source "${LEPTON_DIR}/google_games.sh"
 source "${LEPTON_DIR}/properties.sh"
@@ -257,6 +258,7 @@ function check_kept_app_data()
     println "Profile: Steam AppID=${SteamAppId:-unknown}; package=$(get_app_id)${LEPTON_LAUNCH_PACKAGE:+(launcher: ${LEPTON_LAUNCH_PACKAGE})}; tool=${LEPTON_ENTRYPOINT:-$LEPTON_DIR}; data=$DIR"
     [[ "${LEPTON_KEEP_APP_DATA:-true}" != false ]] || println "WARNING: LEPTON_KEEP_APP_DATA=false ignored; use an explicit per-game reset"
     if [[ "${LEPTON_RESET_APP_DATA:-false}" == true ]]; then
+        lepton_managed_refuse_reset
         clear_baked_app_data "LEPTON_RESET_APP_DATA=true" || return 1
     fi
     CURRENT="$(lepton_runtime_fingerprint)" || return 1
@@ -269,7 +271,8 @@ function check_kept_app_data()
             return 1
         fi
         println "Runtime fingerprint match; previous fingerprint known"
-        if is_app && ! is_app_baked; then
+        lepton_managed_profile "$DIR" existing || return 1
+        if ! lepton_managed_app && is_app && ! is_app_baked; then
             println "ERROR: installation validation failed; profile preserved but not mounted. Restore the original APK or diagnose the installed code/metadata after backup. Automatic repair is not yet validated for this overlay." >&2
             lepton_profile_refused installation
             return 1
@@ -277,9 +280,13 @@ function check_kept_app_data()
         println "Existing profile validated for reuse"
         APP_REUSE_VALIDATED=yes
     else
+        if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
+            die "No installed managed profile at $DIR. Launch the app with leptron run first."
+        fi
         println "Existing profile detected: no; creating new profile; runtime fingerprint=$CURRENT"
         mkdir -p "$DIR"
         print "$CURRENT" > "$FINGERPRINT_FILE"
+        lepton_managed_profile "$DIR" new || return 1
     fi
 }
 
@@ -369,6 +376,12 @@ function setup_container()
     check_host_gpu
     if google_signin_mode && ! rootfs_has_google_services; then
         die "Google sign-in needs a Lepton tool with Google services (a GApps bundle)."
+    fi
+    if ! is_sysbake; then
+        lepton_library_resolve
+    fi
+    if lepton_managed_app && is_context_live; then
+        die "Managed profile is already running"
     fi
     check_kept_app_data || die "Profile safety check failed; existing data preserved"
     cleanup_container
@@ -639,8 +652,26 @@ function start_early_debug_container()
             /system/bin/sh
 }
 
+# Podman's own settings: where it finds its configuration, storage, runtime
+# directory and helpers. Commands run in Android get Android's PATH via
+# --env; the game's environment (Steam's LD_PRELOAD and runtime library
+# paths) stays out of Podman.
+function lepton_podman_environment()
+{
+    local NAME
+    LEPTON_PODMAN_ENV=()
+    for NAME in PATH HOME USER LOGNAME TMPDIR XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME \
+                DBUS_SESSION_BUS_ADDRESS $(compgen -e | grep -E '^(CONTAINERS|CONTAINER|PODMAN)_'); do
+        if [[ -v "$NAME" ]]; then
+            LEPTON_PODMAN_ENV+=("$NAME=${!NAME}")
+        fi
+    done
+}
+
 function podman_attach_no_context_check()
 {
+    local -a LEPTON_PODMAN_ENV
+    lepton_podman_environment
     ANDROID_PATH=(
         /product/bin
         /apex/com.android.runtime/bin
@@ -662,7 +693,8 @@ function podman_attach_no_context_check()
     fi
 
     function join_by { local IFS="$1"; shift; println "$*"; }
-    env -i PATH="$(join_by ":" "${ANDROID_PATH[@]}")" $(which podman) exec "${TERM_ARGS}" "lepton-${LEPTON_CONTEXT}" "$@"
+    env -i "${LEPTON_PODMAN_ENV[@]}" podman exec "${TERM_ARGS}" \
+        --env "PATH=$(join_by ":" "${ANDROID_PATH[@]}")" "lepton-${LEPTON_CONTEXT}" "$@"
 }
 
 function podman_attach()
@@ -838,10 +870,10 @@ function install_app()
             # x86_64 port: split-APK bundle (.apkm): install base and splits
             # together; the post-install hook keeps every installed file.
             timeout "${INSTALL_TIMEOUT}" "$ADB" -P "${TEMP_PORT}" -s localhost:"${ADB_PORT}" install-multiple -g "${APK_PATH}" "${SPLITS[@]}" || INSTALL_RET=$?
-        elif is_steamlaunch && apk_path_in_container "${APK_PATH}"; then
-            # If it's a steamlaunch we can use a shortcut:
-            # Since we mount the apk folder into the container,
-            # there is no streaming via adb needed.
+        elif is_steamlaunch && apk_path_in_container "${APK_PATH}" &&
+                podman_attach --no-term /system/bin/test -r "${APK_PATH}"; then
+            # Android can hide some host mounts during boot (for example /mnt).
+            # Only use the shortcut if the running guest can read the APK.
             timeout "${INSTALL_TIMEOUT}" "$ADB" -P "${TEMP_PORT}" -s localhost:"${ADB_PORT}" shell pm install -g "\"${APK_PATH}\"" || INSTALL_RET=$?
         else
             timeout "${INSTALL_TIMEOUT}" "$ADB" -P "${TEMP_PORT}" -s localhost:"${ADB_PORT}" install -g "${APK_PATH}" || INSTALL_RET=$?

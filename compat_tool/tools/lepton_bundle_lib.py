@@ -556,18 +556,21 @@ one self-contained compatibility tool (like GE-Proton); updates keep the
 folder an install already uses. It never overwrites an existing install
 unless you choose to: from the desktop icon it asks "new tool or replace?" and
 then offers to remove older installs; in a terminal use --into TOOL_ID,
---replace or --remove TOOL_ID. "Lepton: Remove installs" cleans up later.
+--replace or --remove TOOL_ID. "Leptron: Manage Installs" cleans up later.
 Steam does not need to be closed to install or remove; restart it afterwards.
 
 Then use the new desktop/menu entries (no typing needed):
-  "Lepton: Install / Update / Repair"  later versions from GitHub Releases,
-                                updates, repair; stays when installs are removed
-  "Lepton: Check graphics"      confirms AMD RADV graphics
-  "Lepton: Add Android game"    picks an APK/APKM; asks you to exit Steam, then
-                                says when it is safe to start Steam again
+  "Leptron: Tool Update"       later versions from GitHub Releases,
+                               updates, repair; stays when installs are removed
+  "Leptron: Check Graphics"    confirms AMD RADV graphics
+  "Leptron: Install Game"      installs an APK/APKM into the Android Library
+                               and adds it to Steam; asks you to exit Steam,
+                               then says when it is safe to start Steam again
+  "Leptron: Manage Installs"   removes old installs and backups
 Terminal equivalents:
-  ~/.local/bin/lepton-run-apk --gpu-check --execute
-  ~/.local/bin/lepton-add-game ~/path/to/game.apk   # with Steam exited
+  ~/.local/share/lepton-commands/lepton-run-apk --gpu-check --execute
+  leptron install ~/path/to/game.apk               # then, with Steam exited:
+  leptron add-to-steam PACKAGE
 
 Enable Touchscreen Native Support in the game's controller
 layout (Controller Settings > Edit Layout > Default Action Set >

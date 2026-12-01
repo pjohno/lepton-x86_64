@@ -1,4 +1,4 @@
-# Releasing Lepton x86_64
+# Releasing Leptron
 
 This guide publishes a tested base bundle as a GitHub Release at
 <https://github.com/pjohno/lepton-x86_64/releases>. Users install a release
@@ -172,9 +172,9 @@ bash image-14/tests/run-workflow-tests.sh
 
 Install it the way users will: copy the three files to the Deck's `Downloads`
 and run `bash lepton-x86_64-v0.1.0-alpha.install.sh`. Then check:
-- "Lepton: Check graphics" (RADV);
+- "Leptron: Check Graphics" (RADV);
 - a few APK and APKM games;
-- **Lepton: Install / Update / Repair** opens.
+- **Leptron: Tool Update** opens.
 
 For a GApps candidate bundle (built yourself, never published as an official
 release), also run the
@@ -349,7 +349,7 @@ changes.**
 - The manager doesn't download or update itself in any other way.
 
 **When it's removed:** `deck-clean-slate.sh` removes the manager with
-everything else. **Lepton: Remove installs** never removes it.
+everything else. **Leptron: Manage Installs** never removes it.
 
 ## Troubleshooting the publisher
 

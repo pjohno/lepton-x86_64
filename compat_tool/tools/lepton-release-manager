@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Lepton: Install / Update / Repair.
+"""Leptron: Tool Update.
 
 Finds published Lepton x86_64 releases on GitHub, downloads and verifies the
 base bundle, and runs that bundle's own installer (lepton-install-bundle).
@@ -50,7 +50,7 @@ SIGNATURE_NAMESPACE = "lepton-release"
 SIGNER = "lepton-release"
 # During the alpha period the newest alpha is the preselected choice.
 ALPHA_PERIOD = True
-TITLE = "Lepton: Install / Update / Repair"
+TITLE = "Leptron: Tool Update"
 HOME = Path.home()
 DOWNLOADS = HOME / "Downloads/lepton-deck-bundles"
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
@@ -269,8 +269,8 @@ def latest(releases, prerelease):
 # ---------------------------------------------------------------- installs
 def manage_installs():
     """lepton-manage-installs: the copy next to this program (the stable
-    location), else the default install's command."""
-    for candidate in (HERE / "lepton-manage-installs", HOME / ".local/bin/lepton-manage-installs"):
+    location), else the default install's (a private link, not on PATH)."""
+    for candidate in (HERE / "lepton-manage-installs", DATA / "lepton-commands/lepton-manage-installs"):
         if candidate.is_file():
             return candidate
     return None
@@ -550,7 +550,7 @@ def install(release, target, ui, transport=None, directory=None, keys="auto", to
     current = next((t for t in tools if t["id"] == target), None) if target else None
     if current is not None and current.get("conflict"):
         raise ReleaseError("Tool ID %s is used by more than one install, so Steam cannot tell them apart. "
-                           "Remove the unwanted one with \"Lepton: Remove installs\" first." % target)
+                           "Remove the unwanted one with \"Leptron: Manage Installs\" first." % target)
     verified = download_release(release, ui, transport, directory, keys)
     steam_capable = supports_steam_compat(verified.installer)
     if current is not None and current.get("layout") == "steam-compat" and not steam_capable:
@@ -814,7 +814,7 @@ def main_menu(ui, transport=None):
     rows += [alpha_row, stable_row] if ALPHA_PERIOD else [stable_row, alpha_row]
     rows += [("choose", "Choose from all published versions (%d)" % len(releases)),
              ("repair", "Repair an existing installation"),
-             ("remove", "Remove installs (Steam shortcuts are shown for each)")]
+             ("remove", "Manage installs: remove old ones (Steam shortcuts are shown for each)")]
     choice = ui.choose("Lepton x86_64 releases from github.com/%s" % REPO, rows)
     if choice is None:
         raise Cancelled()

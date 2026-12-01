@@ -1,16 +1,37 @@
-# Lepton x86_64
+# Leptron
 
-Run Android games from Steam on a Steam Deck.
+**Run Android games and applications on Linux and Steam Deck.**
 
-Lepton x86_64 is a community port of [Valve's Lepton](https://gitlab.steamos.cloud/frame-public/lepton)
-to x86_64 Linux. Each Android game becomes a normal Steam shortcut: you press
-Play, and Lepton starts Android 14 in a container, shows the game (full screen
-in Gaming Mode, in a window in Desktop Mode) with the Deck's controls and
-touchscreen, and keeps its saves between launches.
+```bash
+leptron install ~/Downloads/game.apk
 
-> **Unofficial and experimental.** This project is not affiliated with,
-> supported by, or endorsed by Valve. It targets the Steam Deck; other
-> computers are experimental.
+# Optionally add the application to Steam
+leptron add-to-steam com.example.game
+
+# Or launch directly without Steam
+leptron run com.example.game
+```
+
+Leptron runs Android 14 in a container on your computer. Each app can be a
+normal Steam shortcut: you press Play, and Android starts, shows the game
+(full screen in Gaming Mode, in a window in Desktop Mode) with the Deck's
+controls and touchscreen, and keeps its saves between launches. Apps update
+without losing their data, and you don't need Java or the Android SDK.
+
+Without a terminal, the **Leptron: Install Game** desktop shortcut does the
+same: both install into one place, the
+[Android Library](#manage-sideloaded-apps-with-android-library), and manage
+the game the same way afterwards.
+
+Leptron builds upon [Valve's Lepton](https://gitlab.steamos.cloud/frame-public/lepton)
+and the [Waydroid](https://waydro.id) project. It ports Lepton to x86_64 PCs
+and the Steam Deck and adds the `leptron` command for managing your Android
+apps. Lepton is still the compatibility tool that runs them, so Steam and
+Leptron's desktop shortcuts show the name **Lepton**.
+
+> **Independent community project.** Leptron is not affiliated with,
+> supported by, or endorsed by Valve. It is experimental. It targets the
+> Steam Deck; other computers are experimental.
 >
 > **AI Assistance Disclosure.** AI tools have been used to aid development
 > in this repo. I (as author) maintain responsibility for the code, and
@@ -29,7 +50,7 @@ touchscreen, and keeps its saves between launches.
 - The **Android games** you want to play, as `.apk` files or split-APK bundles
   (`.apkm`).
 
-**Desktop PCs** with a **Wayland** desktop can install Lepton too. On Fedora
+**Desktop PCs** with a **Wayland** desktop can install Leptron too. On Fedora
 GNOME and KDE Plasma, games run full screen with mouse and keyboard input.
 
 Steam Deck / AMD RADV is the established hardware-accelerated path. Intel Gen9
@@ -61,27 +82,37 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
    changed. Add `--steam-compat` to install it instead as a self-contained tool
    in Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton
    ([details](INSTALL-STEAM-DECK.md#installing-into-steams-compatibility-tool-folder-optional)).
-4. **Check graphics:** double-tap **Lepton: Check graphics** on the desktop. It
+4. **Check graphics:** double-tap **Leptron: Check Graphics** on the desktop. It
    should report the AMD (RADV) driver.
 
 Later versions, updates and repairs: double-tap
-**Lepton: Install / Update / Repair**
+**Leptron: Tool Update**
 ([details](INSTALL-STEAM-DECK.md#later-versions-updates-and-repair)).
 
 ## Add and play a game
 
-1. Double-tap **Lepton: Add Android game** and pick the game's `.apk` or
-   `.apkm`.
-2. When asked, **exit Steam** (Steam menu > Exit) and tap **Steam is closed**.
+**Leptron: Install Game** and the [`leptron`](#manage-sideloaded-apps-with-android-library)
+command (as at the top of this page) are two ways into the same Android
+Library. Without a terminal:
+
+1. Double-tap **Leptron: Install Game** and pick the game's `.apk` or
+   `.apkm`. The first time, choose where the Android Library goes:
+   `~/Android_Library`, or another folder such as an ext4 SD card.
+2. The game is copied into the library; your downloaded file is left as it
+   is and is no longer needed. Confirm the name, and if the computer has
+   several Steam accounts, tap the one the game is for.
+3. When asked, **exit Steam** (Steam menu > Exit) and tap **Steam is closed**.
    Lepton never closes or starts Steam itself.
-3. Start Steam again. The game is under **Non-Steam games**, with Lepton already
+4. Start Steam again. The game is under **Non-Steam games**, with Lepton already
    selected as its compatibility tool.
-4. **Turn on touch:** in the game's controller layout, enable
+5. **Turn on touch:** in the game's controller layout, enable
    Controller Settings > Edit Layout > Default Action Set > Always-On Command >
    System > **Touchscreen Native Support**.
 
 Then play it from Gaming Mode like any other game. The first launch installs
-the game into Android and takes longer.
+the game into Android and takes longer. Choosing a newer version of the game
+in Install Game later stages it as an update; the same file again offers to
+add it for another Steam account.
 
 **Saves.** A game's Android data is kept between launches, in Steam's
 compatdata folder for that shortcut. When you press **Stop** in Steam, Lepton
@@ -101,7 +132,7 @@ install games there, play them, go back to Android's home screen with
 Steam + D-pad Left (Esc), and start another game. Steam's Stop ends the
 session. All games installed this way share that one shortcut's Android data,
 which keeps them, the Google sign-in and their saves between launches.
-Shortcuts added with **Lepton: Add Android game** keep their own separate
+Shortcuts added with **Leptron: Install Game** keep their own separate
 Android. You can import Steam artwork you have downloaded. A game being in the
 Play Store doesn't mean it runs: ARM translation and Play Integrity limit many
 games ([details](GAPPS.md#google-play-in-steam)).
@@ -109,6 +140,122 @@ games ([details](GAPPS.md#google-play-in-steam)).
 With patch 0012 in the Android image, closing the game's direct Wayland desktop
 window requests Android task removal and launcher teardown. Save in the game
 first: window closing does not guarantee unsaved progress has been written.
+
+## Manage sideloaded apps with Android Library
+
+Every APK or APKM you install, with **Leptron: Install Game** or with the
+`leptron` command, goes into one folder, the Android Library, which updates
+games without losing their saves. Android installs each app natively, checks
+its signature and keeps its data. You don't need Java or the Android SDK.
+
+### Quick start
+
+In Konsole (Steam Deck Desktop Mode) or a Fedora terminal:
+
+```bash
+leptron install ~/Downloads/game.apk
+leptron add-to-steam com.example.game
+leptron list
+leptron info com.example.game
+```
+
+The first install creates the library at `~/Android_Library`. To use another
+place, such as an SD card, run this once before installing:
+
+```bash
+leptron init --path "/run/media/deck/MySDCard/Android_Library"
+```
+
+An existing library there is used as it is. A folder that already holds other
+files is used only after you confirm (or with `--yes`); its files are kept.
+The library needs a Linux filesystem such as ext4 (how SteamOS formats SD
+cards) or btrfs; FAT32, exFAT and NTFS drives are refused. It needs a folder
+of its own: the top folder of a drive (`/run/media/deck/MySDCard`) is refused,
+even with `--yes`.
+
+`install` prints the app's package name (here `com.example.game`); `list`
+shows every app in the library. Exit Steam
+before `add-to-steam`, then start Steam again: the game is under
+**Non-Steam games**. With several Steam accounts, add `--userdata
+~/.steam/root/userdata/<account ID>`; without it `add-to-steam` lists the
+accounts and stops. To play without Steam, run `leptron run
+com.example.game`. APKM bundles work the same way. Add OBB files with
+`--obb main.123.com.example.game.obb`.
+
+### Updating an app
+
+```bash
+leptron update ~/Downloads/game-new.apk
+```
+
+The update is staged. Android installs it the next time each profile
+launches (the Steam shortcut and `run` are separate profiles), or straight
+away with `leptron apply com.example.game`. Saves, settings and
+sign-ins are kept. The Steam shortcut, its AppID, artwork, controller layout
+and launch options don't change, because the library APK keeps its path.
+
+The library keeps the version you already had until Android accepts the
+update. If Android refuses it (for example, an APK signed by someone else),
+the game says so once and keeps the installed version and its data. `update`
+itself refuses damaged files, older versions and apps that need a newer
+Android. Remove a refused update with `discard`:
+
+```bash
+leptron inspect ~/Downloads/game-new.apk  # what a file is, and newer/older/same as the library
+leptron info com.example.game      # what is installed, staged or refused
+leptron discard com.example.game   # drop a staged or refused update
+```
+
+Downgrades, and switching between APK and APKM, are refused. Android never
+downgrades an installed app. `restore-apk` puts the previous library APK
+back for profiles that haven't updated yet; it can't roll back an installed
+app or its data. If a library file change was interrupted (power loss), the
+next launch finishes it, or run `leptron recover com.example.game`.
+
+APK updates are separate from Lepton updates. A new Lepton version can come
+with a different Android image, and profiles then need that image's
+compatibility checks ([game data](INSTALL-STEAM-DECK.md#game-data-between-launches)).
+Your library apps and their updates don't change that.
+
+### Container Storage
+
+`Android_Library/Container Storage` is one folder shared with every Lepton
+game while the library's drive is connected. Android apps see it as
+`Container Storage` in their storage, and you can open it in Dolphin or
+Nautilus to move files in and out. It stays shared when optional shared
+folders are off (`LEPTON_SHARED_FOLDERS=none`). If the drive is missing,
+library apps stop with a message, and other games and Google Play start
+without Container Storage.
+
+### Shared folders per app
+
+```bash
+leptron config com.example.game defaults none            # no standard folders
+leptron config com.example.game share-add --name Books --path ~/Books --read-only
+leptron config com.example.game show
+```
+
+Steam launch options (`LEPTON_SHARED_FOLDERS=... %command%`) and
+`run --shared-folders` take precedence over these saved settings.
+`leptron info` shows the saved settings and any Steam launch option
+that overrides them.
+
+### Steam, standalone launches and older shortcuts
+
+A game's Steam shortcut and `leptron run` use the same library APK but
+separate Android profiles, so their saves are separate.
+
+Steam-distributed Android games and apps installed from Google Play are not
+part of the library and work as before. Steam shortcuts that earlier versions
+of Install Game made straight to a downloaded APK keep working with their
+saves; Lepton never deletes them, and no longer creates new ones. Installing
+such an APK into the library gives it a new shortcut and a new, separate
+profile. `leptron status`
+shows the library, its apps and pending updates. `leptron forget`
+stops using the library without deleting anything. `leptron uninstall
+com.example.game --yes` deletes an app's library files but keeps its profiles
+and Container Storage. `leptron --help` lists every command. How the library
+works: [compat_tool/android-library.md](compat_tool/android-library.md).
 
 ## Launch options
 
@@ -182,7 +329,8 @@ Compatibility varies from game to game: see the [tested games](GAMES.md).
 | Guide | For |
 | --- | --- |
 | [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md) | Installing, updating, several installs side by side, game data, troubleshooting |
-| [GAMES.md](GAMES.md) | Games tested with Lepton, and how to report one |
+| [compat_tool/android-library.md](compat_tool/android-library.md) | How the Android Library installs, updates and recovers apps |
+| [GAMES.md](GAMES.md) | Games tested with Leptron, and how to report one |
 | [BUILDING.md](BUILDING.md) | Building Android and the Deck bundles from source |
 | [GAPPS.md](GAPPS.md) | Optional Google Play services, ARM64 translation and Widevine bundles |
 | [CUSTOMIZING.md](CUSTOMIZING.md) | Customizing and repackaging bundles without an AOSP build |
@@ -245,9 +393,11 @@ found when merging Valve's updates.
 
 ## Upstream, attribution and licences
 
-This is a community modification of
+Leptron is an independent community modification of
 [Valve's public Lepton project](https://gitlab.steamos.cloud/frame-public/lepton),
-which remains the authoritative upstream. Keep Valve's copyright notices,
+which remains the authoritative upstream for the Lepton runtime. Its Android
+image uses components from the [Waydroid](https://github.com/waydroid) project.
+Leptron is not affiliated with or endorsed by Valve. Keep Valve's copyright notices,
 third-party attribution and licence headers in files taken from upstream.
 
 **The repository is not covered by one licence.** See:
@@ -270,6 +420,6 @@ Platform-Tools from Google and checks it against a pinned checksum
 ## Contributing
 
 Bug reports and patches are welcome. Please include your hardware and OS, the
-Lepton version, the game, how you launched it, and the relevant part of
+Leptron version, the game, how you launched it, and the relevant part of
 `~/.steam/steam/logs/lepton-*.log`. Don't upload game files, Android images,
 Steam binaries, credentials or personal data.

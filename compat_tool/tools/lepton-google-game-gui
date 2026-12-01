@@ -61,7 +61,10 @@ ask() {  # ask TEXT OK_LABEL CANCEL_LABEL
 }
 fail_box() { show error "$1"; exit 1; }
 
-[[ -x "$ENTRY" && -f "$ADD_GAME" ]] || fail_box "This Lepton install is incomplete ($ROOT)."
+[[ -x "$ENTRY" && -f "$ADD_GAME" && -f "$TOOLS/lepton-steam-account.sh" ]] ||
+    fail_box "This Lepton install is incomplete ($ROOT)."
+# shellcheck source=SCRIPTDIR/lepton-steam-account.sh
+source "$TOOLS/lepton-steam-account.sh"
 [[ -f "$ROOT/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk" ]] ||
     fail_box 'This Lepton install has no Google services. Install a GApps bundle first.'
 
@@ -199,6 +202,16 @@ else
 fi
 [[ -n "$name" ]] || name="$default_name"
 
+# The Steam account for the shortcut, chosen before Android starts (never
+# guessed); the check and the change both name it.
+account_rc=0
+choose_steam_account "$ADD_GAME" "$UI" "$TITLE" "Add \"$name\" for which Steam account?" || account_rc=$?
+((account_rc != 1)) || exit 0
+((account_rc == 0)) || fail_box "$STEAM_ACCOUNT_ERROR"
+# Google sign-in games keep their data in the shortcut's compatdata, so they
+# stay outside the Android Library (Google integration, GApps installs only).
+USER_ARGS=(--userdata "$STEAM_USERDATA" --unmanaged)
+
 # The shortcut's Steam AppID decides its compatdata, where sign-in and game
 # data live; prepare it before the shortcut exists.
 appid="$(python3 "$ADD_GAME" "$game" --name "$name" --print-appid 2>&1)" && [[ "$appid" =~ ^[0-9]+$ ]] ||
@@ -232,18 +245,18 @@ grep -q 'Waiting for app' "$LOG_DIR/launch.log" ||
 $(tail -n 15 "$LOG_DIR/launch.log")"
 
 # Validate before asking the user to close Steam (a dry run reads only).
-check="$(python3 "$ADD_GAME" "$game" --name "$name" --dry-run 2>&1)" ||
+check="$(python3 "$ADD_GAME" "$game" --name "$name" "${USER_ARGS[@]}" --dry-run 2>&1)" ||
     fail_box "Cannot add this game to Steam:
 
 $check"
-ask "Step 3 of 3: add \"$name\" to Steam.
+ask "Step 3 of 3: add \"$name\" to Steam for $STEAM_ACCOUNT.
 
 Now exit Steam yourself:
   - Steam window: Steam menu (top left) > Exit, or
   - taskbar: right-click the Steam icon > Exit.
 Wait until the Steam window and its taskbar icon have gone, then tap \"Steam is closed\".
 This tool never closes or starts Steam." 'Steam is closed' 'Cancel' || exit 0
-if out="$(python3 "$ADD_GAME" "$game" --name "$name" 2>&1)"; then
+if out="$(python3 "$ADD_GAME" "$game" --name "$name" "${USER_ARGS[@]}" 2>&1)"; then
     show info "\"$name\" was added to Steam (Non-Steam games). It is now safe to start Steam again.
 
 It keeps its Google sign-in and data when you pick another Lepton GApps tool in its Properties > Compatibility. Enable Touchscreen Native Support in its controller layout.

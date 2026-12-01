@@ -65,7 +65,8 @@ bash ~/Downloads/lepton-deck-bundles/lepton-x86_64-gapps-v1.install.sh
 ```
 
 The installer verifies the checksum, extracts to a new directory named after the
-tool ID, registers the tool and makes it the default for `~/.local/bin/lepton-*`.
+tool ID, registers the tool and makes it the default for `leptron` and the tools in
+`~/.local/share/lepton-commands/`.
 Restart Steam afterwards. Each bundle needs its own `--tool-id`; conflicting
 registrations and existing destination directories are refused unless you choose
 to replace an install (`--replace`, `--into TOOL_ID`, or the choice offered by the
@@ -86,21 +87,22 @@ launcher app, only Android's own Play Store and home screen.
 ### Adding it
 
 - **While installing a GApps bundle:** when the installer runs in a window
-  opened for you (double-tapped installer, or **Lepton: Install / Update /
-  Repair**), it asks **Would you like to add Google Play to your Steam
+  opened for you (double-tapped installer, or **Leptron: Tool
+  Update**), it asks **Would you like to add Google Play to your Steam
   library?** Declining changes nothing else; the bundle is installed either way.
   It asks only if no Google Play shortcut exists yet, so updates don't ask again.
 - **Later:** double-tap **Lepton: Add Google Play to Steam (<bundle>)**, or in a
   terminal, with Steam exited:
 
   ```bash
-  ~/.local/bin/lepton-add-game --google-play --tool-id TOOL_ID
+  ~/.local/share/lepton-commands/lepton-add-game --google-play --tool-id TOOL_ID
   ```
 
   Add `--dry-run` to check first (this works while Steam runs). With several
-  Steam accounts, add `--userdata ~/.steam/root/userdata/<number>`;
-  `lepton-add-game --list-users` lists them. The desktop tool asks which account
-  to use.
+  Steam accounts, add `--userdata ~/.steam/root/userdata/<account ID>`;
+  without it the command lists the accounts and stops. The desktop tools
+  (Google Play and **Lepton: Add Google game**) show a list of the accounts, by
+  profile name and account ID, when there is more than one.
 
 Steam must be **fully closed** while its library is changed. Lepton asks you to
 exit Steam (Steam menu > Exit), refuses to change anything while Steam still
@@ -146,7 +148,7 @@ to leave that game. Use the game's own menu to exit, or Steam's Stop.
 
 All games installed through Google Play share **one** Android profile: the
 Google Play shortcut's `compatdata/<AppID>/baked`. Each Steam shortcut has its
-own Android profile. A game added with **Lepton: Add Android game** or **Add
+own Android profile. A game added with **Leptron: Install Game** or **Add
 Google game** runs in its own separate Android, so it:
 - does not see games installed through Google Play, and Google Play does not
   see it;
@@ -196,7 +198,7 @@ never touch artwork. Steam must be closed for the import.
 From a terminal, with Steam exited:
 
 ```bash
-~/.local/bin/lepton-add-game --google-play --artwork-only \
+~/.local/share/lepton-commands/lepton-add-game --google-play --artwork-only \
   --artwork portrait=~/Downloads/cover.png --artwork hero=~/Downloads/hero.png
 ```
 
@@ -225,7 +227,7 @@ Run for each GApps candidate bundle. Record the bundle ID, AppID and results.
 Automated tests cannot cover these steps; do not report them as passed unless
 they were performed on a Deck.
 
-1. Install the GApps bundle (desktop icon or Install / Update / Repair).
+1. Install the GApps bundle (desktop icon or Leptron: Tool Update).
 2. Accept **Would you like to add Google Play to your Steam library?**, exit
    Steam when asked, and check the success message.
 3. Import downloaded SteamGridDB artwork (some kinds, skip others).
@@ -286,7 +288,7 @@ rendering selection on the desktop (AMD if no selection is saved); pass
 an Intel-enabled bundle on Gen9+ hardware (experimental).
 
 ```bash
-~/.local/bin/lepton-run-apk --profile playgames-native --setup-only \
+~/.local/share/lepton-commands/lepton-run-apk --profile playgames-native --setup-only \
   --network-sysctls --seconds 1800 --execute
 ```
 
@@ -302,7 +304,7 @@ pkill -INT -f '[/]tests/runtime/run-apk.sh.*--profile playgames-native'
 Install/play with the same profile; subsequent runs reuse unchanged packages:
 
 ```bash
-~/.local/bin/lepton-run-apk --profile playgames-native --app --expect-abi x86_64 \
+~/.local/share/lepton-commands/lepton-run-apk --profile playgames-native --app --expect-abi x86_64 \
   --apk "$HOME/Downloads/com.google.android.play.games.apkm" \
   --network-sysctls --until-exit --execute
 ```
@@ -310,7 +312,7 @@ Install/play with the same profile; subsequent runs reuse unchanged packages:
 Stop the running session, fully exit Steam, and add the saved-profile shortcut:
 
 ```bash
-~/.local/bin/lepton-add-game "$HOME/Downloads/com.google.android.play.games.apkm" \
+~/.local/share/lepton-commands/lepton-add-game "$HOME/Downloads/com.google.android.play.games.apkm" \
   --runtime-profile playgames-native --expect-abi x86_64 \
   --name "Google Play Games (Lepton GApps)"
 ```

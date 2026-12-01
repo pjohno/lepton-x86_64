@@ -39,7 +39,8 @@
 Android apps see shared storage as `/storage/emulated/0` (the "internal
 storage" a file manager shows). `LEPTON_SHARED_FOLDERS` chooses which host
 folders appear there. Put it in the shortcut's Properties > Launch Options,
-before `%command%`, or before the command for `lepton-play`.
+before `%command%`, or use `leptron config` (or `leptron run --shared-folders`)
+for a library app.
 
 By default, Android sees five of your folders, read-write:
 
@@ -91,10 +92,10 @@ LEPTON_SHARED_FOLDERS="Music,Pictures,Books" %command%
 LEPTON_SHARED_FOLDERS=none %command%
 ```
 
-and with `lepton-play`:
+and for a standalone launch of a library app:
 
 ```bash
-LEPTON_SHARED_FOLDERS="Documents,Books" lepton-play game.apk
+leptron run com.example.game --shared-folders "Documents,Books"
 ```
 
 Writing the value:
@@ -143,7 +144,7 @@ every launch, after following the path if it is a link:
   installation;
 * folders that hold, or are inside, Lepton's own data: this game's Android
   profile (and so a Steam library folder holding its `compatdata`), the
-  `lepton-play` profiles, and the Lepton tool itself;
+  standalone (`leptron run`) profiles, and the Lepton tool itself;
 * the same folder twice.
 
 A path you give that is a symlink is followed to the real folder, which is

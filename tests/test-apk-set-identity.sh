@@ -7,6 +7,7 @@ trap 'rm -rf -- "$work"' EXIT
 for fn in app_install_complete_path app_apk_set_matches is_app_baked; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/baking.sh")"
 done
+eval "$(sed -n "/^function lepton_managed_app()/,/^}/p" "$repo/compat_tool/liblepton/android_library.sh")"
 for fn in extract_app_hash extract_app_mount_dir; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/app_metadata.sh")"
 done
@@ -72,6 +73,8 @@ rm "$work/baked/app_install_complete"; refuses
 [[ ! -e "$work/baked/app_hash" ]]
 # An interrupted first unpack leaves <key>.tmp; only that scratch copy is
 # replaced, and other completed (possibly installed) caches are retained.
+LEPTON_DIR="$repo/compat_tool/liblepton"
+source "$LEPTON_DIR/android_library.sh"
 eval "$(sed -n "/^function prepare_apkm()/,/^}/p" "$repo/compat_tool/liblepton/google_games.sh")"
 die() { echo "FAIL: $*"; exit 1; }
 rootfs_has_arm_translation() { return 0; }

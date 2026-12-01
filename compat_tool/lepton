@@ -204,6 +204,10 @@ case "${COMMAND}" in
         }
         trap "cleanup_failed_start" EXIT
 
+        lepton_library_resolve "${3:-}"
+        if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]] && ! lepton_managed_app; then
+            die "leptron apply works only for an Android Library APK"
+        fi
         determine_app --start "${3:-}"
 
         log_to_file
@@ -391,6 +395,20 @@ case "${COMMAND}" in
         # The Google Play launcher, like a dev container, installs no game.
         if google_play_mode || { ! is_steamlaunch && ! is_app; }; then
             continue_boot_after_bake
+        elif lepton_managed_app; then
+            # Android Library: Android's package manager installs or updates
+            # the app natively (lepton_managed_install tells the player why
+            # if it cannot).
+            if lepton_managed_install; then
+                if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
+                    teardown
+                    exit 0
+                fi
+                continue_boot_after_bake
+            else
+                teardown
+                exit 1
+            fi
         elif app_install_needed; then
             clear_app_install_complete
             if install_app; then
@@ -413,7 +431,7 @@ case "${COMMAND}" in
             fi
         fi
 
-        auto_install_apps
+        lepton_managed_app || auto_install_apps
 
         # perfetto
         if steamos_devmode_enabled; then

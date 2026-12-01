@@ -43,9 +43,12 @@ class ToolSelectionTests(unittest.TestCase):
         self.config.write_text('"CompatToolMapping"\n{\n}\n')
         self.apk = self.root / 'game.apk'
         self.apk.touch()
+        # These tests exercise the shortcut writer with an APK outside any
+        # library, which only the internal --unmanaged route allows.
+        self.unmanaged = ('--unmanaged',)
 
     def run_main(self, *args):
-        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *args]), \
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *self.unmanaged, *args]), \
              patch.object(self.module, 'steam_running', return_value=False), \
              contextlib.redirect_stdout(io.StringIO()):
             self.module.main()
@@ -135,7 +138,7 @@ class ToolSelectionTests(unittest.TestCase):
         self.assertFalse((self.user / 'shortcuts.vdf').exists())
 
     def run_with_steam(self, running, *args):
-        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *args]), \
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *self.unmanaged, *args]), \
              patch.object(self.module, 'steam_running', return_value=running), \
              contextlib.redirect_stdout(io.StringIO()):
             self.module.main()
@@ -199,7 +202,7 @@ class ToolSelectionTests(unittest.TestCase):
 
     def run_main_output(self, *args):
         out = io.StringIO()
-        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *args]), \
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), *self.unmanaged, *args]), \
              patch.object(self.module, 'steam_running', return_value=False), \
              contextlib.redirect_stdout(out):
             self.module.main()
@@ -285,6 +288,183 @@ class ToolSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid compatibility-tool ID'):
             self.run_main('--tool-id', '../wrong')
 
+
+    # ------------------------------------------------- Steam accounts (#43)
+    def add_accounts(self, *ids, login=None):
+        """Disposable userdata/<id> folders; LOGIN is config/loginusers.vdf's text."""
+        for account in ids:
+            (self.module.STEAM / 'userdata' / account / 'config').mkdir(parents=True, exist_ok=True)
+        if login is not None:
+            (self.module.STEAM / 'config/loginusers.vdf').write_text(login)
+        return [self.module.STEAM / 'userdata' / account for account in ids]
+
+    @staticmethod
+    def login_entry(account, persona=None, login=None):
+        fields = ''.join('\t\t"%s"\t\t"%s"\n' % kv for kv in
+                         (('AccountName', login), ('PersonaName', persona)) if kv[1] is not None)
+        return '\t"%d"\n\t{\n%s\t\t"MostRecent"\t\t"0"\n\t}\n' % (76561197960265728 + int(account), fields)
+
+    def snapshot(self):
+        root = self.module.STEAM
+        return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob('*')) if p.is_file()}
+
+    def test_account_names_ids_and_fallbacks(self):
+        import lepton_steam
+        login = '"users"\n{\n%s}\n' % ''.join([
+            self.login_entry(123, persona='Sam', login='sam1'),
+            self.login_entry(456, persona='Sam', login='sam2'),           # same profile name
+            self.login_entry(789, login='onlylogin'),                     # no profile name
+            self.login_entry(1000, persona='Say \\"hi\\" \\\\o/'),      # Steam's escapes
+            self.login_entry(2000, persona=''),                            # empty: no name
+        ])
+        users = self.add_accounts('456', '789', '1000', '2000', '3000', login=login)
+        found = lepton_steam.steam_users(self.module.STEAM)
+        # Numeric order; 3000 has never signed in here (not in loginusers.vdf).
+        self.assertEqual([(p.name, name) for p, name in found], [
+            ('123', 'Sam'), ('456', 'Sam'), ('789', 'onlylogin'), ('1000', 'Say "hi" \\o/'),
+            ('2000', ''), ('3000', '')])
+        self.assertEqual(lepton_steam.describe_user(users[0], 'Sam'), 'Sam (account ID 456)')
+        self.assertEqual(lepton_steam.describe_user(users[-1], ''), 'Steam account ID 3000')
+        # The list the GUIs read: folder, account ID, name (empty when unknown).
+        rows = self.list_users().splitlines()
+        self.assertEqual(rows[1], '%s\t456\tSam' % users[0])
+        self.assertEqual(rows[-1], '%s\t3000\t' % users[-1])
+        # No loginusers.vdf at all, or an unreadable one: every account by its ID.
+        for broken in ('missing', 'directory'):
+            with self.subTest(broken):
+                login_file = self.module.STEAM / 'config/loginusers.vdf'
+                login_file.unlink()
+                if broken == 'directory':
+                    login_file.mkdir()
+                self.assertTrue(all(name == '' for _, name in lepton_steam.steam_users(self.module.STEAM)))
+                if broken == 'directory':
+                    login_file.rmdir()
+                login_file.write_text(login)
+
+    def list_users(self):
+        out = io.StringIO()
+        with patch.object(sys, 'argv', [str(SCRIPT), '--list-users']), \
+             patch.object(self.module, 'manage_module') as manage, contextlib.redirect_stdout(out):
+            manage.return_value.steam_root.return_value = self.module.STEAM
+            self.module.main()
+        return out.getvalue()
+
+    def test_several_accounts_need_a_choice_that_names_them(self):
+        login = '"users"\n{\n%s}\n' % self.login_entry(456, persona='Player Two')
+        other, = self.add_accounts('456', login=login)
+        before = self.snapshot()
+        for args in ((), ('--dry-run',)):
+            with self.assertRaises(ValueError) as caught:
+                self.run_main(*args)
+            message = str(caught.exception)
+            self.assertIn('Found 2 Steam accounts; choose the one to add the shortcut to with --userdata', message)
+            self.assertIn('--userdata %s   Steam account ID 123' % self.user.parent, message)
+            self.assertIn('--userdata %s   Player Two (account ID 456)' % other, message)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_only_the_selected_account_changes(self):
+        """The second account: the dry run and the change both use it; the
+        first account's shortcuts stay byte-identical. Steam keeps the
+        compatibility-tool mapping in config.vdf, shared by every account."""
+        first_shortcuts = self.user / 'shortcuts.vdf'
+        first_shortcuts.write_bytes(b'\x00shortcuts\x00' + self.module.shortcut_entry(
+            0, 2999999999, 'Existing', Path('/games/other.apk'), '%command%') + b'\x08\x08')
+        second, third = self.add_accounts('456', '789')
+        before = self.snapshot()
+        out = self.run_main_output('--userdata', str(second), '--dry-run')
+        self.assertIn('PASS', out)
+        self.assertEqual(self.snapshot(), before)
+        self.run_main('--userdata', str(second))
+        after = self.snapshot()
+        changed = {key for key in after if before.get(key) != after[key]}
+        self.assertEqual(changed, {'userdata/456/config/shortcuts.vdf', 'config/config.vdf'})
+        entries, _, _ = self.module.read_binary((second / 'config/shortcuts.vdf').read_bytes())
+        self.assertEqual(entries['0']['appid'], self.appid())
+        self.assertIn('"%d"' % self.appid(), self.config.read_text())
+        self.assertFalse((third / 'config/shortcuts.vdf').exists())
+        # The same account again finds its own shortcut; another account may add its own.
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            self.run_main('--userdata', str(second))
+        self.run_main('--userdata', str(third), '--name', 'Third')
+        self.assertEqual(first_shortcuts.read_bytes(), before['userdata/123/config/shortcuts.vdf'])
+
+    def test_one_account_explicitly_or_implicitly(self):
+        self.run_main('--userdata', str(self.user.parent), '--dry-run')
+        self.run_main('--userdata', str(self.user.parent))
+        self.assertTrue((self.user / 'shortcuts.vdf').is_file())
+        (self.user / 'shortcuts.vdf').unlink()
+        self.run_main()
+        self.assertTrue((self.user / 'shortcuts.vdf').is_file())
+
+    def test_vanished_or_foreign_account_is_an_error_not_another_account(self):
+        second, = self.add_accounts('456')
+        before = self.snapshot()
+        for chosen in (self.module.STEAM / 'userdata/999', self.root / 'elsewhere/userdata/123',
+                       self.module.STEAM / 'userdata/notanumber'):
+            for args in ((), ('--dry-run',)):
+                with self.subTest(chosen=chosen, args=args):
+                    with self.assertRaisesRegex(ValueError, 'is not one of this Steam.s accounts.*Nothing was '
+                                                'changed') as caught:
+                        self.run_main('--userdata', str(chosen), *args)
+                    self.assertIn('--userdata %s' % second, str(caught.exception))
+        # Removed after it was chosen (e.g. between the GUI's check and change).
+        self.run_main('--userdata', str(second), '--dry-run')
+        (second / 'config').rmdir()
+        second.rmdir()
+        with self.assertRaisesRegex(ValueError, 'may have been removed'):
+            self.run_main('--userdata', str(second))
+        self.assertFalse((self.user / 'shortcuts.vdf').exists())
+        self.assertEqual(self.snapshot(), before)
+
+    def test_no_account_asks_to_sign_in(self):
+        (self.user).rmdir()
+        self.user.parent.rmdir()
+        with self.assertRaisesRegex(ValueError, 'No Steam account found .*Start Steam, sign in'):
+            self.run_main('--dry-run')
+
+    def test_running_steam_refused_for_the_selected_account(self):
+        second, = self.add_accounts('456')
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, 'Steam is still running.*Nothing was changed'):
+            self.run_with_steam(True, '--userdata', str(second))
+        self.run_with_steam(True, '--userdata', str(second), '--dry-run')
+        self.assertEqual(self.snapshot(), before)
+
+    # ------------------------------------- only library apps (or --unmanaged)
+    def test_an_apk_outside_the_library_is_refused_without_unmanaged(self):
+        self.unmanaged = ()
+        original = self.config.read_bytes()
+        for args in ((), ('--dry-run',)):
+            with self.assertRaisesRegex(ValueError, 'point to the Android Library.*leptron install .*'
+                                        'leptron add-to-steam PACKAGE.*Nothing was changed'):
+                self.run_main(*args)
+        self.assertFalse((self.user / 'shortcuts.vdf').exists())
+        self.assertEqual(self.config.read_bytes(), original)
+        # Printing the AppID changes nothing and stays available.
+        with patch.object(sys, 'argv', [str(SCRIPT), str(self.apk), '--print-appid']), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.module.main()
+        self.assertEqual(int(out.getvalue()), self.appid())
+
+    def test_a_library_apk_needs_no_flag(self):
+        import android_library
+        self.unmanaged = ()
+        with patch.dict('os.environ', {'HOME': str(self.root / 'home'),
+                                       'XDG_CONFIG_HOME': str(self.root / 'home/.config')}):
+            root = android_library.initialize(self.root / 'Library')
+            app = root / 'org.example.game'
+            app.mkdir()
+            self.apk = app / 'org.example.game.apk'
+            self.apk.touch()
+            self.run_main('--name', 'Library Game')
+            # A file elsewhere in the library folder is not a library app.
+            self.apk = root / 'loose.apk'
+            self.apk.touch()
+            with self.assertRaisesRegex(ValueError, 'point to the Android Library'):
+                self.run_main('--name', 'Loose')
+        entries, _, _ = self.module.read_binary((self.user / 'shortcuts.vdf').read_bytes())
+        self.assertEqual([(e['AppName'], e['Exe']) for e in entries.values()],
+                         [('Library Game', '"%s"' % (app / 'org.example.game.apk'))])
 
 if __name__ == '__main__':
     unittest.main()

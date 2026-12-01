@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Add an Android APK or saved runtime profile as a Steam non-Steam shortcut.
+"""Add a Steam non-Steam shortcut for an Android Library app (what leptron
+add-to-steam and Leptron: Install Game run), or a saved runtime profile.
+
+Sideloaded apps are installed with leptron install; their shortcuts point
+to the library APK. --unmanaged (internal: Google sign-in games of GApps
+installs, development) still adds a shortcut to an APK outside the library.
 
 --google-play adds "Google Play (Lepton)" instead: Android without an APK,
 opening the Play Store; games installed there keep their data in that one
@@ -20,7 +25,12 @@ import shlex
 import struct
 import sys
 import tempfile
+import zipfile
 import zlib
+
+# Shared Steam shortcut reading lives next to this script.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lepton_steam import cstr, describe_user, manage_module, read_binary, steam_running, steam_users  # noqa: E402
 
 LEGACY_TOOL = "lepton_x86_64_dev"
 LEGACY_INSTALL = Path.home() / ".local/share/lepton-x86_64-dev"
@@ -150,15 +160,6 @@ def read_env(path):
     return values
 
 
-def manage_module():
-    """lepton-manage-installs next to this file: Steam directory and installs."""
-    path = Path(__file__).resolve().parent / "lepton-manage-installs"
-    loader = importlib.machinery.SourceFileLoader("lepton_manage_installs", str(path))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    return module
-
-
 def installed_tool(tool_id):
     """Return (tool, install) for an installed tool ID, or None. Its env file
     first; else any registered install, in either layout."""
@@ -245,70 +246,6 @@ def self_contained(install):
         return False
     return ("lepton-x86_64-entry" in manifest
             and (install / "compat_tool/lepton-x86_64-entry").is_file())
-
-
-def steam_running():
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            comm = (entry / "comm").read_text().strip()
-        except (OSError, UnicodeError):
-            continue
-        if comm in {"steam", "steam.sh", "steamwebhelper"}:
-            return True
-    return False
-
-
-def cstr(data, index):
-    end = data.find(b"\x00", index)
-    if end < 0:
-        fail("Malformed Steam binary VDF: unterminated string")
-    return data[index:end].decode("utf-8"), end + 1
-
-
-def read_binary(data, spans=None):
-    """Return shortcuts data, existing entry names, and root closing offset.
-    If given, spans receives {(entry, key): (start, end)} of string values."""
-    if not data:
-        return {}, b"", 0
-    if data[:11] != b"\x00shortcuts\x00":
-        fail("Unrecognized shortcuts.vdf root; refusing to edit")
-    def node(pos, path=()):
-        fields = {}
-        while pos < len(data):
-            kind = data[pos]
-            pos += 1
-            if kind == 8:
-                return fields, pos
-            key, pos = cstr(data, pos)
-            if kind == 0:
-                value, pos = node(pos, path + (key,))
-            elif kind == 1:
-                start = pos
-                value, pos = cstr(data, pos)
-                if spans is not None:
-                    spans[path + (key,)] = (start, pos - 1)
-            elif kind == 2:
-                if pos + 4 > len(data): fail("Truncated VDF integer")
-                value = struct.unpack_from("<I", data, pos)[0]
-                pos += 4
-            elif kind == 7:
-                if pos + 8 > len(data): fail("Truncated VDF uint64")
-                value = struct.unpack_from("<Q", data, pos)[0]
-                pos += 8
-            else:
-                fail("Unsupported VDF field type %s; refusing to edit" % kind)
-            fields[key] = value
-        fail("Truncated VDF object")
-    root, end = node(11)
-    # Binary VDF commonly has two trailing 0x08 terminators: one for the
-    # "shortcuts" map and another for the implicit outer map. Other writers
-    # omit the implicit outer terminator. Accept only these two shapes, and
-    # insert new entries before the shortcuts map's own closing byte.
-    if data[end:] not in (b"", b"\x08"):
-        fail("Unexpected bytes after shortcuts.vdf root")
-    return root, data, end - 1
 
 
 def string(key, value):
@@ -443,40 +380,39 @@ def atomic_replace(path, payload):
             os.unlink(temp)
 
 
-def steam_users(steam):
-    """[(userdata directory, label)] of this Steam's numeric users; the label
-    is the account's name from config/loginusers.vdf when it is known."""
-    userdata = steam / "userdata"
-    users = sorted(p for p in userdata.iterdir() if p.is_dir() and p.name.isdigit()) if userdata.is_dir() else []
-    names = {}
-    try:
-        text = (steam / "config/loginusers.vdf").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
-    for match in re.finditer(r'"(\d{17})"\s*\{([^{}]*)\}', text):
-        persona = re.search(r'"PersonaName"\s*"([^"\n]*)"', match.group(2), re.I)
-        account = re.search(r'"AccountName"\s*"([^"\n]*)"', match.group(2), re.I)
-        label = (persona.group(1) if persona else "") or (account.group(1) if account else "")
-        if label:
-            names[str(int(match.group(1)) - 76561197960265728)] = label
-    return [(user, names.get(user.name, "Steam user " + user.name)) for user in users]
+def library_apk(apk):
+    """True if APK is an app's file in the configured Android Library."""
+    from android_library import configured
+    found = configured()
+    return (found is not None and apk.parent.parent == found[0].resolve()
+            and apk.name == apk.parent.name + apk.suffix)
+
+
+def account_choices(users):
+    return "\n".join("  --userdata %s   %s" % (shlex.quote(str(user)), describe_user(user, name))
+                     for user, name in users)
 
 
 def select_user(requested):
     """The Steam userdata directory to change: --userdata, or the only user.
-    Several users and no choice: refuse (never guess an account)."""
-    users = [user for user, _ in steam_users(STEAM)]
+    Several users and no choice: refuse (never guess an account). A chosen
+    account that is no longer there is an error, never replaced by another."""
+    users = steam_users(STEAM)
     if requested:
         selected = requested.expanduser().resolve()
-        if selected not in [p.resolve() for p in users]:
-            fail("--userdata must point to an existing numeric Steam user directory")
+        if selected not in [p.resolve() for p, _ in users]:
+            fail("The Steam account folder %s is not one of this Steam's accounts (%s); it may have been "
+                 "removed. Nothing was changed.%s" % (
+                     requested, STEAM / "userdata",
+                     ("\nChoose one of:\n" + account_choices(users)) if users else ""))
         return selected
     if len(users) == 1:
-        return users[0]
+        return users[0][0]
     if not users:
-        fail("No Steam user found in %s; start Steam once and sign in, exit it, then try again"
+        fail("No Steam account found in %s. Start Steam, sign in, exit Steam, then try again"
              % (STEAM / "userdata"))
-    fail("Found %d Steam users; specify --userdata" % len(users))
+    fail("Found %d Steam accounts; choose the one to add the shortcut to with --userdata:\n%s"
+         % (len(users), account_choices(users)))
 
 
 def legacy_launch_options(hotplug):
@@ -706,6 +642,9 @@ def main():
     global TOOL, INSTALL, STEAM
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("apk", type=Path, nargs="?", help="APK file to add (not with --google-play)")
+    parser.add_argument("--unmanaged", action="store_true",
+                        help="Internal (Google sign-in games, development): allow an APK outside the Android "
+                        "Library. Sideloaded apps are installed with leptron install, then leptron add-to-steam")
     parser.add_argument("--name", help="Name displayed in Steam (default: APK stem)")
     parser.add_argument("--google-play", action="store_true",
                         help='Add "' + GOOGLE_PLAY_NAME + '" (needs a GApps tool). An existing one is '
@@ -721,7 +660,8 @@ def main():
                         help="With --google-play: print each Steam user's Google Play shortcut "
                         "(USERDATA<TAB>APPID<TAB>NAME, APPID '-' if none) and its artwork; changes nothing")
     parser.add_argument("--list-users", action="store_true",
-                        help="Print the Steam users (USERDATA<TAB>NAME), then exit")
+                        help="Print the Steam accounts (USERDATA<TAB>ACCOUNT_ID<TAB>PROFILE_NAME; the name "
+                        "is empty when Steam has not recorded it), then exit")
     parser.add_argument("--hotplug", action="store_true",
                         help="Enable experimental /dev/input mount and live gamepad hotplug")
     parser.add_argument("--print-appid", action="store_true",
@@ -729,7 +669,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true",
                         help="Validate shortcut and compatibility mapping without modifying Steam files")
     parser.add_argument("--userdata", type=Path,
-                        help="Steam userdata/<id> directory (required if multiple users)")
+                        help="Steam userdata/<id> directory (required if there are several Steam accounts; "
+                        "--list-users lists them)")
     parser.add_argument("--tool-id", default=TOOL,
                         help="Steam compatibility-tool ID (default: this install, currently %s)" % TOOL)
     parser.add_argument("--install-dir", type=Path,
@@ -740,8 +681,8 @@ def main():
     args = parser.parse_args()
     if args.list_users:
         STEAM = manage_module().steam_root()
-        for user, label in steam_users(STEAM):
-            print("%s\t%s" % (user, label))
+        for user, name in steam_users(STEAM):
+            print("%s\t%s\t%s" % (user, user.name, name))
         return
     if args.google_play:
         if args.apk is not None or args.name or args.runtime_profile:
@@ -796,6 +737,10 @@ def main():
         name = args.name or apk.stem
         print(zlib.crc32(('"' + str(apk) + '"' + name).encode("utf-8")) | 0x80000000)
         return
+    if not args.runtime_profile and not args.unmanaged and not library_apk(apk):
+        fail("Steam shortcuts for sideloaded apps point to the Android Library. Install the file with "
+             "Leptron: Install Game, or run: leptron install %s, then leptron add-to-steam PACKAGE. "
+             "Nothing was changed." % shlex.quote(str(apk)))
     if args.runtime_profile:
         runner = INSTALL / "tests/runtime/run-apk.sh"
         profile = INSTALL / (".runtime-profile." + args.runtime_profile)
@@ -899,6 +844,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, UnicodeError) as exc:
+    except (ValueError, OSError, UnicodeError, zipfile.BadZipFile) as exc:
         print("ERROR:", exc, file=sys.stderr)
         sys.exit(1)

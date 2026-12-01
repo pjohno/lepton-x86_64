@@ -130,11 +130,27 @@ manager = share / "lepton-release-manager/lepton-release-manager"
 check(manager.is_file() and (share / "lepton-release-manager/lepton-manage-installs").is_file(), "stable manager")
 check((share / "lepton-release-manager/allowed_signers").is_file(), "release keys installed")
 entry = (share / "applications/lepton-release-manager.desktop").read_text()
-check("Name=Lepton: Install / Update / Repair" in entry and str(manager) in entry, "manager menu entry")
-check((home / ".local/bin/lepton-release-manager").resolve() == manager.resolve(), "manager command link")
-for name in ("lepton-x86_64-add-game", "lepton-x86_64-gpu-check", "lepton-x86_64-manage-installs",
-             "lepton-release-manager"):
-    check((home / "Desktop" / (name + ".desktop")).is_file(), "desktop icon " + name)
+check("Name=Leptron: Tool Update" in entry and str(manager) in entry, "manager menu entry")
+check(sorted(p.name for p in (home / ".local/bin").iterdir()) == ["leptron"], "leptron is the only command on PATH")
+SHORTCUTS = {"lepton-x86_64-add-game": "Leptron: Install Game", "lepton-x86_64-gpu-check": "Leptron: Check Graphics",
+             "lepton-x86_64-manage-installs": "Leptron: Manage Installs",
+             "lepton-release-manager": "Leptron: Tool Update"}
+icon = share / "lepton-release-manager/leptron-icon.svg"
+check(icon.read_bytes() == (repo / "extra/artwork/leptron-icon-black.svg").read_bytes(), "Leptron icon installed")
+
+def check_shortcuts():
+    """Exactly one entry per shortcut in the menu and on the desktop, with the
+    Leptron name and icon; nothing left from the old Lepton names."""
+    for folder in (share / "applications", home / "Desktop"):
+        entries = sorted(p.name for p in folder.glob("*.desktop"))
+        check(entries == sorted(name + ".desktop" for name in SHORTCUTS), "%s: %s" % (folder, entries))
+        for name, title in SHORTCUTS.items():
+            text = (folder / (name + ".desktop")).read_text()
+            check(text.count("Name=") == 1 and "Name=%s\n" % title in text, "%s name: %s" % (name, text))
+            check("Icon=%s\n" % icon in text, "%s icon: %s" % (name, text))
+            check("Lepton:" not in text, "old name left in " + name)
+
+check_shortcuts()
 tools = {t["id"]: t for t in M.installed_tools()}
 check(str(tools["lepton_x86_64_v0_1_0_alpha"]["version"]) == "v0.1.0-alpha", "installed version detected")
 
@@ -148,6 +164,15 @@ vdf = (steam / "compatibilitytools.d/lepton_x86_64_v0_1_0_alpha.vdf").read_text(
 check('"%s/compat_tool"' % tool_dir in vdf, "Steam registration still points at the same tool")
 check(sorted(p.name for p in (steam / "compatibilitytools.d").glob("*.vdf")) ==
       ["lepton_x86_64_v0_1_0_alpha.vdf"], "extra Steam tools registered")
+# Upgrading from shortcuts with the old names and generic icons replaces them.
+for folder in (share / "applications", home / "Desktop"):
+    for name in SHORTCUTS:
+        path = folder / (name + ".desktop")
+        path.write_text(path.read_text().replace("Name=Leptron: ", "Name=Lepton: ").replace(
+            "Icon=%s" % icon, "Icon=applications-games"))
+icon.unlink()
+check(M.install(new, "lepton_x86_64_v0_1_0_alpha", UI(), T, keys=None) is True, "upgrade failed")
+check_shortcuts()
 
 # 3. Repair: the same version over the same tool; cached files reused; game data untouched.
 (tool_dir / "compat_tool/lepton").write_text("damaged")
@@ -174,12 +199,13 @@ check(M.install(new, "lepton_x86_64_v0_1_0_alpha", UI(), T, keys=None) is True, 
 check(manager.read_text() == "#!/usr/bin/env python3\nprint(99)\n", "newer manager was downgraded")
 manager.write_bytes((repo / "compat_tool/tools/lepton-release-manager").read_bytes())
 
-# 6. Removing every install keeps Lepton: Install / Update / Repair.
+# 6. Removing every install keeps Leptron: Tool Update.
 subprocess.run([sys.executable, str(tool_dir / "compat_tool/tools/lepton-manage-installs"),
                 "--remove", "lepton_x86_64_v0_1_0_alpha", "--execute"], check=True, stdout=subprocess.DEVNULL)
 check(not tool_dir.exists(), "install not removed")
 check(manager.is_file() and (share / "applications/lepton-release-manager.desktop").is_file(), "manager removed")
 check((home / "Desktop/lepton-release-manager.desktop").is_file(), "manager icon removed")
+check(icon.is_file(), "Leptron icon removed with the last install")
 check(not (home / "Desktop/lepton-x86_64-add-game.desktop").exists(), "per-install icons left behind")
 check(save.read_text() == "level 7\n", "compatdata changed by removal")
 out_ = subprocess.run([sys.executable, str(manager), "--version"], stdout=subprocess.PIPE, text=True, check=True)
