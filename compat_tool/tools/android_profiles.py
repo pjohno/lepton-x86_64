@@ -752,19 +752,7 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
     if profile["interrupted"]:
         plan.delete(path / TRASH, path, "files of an interrupted removal")
     if mode == "reset":
-        baked = path / "baked"
-        if is_real_dir(baked):
-            for entry in sorted(baked.iterdir()):
-                if entry.name != FINGERPRINT:
-                    plan.delete(entry, path, "Android data, installed app and accounts")
-        for name in ("internal", "lepton-apkm", "media0"):
-            if name in profile["owned"]:
-                plan.delete(path / name, path, "app data" if name == "internal" else "unpacked APK cache")
-        if is_real_dir(path / "external" / "Android"):
-            plan.delete(path / "external" / "Android", path, "app files and saves on Android's shared storage")
-        if is_real_dir(path / "external"):
-            plan.keep(path / "external", "files in the profile's shared storage (Documents, Download, ...)")
-        plan.keep(baked / FINGERPRINT, "kept so the folder is still recognised; the next launch starts afresh")
+        reset_actions(plan, path, profile["owned"])
     else:
         for name in profile["owned"]:
             plan.delete(path / name, path, {"baked": "Android data, installed app and accounts",
@@ -782,6 +770,30 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
     if profile["shortcuts"] and mode == "remove":
         plan.notes.append(f"The Steam shortcut \"{profile['shortcuts'][0]['name']}\" is kept; launching it "
                           "creates a new, empty profile.")
+
+
+def reset_actions(plan, path, owned, keep=(), sizes=True):
+    """Add what a reset deletes in the profile folder PATH to PLAN. Shared by
+    leptron profiles reset and the launcher's LEPTON_RESET_APP_DATA, so a
+    reset means the same everywhere: Android's data (installed app, saves,
+    accounts, settings) goes; the profile's shared storage outside Android/
+    and the runtime fingerprint stay. KEEP names owned entries to leave."""
+    baked = path / "baked"
+    if is_real_dir(baked):
+        for entry in sorted(baked.iterdir()):
+            if entry.name != FINGERPRINT:
+                plan.delete(entry, path, "Android data, installed app and accounts", sizes)
+    for name in ("internal", "lepton-apkm"):
+        if name in owned and name not in keep:
+            plan.delete(path / name, path, "app data" if name == "internal" else "unpacked APK cache", sizes)
+    # Shared storage: external/, or media0/ in profiles made before it was
+    # renamed. Only Android's own folder in it is app data.
+    for name in ("external", "media0"):
+        if is_real_dir(path / name / "Android"):
+            plan.delete(path / name / "Android", path, "app files and saves on Android's shared storage", sizes)
+        if is_real_dir(path / name):
+            plan.keep(path / name, "files in the profile's shared storage (Documents, Download, ...)")
+    plan.keep(baked / FINGERPRINT, "kept so the folder is still recognised; the next launch starts afresh")
 
 
 def profile_plan(env, profiles, key, mode, allow_shared=False, force=False):
@@ -1014,9 +1026,27 @@ def stage(action):
         os.mkdir(trash, 0o700)
     if not is_real_dir(trash):
         raise Refused(f"{trash} is not a folder; stopped")
-    os.rename(path, trash / f"{uuid.uuid4().hex}-{path.name}")
+    move(path, trash / f"{uuid.uuid4().hex}-{path.name}")
     lib.sync_dir(path.parent)
     return trash
+
+
+def move(source, target):
+    """Rename SOURCE to TARGET on the same filesystem. Moving a folder to
+    another parent needs write permission on the folder itself, and Android's
+    folders belong to the user's subordinate IDs, so that rename is done in
+    Podman's user namespace (which owns them), never by copying."""
+    try:
+        os.rename(source, target)
+        return
+    except PermissionError:
+        if not podman_available():
+            raise
+    result = run_podman("unshare", "python3", "-I", "-c", "import os, sys; os.rename(sys.argv[1], sys.argv[2])",
+                        str(source), str(target), timeout=60)
+    if result.returncode or os.path.lexists(source):
+        raise Refused(f"Cannot move {source} out of the way ({result.stderr.strip() or 'permission denied'}); "
+                      "stopped")
 
 
 def empty_trash(trash):
@@ -1105,23 +1135,96 @@ def execute(make_plan, expected=None, library_root=None, libraries=()):
             raise Refused("\n".join(plan.refusals) + "\nNothing was changed.")
         if plan.requires_steam_closed and steam_files.steam_running():
             raise Refused("Exit Steam first: Steam rewrites its shortcuts when it exits. Nothing was changed.")
-        messages = []
-        actions = sorted(plan.actions, key=lambda item: ORDER[item["type"]])
-        for action in actions:
-            if ORDER[action["type"]] < ORDER["delete"]:
-                perform(action, messages)
-        trashes = []
-        for action in sorted((item for item in actions if item["type"] == "delete"), key=staging_order):
-            trash = stage(action)
-            if trash is not None and trash not in trashes:
-                trashes.append(trash)
-            messages.append(f"Deleted {action['path']}")
-        for trash in trashes:
-            empty_trash(trash)
-        for action in actions:
-            if ORDER[action["type"]] > ORDER["delete"]:
-                perform(action, messages)
-        return plan, messages
+        return plan, carry_out(plan)
+
+
+def carry_out(plan):
+    """Carry out PLAN's actions in order; returns what was done. The caller
+    has checked the plan and holds the locks."""
+    messages = []
+    actions = sorted(plan.actions, key=lambda item: ORDER[item["type"]])
+    for action in actions:
+        if ORDER[action["type"]] < ORDER["delete"]:
+            perform(action, messages)
+    trashes = []
+    for action in sorted((item for item in actions if item["type"] == "delete"), key=staging_order):
+        trash = stage(action)
+        if trash is not None and trash not in trashes:
+            trashes.append(trash)
+        messages.append(f"Deleted {action['path']}")
+    for trash in trashes:
+        empty_trash(trash)
+    for action in actions:
+        if ORDER[action["type"]] > ORDER["delete"]:
+            perform(action, messages)
+    return messages
+
+
+def launch_reset(directory, keep=("lepton-apkm",)):
+    """LEPTON_RESET_APP_DATA=true: reset the profile DIRECTORY that this
+    launch is about to use, as leptron profiles reset does. Returns what was
+    done; raises Refused, having changed nothing, when it cannot be done
+    safely.
+
+    The launcher calls it with its own lock held (no game is starting) and,
+    for an Android Library app, a shared lock on the library (no leptron
+    operation is changing it). The launch itself has the profile in its
+    environment, so processes are not checked; containers and mounts are.
+    KEEP: the unpacked APK cache, which this launch is already using."""
+    if os.environ.get("LEPTON_RESET_APP_DATA") != "true":
+        raise Refused("A profile is reset only when LEPTON_RESET_APP_DATA=true is set; nothing was changed")
+    path = Path(directory)
+    if not path.is_absolute() or os.path.realpath(path) != str(path) or not is_real_dir(path):
+        raise Refused(f"{path} is not a real, absolute folder; nothing was changed")
+    if str(path) in ("/", os.path.realpath(Path.home())):
+        raise Refused(f"{path} cannot be a profile; nothing was changed")
+    found = identify(path)
+    if found is None:
+        return []  # nothing of Lepton's here yet: the launch starts afresh anyway
+    for problem in found["problems"]:
+        # A missing or other runtime fingerprint and a damaged receipt are
+        # what a reset is for. Links, Proton files and unreadable folders are not.
+        if "fingerprint" not in problem and "receipt" not in problem:
+            raise Refused(f"{path}: {problem}. Lepton will not delete anything in it; check it by hand. "
+                          "Nothing was changed.")
+    containers, ok = lepton_containers()
+    if not ok:
+        raise Refused("Podman did not answer, so Lepton cannot tell whether this profile is in use. "
+                      "Nothing was changed.")
+    using = [item for item in containers if item["data"] and os.path.realpath(item["data"]) == str(path)]
+    running = [item["name"] for item in using if item["running"]]
+    if running:
+        raise Refused(f"Its Android container {running[0]} is running. Quit the game first; nothing was changed.")
+    points, ok = mount_points()
+    mounted = sorted(point for point in points if inside(point, path))
+    if not ok or mounted:
+        raise Refused((f"{mounted[0]} is mounted" if mounted else "The mount table cannot be read") +
+                      "; nothing was changed. Quit the game, then try again.")
+    plan = Plan("launch reset", str(path))
+    for item in using:
+        plan.add("container", name=item["name"], path=str(path))
+    if found["trash"]:
+        plan.delete(path / TRASH, path, "files of an interrupted removal", False)
+    reset_actions(plan, path, found["owned"], keep=keep, sizes=False)
+    for receipt in launch_receipts(path):
+        plan.add("receipt", path=receipt)
+    return carry_out(plan)
+
+
+def launch_receipts(path):
+    """The receipts in every connected library that name the profile PATH."""
+    libraries = {}
+    with contextlib.suppress(ValueError, OSError):
+        found = lib.configured()
+        if found is not None and isinstance(found[1].get("id"), str):
+            libraries[found[1]["id"]] = str(found[0])
+    for library_id, location in lib.known_libraries().items():
+        libraries.setdefault(library_id, location)
+    index, owners, stale = {}, {}, []
+    for library_id, location in libraries.items():
+        if lib.marker_id(Path(location)) == library_id:
+            library_receipts(Path(location), {"id": library_id, "path": location}, index, owners, stale)
+    return index.get(str(path), [])
 
 
 def print_plan(plan, dry_run):

@@ -22,6 +22,7 @@ Since `v0.4.0-leptron-1`, the last bundle tested on hardware:
 | Install Game installs into the Android Library | `1290dee` | `test-install-game-gui.py`: the real GUI, `leptron`, library and `lepton-add-game` with scripted dialogs | Checklists C, D, E |
 | Unmanaged shortcuts no longer created; docs present one system | `b012a00` | `test-add-game-tool-selection.py` (refused outside the library; library apps and `--unmanaged`), `test-library-launch.sh` (legacy launches) | Checklist F |
 | A new library is refused at a drive's top folder (also with `--yes`), with the corrected path; Install Game offers `Android_Library` inside; `list`/`status` ignore unrelated package-like names | `c107645` | `test-android-library.py` (empty and occupied mount points, `--yes`, `--dry-run --json`, custom names, an existing top-level library still listed, adopted and forgotten, unrelated items ignored, damaged and interrupted entries reported), `test-install-game-gui.py` (SD card top folder declined and accepted) | Checklist B |
+| `LEPTON_RESET_APP_DATA=true` resets Android Library games (was refused) through the same reset as `leptron profiles reset`; a notice when the game closes says to remove the option; folders owned by subordinate IDs are moved in Podman's namespace (also fixes `profiles reset`/`remove` on the Deck) | this branch | `test-launch-reset.sh` (real launcher functions and runtime helper: library files, splits, OBBs, Container Storage, shortcut, artwork and other profiles kept; refused while running, mounted, busy, unavailable, linked, under `apply`, without Podman; option left enabled), `test-profile-management.py` (same result as `profiles reset`; refusals; rename fallback), `test-keep-app-data.sh`, `test-persistence-subuid.sh` (real Podman, subordinate-UID folders) | Checklist E |
 
 ### Automated results (2026-11-30, at `b012a00` with this commit's test update)
 
@@ -244,6 +245,18 @@ pass or fail, with the bundle ID, in the pull request.
 - Interrupted library file update: power off (or kill `leptron`) while a
   promoted update replaces the library APK; the next launch from Steam
   finishes it and plays the new version.
+- Reset from Steam, library game (disposable saves): add
+  `LEPTON_RESET_APP_DATA=true %command%` in Gaming Mode and launch. The
+  game starts with fresh data and installs again from the library. When it
+  closes, a "game data was reset" message asks to remove the option. The
+  library APK (and splits of an `.apkm`), OBBs, Container Storage, the Steam
+  AppID, artwork and controller layout are unchanged. `leptron info` shows
+  the profile installed again. Launch again with the option still set: reset
+  again. Remove it: saves now persist. Repeat once from Desktop Mode.
+- The same reset with the game running from another session (SSH), and with
+  the library's SD card removed: refused, nothing deleted, a popup says why.
+- A refused profile (another tool's fingerprint): follow the popup's reset
+  advice; the game starts with the new tool.
 
 **F. Legacy and other routes**
 - A shortcut made by an earlier version straight to a downloaded APK still

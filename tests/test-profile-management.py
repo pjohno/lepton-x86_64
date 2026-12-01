@@ -316,6 +316,95 @@ class ProfileOperationTests(ProfileCase):
         found, _ = self.listing()
         self.assertEqual(found[f"steam-{self.appid}"]["status"], "ok")  # still recognised
 
+    def test_launch_option_reset_is_leptrons_reset(self):
+        """LEPTON_RESET_APP_DATA (android_profiles.launch_reset) deletes what
+        leptron profiles reset deletes, except the APK cache the launch uses."""
+        apk = self.world()
+        twin = self.profile(self.compat / "3000000020", managed=True)
+        for profile in (self.managed, twin):
+            (profile / "lepton-apkm").mkdir()
+            (profile / "lepton-apkm/base.apk").write_text("unpacked")
+            (profile / "media0/Android/data").mkdir(parents=True)
+            (profile / "media0/Pictures").mkdir()
+            (profile / "media0/Pictures/old.png").write_text("old shared file")
+        library = tree(self.root / PACKAGE), apk.read_bytes(), (self.user / "shortcuts.vdf").read_bytes()
+        with self.assertRaisesRegex(profiles.Refused, "only when LEPTON_RESET_APP_DATA=true"):
+            profiles.launch_reset(twin)
+        self.leptron("profiles", "reset", f"steam-{self.appid}", "--yes")
+        with patch.dict(os.environ, {"LEPTON_RESET_APP_DATA": "true"}):
+            messages = profiles.launch_reset(twin)
+        self.assertIn(f"Removed the receipt {self.root / PACKAGE / '.profiles'}", "\n".join(messages))
+        self.assertEqual(tree(twin), sorted(tree(self.managed) + [("lepton-apkm", "dir", None),
+                                                                ("lepton-apkm/base.apk", "file", b"unpacked")]))
+        self.assertEqual(os.listdir(twin / "baked"), [profiles.FINGERPRINT])
+        self.assertEqual((twin / "media0/Pictures/old.png").read_text(), "old shared file")
+        self.assertFalse((twin / "media0/Android").exists())
+        # Only the standalone profile's receipt is left; the library files,
+        # the shortcut and the other profiles are untouched.
+        receipts = [lib.read_json(path)["profile"] for path in (self.root / PACKAGE / ".profiles").iterdir()]
+        self.assertEqual(receipts, [str(self.standalone.resolve())])
+        def without_receipts(items):
+            return [item for item in items if not item[0].startswith(".profiles/")]
+        self.assertEqual(without_receipts(tree(self.root / PACKAGE)), without_receipts(library[0]))
+        self.assertEqual(apk.read_bytes(), library[1])
+        self.assertEqual((self.user / "shortcuts.vdf").read_bytes(), library[2])
+        self.assertTrue((self.standalone / "baked/data_overlay").is_dir())
+        self.assertTrue((self.legacy / "baked/data_overlay").is_dir())
+        # Again with nothing left to delete: still a fresh profile.
+        with patch.dict(os.environ, {"LEPTON_RESET_APP_DATA": "true"}):
+            profiles.launch_reset(twin)
+        self.assertEqual(os.listdir(twin / "baked"), [profiles.FINGERPRINT])
+
+    def test_launch_option_reset_refusals_change_nothing(self):
+        self.world()
+        before = tree(self.managed)
+        with patch.dict(os.environ, {"LEPTON_RESET_APP_DATA": "true"}):
+            lib.atomic_json(self.containers, [{"Names": ["lepton-x"], "State": "running",
+                                               "Labels": {"STEAM_COMPAT_DATA_PATH": str(self.managed)}}])
+            with self.assertRaisesRegex(profiles.Refused, "lepton-x is running"):
+                profiles.launch_reset(self.managed)
+            self.containers.unlink()
+            os.environ["PODMAN_FAKE_BROKEN"] = "1"
+            with self.assertRaisesRegex(profiles.Refused, "Podman did not answer"):
+                profiles.launch_reset(self.managed)
+            del os.environ["PODMAN_FAKE_BROKEN"]
+            (self.managed / "pfx").mkdir()
+            with self.assertRaisesRegex(profiles.Refused, "Proton"):
+                profiles.launch_reset(self.managed)
+            (self.managed / "pfx").rmdir()
+            with self.assertRaisesRegex(profiles.Refused, "real, absolute folder"):
+                profiles.launch_reset(Path(str(self.managed) + "/../" + self.managed.name))
+            for root in ("/", str(Path.home())):
+                with self.assertRaises(profiles.Refused):
+                    profiles.launch_reset(root)
+            # A folder with nothing of Lepton's in it: nothing to do.
+            self.assertEqual(profiles.launch_reset(self.unrelated), [])
+            self.assertTrue((self.unrelated / "something").is_dir())
+        self.assertEqual(tree(self.managed), before)
+
+    def test_folders_of_subordinate_ids_are_moved_in_podmans_namespace(self):
+        """A folder moved to another parent needs write permission on itself;
+        Android's belong to subordinate IDs, so the rename runs in Podman's
+        namespace (test-persistence-subuid.sh does this with the real one)."""
+        self.world()
+        real_rename, refused = os.rename, []
+
+        def rename(source, target):
+            if not refused:
+                refused.append(source)
+                raise PermissionError(13, "Permission denied")
+            real_rename(source, target)
+
+        with patch.object(profiles.os, "rename", rename):
+            self.leptron_reset_in_process(f"steam-{self.appid}")
+        self.assertEqual(os.listdir(self.managed / "baked"), [profiles.FINGERPRINT])
+        moves = [call for call in self.podman_calls() if call[:3] == ["unshare", "python3", "-I"]]
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0][-2], str(refused[0]))
+
+    def leptron_reset_in_process(self, key):
+        profiles.execute(lambda world: profiles.profile_plan(world, profiles.discover(world)[0], key, "reset"))
+
     def test_remove_keeps_unrelated_files_and_folders(self):
         self.world()
         (self.managed / "notes.txt").write_text("mine")

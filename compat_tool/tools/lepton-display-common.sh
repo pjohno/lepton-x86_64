@@ -72,9 +72,18 @@ Lepton will not install or load kernel modules."
 # Lepton writes why a game could not start (for example a refused profile) to
 # LEPTON_MESSAGE_FILE; show it once Lepton and the nested Gamescope have exited.
 message_file=""
+# A first line #lepton-notice (lepton_notice_player) marks a notice from a
+# game that did start, such as a data reset.
 show_launch_message() {
     [[ -n "$message_file" && -s "$message_file" ]] || return 0
-    lepton_dialog "Lepton: game could not start" "$(cat "$message_file")
+    local first="" title="Lepton: game could not start" text
+    IFS= read -r first < "$message_file" || true
+    text="$(cat "$message_file")"
+    if [[ "$first" == "#lepton-notice" ]]; then
+        title="Lepton: game data was reset"
+        text="$(tail -n +2 "$message_file")"
+    fi
+    lepton_dialog "$title" "$text
 Details: ~/.steam/steam/logs/lepton-steamlaunch-$app_id.log" 180s
 }
 cleanup_message_file() { [[ -z "$message_file" ]] || rm -f -- "$message_file"; }

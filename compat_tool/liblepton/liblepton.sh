@@ -91,7 +91,12 @@ function clear_baked_app_data()
         [[ $EXISTS_STATUS == 1 ]] || return 1
         STATE=false
     }
-    [[ "$STATE" == false ]] || { println "ERROR: stop the game before resetting" >&2; return 1; }
+    [[ "$STATE" == false ]] || {
+        println "ERROR: stop the game before resetting" >&2
+        lepton_tell_player "$(lepton_session_name) is still running, so its data was not reset. Nothing was deleted." \
+            "Quit the game, then launch it again."
+        return 1
+    }
     podman rm "lepton-${LEPTON_CONTEXT}" >/dev/null 2>&1 || true
     local REMAINING_STATUS=0
     podman container exists "lepton-${LEPTON_CONTEXT}" || REMAINING_STATUS=$?
@@ -101,14 +106,46 @@ function clear_baked_app_data()
     }
     if ! profile_has_no_mounts "$BASE"; then
         println "ERROR: profile still mounted; reset refused" >&2
+        lepton_tell_player "$(lepton_session_name)'s data is still in use, so it was not reset. Nothing was deleted." \
+            "Quit the game, then launch it again."
         return 1
     fi
-    println "Explicit reset: ${REASON}; Android baked profile only: $DIR; external and internal retained"
-    podman unshare rm -rf --one-file-system -- "$DIR" || {
-        println "ERROR: partial reset at $DIR; preserved remaining files; do not launch" >&2
+    # The same reset as leptron profiles reset (android_profiles.launch_reset):
+    # Android's data in baked/, internal/ and Android/ in shared storage go;
+    # the rest of shared storage, the runtime fingerprint and everything
+    # outside this profile (library APKs, artwork, shortcuts) stay. It checks
+    # containers and mounts again, and removes this profile's library receipt.
+    println "Explicit reset: ${REASON}; profile: $BASE; shared storage outside Android/ retained"
+    local OUTPUT STATUS=0
+    OUTPUT="$(lepton_library_helper reset-profile "$BASE" 2>&1)" || STATUS=$?
+    [[ -z "$OUTPUT" ]] || println "$OUTPUT"
+    if ((STATUS != 0)); then
+        println "ERROR: reset of $BASE refused or incomplete; remaining files preserved; do not launch" >&2
+        OUTPUT="${OUTPUT##*$'\n'}"
+        lepton_tell_player "$(lepton_session_name)'s data was not reset: ${OUTPUT#Android Library: }" \
+            "Files that were not deleted are kept. Launch again with the option to retry, or remove
+LEPTON_RESET_APP_DATA=true from the launch options to keep the data."
         return 1
-    }
-    [[ ! -e "$DIR" && ! -L "$DIR" ]] || return 1
+    fi
+    local ENTRY
+    for ENTRY in "$DIR"/* "$DIR"/.[!.]* "$DIR"/..?*; do
+        [[ -e "$ENTRY" || -L "$ENTRY" ]] || continue
+        [[ "$ENTRY" == "$DIR/lepton-runtime-fingerprint" ]] || return 1
+    done
+}
+
+# A reset launch option stays in Steam until the player removes it, and
+# every launch with it resets the game again. Say so once the game closes.
+function lepton_reset_notice()
+{
+    println "WARNING: LEPTON_RESET_APP_DATA=true reset this game's Android data. Every launch with this option resets it again; remove it from the launch options."
+    lepton_notice_player "$(lepton_session_name) started with fresh Android data: LEPTON_RESET_APP_DATA=true
+deleted its saves, sign-ins and settings. Your files in its shared storage
+(Documents, Download...) were kept.
+
+Remove LEPTON_RESET_APP_DATA=true from the game's launch options now
+(Properties > General). While it is there, every launch deletes the game's
+data again."
 }
 
 function should_keep_app_data()
@@ -196,15 +233,19 @@ function lepton_profile_refused()
     local RESET="To use this tool instead, reset the game's data: add
 LEPTON_RESET_APP_DATA=true %command%
 to its launch options (Properties > General), launch it once, then remove
-the option. This permanently deletes the game's Android data (saves, logins,
-settings) and installs the game again. Shared storage is kept."
+the option (while it is there, every launch resets the game). This
+permanently deletes the game's Android data (saves, sign-ins, settings) and
+installs the game again. The game's APK, its Steam shortcut and your files in
+its shared storage (Documents, Download...) are kept. In Desktop Mode,
+Leptron: Manage Games can reset it too."
     if google_play_mode; then
         RESET="To use this tool instead, reset Google Play's data: add
 LEPTON_RESET_APP_DATA=true %command%
 to its launch options (Properties > General), launch it once, then remove
-the option. This permanently deletes ALL of its Android data: every game
-installed from Google Play, their saves and the Google sign-in. Shared storage
-is kept."
+the option (while it is there, every launch resets it). This permanently
+deletes ALL of its Android data: every game installed from Google Play, their
+saves and the Google sign-in. Your files in its shared storage (Documents,
+Download...) are kept."
     fi
     case "$REASON" in
         fingerprint)
@@ -258,8 +299,9 @@ function check_kept_app_data()
     println "Profile: Steam AppID=${SteamAppId:-unknown}; package=$(get_app_id)${LEPTON_LAUNCH_PACKAGE:+(launcher: ${LEPTON_LAUNCH_PACKAGE})}; tool=${LEPTON_ENTRYPOINT:-$LEPTON_DIR}; data=$DIR"
     [[ "${LEPTON_KEEP_APP_DATA:-true}" != false ]] || println "WARNING: LEPTON_KEEP_APP_DATA=false ignored; use an explicit per-game reset"
     if [[ "${LEPTON_RESET_APP_DATA:-false}" == true ]]; then
-        lepton_managed_refuse_reset
+        lepton_managed_check_reset
         clear_baked_app_data "LEPTON_RESET_APP_DATA=true" || return 1
+        lepton_reset_notice
     fi
     CURRENT="$(lepton_runtime_fingerprint)" || return 1
     if existing_app_profile; then

@@ -412,6 +412,9 @@ def main():
     profile.add_argument("baked", type=Path)
     profile.add_argument("package")
     profile.add_argument("mode", choices=("new", "existing"))
+    # LEPTON_RESET_APP_DATA=true: the same reset as Leptron's (android_profiles).
+    reset = actions.add_parser("reset-profile")
+    reset.add_argument("profile", type=Path)
     for name in ("install", "pending"):
         action = actions.add_parser(name)
         action.add_argument("root", type=Path)
@@ -442,6 +445,14 @@ def main():
         elif not path.is_file() or lib.read_json(path)["package"] != args.package:
             raise ValueError("This profile was created by an unmanaged launch of the APK. Its data is kept; "
                              "launch the original APK file to use it, or use a new profile for the library app.")
+    elif args.action == "reset-profile":
+        import android_profiles
+        try:
+            messages = android_profiles.launch_reset(args.profile)
+        except android_profiles.Refused as exc:
+            raise ValueError(str(exc)) from None
+        for message in messages:
+            print(message, file=sys.stderr)
     elif args.action == "pending":
         sys.exit(0 if install_pending(args.root, args.package, args.baked.resolve()) else 1)
     else:

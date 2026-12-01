@@ -310,7 +310,7 @@ Properties > Launch Options, followed by `%command%`:
 
 | Option | Effect |
 | --- | --- |
-| `LEPTON_RESET_APP_DATA=true` | Permanently delete this game's Android profile (installed app, saves, logins) on the next launch. Back it up first and remove the option afterwards; shared storage is kept ([scope](INSTALL-STEAM-DECK.md#game-data-between-launches)) |
+| `LEPTON_RESET_APP_DATA=true` | Start the game afresh: permanently delete its Android data (installed copy, saves, sign-ins, settings) when it launches, in Gaming Mode or Desktop Mode, Android Library games included. The library APK, Steam shortcut, artwork and your shared files are kept. **Remove the option after one launch**: while it is set, every launch resets the game again ([details](INSTALL-STEAM-DECK.md#resetting-a-games-data)) |
 | `LEPTON_SHARED_FOLDERS=Books` | Add host folders to the game's Android shared storage, next to your Documents, Downloads, Videos, Music and Pictures folders (shared by default): `Books` is `~/Books`, `"/run/media/deck/SD/Films"` any folder, `:ro` read-only. Naming default folders (`Music,Pictures`) shares only those; `none` shares none ([details](compat_tool/configuration.md#shared-folders)) |
 | `LEPTON_GAMEPAD_HOTPLUG=true` | Experimental: connect and disconnect controllers while the game runs (see [limitations](#known-limitations)) |
 | `LEPTON_GAMEPAD_PASSTHROUGH=false` | Don't pass controllers to Android |
