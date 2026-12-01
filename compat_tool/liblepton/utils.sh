@@ -12,12 +12,27 @@ function print()
 
 # x86_64 port: during a game launch the Gamescope bridge passes
 # LEPTON_MESSAGE_FILE and shows its contents as a popup once Lepton exits,
-# so failures are not silent. The first (most specific) message wins.
+# so failures are not silent. The first (most specific) message wins, but a
+# notice (lepton_notice_player) gives way to any failure.
+LEPTON_NOTICE_LINE='#lepton-notice'
 function lepton_tell_player()
+{
+    [[ -n "${LEPTON_MESSAGE_FILE:-}" && -f "$LEPTON_MESSAGE_FILE" && ! -L "$LEPTON_MESSAGE_FILE" ]] || return 0
+    if [[ -s "$LEPTON_MESSAGE_FILE" ]]; then
+        local FIRST=""
+        IFS= read -r FIRST < "$LEPTON_MESSAGE_FILE" || true
+        [[ "$FIRST" == "$LEPTON_NOTICE_LINE" ]] || return 0
+    fi
+    printf '%s\n' "$@" > "$LEPTON_MESSAGE_FILE" 2>/dev/null || true
+}
+
+# Something the player should know although the game started: shown, like a
+# failure, once the game has closed (the bridge titles it as a notice).
+function lepton_notice_player()
 {
     [[ -n "${LEPTON_MESSAGE_FILE:-}" && -f "$LEPTON_MESSAGE_FILE" && ! -L "$LEPTON_MESSAGE_FILE" &&
        ! -s "$LEPTON_MESSAGE_FILE" ]] || return 0
-    printf '%s\n' "$@" > "$LEPTON_MESSAGE_FILE" 2>/dev/null || true
+    printf '%s\n' "$LEPTON_NOTICE_LINE" "$@" > "$LEPTON_MESSAGE_FILE" 2>/dev/null || true
 }
 
 function die()

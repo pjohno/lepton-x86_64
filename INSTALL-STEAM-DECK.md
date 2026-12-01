@@ -637,7 +637,8 @@ investigating metadata or installing an update. Do not reset to resolve an error
 unless you intend to discard the Android profile. When Lepton refuses a profile, a
 popup says why, in Gaming Mode and Desktop Mode. If the profile was created by
 another installed Lepton tool, the message names that tool. It also explains
-how to reset, and that resetting deletes the game's Android data.
+how to reset ([below](#resetting-a-games-data)), and that resetting deletes
+the game's Android data.
 
 The **Google Play (Lepton)** shortcut (GApps installs) works the same way.
 Its profile holds every game installed through the Play Store, their saves and
@@ -646,20 +647,43 @@ profile is reused whenever the runtime fingerprint matches. Otherwise the
 profile is refused and preserved, never migrated or reset automatically
 ([details](GAPPS.md#saved-data-and-separate-profiles)).
 
-To start a game afresh, use **Leptron: Manage Games** or `leptron profiles
-reset` ([below](#removing-games-android-data-and-the-library)): it shows what
-is deleted first, and works without editing launch options. The older way
-remains. To explicitly discard **only the selected game's `baked/` Android
-profile**, stop the game, back it up, then launch once with
-`LEPTON_RESET_APP_DATA=true %command%` and remove that option immediately.
-This removes installed code, Android-private saves and Android system state in
-`baked/`. It retains `external/` shared storage and legacy `internal/` files;
-legacy data retained outside `baked/` is not a promise of automatic recovery.
-Reset refuses active profiles and reports deletion failures.
-`LEPTON_KEEP_APP_DATA=false` is now ignored with a warning: inherited launch
-options cannot authorise deletion. `cleanup_all` stops/removes containers and
-retains profiles. The separate Deck clean-slate utility remains an explicitly
-confirmed destructive administrative action; do not use it for persistence tests.
+### Resetting a game's data
+
+There are two ways to start a game afresh. Both delete the same things.
+
+- **In Desktop Mode:** use **Leptron: Manage Games** or `leptron profiles
+  reset` ([below](#removing-games-android-data-and-the-library)). It shows
+  what will be deleted before it asks.
+- **From Steam, in Gaming Mode or Desktop Mode:** quit the game, then add
+  `LEPTON_RESET_APP_DATA=true %command%` to its launch options
+  (**Properties > General**). Launch it once, and **remove the option
+  again**. This works for Android Library games, older APK shortcuts and
+  Google Play.
+
+Resetting deletes the game's Android data: the installed copy, saves,
+sign-ins, settings and its folder in Android's shared storage
+(`Android/data`, `Android/obb`). It keeps your files in the game's shared
+storage (Documents, Download…), the game's APK and split APKs in the Android
+Library, its OBB files, Container Storage, the Steam shortcut and its
+artwork, and the data of other games. The next launch installs the game again
+from the library. For Google Play, the reset deletes every game installed
+from the Play Store, their saves and the Google sign-in.
+
+**If you leave the option in place,** every launch deletes the game's data
+again. After each reset, a message appears when the game closes, reminding
+you to remove the option. Saves made in that session are lost at the next
+launch until you remove it.
+
+The reset never runs while the game is running or while anything is mounted
+in its data folder. It also never runs while Leptron is changing the Android
+Library, or while the library's drive is disconnected. It never runs under
+`leptron apply` either. In each of these cases nothing is deleted and the
+launch stops with a message. A folder where Lepton finds a link or Proton
+files is never reset. `LEPTON_KEEP_APP_DATA=false` is ignored with a
+warning: inherited launch options cannot authorise deletion. `cleanup_all`
+stops and removes containers and keeps profiles. The separate Deck
+clean-slate utility is an explicitly confirmed destructive administrative
+action; do not use it for persistence tests.
 
 When you press Stop in Steam, Lepton first sends the game to the background
 (as if you pressed Home) and waits 3 seconds so it can save, then lets Android
@@ -753,10 +777,13 @@ three pages:
   data, remove one of its profiles, remove its Steam shortcut, uninstall it
   (keeping its saves) or remove it completely.
 - **Android profiles.** Every Lepton Android profile: library games (from
-  Steam or `leptron run`), APK shortcuts made before the library, Steam
-  games, and the shared Google Play profile, which is clearly marked. Tap
-  one for its folder and state, or to reset or delete it. "Find and clean
-  orphaned profiles" appears when there are any.
+  Steam or `leptron run`), APK shortcuts made before the library, games
+  set up with earlier Lepton releases, Steam games, and the shared Google
+  Play profile, which is clearly marked. Tap one to open its folder in the
+  file manager, see its details, or reset or delete it. **Delete several
+  profiles…** lets you tick many at once and confirm them together, for
+  example the leftovers of games you tested with earlier versions. "Find
+  and clean orphaned profiles" appears when there are any.
 - **Android Library.** Its location and the space used by games and
   Container Storage. You can open the folder, clean up orphaned profiles,
   reset or remove the library, forget it, or choose a new location.
@@ -796,10 +823,21 @@ shortcut are `steam-<AppID>`, and those of `leptron run` are
 - A running game's profile is never changed. Neither is any profile while a
   game is starting, while something is mounted inside it, or while Lepton
   cannot ask Podman. Quit the game and try again.
-- Only folders that are certainly Lepton's are deleted. Proton prefixes and
-  Steam's other `compatdata` folders are never touched. A folder that only
-  looks like Lepton data is listed as "not Lepton's for certain" and kept.
+- Folders are recognised by what Lepton writes in them, including the
+  layout of earlier Lepton releases. A folder Lepton can't be sure about is
+  marked **needs your check**, with the reasons. It is never deleted
+  automatically. You can open it, check it, then choose **Delete it
+  anyway**: after a warning and the usual list, only the folders Lepton
+  creates in it are deleted.
+- A folder marked **NOT SAFE TO DELETE** holds Proton files, a link where
+  Lepton keeps a folder, or can't be read. Nothing in it is ever deleted,
+  not even with "Delete it anyway". Manage Games shows why and can open it.
+  Proton prefixes and Steam's other `compatdata` folders are never touched.
   Files you put inside a profile folder are kept, and so is the folder.
+- If a profile is "in use" because something is still mounted in it after a
+  crash, Manage Games removes the game's stopped Android container first,
+  and deletes nothing if the mount remains. Restarting the Deck clears
+  leftover mounts.
 - A library or Steam library on a disconnected SD card is never treated as
   gone. Its games and profiles are kept until the card is back. An empty
   mount point is never taken for the library.
@@ -874,7 +912,7 @@ its progress. A launcher-only update cannot add that Android fix to an old image
 | Installer: no supported GPU, or missing Intel driver | AMD RADV is the established path. Intel Gen9+ needs an Intel-enabled bundle; check for `vendor/lib64/hw/vulkan.intel.so`. Unsupported hardware can try `--allow-non-amd` with `LEPTON_FORCE_SOFTWARE=true`. |
 | GPU check reports SwiftShader | `LEPTON_FORCE_SOFTWARE` is set, or `/dev/dri` is not accessible to your user. |
 | Game shows no touch input | Touchscreen Native Support (step 5). |
-| Game won't start; Lepton says it can't start with this tool | Its data came from another Lepton tool or Android build: select the tool the message names, or reset the game's data (see [Game data between launches](#game-data-between-launches)). |
+| Game won't start; Lepton says it can't start with this tool | Its data came from another Lepton tool or Android build: select the tool the message names, or reset the game's data (see [Resetting a game's data](#resetting-a-games-data)). |
 | Desktop Mode: game too large, or fullscreen when it shouldn't be | Remove `LEPTON_DESKTOP_FULLSCREEN` / `LEPTON_RESOLUTION` from the launch options. Alt+F4 closes a fullscreen game. |
 | Lepton missing in Steam's compatibility list | Restart Steam after installing. |
 | Logs | `~/.steam/steam/logs/lepton-*.log`; GPU-check logs are listed at the end of its output. |

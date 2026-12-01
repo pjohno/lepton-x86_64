@@ -6,7 +6,7 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"; [[ -z "${LEPTON_PREFIX:-}" ]] || rm -rf -- "$LEPTON_PREFIX"' EXIT
 for fn in profile_has_no_mounts should_keep_app_data remove_baked_workdirs lepton_runtime_fingerprint existing_app_profile check_kept_app_data \
           remove_prefix remove_prefix_dir remove_owned_prefix clear_baked_app_data prepare_baked_data_for_removal data_mount_path data_workdir app_workdir app_datadir cleanup_container install_app \
-          lepton_tool_for_fingerprint lepton_profile_refused; do
+          lepton_tool_for_fingerprint lepton_profile_refused lepton_reset_notice; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
 for fn in get_baked_app_data_dir app_install_complete_path app_apk_set_matches is_app_baked app_install_needed; do
@@ -15,8 +15,11 @@ done
 for fn in extract_app_mount_dir extract_app_hash; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/app_metadata.sh")"
 done
-eval "$(sed -n "/^function lepton_tell_player()/,/^}/p" "$repo/compat_tool/liblepton/utils.sh")"
-for fn in lepton_managed_app lepton_managed_profile lepton_managed_refuse_reset; do
+for fn in lepton_tell_player lepton_notice_player; do
+    eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/utils.sh")"
+done
+eval "$(grep '^LEPTON_NOTICE_LINE=' "$repo/compat_tool/liblepton/utils.sh")"
+for fn in lepton_managed_app lepton_managed_profile lepton_managed_check_reset; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/android_library.sh")"
 done
 for fn in google_play_mode lepton_session_name; do
@@ -52,6 +55,20 @@ podman() {
         *) return 0 ;;
     esac
 }
+# The reset itself runs in the real runtime helper (android_profiles.py) with
+# a stand-in Podman: no containers, no mounts in its namespace.
+lepton_library_helper() { python3 -E "$repo/compat_tool/tools/android-library-runtime" "$@"; }
+cat > "$work/podman-fake" <<'PODMAN'
+#!/bin/sh
+case "$1 $2" in
+    'ps '*) echo '[]' ;;
+    'unshare cat') exit 0 ;;
+    'unshare '*) shift; exec "$@" ;;
+    *) exit 125 ;;
+esac
+PODMAN
+chmod +x "$work/podman-fake"
+export LEPTON_PODMAN="$work/podman-fake"
 export LEPTON_DIR="$work/tool/liblepton" LEPTON_CONTEXT=steamlaunch-123 SteamAppId=123
 export LEPTON_TEST_ROOTFS="$work/rootfs" STEAM_COMPAT_DATA_PATH="$work/compatdata/123"
 BAKED_SYSTEM_DATA_DIR="$work/sysbake"
@@ -218,15 +235,35 @@ mkdir "$work/real"; echo irreplaceable > "$work/real/save"
 ! clear_baked_app_data error
 CONTAINER_EXISTS=0 RUNNING=true LEPTON_RESET_APP_DATA=true check_kept_app_data && exit 1
 assert_saved
-if UNSHARE_FAIL=yes LEPTON_RESET_APP_DATA=true check_kept_app_data; then
+# The shared reset refuses a profile it cannot certainly reset (here a link
+# where Lepton keeps a folder): nothing is deleted, the launch stops.
+mkdir -p "$work/elsewhere-internal"; echo precious > "$work/elsewhere-internal/keep"
+ln -s "$work/elsewhere-internal" "$STEAM_COMPAT_DATA_PATH/internal"
+if LEPTON_RESET_APP_DATA=true check_kept_app_data; then
+    echo 'FAIL: refused reset accepted'; exit 1
+fi
+assert_saved
+[[ "$(cat "$work/elsewhere-internal/keep")" == precious ]]
+rm "$STEAM_COMPAT_DATA_PATH/internal"
+[[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
+# A failure in the helper is a failed reset, never a launch.
+lepton_library_helper() { return 1; }
+if LEPTON_RESET_APP_DATA=true check_kept_app_data; then
     echo 'FAIL: failed reset accepted'; exit 1
 fi
 assert_saved
-[[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
+lepton_library_helper() { python3 -E "$repo/compat_tool/tools/android-library-runtime" "$@"; }
 mkdir -p "$work/compatdata/456/baked"; echo neighbour > "$work/compatdata/456/baked/save"
-LEPTON_RESET_APP_DATA=true check_kept_app_data
+mkdir -p "$STEAM_COMPAT_DATA_PATH/external/Android/data/com.example.game" "$STEAM_COMPAT_DATA_PATH/internal/com.example.game"
+echo app-files > "$STEAM_COMPAT_DATA_PATH/external/Android/data/com.example.game/save.dat"
+: > "$work/dialog"
+LEPTON_MESSAGE_FILE="$work/dialog" LEPTON_RESET_APP_DATA=true check_kept_app_data
 [[ ! -e "$save" && "$(cat "$work/compatdata/456/baked/save")" == neighbour ]]
+# Same scope as leptron profiles reset: Android/ in shared storage and
+# internal/ go; the rest of shared storage stays.
+[[ ! -e "$STEAM_COMPAT_DATA_PATH/external/Android" && ! -e "$STEAM_COMPAT_DATA_PATH/internal" ]]
 [[ "$(cat "$STEAM_COMPAT_DATA_PATH/external/save")" == shared ]]
+[[ "$(head -n 1 "$work/dialog")" == '#lepton-notice' ]] && grep -q 'Remove LEPTON_RESET_APP_DATA=true' "$work/dialog"
 # Source invariant: a single deletion caller, solely under explicit reset.
 [[ "$(rg -c 'clear_baked_app_data "' "$repo/compat_tool/liblepton/liblepton.sh")" == 1 ]]
 ! rg -q 'clear_baked_app_data|rm -rf /data/data' "$repo/compat_tool/lepton" "$repo/compat_tool/liblepton/mounting.sh"

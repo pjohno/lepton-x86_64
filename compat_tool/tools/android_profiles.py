@@ -188,7 +188,10 @@ def processes():
                 if item.startswith(b"STEAM_COMPAT_DATA_PATH="):
                     data = os.fsdecode(item.partition(b"=")[2])
         if cwd or data:
-            found.append((int(entry.name), cwd, data))
+            name = ""
+            with contextlib.suppress(OSError):
+                name = (entry / "comm").read_text(errors="replace").strip()
+            found.append((int(entry.name), cwd, data, name))
     return found
 
 
@@ -385,9 +388,9 @@ class Environment:
             if container["running"] and container["data"] and \
                     os.path.realpath(container["data"]) == str(path):
                 reasons.append(f"its Android container {container['name']} is running")
-        for pid, cwd, data in self.processes:
+        for pid, cwd, data, name in self.processes:
             if (data and os.path.realpath(data) == str(path)) or (cwd and inside(cwd, path)):
-                reasons.append(f"process {pid} uses it")
+                reasons.append(f"process {pid}" + (f" ({name})" if name else "") + " uses it")
         mounted = sorted(point for point in self.mounts if inside(point, path))
         if mounted:
             reasons.append(f"{mounted[0]} is mounted")
@@ -428,33 +431,75 @@ def legacy_package(directory):
     return match[1] if match and lib.PACKAGE.fullmatch(match[1]) else None
 
 
+# What earlier Lepton releases left in baked/ before runtime fingerprints
+# (Valve's Lepton 3 and this port before 2026-11-09): the Android /data and
+# app overlays, their work folders and the installed-APK markers. These names
+# only occur together in a Lepton profile.
+LEGACY_DIRS = ("data_overlay", "app_overlay", "data_workdir", "app_workdir")
+LEGACY_FILES = ("app_hash", "app_install_complete", "app_mount_dir")
+
+
+def legacy_layout(baked):
+    """True when BAKED (a real folder without a fingerprint) has the layout
+    an earlier Lepton release created: its Android /data overlay as a real
+    folder and at least one more of Lepton's own entries, each of the
+    expected kind. Anything that does not fit means no evidence."""
+    if not is_real_dir(baked / "data_overlay"):
+        return False
+    found = 0
+    for name in LEGACY_DIRS + LEGACY_FILES:
+        path = baked / name
+        if not os.path.lexists(path):
+            continue
+        expected = is_real_dir(path) if name in LEGACY_DIRS else (path.is_file() and not path.is_symlink())
+        if not expected:
+            return False
+        found += 1
+    return found >= 2
+
+
 def identify(directory):
     """What is in DIRECTORY, as far as Lepton is concerned, or None when it
-    holds nothing Lepton creates."""
+    holds nothing Lepton creates.
+
+    "problems" lists why it is not positively a Lepton profile; "blockers"
+    is the part of them that makes deleting anything in it unsafe (links
+    where Lepton keeps a folder, Proton files, an unreadable folder). A
+    folder with problems but no blockers can still be removed when the user
+    confirms it (profiles remove --force); one with blockers never.
+    "evidence" says what identifies it."""
     try:
         names = set(os.listdir(directory))
     except PermissionError:
-        return {"owned": [], "identified": False, "problems": ["the folder cannot be read"], "trash": False,
-                "fingerprint": None, "managed": None, "others": []}
+        problem = "the folder cannot be read"
+        return {"owned": [], "identified": False, "problems": [problem], "blockers": [problem], "trash": False,
+                "fingerprint": None, "managed": None, "others": [], "evidence": None}
     except OSError:
         return None
     owned = sorted(names & set(OWNED))
     trash = TRASH in names
     if not owned and not trash:
         return None
-    problems = []
+    problems, blockers = [], []
     proton = sorted(names & set(PROTON))
     if proton:
-        problems.append("it also holds Proton files (" + ", ".join(proton) + ")")
+        blockers.append("it also holds Proton files (" + ", ".join(proton) + "), which Lepton never deletes")
     for name in owned + ([TRASH] if trash else []):
         if not is_real_dir(directory / name):
-            problems.append(f"{name} is not a real folder (a file or symbolic link)")
-    fingerprint = managed = None
+            blockers.append(f"{name} is not a real folder (a file or symbolic link), which Lepton never follows")
+    fingerprint = managed = evidence = None
     if "baked" in owned and is_real_dir(directory / "baked"):
         value = read_small(directory / "baked" / FINGERPRINT, 200)
         fingerprint = value if value and HEX64.fullmatch(value) else None
-        if fingerprint is None:
-            problems.append("baked/ has no Lepton runtime fingerprint")
+        if fingerprint is not None:
+            evidence = "runtime fingerprint"
+        elif os.path.lexists(directory / "baked" / FINGERPRINT):
+            problems.append("baked/ has a damaged Lepton runtime fingerprint")
+        elif legacy_layout(directory / "baked"):
+            evidence = "layout of an earlier Lepton release (before runtime fingerprints)"
+        else:
+            problems.append("baked/ has no Lepton runtime fingerprint and not the layout of an earlier Lepton "
+                            "release")
         if (directory / "baked" / RECEIPT).exists():
             try:
                 managed = lib.read_json(directory / "baked" / RECEIPT)
@@ -463,11 +508,14 @@ def identify(directory):
             except (OSError, ValueError):
                 managed = None
                 problems.append("its Android Library receipt (baked/lepton-managed.json) is damaged")
-    elif not trash:
-        problems.append("it has no baked/ folder with a Lepton runtime fingerprint")
+    elif not trash and "baked" not in owned:
+        problems.append("it has no baked/ folder with a Lepton runtime fingerprint (only " +
+                        ", ".join(f"{name}/" for name in owned) + ")")
     others = sorted(names - set(OWNED) - {TRASH})
+    problems = blockers + problems
     return {"owned": owned, "trash": trash, "fingerprint": fingerprint, "managed": managed, "problems": problems,
-            "identified": not problems and (fingerprint is not None or trash), "others": others}
+            "blockers": blockers, "evidence": evidence,
+            "identified": not problems and (evidence is not None or trash), "others": others}
 
 
 def receipt_index(env):
@@ -572,11 +620,13 @@ def describe(directory, location, steam_library, env, index, owners):
         apk_exists = any(item["target_exists"] for item in shortcuts)
     size, complete = disk_usage(path) if env.sizes else (None, False)
     in_use, reasons = env.in_use(path)
+    mounted_only = in_use == "yes" and all(reason.endswith(" is mounted") for reason in reasons)
     profile = {
         "path": str(path), "location": location, "steam_library": str(steam_library.parent) if steam_library else None,
         "steam_appid": appid, "type": kind, "shared": kind == "google-play",
         "launch": "steam" if location == "steam" else "standalone", "package": package, "name": name or package,
-        "identified": found["identified"], "problems": found["problems"], "owned": found["owned"],
+        "identified": found["identified"], "problems": found["problems"], "blockers": found["blockers"],
+        "evidence": found["evidence"], "owned": found["owned"],
         "other_files": found["others"], "fingerprint": found["fingerprint"],
         "tool": env.tool(found["fingerprint"]) if found["fingerprint"] else None,
         "library": library, "receipts": index.get(str(path), []),
@@ -584,6 +634,7 @@ def describe(directory, location, steam_library, env, index, owners):
         if location == "steam" and appid is not None and appid >= steam_files.SHORTCUT_APPID else None,
         "apk_exists": apk_exists, "size": size, "size_complete": complete,
         "in_use": in_use, "in_use_reasons": reasons, "stopped_containers": env.stopped_containers(path),
+        "mounted_only": mounted_only,
         "interrupted": found["trash"],
     }
     profile["orphaned"] = orphan_reason(profile, env)
@@ -611,6 +662,11 @@ def orphan_reason(profile, env):
 
 
 def status_of(profile):
+    """ok, orphaned, in-use, library-unavailable, interrupted; "ambiguous":
+    not positively Lepton's, removable only when the user confirms it;
+    "unsafe": never deleted (Proton files, links, an unreadable folder)."""
+    if profile["blockers"]:
+        return "unsafe"
     if profile["interrupted"]:
         return "interrupted"
     if not profile["identified"]:
@@ -729,19 +785,34 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
         plan.refuse(f"{label} is the shared Google Play profile: it holds every game installed from Google "
                     "Play, their saves and the Google sign-in. Add --shared to confirm.")
         return
+    if profile["blockers"]:
+        # Never, not even with --force: Proton's data, links that could lead
+        # elsewhere, or a folder whose contents cannot be seen.
+        plan.refuse(f"{path} is not safe to delete: {'; '.join(profile['blockers'])}. Lepton will not delete "
+                    "anything in it. Check it in the file manager.")
+        return
     if not profile["identified"] and not profile["interrupted"]:
         if not force:
             plan.refuse(f"{path} is not positively a Lepton profile ({'; '.join(profile['problems'])}), so it "
                         "is never deleted automatically. Check it, then use profiles remove --force, which "
                         "removes only the folders Lepton creates (" + ", ".join(OWNED) + ").")
             return
-        if any("not a real folder" in problem or "Proton" in problem for problem in profile["problems"]):
-            plan.refuse(f"{path} holds a symbolic link where Lepton keeps a folder, or Proton files; Lepton "
-                        "will not delete anything in it. Check it by hand.")
+        if mode != "remove":
+            plan.refuse(f"{path} is not positively a Lepton profile; it can only be removed, not reset.")
             return
     if profile["in_use"] == "yes":
-        plan.refuse(f"{label} is in use ({'; '.join(profile['in_use_reasons'])}). Quit the game first.")
-        return
+        if profile.get("mounted_only") and profile["stopped_containers"]:
+            # Most likely the leftover of a stopped container: removing the
+            # container releases it. If it does not, nothing is deleted (each
+            # deletion checks the mounts again).
+            plan.notes.append(f"{label}: {'; '.join(profile['in_use_reasons'])}, probably by its stopped "
+                              "Android container, which is removed first. If it is still mounted afterwards, "
+                              "nothing is deleted.")
+        else:
+            hint = (" If no game is running, restart the Steam Deck to clear leftover mounts."
+                    if profile.get("mounted_only") else "")
+            plan.refuse(f"{label} is in use ({'; '.join(profile['in_use_reasons'])}). Quit the game first.{hint}")
+            return
     if profile["in_use"] == "unknown":
         plan.refuse(f"Cannot tell whether {label} is in use ({'; '.join(profile['in_use_reasons'])}).")
         return
@@ -752,19 +823,7 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
     if profile["interrupted"]:
         plan.delete(path / TRASH, path, "files of an interrupted removal")
     if mode == "reset":
-        baked = path / "baked"
-        if is_real_dir(baked):
-            for entry in sorted(baked.iterdir()):
-                if entry.name != FINGERPRINT:
-                    plan.delete(entry, path, "Android data, installed app and accounts")
-        for name in ("internal", "lepton-apkm", "media0"):
-            if name in profile["owned"]:
-                plan.delete(path / name, path, "app data" if name == "internal" else "unpacked APK cache")
-        if is_real_dir(path / "external" / "Android"):
-            plan.delete(path / "external" / "Android", path, "app files and saves on Android's shared storage")
-        if is_real_dir(path / "external"):
-            plan.keep(path / "external", "files in the profile's shared storage (Documents, Download, ...)")
-        plan.keep(baked / FINGERPRINT, "kept so the folder is still recognised; the next launch starts afresh")
+        reset_actions(plan, path, profile["owned"])
     else:
         for name in profile["owned"]:
             plan.delete(path / name, path, {"baked": "Android data, installed app and accounts",
@@ -784,17 +843,49 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
                           "creates a new, empty profile.")
 
 
-def profile_plan(env, profiles, key, mode, allow_shared=False, force=False):
-    profile = find(profiles, key)
-    plan = Plan(f"profiles {mode}", profile["id"])
-    profile_actions(plan, profile, env, mode, allow_shared, force)
+def reset_actions(plan, path, owned, keep=(), sizes=True):
+    """Add what a reset deletes in the profile folder PATH to PLAN. Shared by
+    leptron profiles reset and the launcher's LEPTON_RESET_APP_DATA, so a
+    reset means the same everywhere: Android's data (installed app, saves,
+    accounts, settings) goes; the profile's shared storage outside Android/
+    and the runtime fingerprint stay. KEEP names owned entries to leave."""
+    baked = path / "baked"
+    if is_real_dir(baked):
+        for entry in sorted(baked.iterdir()):
+            if entry.name != FINGERPRINT:
+                plan.delete(entry, path, "Android data, installed app and accounts", sizes)
+    for name in ("internal", "lepton-apkm"):
+        if name in owned and name not in keep:
+            plan.delete(path / name, path, "app data" if name == "internal" else "unpacked APK cache", sizes)
+    # Shared storage: external/, or media0/ in profiles made before it was
+    # renamed. Only Android's own folder in it is app data.
+    for name in ("external", "media0"):
+        if is_real_dir(path / name / "Android"):
+            plan.delete(path / name / "Android", path, "app files and saves on Android's shared storage", sizes)
+        if is_real_dir(path / name):
+            plan.keep(path / name, "files in the profile's shared storage (Documents, Download, ...)")
+    plan.keep(baked / FINGERPRINT, "kept so the folder is still recognised; the next launch starts afresh")
+
+
+def profile_plan(env, profiles, keys, mode, allow_shared=False, force=False):
+    """One plan for the profiles KEYS (one ID or folder, or a list of them),
+    confirmed and carried out together."""
+    keys = [keys] if isinstance(keys, str) else list(keys)
+    chosen = []
+    for key in keys:
+        profile = find(profiles, key)
+        if profile not in chosen:
+            chosen.append(profile)
+    plan = Plan(f"profiles {mode}", ",".join(profile["id"] for profile in chosen))
+    for profile in chosen:
+        profile_actions(plan, profile, env, mode, allow_shared, force)
     return plan
 
 
 def clean_plan(env, profiles, stale):
     plan = Plan("profiles clean", "orphaned")
     for profile in profiles:
-        if profile["interrupted"] and profile["in_use"] == "no":
+        if profile["interrupted"] and profile["in_use"] == "no" and not profile["blockers"]:
             plan.delete(Path(profile["path"]) / TRASH, profile["path"], "files of an interrupted removal")
             if not profile["owned"] and not profile["other_files"]:
                 plan.add("rmdir", path=profile["path"], label="the profile folder, if nothing else is in it")
@@ -804,7 +895,9 @@ def clean_plan(env, profiles, stale):
             profile_actions(plan, profile, env, "remove")
             plan.notes.append(f"{profile['id']}: {profile['name'] or profile['package'] or ''} - "
                               f"{profile['orphaned']}")
-        elif profile["status"] == "ambiguous":
+        elif profile["status"] in ("ambiguous", "unsafe"):
+            # Never cleaned automatically; Manage Games and profiles remove
+            # --force can remove an ambiguous one when the user confirms it.
             plan.keep(profile["path"], "not positively a Lepton profile: " + "; ".join(profile["problems"]))
     for item in stale:
         plan.add("receipt", path=item["receipt"], label=f"receipt of the missing profile {item['profile']}")
@@ -1014,9 +1107,27 @@ def stage(action):
         os.mkdir(trash, 0o700)
     if not is_real_dir(trash):
         raise Refused(f"{trash} is not a folder; stopped")
-    os.rename(path, trash / f"{uuid.uuid4().hex}-{path.name}")
+    move(path, trash / f"{uuid.uuid4().hex}-{path.name}")
     lib.sync_dir(path.parent)
     return trash
+
+
+def move(source, target):
+    """Rename SOURCE to TARGET on the same filesystem. Moving a folder to
+    another parent needs write permission on the folder itself, and Android's
+    folders belong to the user's subordinate IDs, so that rename is done in
+    Podman's user namespace (which owns them), never by copying."""
+    try:
+        os.rename(source, target)
+        return
+    except PermissionError:
+        if not podman_available():
+            raise
+    result = run_podman("unshare", "python3", "-I", "-c", "import os, sys; os.rename(sys.argv[1], sys.argv[2])",
+                        str(source), str(target), timeout=60)
+    if result.returncode or os.path.lexists(source):
+        raise Refused(f"Cannot move {source} out of the way ({result.stderr.strip() or 'permission denied'}); "
+                      "stopped")
 
 
 def empty_trash(trash):
@@ -1105,23 +1216,110 @@ def execute(make_plan, expected=None, library_root=None, libraries=()):
             raise Refused("\n".join(plan.refusals) + "\nNothing was changed.")
         if plan.requires_steam_closed and steam_files.steam_running():
             raise Refused("Exit Steam first: Steam rewrites its shortcuts when it exits. Nothing was changed.")
-        messages = []
-        actions = sorted(plan.actions, key=lambda item: ORDER[item["type"]])
-        for action in actions:
-            if ORDER[action["type"]] < ORDER["delete"]:
-                perform(action, messages)
-        trashes = []
-        for action in sorted((item for item in actions if item["type"] == "delete"), key=staging_order):
-            trash = stage(action)
-            if trash is not None and trash not in trashes:
-                trashes.append(trash)
-            messages.append(f"Deleted {action['path']}")
-        for trash in trashes:
-            empty_trash(trash)
-        for action in actions:
-            if ORDER[action["type"]] > ORDER["delete"]:
-                perform(action, messages)
-        return plan, messages
+        return plan, carry_out(plan)
+
+
+def carry_out(plan):
+    """Carry out PLAN's actions in order; returns what was done. The caller
+    has checked the plan and holds the locks."""
+    messages = []
+    actions = sorted(plan.actions, key=lambda item: ORDER[item["type"]])
+    for action in actions:
+        if ORDER[action["type"]] < ORDER["delete"]:
+            perform(action, messages)
+    # Nothing may be mounted anywhere in a folder before the first of its
+    # entries moves (stage checks each entry again): a mount found halfway
+    # would leave a half-removed profile. Checked after the stopped
+    # containers are gone, which can release their leftover mounts.
+    deletions = [item for item in actions if item["type"] == "delete"]
+    if deletions:
+        points, ok = mount_points()
+        if not ok:
+            raise Refused("The mount table cannot be read; nothing was deleted")
+        for base in dict.fromkeys(item["base"] for item in deletions):
+            # A folder may itself be a mount point (a library at a card's top).
+            mounted = sorted(point for point in points if inside(point, base) and point != base)
+            if mounted:
+                raise Refused(f"{mounted[0]} is mounted inside {base}; nothing in it was deleted. Quit the game; "
+                              "if none is running, restart the Steam Deck, then try again.")
+    trashes = []
+    for action in sorted(deletions, key=staging_order):
+        trash = stage(action)
+        if trash is not None and trash not in trashes:
+            trashes.append(trash)
+        messages.append(f"Deleted {action['path']}")
+    for trash in trashes:
+        empty_trash(trash)
+    for action in actions:
+        if ORDER[action["type"]] > ORDER["delete"]:
+            perform(action, messages)
+    return messages
+
+
+def launch_reset(directory, keep=("lepton-apkm",)):
+    """LEPTON_RESET_APP_DATA=true: reset the profile DIRECTORY that this
+    launch is about to use, as leptron profiles reset does. Returns what was
+    done; raises Refused, having changed nothing, when it cannot be done
+    safely.
+
+    The launcher calls it with its own lock held (no game is starting) and,
+    for an Android Library app, a shared lock on the library (no leptron
+    operation is changing it). The launch itself has the profile in its
+    environment, so processes are not checked; containers and mounts are.
+    KEEP: the unpacked APK cache, which this launch is already using."""
+    if os.environ.get("LEPTON_RESET_APP_DATA") != "true":
+        raise Refused("A profile is reset only when LEPTON_RESET_APP_DATA=true is set; nothing was changed")
+    path = Path(directory)
+    if not path.is_absolute() or os.path.realpath(path) != str(path) or not is_real_dir(path):
+        raise Refused(f"{path} is not a real, absolute folder; nothing was changed")
+    if str(path) in ("/", os.path.realpath(Path.home())):
+        raise Refused(f"{path} cannot be a profile; nothing was changed")
+    found = identify(path)
+    if found is None:
+        return []  # nothing of Lepton's here yet: the launch starts afresh anyway
+    for problem in found["blockers"]:
+        # A missing or other runtime fingerprint and a damaged receipt are
+        # what a reset is for. Links, Proton files and unreadable folders are not.
+        raise Refused(f"{path}: {problem}. Lepton will not delete anything in it; check it by hand. "
+                      "Nothing was changed.")
+    containers, ok = lepton_containers()
+    if not ok:
+        raise Refused("Podman did not answer, so Lepton cannot tell whether this profile is in use. "
+                      "Nothing was changed.")
+    using = [item for item in containers if item["data"] and os.path.realpath(item["data"]) == str(path)]
+    running = [item["name"] for item in using if item["running"]]
+    if running:
+        raise Refused(f"Its Android container {running[0]} is running. Quit the game first; nothing was changed.")
+    points, ok = mount_points()
+    mounted = sorted(point for point in points if inside(point, path))
+    if not ok or mounted:
+        raise Refused((f"{mounted[0]} is mounted" if mounted else "The mount table cannot be read") +
+                      "; nothing was changed. Quit the game, then try again.")
+    plan = Plan("launch reset", str(path))
+    for item in using:
+        plan.add("container", name=item["name"], path=str(path))
+    if found["trash"]:
+        plan.delete(path / TRASH, path, "files of an interrupted removal", False)
+    reset_actions(plan, path, found["owned"], keep=keep, sizes=False)
+    for receipt in launch_receipts(path):
+        plan.add("receipt", path=receipt)
+    return carry_out(plan)
+
+
+def launch_receipts(path):
+    """The receipts in every connected library that name the profile PATH."""
+    libraries = {}
+    with contextlib.suppress(ValueError, OSError):
+        found = lib.configured()
+        if found is not None and isinstance(found[1].get("id"), str):
+            libraries[found[1]["id"]] = str(found[0])
+    for library_id, location in lib.known_libraries().items():
+        libraries.setdefault(library_id, location)
+    index, owners, stale = {}, {}, []
+    for library_id, location in libraries.items():
+        if lib.marker_id(Path(location)) == library_id:
+            library_receipts(Path(location), {"id": library_id, "path": location}, index, owners, stale)
+    return index.get(str(path), [])
 
 
 def print_plan(plan, dry_run):

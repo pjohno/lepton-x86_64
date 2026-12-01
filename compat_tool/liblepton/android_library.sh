@@ -124,10 +124,21 @@ function lepton_managed_profile()
     lepton_library_helper profile "$DIR" "$(get_app_id)" "$MODE"
 }
 
-function lepton_managed_refuse_reset()
+# LEPTON_RESET_APP_DATA for a library app resets only its profile, like any
+# other (clear_baked_app_data). The library is available and this launch
+# holds its shared lock, so no leptron operation runs meanwhile; the APK,
+# OBBs, metadata, artwork and Steam shortcut are outside the profile. The
+# next steps create a new receipt and install the library version afresh.
+# leptron apply only updates an installed profile, so it never resets one.
+function lepton_managed_check_reset()
 {
     lepton_managed_app || return 0
-    die "Refusing LEPTON_RESET_APP_DATA for an Android Library app. Its data was kept."
+    [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]] ||
+        die "leptron apply does not reset game data, and LEPTON_RESET_APP_DATA=true is set. Nothing was changed." \
+            "Unset LEPTON_RESET_APP_DATA, or use leptron profiles reset."
+    [[ -n "${LEPTON_LIBRARY_LOCKFD:-}" ]] ||
+        die "The Android Library is not locked for this launch, so its game data was not reset. Nothing was changed."
+    println "Android Library: resetting the profile of $LEPTON_MANAGED_APP; the library files are kept"
 }
 
 # Mount entries of a managed launch: Android owns the code in /data/app, so

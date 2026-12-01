@@ -46,8 +46,10 @@ What differs in a managed launch:
 - OBBs are bound read-only at `/lepton/managed-obb` and linked from
   `Android/obb/PACKAGE`.
 - After `app_baked=1`, the launch rc mounts the enabled Vulkan layers.
-- `LEPTON_RESET_APP_DATA` is refused, and an unmanaged launch refuses a
-  profile with a receipt.
+- `LEPTON_RESET_APP_DATA=true` resets the profile as for any other launch
+  ([the launch option reset](#the-launch-option-reset)): the library files
+  are outside the profile and stay. An unmanaged launch refuses a profile
+  with a receipt.
 
 **Profile conversion (future work).** Converting a legacy profile would mean
 installing natively over an app whose `packages.xml` code path exists only
@@ -314,16 +316,42 @@ Discovery looks in the following places:
   one named with `library … --path`.
 
 Lepton creates only `baked`, `internal`, `external`, `lepton-apkm` and
-`media0` in a profile. A folder is **positively** a Lepton profile only when
-`baked/lepton-runtime-fingerprint` holds a fingerprint (every launch writes it
-first) and no Proton file (`pfx`, `version`, `config_info`,
-`tracked_files`) is beside it. Any of the following makes a folder
-**ambiguous**: no fingerprint, a damaged `lepton-managed.json`, Proton files,
-or a symbolic link (or file) where Lepton keeps a folder. Ambiguous folders
-are listed with the reason. `clean` never touches them. `profiles remove
---force` deletes only Lepton's own folder names in one, and refuses one that
-holds a link or Proton files. A folder with none of Lepton's names is not
-listed at all, and that covers every Proton prefix.
+`media0` in a profile. A folder holding none of these names is not listed,
+which covers every Proton prefix. A listed folder falls into one of three
+groups.
+
+**Positively Lepton's.** `baked/` is a real folder and has one of the
+following, and nothing below applies:
+
+- *A runtime fingerprint.* `baked/lepton-runtime-fingerprint` holds 64 hex
+  digits. Every launch since 2026-11-09 writes it first.
+- *The layout of an earlier release.* Valve's Lepton 3 and this port before
+  fingerprints left `baked/data_overlay/`, the Android `/data` overlay, as a
+  real folder. With it they left at least one more of `app_overlay/`,
+  `data_workdir/`, `app_workdir/` (folders) or `app_hash`,
+  `app_install_complete`, `app_mount_dir` (files). Every one of those
+  entries that is present must be of that kind. These names only occur
+  together in a Lepton profile. Lepton 3 kept shared storage in `media0/`.
+
+`profiles list` shows which evidence identified a profile (`evidence`).
+Such profiles are listed, reset and removed normally, and `clean` removes
+them when they are orphans.
+
+**Needs the user's check (`ambiguous`).** Owned names are present, but there
+is no evidence: `baked/` has neither of the above, its fingerprint is
+damaged, its `lepton-managed.json` is damaged, or there is no `baked/` at
+all, only `internal/`, `external/` or similar (for example what the old
+launch-option reset left). These are listed with the reasons. `clean` never
+touches them, and they are never orphans. `profiles remove --force` (and
+"Delete it anyway" in Manage Games, after a warning) deletes only Lepton's
+own folder names in one. Any other file is kept, and so is the folder then.
+They cannot be reset.
+
+**Never deleted (`unsafe`, listed in `blockers`).** Proton files beside
+Lepton's (`pfx`, `version`, `config_info`, `tracked_files`, `pfx.lock`), a
+symbolic link or file where Lepton keeps a folder, or a folder that cannot
+be read. No command deletes anything in it, not even `--force`. Manage
+Games only explains it and opens it in the file manager.
 
 | Type | Recognised by | Notes |
 | --- | --- | --- |
@@ -360,14 +388,26 @@ reuses the profile, which is why `clean` always shows its plan first.
 
 If Podman or either mount table cannot be read, nothing is deleted. A
 stopped container of the profile is removed by name (`podman rm NAME`).
-Nothing global (`podman system reset`, `cleanup_all`) is ever used.
+Nothing global (`podman system reset`, `cleanup_all`) is ever used. A
+process is named with its program (`process 1234 (reaper) uses it`), so a
+leftover can be recognised.
+
+Lepton's own overlays and bind mounts live in the container's mount
+namespace, not in the profile. A mount inside a profile is therefore usually
+the leftover of a stopped container. When mounts are the only reason a
+profile is in use and it has stopped containers, the plan removes those
+containers first instead of refusing. Before anything moves, execution
+checks again that nothing is mounted anywhere inside each folder it deletes
+from, so nothing is deleted if the mount is still there. Otherwise the
+refusal suggests restarting the Deck, which clears leftover mounts. Nothing
+is ever unmounted by force.
 
 ### Operations
 
 | Command | Deletes | Keeps |
 | --- | --- | --- |
-| `profiles reset ID` | `baked/` except the fingerprint, `internal/`, `lepton-apkm/`, `external/Android/` (app files, saves), the profile's library receipt | The shortcut, the library APK, the rest of `external/` (the user's files), the folder. The next launch creates a fresh profile there |
-| `profiles remove ID` | Every Lepton folder in it, its receipt, a stopped container, a standalone profile's shader cache; then the folder if nothing else is in it | The shortcut and library APK; any file Lepton did not create |
+| `profiles reset ID` | `baked/` except the fingerprint, `internal/`, `lepton-apkm/`, `Android/` in `external/` (app files, saves; also in `media0/`, its older name), the profile's library receipts | The shortcut, the library APK, the rest of `external/` and `media0/` (the user's files), the folder. The next launch creates a fresh profile there |
+| `profiles remove ID…` | Every Lepton folder in it, its receipt, a stopped container, a standalone profile's shader cache; then the folder if nothing else is in it. Several IDs make one plan, confirmed once; one refusal refuses all. `--force` also takes ambiguous folders | The shortcut and library APK; any file Lepton did not create; never an unsafe folder |
 | `profiles clean` | Orphans as for `remove`; finishes interrupted removals; receipts of missing profiles (when their parent folder exists) | Everything else |
 | `uninstall PKG` | The library's files in `ROOT/PKG` (APK, OBBs, `.candidate`, `.previous`, receipts) | Profiles, shortcuts (refused while one exists), Container Storage, unknown files in the app folder |
 | `… --remove-shortcuts` | Every account's shortcuts whose target is the library APK (renamed ones included) | Other shortcuts; `config.vdf` (a leftover tool mapping is harmless and `lepton-add-game` replaces it) |
@@ -410,7 +450,11 @@ else is refused. `execute` then does the following:
 5. Moves every entry to delete into `.lepton-removing/` of its folder, one
    rename each, which never follows a link. Before each move it checks that
    the parent path has no symbolic links and that nothing is mounted at or
-   below the entry. A profile's `baked/` moves last.
+   below the entry. A profile's `baked/` moves last. Moving a folder to
+   another parent needs write permission on the folder itself, which
+   Android's folders (owned by the user's subordinate IDs) do not give, so a
+   refused rename is repeated in Podman's namespace
+   (`podman unshare python3 -I -c 'os.rename(...)'`). It is never a copy.
 6. Empties those trash folders: `podman unshare rm -rf --one-file-system`,
    which deletes files owned by the user's subordinate IDs and mode-000
    folders without sudo. Without Podman it makes folders writable and uses
@@ -428,6 +472,65 @@ or removing a Lepton tool never runs these commands (a test checks the
 installer, Manage Installs, Tool Update, `lepton-play`, the runtime and the
 add-game tools), and the launcher's own reset stays the explicit
 `LEPTON_RESET_APP_DATA`.
+
+### The launch option reset
+
+`LEPTON_RESET_APP_DATA=true %command%` in a game's Steam launch options
+resets the profile that launch uses, in Gaming Mode and Desktop Mode alike,
+for library apps, APK shortcuts made before the library, Steam games and
+Google Play (whose profile holds every game installed through it). It is the
+same reset as `profiles reset`: `check_kept_app_data` calls
+`clear_baked_app_data`, which calls `android-library-runtime reset-profile`,
+which calls `android_profiles.launch_reset`. That function uses
+`reset_actions` and `carry_out`, which `profiles reset` uses too. Only the
+unpacked APK cache (`lepton-apkm/`) stays, because the launch is already
+using it.
+
+Version 0.4.0-leptron-1 refused this for library apps. Before the shared
+reset, the launcher deleted only `baked/` with `rm -rf`. For a library app
+that left the library's receipt (`.profiles/KEY.json`) still claiming an
+installed version, kept the app's saves in `external/Android/`, and ran
+outside the library's locking. The launch now does the following:
+
+1. Resolves the route first (`lepton_library_resolve`). A library app needs
+   its library to be available, so with the drive missing the launch stops
+   before anything is deleted. The launch takes the library's shared lock,
+   so it stops while `leptron` changes the library (exclusive lock). While
+   it is held no `leptron` operation can start.
+2. Holds the launcher's per-user lock from the start, so no other game is
+   starting. Under `leptron apply` (`LEPTON_LIBRARY_APPLY_ONLY`) it
+   refuses: apply only updates an installed profile.
+3. `clear_baked_app_data` checks the profile path (`STEAM_COMPAT_DATA_PATH`,
+   not `/` or `HOME`, `baked/` not a link). Podman must confirm that the
+   game's container is not running, and the host mount table must show
+   nothing mounted in the profile. It then removes the stopped container.
+4. `launch_reset` requires `LEPTON_RESET_APP_DATA=true` in its own
+   environment. It refuses a folder with links where Lepton keeps a folder,
+   with Proton files, or that cannot be read. A missing or different runtime
+   fingerprint and a damaged receipt are allowed, because those are what the
+   reset is for. It refuses if any running Lepton container names the
+   profile, if anything is mounted in it (host or Podman's namespace), or if
+   Podman cannot be asked. It does not check processes, because the launch
+   itself has the profile in its environment, and the launcher lock covers
+   other starting games.
+5. It deletes through the same staging (`.lepton-removing/`, checked paths,
+   no links followed) as `profiles reset`, removes the profile's receipts in
+   every connected library, and keeps the fingerprint.
+6. The launcher checks that only the fingerprint is left in `baked/`, then
+   continues as for a new profile: a new receipt, and Android installs the
+   library version afresh. Any failure stops the launch with the remaining
+   files kept.
+
+Nothing outside the profile is touched: the library's APK, split APKs, OBBs,
+`config.json`, `.candidate`, `.previous`, Container Storage, other profiles
+of the same app, Steam shortcuts and artwork.
+
+**Left enabled.** The option stays in Steam until the player removes it, and
+every launch with it resets the game again. Each reset is logged as a
+warning. The player also gets a notice when the game closes: the launcher
+writes `#lepton-notice` and the text to `LEPTON_MESSAGE_FILE`, and the
+Gamescope bridge or direct-Wayland launcher shows it titled "Lepton: game
+data was reset". A failure later in the same launch replaces the notice.
 
 ### Limitations
 

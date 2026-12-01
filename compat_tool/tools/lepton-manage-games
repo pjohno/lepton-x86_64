@@ -31,8 +31,16 @@ EXIT_STEAM = ("Steam must be closed for this, because it rewrites its shortcuts 
 TYPES = {"library": "Android Library game", "legacy": "sideloaded APK (before the library)",
          "google-play": "SHARED: Google Play and every game installed from it", "steam-game": "Steam game",
          "unknown": "unknown app"}
-STATES = {"ok": "", "orphaned": "orphaned", "in-use": "running", "ambiguous": "not Lepton's for certain",
-          "interrupted": "removal interrupted", "library-unavailable": "library not connected"}
+STATES = {"ok": "", "orphaned": "orphaned", "in-use": "running", "ambiguous": "needs your check to delete",
+          "unsafe": "NOT SAFE TO DELETE", "interrupted": "removal interrupted",
+          "library-unavailable": "library not connected"}
+# Profiles that can be picked for "Delete several profiles": never a running,
+# unsafe or the shared Google Play profile.
+SELECTABLE = ("ok", "orphaned", "ambiguous", "interrupted", "library-unavailable")
+FORCE_WARNING = ("Lepton cannot be sure these folders hold only its own data:\n\n{reasons}\n\nOpen each folder "
+                 "first if you are unsure. Only the folders Lepton creates in them (baked, internal, external, "
+                 "lepton-apkm, media0) are deleted; any other file is kept, and so is the folder then. A folder "
+                 "with Proton files or links is never touched.")
 
 
 class Cancelled(Exception):
@@ -101,6 +109,41 @@ def choose(text, rows, ok="Open"):
     result = run_dialog(args)
     picked = result.stdout.strip().split("|")[0]
     return picked if result.returncode == 0 and picked else None
+
+
+def choose_many(text, rows, ok="Next"):
+    """The tags of the rows ticked (possibly none), or None if cancelled."""
+    if not rows:
+        return None
+    if UI == "zenity":
+        args = ["zenity", "--list", "--checklist", "--title=" + TITLE, "--text=" + text, "--column=",
+                "--column=Tag", "--column=Profile", "--hide-column=2", "--print-column=2", "--separator=|",
+                "--width=860", "--height=520", "--ok-label=" + ok, "--cancel-label=Back"]
+        for tag, label in rows:
+            args += ["FALSE", tag, label]
+    else:
+        args = ["kdialog", "--title", TITLE, "--separate-output", "--checklist", text]
+        for tag, label in rows:
+            args += [tag, label, "off"]
+    result = run_dialog(args)
+    if result.returncode != 0:
+        return None
+    separator = "|" if UI == "zenity" else "\n"
+    return [tag for tag in result.stdout.strip().split(separator) if tag]
+
+
+def open_folder(path):
+    """Show PATH in the desktop's file manager. Only a real folder (never a
+    link) is opened; opening changes nothing."""
+    folder = Path(path)
+    if not folder.is_dir() or folder.is_symlink() or os.path.realpath(folder) != str(folder):
+        show("error", f"{path} is not a folder that can be opened.")
+        return
+    try:
+        subprocess.Popen(["xdg-open", str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as exc:
+        show("error", f"Cannot open the file manager: {exc}\n\nThe folder is {path}")
 
 
 def pick_folder(start):
@@ -206,8 +249,25 @@ def profile_label(profile):
     return f"{name} — {TYPES[profile['type']]} ({where}) — {size}" + (f" — {state}" if state else "")
 
 
+def safety(profile):
+    """Why PROFILE is (not) deleted, in words."""
+    if profile["status"] == "unsafe":
+        return ("NOT SAFE TO DELETE. Lepton never deletes anything in this folder:\n" +
+                "\n".join(f"  • {reason}" for reason in profile["blockers"]) +
+                "\nCheck it in the file manager and tidy it by hand if you are sure.")
+    if profile["status"] == "ambiguous":
+        return ("Lepton cannot be sure this folder holds only its own data, so it never deletes it "
+                "automatically:\n" + "\n".join(f"  • {reason}" for reason in profile["problems"]) +
+                "\nYou can delete Lepton's folders in it after checking it (\"Delete it anyway\").")
+    if profile["status"] == "in-use":
+        return "In use, so nothing can be deleted now: " + "; ".join(profile["in_use_reasons"])
+    return ""
+
+
 def profile_details(profile):
     lines = [profile_label(profile), "", f"Folder: {profile['path']}", f"Profile ID: {profile['id']}"]
+    if profile.get("evidence"):
+        lines.append(f"Recognised by its {profile['evidence']}")
     if profile["package"]:
         lines.append(f"Package: {profile['package']}")
     for shortcut in profile["shortcuts"]:
@@ -220,30 +280,56 @@ def profile_details(profile):
                      f"{'' if library['available'] else ' (not connected)'}")
     if profile["orphaned"]:
         lines.append(f"Orphaned: {profile['orphaned']}")
-    if profile["in_use_reasons"]:
+    if profile["in_use_reasons"] and profile["status"] != "in-use":
         lines.append("In use: " + "; ".join(profile["in_use_reasons"]))
-    for problem in profile["problems"]:
-        lines.append(f"Not deleted automatically: {problem}")
     if profile["tool"]:
         lines.append(f"Created by: {profile['tool']}")
+    for name in profile.get("other_files") or []:
+        lines.append(f"Other file (kept): {name}")
+    if safety(profile):
+        lines += ["", safety(profile)]
     return "\n".join(lines)
+
+
+def force_remove(profiles_):
+    """Remove ambiguous (and any other selected) profiles after an explicit
+    warning, then leptron's plan with --force. True when carried out."""
+    doubtful = [profile for profile in profiles_ if profile["status"] == "ambiguous"]
+    if doubtful:
+        reasons = "\n".join(f"  • {profile['path']}: {'; '.join(profile['problems'])}" for profile in doubtful[:8])
+        if len(doubtful) > 8:
+            reasons += f"\n  … and {len(doubtful) - 8} more"
+        if not ask(FORCE_WARNING.format(reasons=reasons), "I have checked: continue", "Back"):
+            return False
+    args = ["profiles", "remove", *[profile["id"] for profile in profiles_]] + (["--force"] if doubtful else [])
+    names = ", ".join(profile["name"] or profile["id"] for profile in profiles_[:6])
+    more = f" and {len(profiles_) - 6} more" if len(profiles_) > 6 else ""
+    return confirm_and_run(args, f"Delete {len(profiles_)} profile(s): {names}{more}. Steam shortcuts and library "
+                                 "games are kept.", "Delete anyway" if doubtful else "Delete")
 
 
 def profile_menu(profile):
     while True:
-        rows = [("details", "View details and folder")]
-        if profile["status"] in ("ambiguous",):
-            show("info", profile_details(profile) + "\n\nLepton cannot be sure this folder is only its own, so "
-                 "it does not delete it. Check it in the file manager.")
-            return
-        if profile["status"] != "in-use":
+        rows = [("open", "Open the folder in the file manager"), ("details", "View details")]
+        status = profile["status"]
+        if status == "ambiguous":
+            rows.append(("force", "Delete it anyway (after checking the folder)"))
+        elif status not in ("in-use", "unsafe"):
             rows += [("reset", "Reset game data (the app is installed again on the next launch)"),
                      ("remove", "Delete this profile and its folder")]
-        choice = choose(profile_label(profile), rows)
+        text = profile_label(profile) + (("\n\n" + safety(profile)) if safety(profile) else "")
+        choice = choose(text, rows)
         if choice is None:
             return
+        if choice == "open":
+            open_folder(profile["path"])
+            continue
         if choice == "details":
             show("info", profile_details(profile))
+            continue
+        if choice == "force":
+            if force_remove([profile]):
+                return
             continue
         args = ["profiles", choice, profile["id"]]
         if profile["shared"]:
@@ -260,17 +346,42 @@ def profile_menu(profile):
             return
 
 
+def select_profiles(profiles_):
+    """Tick several profiles, then delete them together (one plan)."""
+    eligible = [profile for profile in profiles_ if profile["status"] in SELECTABLE and not profile["shared"]]
+    if not eligible:
+        show("info", "No profile can be deleted now. Running games, the shared Google Play profile and folders "
+                     "that are not safe to delete are never offered.")
+        return
+    picked = choose_many("Tick the profiles to delete. Orphaned ones are listed first. Running games, the shared "
+                         "Google Play profile and folders that are not safe to delete are not offered.",
+                         [(profile["id"], profile_label(profile)) for profile in
+                          sorted(eligible, key=lambda item: item["status"] != "orphaned")])
+    if not picked:
+        return
+    force_remove([profile for profile in eligible if profile["id"] in picked])
+
+
 def profiles_page():
     while True:
         data = report("profiles", "list", "--json")
-        rows = [(profile["id"], profile_label(profile)) for profile in data["profiles"]]
-        orphans = sum(1 for profile in data["profiles"] if profile["status"] in ("orphaned", "interrupted"))
+        found = data["profiles"]
+        rows = [(profile["id"], profile_label(profile)) for profile in found]
+        orphans = sum(1 for profile in found if profile["status"] in ("orphaned", "interrupted"))
+        if any(profile["status"] in SELECTABLE and not profile["shared"] for profile in found):
+            rows.insert(0, ("select", "Delete several profiles…"))
         if orphans or data["stale_receipts"]:
             rows.insert(0, ("clean", f"Find and clean orphaned profiles ({orphans} found)"))
         if not rows:
             show("info", "No Lepton Android profiles were found.")
             return
         text = "Android profiles: each holds one game's Android data (Google Play's holds all its games)."
+        doubtful = sum(1 for profile in found if profile["status"] == "ambiguous")
+        unsafe = sum(1 for profile in found if profile["status"] == "unsafe")
+        if doubtful:
+            text += f"\n{doubtful} need your check before they can be deleted (open one to see why)."
+        if unsafe:
+            text += f"\n{unsafe} are not safe to delete (Proton files or links) and are never deleted."
         if data["warnings"]:
             text += "\n" + "\n".join(data["warnings"][:2])
         choice = choose(text, rows)
@@ -281,7 +392,10 @@ def profiles_page():
                             "app is no longer in the library. Shared Google Play, Steam games, profiles of a "
                             "disconnected library and folders that are not Lepton's for certain are kept.")
             continue
-        profile_menu(next(profile for profile in data["profiles"] if profile["id"] == choice))
+        if choice == "select":
+            select_profiles(found)
+            continue
+        profile_menu(next(profile for profile in found if profile["id"] == choice))
 
 
 def game_status(app):
