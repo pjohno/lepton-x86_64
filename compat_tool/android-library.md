@@ -11,7 +11,9 @@ recovery is in the
 | `tools/leptron` | Command line: argument parsing, messages, `info`, `status` and `inspect` reports. `status --json`, `init --dry-run --json` and `inspect --json` are what the desktop tool reads, so it makes no decision of its own |
 | `tools/android_library.py` | Library storage: location, metadata, staging, the `.update` journal |
 | `tools/android-library-runtime` | Called by the launcher: launch decisions, Android package-manager installs, receipts |
-| `tools/lepton_steam.py` | Reading Steam shortcuts (shared with `lepton-add-game`) |
+| `tools/android_profiles.py` | Profile discovery, and the plans that reset or remove profiles, uninstall apps completely and reset or remove the library ([below](#profiles-uninstalling-and-cleaning-up)) |
+| `tools/lepton-manage-games` | Leptron: Manage Games, a zenity/kdialog front end to those `leptron` commands; it reads their JSON and makes no decision of its own |
+| `tools/lepton_steam.py` | Reading Steam shortcuts and library folders (shared with `lepton-add-game`); removing shortcuts while Steam is closed |
 | `liblepton/android_library.sh` | Launcher integration: every managed-route decision goes through its functions |
 | `liblepton/ndk_auxv/runtime.sh` | NDK preparation for both routes |
 | `liblepton/apk_extractor` | `apk-info-extractor --json`: package metadata without the Android SDK |
@@ -235,8 +237,9 @@ Other cases:
 - **Library unavailable, then back.** While it is unavailable, Lepton removes
   its own link and nothing is mounted. Apps can't write into a stand-in. The
   link returns on the next launch with the library.
-- **Removing or renaming an app.** `uninstall` deletes only `ROOT/PACKAGE`.
-  Container Storage and profiles are kept.
+- **Removing or renaming an app.** `uninstall` deletes only the library's
+  files in `ROOT/PACKAGE`. Container Storage and profiles are kept unless
+  `--remove-profiles` or `--purge` is given ([below](#profiles-uninstalling-and-cleaning-up)).
 - **Changing the association.** `leptron forget` removes the settings
   file only. `init --path` adopts an existing library by its marker.
 
@@ -286,6 +289,160 @@ library transaction (`.update`, `.candidate`, `.previous`) or a
 damaged or interrupted are reported as errors. Files, symbolic links and other
 folders whose names merely look like package names (`notes.txt`,
 `com.example.backup`) are ignored.
+
+## Profiles, uninstalling and cleaning up
+
+`leptron profiles`, `uninstall --purge`, `remove-from-steam` and `library
+reset|remove` let a user reclaim storage without knowing where Lepton keeps
+anything. Leptron: Manage Games is their front end. All of them are in
+`tools/android_profiles.py`. They reuse the library's receipts, markers and
+locks, `lepton_steam.py`'s shortcut reading, and the launcher's runtime
+fingerprint.
+
+### What is a Lepton profile
+
+A profile is the folder that `STEAM_COMPAT_DATA_PATH` names for a launch.
+Discovery looks in the following places:
+
+- `compatdata/` of every Steam library in `libraryfolders.vdf`, including
+  SD cards. A library whose drive is missing is reported, and nothing in it
+  is listed or changed.
+- `~/.local/share/lepton-compat-data/` (`leptron run`).
+- Every profile named by a receipt (`.profiles/`) of a connected library:
+  the configured one, any library used before
+  (`~/.config/lepton-x86_64/android-libraries.json`, kept by `forget`) and
+  one named with `library … --path`.
+
+Lepton creates only `baked`, `internal`, `external`, `lepton-apkm` and
+`media0` in a profile. A folder is **positively** a Lepton profile only when
+`baked/lepton-runtime-fingerprint` holds a fingerprint (every launch writes it
+first) and no Proton file (`pfx`, `version`, `config_info`,
+`tracked_files`) is beside it. Any of the following makes a folder
+**ambiguous**: no fingerprint, a damaged `lepton-managed.json`, Proton files,
+or a symbolic link (or file) where Lepton keeps a folder. Ambiguous folders
+are listed with the reason. `clean` never touches them. `profiles remove
+--force` deletes only Lepton's own folder names in one, and refuses one that
+holds a link or Proton files. A folder with none of Lepton's names is not
+listed at all, and that covers every Proton prefix.
+
+| Type | Recognised by | Notes |
+| --- | --- | --- |
+| `library` | `baked/lepton-managed.json` | The library is its recorded identity (`library` in the receipt, written by `android-library-runtime` since this change), else the library whose receipt names the profile |
+| `google-play` | The Google Play shortcut's target, or its fixed AppID (`crc32('"<target>"Google Play (Lepton)') \| 0x80000000`) when the shortcut is gone | Shared: every Play Store game and the sign-in. Never orphaned; reset or remove needs `--shared` |
+| `steam-game` | `compatdata/<AppID>` with a store AppID (below 2³¹) | Steam manages these: never orphaned |
+| `legacy` | `internal/<package>` or `baked/app_mount_dir` | Shortcuts made before the library, straight to an APK |
+| `unknown` | None of these | For example a profile whose first launch was interrupted, or one that was reset |
+
+**Orphans.** A profile is called orphaned only on positive evidence, and only
+when it is identified, not in use, not shared and not a Steam game:
+
+- A Steam profile whose non-Steam AppID has no shortcut in any account, with
+  every account's `shortcuts.vdf` read successfully.
+- A library profile (Steam or standalone) whose app is no longer in its
+  library, while that library is connected.
+
+None of the following makes a profile an orphan: a disconnected library or
+Steam library, an unreadable shortcuts file, or a shortcut that points to a
+missing file. A shortcut's AppID is `crc32('"<target>"<name>') | 0x80000000`
+of the name it was created with, and renaming the shortcut in Steam keeps it.
+Deleting and re-adding a shortcut with the same name and target therefore
+reuses the profile, which is why `clean` always shows its plan first.
+
+**In use.** A profile is in use when any of these hold:
+
+- a running `lepton=true` container's `STEAM_COMPAT_DATA_PATH` label names
+  it;
+- a process has the profile as its working directory, or as its
+  `STEAM_COMPAT_DATA_PATH`;
+- something is mounted at or below it, in the host's mount table or in
+  rootless Podman's namespace (`podman unshare cat /proc/self/mountinfo`),
+  where container overlays live.
+
+If Podman or either mount table cannot be read, nothing is deleted. A
+stopped container of the profile is removed by name (`podman rm NAME`).
+Nothing global (`podman system reset`, `cleanup_all`) is ever used.
+
+### Operations
+
+| Command | Deletes | Keeps |
+| --- | --- | --- |
+| `profiles reset ID` | `baked/` except the fingerprint, `internal/`, `lepton-apkm/`, `external/Android/` (app files, saves), the profile's library receipt | The shortcut, the library APK, the rest of `external/` (the user's files), the folder. The next launch creates a fresh profile there |
+| `profiles remove ID` | Every Lepton folder in it, its receipt, a stopped container, a standalone profile's shader cache; then the folder if nothing else is in it | The shortcut and library APK; any file Lepton did not create |
+| `profiles clean` | Orphans as for `remove`; finishes interrupted removals; receipts of missing profiles (when their parent folder exists) | Everything else |
+| `uninstall PKG` | The library's files in `ROOT/PKG` (APK, OBBs, `.candidate`, `.previous`, receipts) | Profiles, shortcuts (refused while one exists), Container Storage, unknown files in the app folder |
+| `… --remove-shortcuts` | Every account's shortcuts whose target is the library APK (renamed ones included) | Other shortcuts; `config.vdf` (a leftover tool mapping is harmless and `lepton-add-game` replaces it) |
+| `… --remove-artwork` | `grid/<AppID>{,p,_hero,_logo,_icon}.*` and `<AppID>.json` of the removed shortcuts (non-Steam AppIDs only) | Other artwork |
+| `… --remove-profiles` | The app's library profiles belonging to this library | Legacy profiles of the same package, Google Play, profiles whose library cannot be told |
+| `uninstall --purge` | All of the above | Container Storage |
+| `remove-from-steam PKG` | The app's shortcuts (and with `--remove-artwork` their artwork) | The app and its profiles |
+| `library reset` | `uninstall --purge` of every app; leftovers of interrupted library operations (`.removed-*`, `.import-*`, `.metadata-*`, `.lepton-removing`) | The marker, Container Storage (unless `--delete-container-storage`, which empties it), anything else at the root |
+| `library remove` | `reset`, then the marker, the setting (if it is the configured library) and its entry in the known libraries; the root folder only when empty and not a mount point | Container Storage unless asked; anything not the library's |
+| `forget` | The setting only | Everything |
+
+`library reset|remove --path DIR` works on a library that is not the
+configured one, such as an old library at the top of an SD card that was
+forgotten. It requires a valid marker and Container Storage at `DIR`, so an
+empty mount point is refused. The root itself is never deleted
+recursively: only app folders (`is_app_entry`), the marker, Container
+Storage when asked and the known leftovers. Everything else, a Steam library
+on the same card for example, is listed as kept.
+
+### Plans, confirmation and execution
+
+Every operation builds a `Plan` from the disk: actions (`delete`, `rmdir`,
+`container`, `receipt`, `shortcut`, `artwork`, `marker`, `forget`), what is
+kept and why, refusals, notes, the bytes to free, whether Steam must be
+closed, and a digest of the actions. `--dry-run` prints it, and `--json`
+prints it for front ends. Without `--yes` a terminal is asked and anything
+else is refused. `execute` then does the following:
+
+1. Takes the launcher's per-user lock (`XDG_RUNTIME_DIR/lepton.lock`, as
+   `lepton_open_lock`), so no game starts meanwhile. For library files it
+   also takes the library root's exclusive lock, which every managed launch
+   holds shared, so it fails while a library game runs.
+2. Builds the plan again and compares the digest with the confirmed one
+   (`--expect`; Manage Games always passes it). Any change refuses the run.
+3. Refuses if the plan has refusals, or if it changes shortcuts while Steam
+   runs. Steam rewrites `shortcuts.vdf` from memory when it exits.
+4. Runs shortcut, artwork and container actions. Shortcuts are removed
+   atomically, the remaining entries renumbered, and the previous file kept
+   as `shortcuts.vdf.leptron-backup`. An entry whose target changed is kept.
+5. Moves every entry to delete into `.lepton-removing/` of its folder, one
+   rename each, which never follows a link. Before each move it checks that
+   the parent path has no symbolic links and that nothing is mounted at or
+   below the entry. A profile's `baked/` moves last.
+6. Empties those trash folders: `podman unshare rm -rf --one-file-system`,
+   which deletes files owned by the user's subordinate IDs and mode-000
+   folders without sudo. Without Podman it makes folders writable and uses
+   `shutil.rmtree`, which does not follow links.
+7. Removes receipts, the marker, empty folders and the setting.
+
+**Interruption.** After step 5 a profile is either still identified
+(`baked/` is still there) or holds only `.lepton-removing`. Listing shows it
+as `interrupted`, and `clean` (or the same command again) finishes it. Every
+step can be run again: entries already gone are skipped, so running a
+command twice is safe.
+
+**Not automatic.** Nothing deletes profiles by itself. Installing, upgrading
+or removing a Lepton tool never runs these commands (a test checks the
+installer, Manage Installs, Tool Update, `lepton-play`, the runtime and the
+add-game tools), and the launcher's own reset stays the explicit
+`LEPTON_RESET_APP_DATA`.
+
+### Limitations
+
+- A Google Play profile whose shortcut was deleted and that does not use the
+  standard launch file path (an unusual hand-made shortcut) is listed as
+  `unknown`. It is cleaned as an orphan only on positive evidence, and the
+  plan shows it first.
+- Profiles in a custom `leptron run --data-root` are found only through a
+  library receipt. Legacy standalone profiles there are not found.
+- Disk use counts blocks once per inode. When files cannot be read, it asks
+  `podman unshare du`, and without Podman it reports a lower bound (`+`).
+- `deck-clean-slate.sh --game-data` stays self-contained, because it must
+  work with broken installs and it removes them. It uses the same
+  identification rule and deletes only Lepton's folders, but it scans only
+  Steam's main library and `lepton-compat-data`.
 
 ## Launcher changes outside the library
 

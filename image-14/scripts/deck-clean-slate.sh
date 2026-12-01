@@ -14,7 +14,13 @@
 # ~/.config/lepton-x86_64;
 # ~/.local/bin/leptron and lepton-*; ~/.local/share/lepton-commands; Lepton menu/desktop icons; downloaded bundles in
 # ~/Downloads; stopped lepton-* Podman containers. With --game-data, also
-# Android app data that Lepton stored in Steam's compatdata (saves are lost).
+# Android app data that Lepton stored in Steam's compatdata and in
+# ~/.local/share/lepton-compat-data (leptron run), saves included. A profile
+# is recognised exactly as leptron profiles does (baked/lepton-runtime-
+# fingerprint, no Proton files); only the folders Lepton creates in it are
+# deleted, and look-alikes are listed and kept. (This script stays
+# self-contained rather than calling leptron: it must work when installs
+# are broken, and it removes them.)
 #
 # Never touches: Steam itself or its shortcuts (delete those in Steam), Valve's
 # official Lepton (steamapps/common), or anything while a Lepton game runs.
@@ -28,7 +34,7 @@ MODE=''
 DECK_IP=''
 LOCAL=false
 GAME_DATA=false
-usage() { sed -n '3,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,/^set -Eeuo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; }
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 while (($#)); do
     case "$1" in
@@ -106,10 +112,17 @@ add "$share/lepton-release-manager"   # Leptron: Tool Update
 add "$share/lepton-commands"          # links used by the menu entries
 add "$HOME/Downloads/lepton-deck-bundles"
 game_data=()
-for path in "$steam"/steamapps/compatdata/*; do
-    # Lepton app data (baked Android data / external storage), never Proton prefixes.
-    if [[ ( -d "$path/baked" || -e "$path/external" ) && ! -e "$path/pfx" ]]; then
+look_alikes=()
+# The folders Lepton creates in a profile (android_profiles.py OWNED, plus an
+# interrupted removal's trash); nothing else in a profile folder is deleted.
+lepton_owned=(baked internal external lepton-apkm media0 .lepton-removing)
+for path in "$steam"/steamapps/compatdata/* "$share"/lepton-compat-data/*; do
+    [[ -d "$path" && ! -L "$path" ]] || continue
+    if [[ -d "$path/baked" && ! -L "$path/baked" && -f "$path/baked/lepton-runtime-fingerprint" &&
+          ! -e "$path/pfx" && ! -e "$path/version" && ! -e "$path/tracked_files" ]]; then
         game_data+=("$path")
+    elif [[ -e "$path/baked" || -e "$path/external" || -e "$path/internal" ]]; then
+        look_alikes+=("$path")   # not positively Lepton's: never deleted here
     fi
 done
 shopt -u nullglob dotglob
@@ -126,6 +139,10 @@ if ((${#game_data[@]})); then
         printf 'Android game data (kept; add --game-data to remove it, saves are lost):\n'
     fi
     for path in "${game_data[@]}"; do printf '  %s\n' "$path"; done
+fi
+if ((${#look_alikes[@]})); then
+    printf 'Kept (look like Lepton data but are not positively Lepton profiles; check them by hand):\n'
+    for path in "${look_alikes[@]}"; do printf '  %s\n' "$path"; done
 fi
 
 if [[ "$MODE" == --check ]]; then
@@ -145,7 +162,13 @@ remove() {
     rm -rf -- "$1"
 }
 for name in "${containers[@]}"; do podman rm -f "$name" >/dev/null 2>&1 < /dev/null || true; done
-[[ "$GAME_DATA" == true ]] && targets+=("${game_data[@]}")
+if [[ "$GAME_DATA" == true ]]; then
+    for profile in "${game_data[@]}"; do
+        for entry in "${lepton_owned[@]}"; do
+            [[ -e "$profile/$entry" || -L "$profile/$entry" ]] && targets+=("$profile/$entry")
+        done
+    done
+fi
 failed=0
 for path in "${targets[@]}"; do
     if remove "$path" && [[ ! -e "$path" && ! -L "$path" ]]; then
@@ -155,6 +178,11 @@ for path in "${targets[@]}"; do
         failed=1
     fi
 done
+if [[ "$GAME_DATA" == true ]]; then
+    for profile in "${game_data[@]}"; do
+        rmdir -- "$profile" 2>/dev/null || printf 'Kept %s: other files are in it\n' "$profile"
+    done
+fi
 ((failed == 0)) || fail 'Some items could not be removed (see above)'
 printf '[PASS] Lepton removed. Restart Steam when convenient so it forgets the tools;\n'
 printf '       delete the old game shortcuts in Steam (Library > Non-Steam).\n'

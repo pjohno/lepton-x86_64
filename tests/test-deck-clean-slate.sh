@@ -31,7 +31,14 @@ mk_install "$share/.lepton-install.AbCd1234"
 mkdir -p "$share/lepton/logs" "$share/leptonic-other" "$share/other-app"
 mkdir -p "$steam/compatibilitytools.d" "$home/.config/lepton-x86_64" "$home/.local/bin" \
          "$share/applications" "$home/Desktop" "$home/Downloads/lepton-deck-bundles" \
-         "$steam/steamapps/compatdata/123/baked" "$steam/steamapps/compatdata/456/pfx"
+         "$steam/steamapps/compatdata/123/baked" "$steam/steamapps/compatdata/456/pfx" \
+         "$steam/steamapps/compatdata/789/external" "$steam/steamapps/compatdata/124/baked" \
+         "$share/lepton-compat-data/org.example.game/baked/data_overlay" "$share/lepton-compat-data/org.example.game/external"
+# Lepton profiles carry the runtime fingerprint; 789 (no baked) and 124 (no
+# fingerprint) only look like one and are kept. 123 also holds a file of the user's.
+printf '%064d\n' 0 | tee "$steam/steamapps/compatdata/123/baked/lepton-runtime-fingerprint" \
+    > "$share/lepton-compat-data/org.example.game/baked/lepton-runtime-fingerprint"
+mkdir -p "$steam/steamapps/compatdata/123/internal/org.example.game" && echo mine > "$steam/steamapps/compatdata/123/mine.txt"
 touch "$steam/compatibilitytools.d/lepton_x86_64_a.vdf" "$steam/compatibilitytools.d/proton_custom.vdf" \
       "$home/.config/lepton-x86_64/default.env" "$share/applications/lepton-x86_64-add-game.desktop" \
       "$share/applications/other.desktop" "$home/Desktop/lepton-install-a.desktop" "$home/Desktop/steam.desktop" \
@@ -53,15 +60,22 @@ lepton_items=("$share/lepton_x86_64_a" "$share/lepton-x86_64-dev" "$share/lepton
     "$home/.local/bin/leptron" "$share/lepton-commands")
 unrelated=("$share/leptonic-other" "$share/other-app" "$steam/compatibilitytools.d/proton_custom.vdf"
     "$share/applications/other.desktop" "$home/Desktop/steam.desktop" "$home/Downloads/holiday.jpg" "$home/Downloads/lepton-x86_64-notes.txt"
-    "$home/.local/bin/other-tool" "$steam/steamapps/compatdata/456")
+    "$home/.local/bin/other-tool" "$steam/steamapps/compatdata/456" "$steam/steamapps/compatdata/123/mine.txt")
+look_alikes=("$steam/steamapps/compatdata/789" "$steam/steamapps/compatdata/124")
 
 # --check lists everything Lepton and changes nothing.
 FAKE_CONTAINERS='lepton-steamlaunch-1 exited' clean --check > "$work/check.log"
 for path in "${lepton_items[@]}"; do grep -Fqx "  $path" "$work/check.log"; [[ -e "$path" || -L "$path" ]]; done
-for path in "${unrelated[@]}"; do ! grep -Fq "  $path" "$work/check.log"; done
+for path in "${unrelated[@]}"; do
+    if grep -Fq "  $path" "$work/check.log"; then echo "FAIL: unrelated item listed: $path"; exit 1; fi
+done
 grep -Fq 'podman container lepton-steamlaunch-1' "$work/check.log"
 grep -Fq 'add --game-data to remove it' "$work/check.log"
 grep -Fqx "  $steam/steamapps/compatdata/123" "$work/check.log"
+grep -Fqx "  $share/lepton-compat-data/org.example.game" "$work/check.log"
+for path in "${look_alikes[@]}"; do
+    sed -n '/^Kept (look like Lepton data/,$p' "$work/check.log" | grep -Fqx "  $path"
+done
 
 # A running game or container blocks removal entirely.
 if FAKE_BUSY=1 clean --execute > /dev/null 2>&1; then echo 'FAIL: removed while a game runs'; exit 1; fi
@@ -71,14 +85,17 @@ if FAKE_CONTAINERS='lepton-steamlaunch-1 running' clean --execute > /dev/null 2>
 # --execute removes Lepton items (incl. mode-000 dirs) but keeps game data by default.
 FAKE_CONTAINERS='lepton-steamlaunch-1 exited' clean --execute > "$work/execute.log"
 for path in "${lepton_items[@]}"; do [[ ! -e "$path" && ! -L "$path" ]]; done
-for path in "${unrelated[@]}"; do [[ -e "$path" ]]; done
+for path in "${unrelated[@]}" "${look_alikes[@]}"; do [[ -e "$path" ]]; done
 [[ -d "$steam/steamapps/compatdata/123" ]]
 grep -q 'rm -f lepton-steamlaunch-1' "$work/podman.log"
 
 # --game-data also removes Lepton app data, never Proton prefixes.
 clean --execute --game-data > "$work/game-data.log"
-[[ ! -e "$steam/steamapps/compatdata/123" && -d "$steam/steamapps/compatdata/456/pfx" ]]
-for path in "${unrelated[@]}"; do [[ -e "$path" ]]; done
+[[ -d "$steam/steamapps/compatdata/456/pfx" && ! -e "$share/lepton-compat-data/org.example.game" ]]
+# Only Lepton's folders went: the user's file keeps the profile folder.
+[[ "$(ls -A "$steam/steamapps/compatdata/123")" == mine.txt ]]
+grep -Fq "Kept $steam/steamapps/compatdata/123: other files are in it" "$work/game-data.log"
+for path in "${unrelated[@]}" "${look_alikes[@]}"; do [[ -e "$path" ]]; done
 # Remote mode sends this same script over SSH (fake ssh runs it locally).
 printf '#!/bin/bash\necho "ssh $1" >> "$PODMAN_LOG"\nshift\nexec "$@"\n' > "$work/bin/ssh"
 chmod +x "$work/bin/ssh"

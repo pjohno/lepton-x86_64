@@ -255,3 +255,56 @@ pass or fail, with the bundle ID, in the pull request.
 **G. Desktop PCs (Fedora, experimental)**
 - KDE Plasma (kdialog) and GNOME (zenity): Install Game end to end,
   including the account list with two accounts.
+
+## After this release: profile and library management
+
+On the `feature/library-management` branch, not in this release candidate:
+`leptron profiles list|info|reset|remove|clean`, `uninstall
+--remove-profiles|--remove-shortcuts|--remove-artwork|--purge`,
+`remove-from-steam`, `library reset|remove [--path]`, `list --json`, sizes in
+`status --json`, and **Leptron: Manage Games**. The design is in
+[android-library.md](compat_tool/android-library.md#profiles-uninstalling-and-cleaning-up).
+
+| Area | Automated coverage |
+| --- | --- |
+| Discovery, types, orphans, IDs, multiple Steam libraries, damaged metadata, look-alikes, unreadable shortcuts | `test-profile-management.py` (`DiscoveryTests`) |
+| Reset, remove, shared Google Play, running/mounted/starting profiles, symlinks, orphans, unavailable library and SD card, interrupted removal, changed plans | `test-profile-management.py` (`ProfileOperationTests`) |
+| Default uninstall unchanged, purge with renamed shortcuts and two accounts, artwork, damaged apps, `remove-from-steam` | `test-profile-management.py` (`UninstallTests`) |
+| Library reset/remove, SD card top-folder library (old receipts, forgotten, `--path`), Container Storage, dry runs change nothing | `test-profile-management.py` (`LibraryTests`) |
+| Shortcut removal and renumbering, artwork scope; no tool cleans up automatically | `test-profile-management.py` |
+| The GUI end to end (zenity and kdialog), cancel, shared profile, ambiguous folders, Steam running | `test-manage-games-gui.py` |
+| Receipts record their library | `test-android-library.py` |
+| Menu entry, link and packaging | `test-deploy-packaging.sh` |
+| Clean-slate script uses the same identification | `test-deck-clean-slate.sh` |
+
+**H. Managing games and profiles (Steam Deck, disposable data)**
+- Upgrade: **Leptron: Manage Games** appears once on the desktop and in the
+  menu, opens by touch in Desktop Mode, and disappears when Manage Installs
+  removes the last install. No profile is changed by the upgrade.
+- Installed games: sizes and states shown; details match `leptron info`.
+- Reset a game started from Steam: confirmation lists `baked`, `internal` and
+  `external/Android` and keeps the shortcut and shared files; the next
+  Gaming Mode launch installs it again with fresh data; the Steam AppID,
+  artwork and controller layout are unchanged.
+- Remove a profile, then launch from the shortcut: a new empty profile.
+- Remove Steam shortcut and Uninstall with Steam running: asked to exit
+  Steam; nothing changed until it is closed; afterwards the shortcut is
+  gone in Gaming Mode.
+- Completely remove a game that has a Steam profile, a `leptron run`
+  profile and custom artwork: everything listed goes; another game's
+  artwork and shortcuts stay; Steam starts normally.
+- While a game runs (Gaming Mode), try reset/remove from Desktop Mode or
+  over SSH: refused as running; nothing changed.
+- Delete a shortcut in Steam, then "Find and clean orphaned profiles": only
+  that profile is offered. Google Play's profile (GApps) is listed as
+  shared, never offered by clean, and asks twice to delete.
+- Library on an SD card: remove the card; profiles show "library not
+  connected" and nothing is offered by clean; reinsert; normal again.
+- A library at a card's top folder made with `v0.4.0-leptron-1` (games
+  installed, a Steam game on the same card): **Remove the library**; the
+  card's `steamapps` and other files stay, the Steam game still launches,
+  Container Storage is kept; then a new library at `<card>/Android_Library`.
+- Power off during a large Remove completely (a game with a big profile):
+  after reboot the profile shows "removal interrupted"; clean finishes it.
+- `podman ps -a` before and after: only stopped containers of removed
+  profiles disappear; nothing else changes.
