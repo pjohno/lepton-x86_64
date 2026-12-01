@@ -140,7 +140,7 @@ and keeps the data. It never resets data on its own
 
 **Google Play (GApps bundles you build yourself).** A GApps install can add
 one Steam shortcut, **Google Play (Lepton)**. The installer offers it, and
-**Lepton: Add Google Play to Steam** adds it later. It opens the Play Store:
+**Leptron: Add Google Play to Steam** adds it later. It opens the Play Store:
 install games there, play them, go back to Android's home screen with
 Steam + D-pad Left (Esc), and start another game. Steam's Stop ends the
 session. All games installed this way share that one shortcut's Android data,

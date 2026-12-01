@@ -21,6 +21,9 @@ Functionality is frozen: what follows is validation. The checklist is
 | `leptron run` profiles: a symbolic link at `~/.cache/lepton-shadercache/PACKAGE` was resolved, so its target (any folder) was planned for deletion as "shader cache". Only the cache folder's location is resolved now; a link is kept | `13fc729` | `test-profile-management.py` (`test_a_linked_shader_cache_is_never_followed`; failed before the fix) | Checklist H |
 | `library reset`/`remove` also remove the profiles of apps uninstalled earlier; before, they were left behind and, once the library was forgotten, never offered by clean | `13fc729` | `test-profile-management.py` (`test_reset_includes_…`, `test_remove_includes_…`; failed before the fix) | Checklist H |
 | Tool Update: prerelease wording (the beta is preselected until the first stable release), `MANAGER_VERSION` 4 so a later alpha install cannot put the older manager back | `ba5f8db` | `test-release-manager.py` (beta after alpha, update offered to an alpha install, version); the v0.3.0-alpha manager was run against a v0.4.0-beta.1 release list (below) | Checklist I |
+| GApps entries renamed **Leptron: Add Google Game**, **Google Sign-in**, **Add Google Play to Steam**, **Google Play Artwork** (bundle suffix kept), with new icons (G badge and +, person, play, picture; light, dark, black; SVG and PNG), in every bundle; older bundles keep generic icons | this branch | `test-deploy-packaging.sh` (icons in the archive and installed; names and icons of the four entries; reinstall without duplicates; two GApps bundles and the base bundle side by side; removing one keeps the others' entries), `test-release-install.sh`, `test-google-play-gui.sh` (dialog title) | Checklist J |
+| `lepton-customize` dropped `compat_tool/artwork`, so customised (GApps, NDK) bundles had no Leptron icons and their installer put generic icons back on the shared entries | this branch | `test-customize.py` (artwork kept in the stage; failed before the fix) | Checklist J |
+| Add Google Game profiles listed as `google-game`; remove deletes their record file, reset keeps it | this branch | `test-profile-management.py` (`test_google_games_are_…`) | Checklist J |
 | Release notes, documentation | this branch | — | — |
 
 The launch option reset for library games (`c54cd8c`) and stale-profile
@@ -379,3 +382,24 @@ Part of this release (PR #45 and #46):
   of both alpha installs, and expects the same asset names as this release's
   tooling. Its installer arguments (`--new`, `--into`, `--steam-compat`,
   `--pause`) are still accepted.
+
+**J. GApps bundle (one you built yourself; Google files never go into the base release)**
+- Customise the beta.1 base bundle into a GApps bundle (`lepton-customize`)
+  and install it beside the base install: four entries named **Leptron: Add
+  Google Game / Google Sign-in / Add Google Play to Steam / Google Play
+  Artwork (<bundle>)**, with the G icons, on the desktop and in the menu; the
+  base install's five entries keep their Leptron icons.
+- Install it again (update): still four Google entries, not eight.
+- Install a second GApps bundle: its four entries are added, named with its
+  bundle. Remove one with Manage Installs: only its entries go.
+- Install a GApps bundle made before beta.1: generic icons on its Google
+  entries, no errors.
+- With the GApps tool selected, a library game installs and plays from
+  Steam; Container Storage is visible in it and in Google Play.
+- Manage Games: Google Play is listed as SHARED, never offered by "Find and
+  clean" or "Delete several profiles", and asks a second time before reset
+  or delete. A game added with Add Google Game is listed as a Google game;
+  reset keeps it in Google Sign-in's list; delete removes it from there.
+- Existing Google Play and Add Google Game shortcuts after upgrading: the
+  same AppIDs, artwork and saves; the sign-in is kept when the runtime
+  fingerprint is unchanged.

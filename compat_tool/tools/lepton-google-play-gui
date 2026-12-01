@@ -14,13 +14,13 @@ set -Euo pipefail
 
 TOOLS="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")"
 ADD_GAME="$TOOLS/lepton-add-game"
-TITLE='Lepton: Google Play'
+TITLE='Leptron: Add Google Play to Steam'
 ARTWORK_PAGE='https://www.steamgriddb.com/game/5451976'
 MODE=add
 case "${1:-}" in
     '') ;;
     --offer) MODE=offer ;;
-    --artwork) MODE=artwork ;;
+    --artwork) MODE=artwork; TITLE='Leptron: Google Play Artwork' ;;
     *) printf 'Usage: %s [--offer|--artwork]\n' "${0##*/}" >&2; exit 2 ;;
 esac
 
@@ -86,7 +86,7 @@ if [[ "$MODE" == offer ]]; then
 
 "Google Play (Lepton)" opens the Play Store in Android. Install games there, then play and switch between them without leaving Android. Installed games, the Google sign-in and saves are kept between launches.
 
-You can do this later with "Lepton: Add Google Play to Steam".' 'Add to Steam' 'Not now' || exit 0
+You can do this later with "Leptron: Add Google Play to Steam".' 'Add to Steam' 'Not now' || exit 0
     MODE=add
 fi
 
@@ -151,7 +151,7 @@ ${check#ERROR: }" 'Choose another' 'Skip it' || break
         done
     done
     ARTWORK_SAID=1
-    ((${#chosen[@]})) || { show info 'No artwork imported; you can import it later with "Lepton: Google Play artwork". It is now safe to start Steam again.'; return 0; }
+    ((${#chosen[@]})) || { show info 'No artwork imported; you can import it later with "Leptron: Google Play Artwork". It is now safe to start Steam again.'; return 0; }
     if out="$(add_game --artwork-only "${chosen[@]}" "${replace[@]}" 2>&1)"; then
         show info "Artwork imported. It is now safe to start Steam again.
 
@@ -166,7 +166,7 @@ $out"
 
 shortcut_status
 if [[ "$MODE" == artwork ]]; then
-    [[ "$APPID" != - ]] || fail_box 'Google Play is not in Steam yet. Use "Lepton: Add Google Play to Steam" first.'
+    [[ "$APPID" != - ]] || fail_box 'Google Play is not in Steam yet. Use "Leptron: Add Google Play to Steam" first.'
     ask "$STEAM_CLOSED_TEXT" 'Steam is closed' 'Cancel' || exit 0
     import_artwork
     exit $?
@@ -186,7 +186,7 @@ check="$(add_game --dry-run 2>&1)" || fail_box "Cannot add Google Play to Steam:
 $check"
 ask "Ready to add \"Google Play (Lepton)\" to Steam.
 
-$STEAM_CLOSED_TEXT" 'Steam is closed' 'Cancel' || { show info 'Google Play was not added. Add it later with "Lepton: Add Google Play to Steam".'; exit 0; }
+$STEAM_CLOSED_TEXT" 'Steam is closed' 'Cancel' || { show info 'Google Play was not added. Add it later with "Leptron: Add Google Play to Steam".'; exit 0; }
 if ! out="$(add_game 2>&1)"; then
     fail_box "Adding Google Play to Steam failed:
 

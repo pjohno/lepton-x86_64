@@ -114,7 +114,9 @@ done
 tar -xOf "$archive" ./tools/customize/internal/private_storage.py | cmp - "$repo/image-14/scripts/internal/private_storage.py"
 # The Leptron icon the installer gives the desktop and menu entries.
 tar -xOf "$archive" ./compat_tool/artwork/leptron-icon.svg | cmp - "$repo/extra/artwork/leptron-icon-black.svg"
-for badge in add update manage check; do
+# Every bundle carries the Google tools' icons too, so a GApps bundle
+# customised from the base bundle has them; the base installer never uses them.
+for badge in add update manage check google-add google-signin google-play google-artwork; do
     tar -xOf "$archive" "./compat_tool/artwork/leptron-$badge.svg" | cmp - "$repo/extra/artwork/utilities/leptron-$badge-black.svg"
 done
 # The Steam account choice the add-game and Google GUIs source.
@@ -205,7 +207,7 @@ for entry in add-game:add:'Install Game' gpu-check:check:'Check Graphics' manage
     grep -Fqx "Icon=$deck_home/.local/share/lepton-release-manager/leptron-$icon.svg" "$file"
 done
 cmp -s "$repo/extra/artwork/leptron-icon-black.svg" "$deck_home/.local/share/lepton-release-manager/leptron-icon.svg"
-for badge in add update manage check; do
+for badge in add update manage check google-add google-signin google-play google-artwork; do
     cmp -s "$repo/extra/artwork/utilities/leptron-$badge-black.svg" "$deck_home/.local/share/lepton-release-manager/leptron-$badge.svg"
 done
 grep -Fq -- '--gpu-check --execute' "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
@@ -415,7 +417,19 @@ for kind in add sign-in; do
     [[ -x "$g_home/Desktop/${icon##*/}" ]]
     if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$icon"; fi
 done
-grep -q 'Name=Lepton: Google sign-in (gapps-fixture)' "$g_home/.local/share/applications/lepton-x86_64-google-sign-in-lepton_gapps_gapps_fixture.desktop"
+# Leptron names with the bundle as suffix, and the Leptron icon with a G and
+# the tool's badge (installed beside Tool Update, outside every install).
+g_icons="$g_home/.local/share/lepton-release-manager"
+g_apps="$g_home/.local/share/applications"
+for entry in google-add:google-add:'Add Google Game' google-sign-in:google-signin:'Google Sign-in' \
+             google-play:google-play:'Add Google Play to Steam' google-play-artwork:google-artwork:'Google Play Artwork'; do
+    IFS=: read -r name icon title <<< "$entry"
+    file="$g_apps/lepton-x86_64-$name-lepton_gapps_gapps_fixture.desktop"
+    grep -Fqx "Name=Leptron: $title (gapps-fixture)" "$file"
+    grep -Fqx "Icon=$g_icons/leptron-$icon.svg" "$file"
+    cmp -s "$repo/extra/artwork/utilities/leptron-$icon-black.svg" "$g_icons/leptron-$icon.svg"
+done
+not grep -q 'Name=Lepton: ' "$g_apps"/lepton-x86_64-google-*.desktop
 [[ -x "$g_dest/compat_tool/tools/lepton-google-game-gui" ]]
 # Google Play launcher: icons for adding it and for artwork, pointing at this
 # install; a non-interactive install never waits, it prints the command.
@@ -424,7 +438,7 @@ play_icon="$g_home/.local/share/applications/lepton-x86_64-google-play-lepton_ga
 art_icon="$g_home/.local/share/applications/lepton-x86_64-google-play-artwork-lepton_gapps_gapps_fixture.desktop"
 grep -Fqx "Exec=\"$g_dest/compat_tool/tools/lepton-google-play-gui\"" "$play_icon"
 grep -Fqx "Exec=\"$g_dest/compat_tool/tools/lepton-google-play-gui\" --artwork" "$art_icon"
-grep -q 'Name=Lepton: Add Google Play to Steam (gapps-fixture)' "$play_icon"
+grep -q 'Name=Leptron: Add Google Play to Steam (gapps-fixture)' "$play_icon"
 [[ -x "$g_home/Desktop/${play_icon##*/}" && -x "$g_home/Desktop/${art_icon##*/}" ]]
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$play_icon" "$art_icon"; fi
 grep -Fq 'lepton-add-game --google-play --tool-id lepton_gapps_gapps_fixture' "$work/gapps-install.log"
@@ -448,12 +462,41 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_D
 grep -q '^\[DONE\] Finished successfully' "$work/gapps-offer.out"
 grep -Fq 'lepton-add-game --google-play' "$work/gapps-offer.out"
 "$g_dest/tools/platform-tools/adb" version | grep -x 'Version 37.0.1-15733141' > /dev/null
+# Upgrading (reinstalling) a GApps bundle replaces its entries: four in the
+# menu and four on the desktop, never duplicated.
+[[ "$(compgen -G "$g_apps/lepton-x86_64-google-*" | wc -l)" == 4 ]]
+[[ "$(compgen -G "$g_home/Desktop/lepton-x86_64-google-*" | wc -l)" == 4 ]]
+# A second GApps bundle installs beside it with its own entries, named by its
+# bundle; removing the first keeps the second's entries and the shared icons.
+run --package-only --execute --stage-dir "$stage" --bundle-dir "$out" --bundle-id gapps-second > "$work/gapps-second.log"
+pin_installer "$out/lepton-x86_64-gapps-second.install.sh" "$out/gapps-second-pinned.install.sh" "$fake_sha"
+env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 HOME="$g_home" \
+    bash "$out/gapps-second-pinned.install.sh" --allow-non-amd > "$work/gapps-second-install.log"
+[[ "$(compgen -G "$g_apps/lepton-x86_64-google-*" | wc -l)" == 8 ]]
+grep -Fqx 'Name=Leptron: Add Google Game (gapps-second)' "$g_apps/lepton-x86_64-google-add-lepton_gapps_gapps_second.desktop"
+# The base bundle installs beside both: its own entries, the Google ones kept.
+env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 HOME="$g_home" \
+    bash "$pinned" --allow-non-amd > "$work/gapps-base-install.log"
+[[ -x "$g_home/.local/share/lepton_x86_64_fixture/compat_tool/lepton" ]]
+grep -Fqx 'Name=Leptron: Install Game' "$g_apps/lepton-x86_64-add-game.desktop"
+[[ "$(compgen -G "$g_apps/lepton-x86_64-google-*" | wc -l)" == 8 ]]
+grep -Fq "Exec=\"$g_home/.local/share/lepton_gapps_gapps_second/compat_tool/tools/lepton-google-game-gui\"" \
+    "$g_apps/lepton-x86_64-google-add-lepton_gapps_gapps_second.desktop"
 tar -tzf "$out/lepton-x86_64-gapps-fixture.tar.gz" > "$work/gapps-contents"
 not grep -Eq '(^|/)adb$|platform-tools' "$work/gapps-contents"
 env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$g_home" python3 "$g_home/.local/share/lepton-commands/lepton-manage-installs" \
     --remove lepton_gapps_gapps_fixture --execute > /dev/null
-not compgen -G "$g_home/.local/share/applications/lepton-x86_64-google-*" > /dev/null
+not compgen -G "$g_apps/lepton-x86_64-google-*-lepton_gapps_gapps_fixture.desktop" > /dev/null
+not compgen -G "$g_home/Desktop/lepton-x86_64-google-*-lepton_gapps_gapps_fixture.desktop" > /dev/null
+[[ "$(compgen -G "$g_apps/lepton-x86_64-google-*-lepton_gapps_gapps_second.desktop" | wc -l)" == 4 ]]
+[[ "$(compgen -G "$g_home/Desktop/lepton-x86_64-google-*-lepton_gapps_gapps_second.desktop" | wc -l)" == 4 ]]
+for icon in google-add google-signin google-play google-artwork; do [[ -f "$g_icons/leptron-$icon.svg" ]]; done
+env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$g_home" python3 "$g_home/.local/share/lepton-commands/lepton-manage-installs" \
+    --remove lepton_gapps_gapps_second --execute > /dev/null
+not compgen -G "$g_apps/lepton-x86_64-google-*" > /dev/null
 not compgen -G "$g_home/Desktop/lepton-x86_64-google-*" > /dev/null
+# The base install and its entries stay.
+[[ -x "$g_home/.local/share/lepton_x86_64_fixture/compat_tool/lepton" && -f "$g_apps/lepton-x86_64-add-game.desktop" ]]
 reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id invalid-tool --tool-id ../bad
 # The installer runs the bundled host check first: a computer without Binder
 # is refused before anything is installed (or downloaded).

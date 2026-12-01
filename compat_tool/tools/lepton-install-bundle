@@ -671,14 +671,16 @@ mkdir -p -- "$apps"
 # Install Game, Tool Update, Manage Installs and Check Graphics use the icon
 # with a badge (+, arrows, spanner, display); Manage Games the plain icon.
 # Bundles without the artwork keep the generic system icons; bundles with only
-# the plain icon use it everywhere.
+# the plain icon use it everywhere. The Google tools of GApps installs get the
+# icon with a G and their own badge, or their generic icons without it.
 icon_add=applications-games icon_check=video-display icon_manage=edit-delete icon_games=applications-games
 icon_update=system-software-update
+google_icon() { printf '%s' "$2"; }
 artwork="$DEST/compat_tool/artwork"
 if [[ -f "$artwork/leptron-icon.svg" ]]; then
     icon_home="$DATA_HOME/lepton-release-manager"
     mkdir -p -- "$icon_home"
-    for name in icon add update manage check; do
+    for name in icon add update manage check google-add google-signin google-play google-artwork; do
         [[ -f "$artwork/leptron-$name.svg" ]] || continue
         install -m 644 "$artwork/leptron-$name.svg" "$icon_home/.leptron-$name.svg.new"
         mv -f -- "$icon_home/.leptron-$name.svg.new" "$icon_home/leptron-$name.svg"
@@ -686,6 +688,7 @@ if [[ -f "$artwork/leptron-icon.svg" ]]; then
     icon_games="$icon_home/leptron-icon.svg"
     badged() { if [[ -f "$artwork/leptron-$1.svg" ]]; then printf '%s' "$icon_home/leptron-$1.svg"; else printf '%s' "$icon_games"; fi; }
     icon_add="$(badged add)" icon_update="$(badged update)" icon_manage="$(badged manage)" icon_check="$(badged check)"
+    google_icon() { if [[ -f "$artwork/leptron-$1.svg" ]]; then printf '%s' "$icon_home/leptron-$1.svg"; else printf '%s' "$2"; fi; }
 fi
 if command -v konsole >/dev/null 2>&1; then
     check_exec="konsole -e \"$private_bin/lepton-in-terminal\" \"$private_bin/lepton-run-apk\" --gpu-check --execute"; check_terminal=false
@@ -784,9 +787,9 @@ if [[ "$HAS_GAPPS" == true ]]; then
     for kind in add sign-in; do
         entry="lepton-x86_64-google-$kind-$TOOL_ID.desktop"
         if [[ "$kind" == add ]]; then
-            label="Lepton: Add Google game ($BUNDLE_ID)"; args=''; icon=list-add
+            label="Leptron: Add Google Game ($BUNDLE_ID)"; args=''; icon="$(google_icon google-add list-add)"
         else
-            label="Lepton: Google sign-in ($BUNDLE_ID)"; args=' --sign-in'; icon=system-users
+            label="Leptron: Google Sign-in ($BUNDLE_ID)"; args=' --sign-in'; icon="$(google_icon google-signin system-users)"
         fi
         cat > "$apps/$entry" <<DESKTOP
 [Desktop Entry]
@@ -800,7 +803,7 @@ Categories=Game;
 DESKTOP
         [[ ! -d "$desktop_dir" ]] || install -m 755 "$apps/$entry" "$desktop_dir/$entry"
     done
-    pass "Google game icons: Lepton: Add Google game, Lepton: Google sign-in ($BUNDLE_ID)"
+    pass "Google game icons: Leptron: Add Google Game, Leptron: Google Sign-in ($BUNDLE_ID)"
     # Google Play launcher: one Steam shortcut for the Play Store (and
     # optional artwork). Also follows THIS install, like the icons above.
     play_gui="$DEST/compat_tool/tools/lepton-google-play-gui"
@@ -808,11 +811,11 @@ DESKTOP
         for kind in add artwork; do
             if [[ "$kind" == add ]]; then
                 entry="lepton-x86_64-google-play-$TOOL_ID.desktop"
-                label="Lepton: Add Google Play to Steam ($BUNDLE_ID)"; args=''; icon=list-add
+                label="Leptron: Add Google Play to Steam ($BUNDLE_ID)"; args=''; icon="$(google_icon google-play list-add)"
                 comment='Add Google Play (Lepton) to the Steam library: install and play Android games from the Play Store'
             else
                 entry="lepton-x86_64-google-play-artwork-$TOOL_ID.desktop"
-                label="Lepton: Google Play artwork ($BUNDLE_ID)"; args=' --artwork'; icon=image-x-generic
+                label="Leptron: Google Play Artwork ($BUNDLE_ID)"; args=' --artwork'; icon="$(google_icon google-artwork image-x-generic)"
                 comment='Import downloaded Steam library artwork for Google Play (Lepton)'
             fi
             cat > "$apps/$entry" <<DESKTOP
@@ -827,7 +830,7 @@ Categories=Game;
 DESKTOP
             [[ ! -d "$desktop_dir" ]] || install -m 755 "$apps/$entry" "$desktop_dir/$entry"
         done
-        pass "Google Play icons: Lepton: Add Google Play to Steam, Lepton: Google Play artwork ($BUNDLE_ID)"
+        pass "Google Play icons: Leptron: Add Google Play to Steam, Leptron: Google Play Artwork ($BUNDLE_ID)"
     fi
 fi
 
@@ -930,7 +933,7 @@ if [[ "$GOOGLE_PLAY_HINT" == true ]]; then
     cat <<EOF
 
 Google Play in Steam (optional; this is a GApps install):
-  "Lepton: Add Google Play to Steam ($BUNDLE_ID)" (desktop icon or menu), or,
+  "Leptron: Add Google Play to Steam ($BUNDLE_ID)" (desktop icon or menu), or,
   with Steam exited: $DEST/compat_tool/tools/lepton-add-game --google-play --tool-id $TOOL_ID
   (several Steam accounts: add --userdata ~/.steam/root/userdata/<number>)
 EOF

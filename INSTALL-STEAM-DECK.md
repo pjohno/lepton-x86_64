@@ -262,9 +262,11 @@ The installer:
    application menu (Games), with the
    Leptron icon (Install Game, Check Graphics and Manage Installs carry a +,
    display or spanner badge; Leptron: Tool Update an up-and-down arrow); GApps
-   bundles also add **Lepton: Add Google game**, **Lepton: Google sign-in**,
-   **Lepton: Add Google Play to Steam** and **Lepton: Google Play artwork**
-   (see [GAPPS.md](GAPPS.md));
+   bundles also add **Leptron: Add Google Game**, **Leptron: Google Sign-in**,
+   **Leptron: Add Google Play to Steam** and **Leptron: Google Play Artwork**,
+   each named with the bundle (for example "Leptron: Add Google Game
+   (v0.4.0-beta.1-gapps)") and with the Leptron icon carrying a G and the
+   tool's badge (see [GAPPS.md](GAPPS.md));
 8. GApps bundles only: in a window opened for you, if Google Play is not yet in
    Steam, asks **Would you like to add Google Play to your Steam library?**
    ([Google Play in Steam](GAPPS.md#google-play-in-steam)). Declining changes

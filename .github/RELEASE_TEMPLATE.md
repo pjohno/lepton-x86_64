@@ -165,6 +165,18 @@ the accounts and the option to choose one.
 - **Opus audio** is decoded in floating point on x86_64, so loud music no
   longer crackles.
 
+**GApps bundles you build yourself.**
+- **Renamed entries:** the Google entries are now **Leptron: Add Google Game**,
+  **Leptron: Google Sign-in**, **Leptron: Add Google Play to Steam** and
+  **Leptron: Google Play Artwork**. Each keeps its bundle name, and each has
+  a Leptron icon with a G and the tool's badge.
+- **Customised bundles keep the icons:** a bundle customised from this
+  release keeps the Leptron icons; earlier customised bundles lost them.
+- **Google games in Manage Games:** games added with Add Google Game are
+  listed as Google games and can be reset or deleted there.
+- **Shared Google Play profile:** it is never cleaned up automatically, and
+  resetting or deleting it asks a second time.
+
 **Building and recovery** (for people building their own bundles).
 - `prepare-x86_64.sh --add-projects` adds new Android projects to an
   existing checkout, and a reset restores missing ones.
@@ -198,6 +210,9 @@ the accounts and the option to choose one.
   - it has been tested with VLC, not with other apps.
   Playback in apps such as YouTube is not established, and Widevine (in
   customised bundles) does not guarantee playback.
+- **Add Google Game bypasses the Android Library** (GApps bundles you build
+  yourself): such games keep their own profile and are updated through the
+  Play Store or by adding the newer file again, not with `leptron update`.
 - **Steam's Stop button** gives the game a few seconds to save before Android
   shuts down. A game that only saves at certain points can still lose
   progress since its last save; close the game from inside the game.

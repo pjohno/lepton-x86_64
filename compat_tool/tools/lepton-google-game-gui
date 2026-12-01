@@ -26,9 +26,9 @@ if [[ -z "$STEAM_DIR" ]]; then
 fi
 COMPAT="$STEAM_DIR/steamapps/compatdata"
 MARKER=lepton-google-game
-TITLE='Lepton: Google game'
+TITLE='Leptron: Add Google Game'
 MODE=add
-[[ "${1:-}" != --sign-in ]] || MODE=sign-in
+[[ "${1:-}" != --sign-in ]] || { MODE=sign-in; TITLE='Leptron: Google Sign-in'; }
 
 if [[ -n "${LEPTON_DIALOG:-}" ]]; then
     UI="$LEPTON_DIALOG"
@@ -165,7 +165,7 @@ if [[ "$MODE" == sign-in ]]; then
         [[ ${#info[@]} -ge 2 && -f "${info[0]}" ]] || continue
         ids+=("$appid"); rows+=("$appid" "${info[1]}")
     done
-    ((${#ids[@]})) || fail_box 'No Google games yet. Use "Lepton: Add Google game" first.'
+    ((${#ids[@]})) || fail_box 'No Google games yet. Use "Leptron: Add Google Game" first.'
     if [[ "$UI" == zenity ]]; then
         args=()
         for ((i = 0; i < ${#rows[@]}; i += 2)); do args+=(FALSE "${rows[i]}" "${rows[i+1]}"); done
