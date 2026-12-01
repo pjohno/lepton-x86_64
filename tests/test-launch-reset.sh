@@ -10,6 +10,7 @@
 # an Android Library app".
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$repo/tests/lib/assert-status.sh"
 work="$(mktemp -d)"
 work="$(realpath -e -- "$work")"
 trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf -- "$work"' EXIT
@@ -172,33 +173,36 @@ unchanged() {
 # Refusals change nothing --------------------------------------------------
 
 # The runtime refuses a reset nobody asked for.
-if out="$(python3 -E "$repo/compat_tool/tools/android-library-runtime" reset-profile "$profile" 2>&1)"; then
-    fail "reset without LEPTON_RESET_APP_DATA"
-fi
+assert_status 1 python3 -E "$repo/compat_tool/tools/android-library-runtime" reset-profile "$profile" > "$work/refusal" 2>&1
+out="$(cat "$work/refusal")"
 grep -q 'only when LEPTON_RESET_APP_DATA=true' <<< "$out" || fail "unclear refusal: $out"
 unchanged "no option"
 
 # The game is running.
-if out="$(CONTAINER_EXISTS=0 RUNNING=true LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "running game reset"; fi
+CONTAINER_EXISTS=0 RUNNING=true LEPTON_RESET_APP_DATA=true assert_status 4 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'is still running, so its data was not reset' "$work/popup" || fail "running refusal not shown to the player"
 unchanged "running"
 
 # Something is mounted inside the profile (seen only in Podman's namespace).
-if out="$(PODMAN_FAKE_NS_MOUNTS="9 1 0:5 / $profile/baked/merged rw - overlay overlay rw" \
-          LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "mounted profile reset"; fi
+PODMAN_FAKE_NS_MOUNTS="9 1 0:5 / $profile/baked/merged rw - overlay overlay rw" \
+          LEPTON_RESET_APP_DATA=true assert_status 4 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'is mounted' <<< "$out" || fail "unclear mount refusal: $out"
 grep -q "org.example.game's data was not reset: .*is mounted" "$work/popup" || fail "mount refusal not shown to the player"
 unchanged "mounted"
 
 # A running container of this profile that the launcher did not name.
-if out="$(PODMAN_FAKE_CONTAINERS="[{\"Names\": [\"lepton-other\"], \"State\": \"running\", \"Labels\": {\"STEAM_COMPAT_DATA_PATH\": \"$profile\"}}]" \
-          LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "profile of a running container reset"; fi
+PODMAN_FAKE_CONTAINERS="[{\"Names\": [\"lepton-other\"], \"State\": \"running\", \"Labels\": {\"STEAM_COMPAT_DATA_PATH\": \"$profile\"}}]" \
+          LEPTON_RESET_APP_DATA=true assert_status 4 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'lepton-other is running' <<< "$out" || fail "unclear container refusal: $out"
 unchanged "container"
 
 # Podman cannot be asked.
 printf '#!/bin/sh\nexit 125\n' > "$work/broken-podman"; chmod +x "$work/broken-podman"
-if out="$(LEPTON_PODMAN="$work/broken-podman" LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "reset without Podman"; fi
+LEPTON_PODMAN="$work/broken-podman" LEPTON_RESET_APP_DATA=true assert_status 4 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'Podman did not answer' <<< "$out" || fail "unclear Podman refusal: $out"
 unchanged "podman"
 
@@ -206,28 +210,32 @@ unchanged "podman"
 mkdir -p "$work/outside"; echo precious > "$work/outside/precious"
 mv "$profile/internal" "$work/internal-real"
 ln -s "$work/outside" "$profile/internal"
-if out="$(LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "profile with a link reset"; fi
+LEPTON_RESET_APP_DATA=true assert_status 4 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'not a real folder' <<< "$out" || fail "unclear link refusal: $out"
 [[ "$(cat "$work/outside/precious")" == precious && -f "$save" ]] || fail "link refusal changed data"
 rm "$profile/internal"; mv "$work/internal-real" "$profile/internal"
 unchanged "link"
 
 # leptron apply never resets.
-if out="$(LEPTON_LIBRARY_APPLY_ONLY=true LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "apply reset"; fi
+LEPTON_LIBRARY_APPLY_ONLY=true LEPTON_RESET_APP_DATA=true assert_status 3 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'leptron apply does not reset game data' <<< "$out" || fail "unclear apply refusal: $out"
 unchanged "apply"
 
 # Leptron is changing the library (exclusive lock): the launch stops first.
 exec {held}<"$library"
 flock -x "$held"
-if out="$(LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "reset while the library is busy"; fi
+LEPTON_RESET_APP_DATA=true assert_status 3 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'The Android Library is busy' <<< "$out" || fail "unclear busy refusal: $out"
 exec {held}<&-
 unchanged "busy"
 
 # The library's drive is missing.
 mv "$work/SD Card" "$work/away"
-if out="$(LEPTON_RESET_APP_DATA=true launch 2>&1)"; then fail "reset without the library"; fi
+LEPTON_RESET_APP_DATA=true assert_status 3 launch > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'not available' <<< "$out" || fail "unclear unavailable refusal: $out"
 mv "$work/away" "$work/SD Card"
 unchanged "unavailable"

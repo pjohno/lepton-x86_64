@@ -5,6 +5,7 @@
 # setup_mounts with stubs and checks Podman's mount arguments. No Android boot.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$repo/tests/lib/assert-status.sh"
 work="$(mktemp -d)"
 work="$(realpath -e -- "$work")"
 trap 'chmod -R u+rwx -- "$work" 2>/dev/null; rm -rf -- "$work"' EXIT
@@ -94,7 +95,7 @@ use_profile 123
 
 # Default (option unset): five folders, mounted under /lepton/shared, quietly.
 unset LEPTON_SHARED_FOLDERS
-run_mounts || fail "default launch stopped"
+assert_status 0 run_mounts
 all_defaults_shared || fail "default folders not all shared"
 [[ "$(count_mounts)" == 5 ]] || fail "expected 5 default mounts, got $(count_mounts)"
 for d in Documents Downloads Videos Music Pictures; do ! mounted "$HOME/$d" || fail "$d also mounted at its host path"; done
@@ -104,13 +105,13 @@ link_is "$ext" "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0" || fail "med
 ! mounted "$ext" || fail "external mounted twice for a Steam profile"
 # Idempotent.
 cp "$work/mounts" "$work/mounts.before"; snapshot > "$work/links.before"
-run_mounts || fail "second default launch stopped"
+assert_status 0 run_mounts
 cmp -s "$work/mounts" "$work/mounts.before" && diff <(snapshot) "$work/links.before" > /dev/null ||
     fail "second default launch changed something"
 ! grep -q 'Shared folder' "$work/messages" || fail "second default launch not quiet"
 
 # Turning folders off removes only Lepton's link and its mount.
-LEPTON_SHARED_FOLDERS="Documents, videos, MUSIC" run_mounts || fail "partial sharing stopped"
+LEPTON_SHARED_FOLDERS="Documents, videos, MUSIC" assert_status 0 run_mounts
 not_shared Download && not_shared Pictures || fail "Download/Pictures kept when off"
 # Android does not remake Documents or Download: Lepton leaves an empty
 # folder of Android's own in place of the link.
@@ -121,12 +122,12 @@ shared Documents "$HOME/Documents" && shared Movies "$HOME/Videos" && shared Mus
 grep -q 'Shared folder off: Download' "$work/messages" && grep -q 'Shared folder off: Pictures' "$work/messages" ||
     fail "no message for folders turned off"
 [[ -d "$HOME/Downloads" && -d "$HOME/Pictures" ]] || fail "host folders touched"
-LEPTON_SHARED_FOLDERS="music pictures" run_mounts || fail "space-separated Music Pictures stopped"
+LEPTON_SHARED_FOLDERS="music pictures" assert_status 0 run_mounts
 shared Music "$HOME/Music" && shared Pictures "$HOME/Pictures" && not_shared Documents || fail "Music Pictures selection"
 
 # none / empty: nothing shared, nothing mounted, host folders untouched.
 for value in none ""; do
-    LEPTON_SHARED_FOLDERS="$value" run_mounts || fail "'$value' stopped the launch"
+    LEPTON_SHARED_FOLDERS="$value" assert_status 0 run_mounts
     for d in "${defaults[@]}"; do
         not_shared "${d%%:*}" || fail "${d%%:*} shared with '$value'"
         [[ -d "$HOME/${d#*:}" ]] || fail "host ${d#*:} touched"
@@ -137,12 +138,12 @@ done
 # Android made a real Download folder while sharing was off.
 # Empty: replaced by the link when sharing is turned back on.
 android_folder Download || fail "no Android Download folder"
-LEPTON_SHARED_FOLDERS=Downloads run_mounts || fail "re-enable over empty folder stopped"
+LEPTON_SHARED_FOLDERS=Downloads assert_status 0 run_mounts
 shared Download "$HOME/Downloads" || fail "empty Android folder not replaced by link"
 # With files: kept, not linked, launch continues.
 LEPTON_SHARED_FOLDERS=none run_mounts
 echo irreplaceable > "$ext/Download/book.pdf"
-LEPTON_SHARED_FOLDERS=Download run_mounts || fail "real folder with files stopped the launch"
+LEPTON_SHARED_FOLDERS=Download assert_status 0 run_mounts
 [[ -d "$ext/Download" && ! -L "$ext/Download" && "$(cat "$ext/Download/book.pdf")" == irreplaceable ]] ||
     fail "Android folder with files changed"
 ! grep -q 'destination=/lepton/shared/Download,' "$work/mounts" || fail "Downloads mounted though not linked"
@@ -152,30 +153,30 @@ rm -rf -- "$ext/Download"
 # MediaProvider's marker alone (seen in Movies, Music, Pictures) counts as empty.
 LEPTON_SHARED_FOLDERS=none run_mounts
 mkdir -p "$ext/Movies/.thumbnails"; echo uuid > "$ext/Movies/.thumbnails/.database_uuid"
-LEPTON_SHARED_FOLDERS=Videos run_mounts || fail "re-enable over marker-only folder stopped"
+LEPTON_SHARED_FOLDERS=Videos assert_status 0 run_mounts
 shared Movies "$HOME/Videos" || fail "marker-only Android folder not replaced"
 # Real thumbnails next to the marker are kept.
 LEPTON_SHARED_FOLDERS=none run_mounts
 mkdir -p "$ext/Movies/.thumbnails"; echo uuid > "$ext/Movies/.thumbnails/.database_uuid"
 echo thumb > "$ext/Movies/.thumbnails/1.jpg"
-LEPTON_SHARED_FOLDERS=Videos run_mounts || fail "folder with thumbnails stopped the launch"
+LEPTON_SHARED_FOLDERS=Videos assert_status 0 run_mounts
 [[ -f "$ext/Movies/.thumbnails/1.jpg" && -f "$ext/Movies/.thumbnails/.database_uuid" && ! -L "$ext/Movies" ]] ||
     fail "folder with thumbnails changed"
 rm -rf -- "$ext/Movies"
 
 # A link Lepton did not make is left alone when the folder is off...
 ln -s /elsewhere "$ext/Movies"
-LEPTON_SHARED_FOLDERS=none run_mounts || fail "unknown link stopped an off folder"
+LEPTON_SHARED_FOLDERS=none assert_status 0 run_mounts
 link_is /elsewhere "$ext/Movies" || fail "unknown link changed"
 grep -q 'left unchanged' "$work/messages" || fail "no warning for unknown link"
 # ...and stops the launch, before anything changes, when the folder is on.
-if LEPTON_SHARED_FOLDERS=Movies run_mounts; then fail "unknown link replaced"; fi
+LEPTON_SHARED_FOLDERS=Movies assert_status 3 run_mounts
 link_is /elsewhere "$ext/Movies" || fail "unknown link changed when on"
 rm -f "$ext/Movies"
 
 # Unknown names stop the launch before anything changes.
 run_mounts
-if LEPTON_SHARED_FOLDERS="Downloads,Photos" run_mounts; then fail "unknown folder name accepted"; fi
+LEPTON_SHARED_FOLDERS="Downloads,Photos" assert_status 3 run_mounts
 grep -q "'Photos': there is no folder Photos in your home folder" "$work/messages" || fail "no message for unknown name"
 # The popup names the game, the problem and the fix, not just "see the log".
 grep -q "^TestGame can't start: its LEPTON_SHARED_FOLDERS launch option has a problem. Nothing was changed." "$work/popup" &&
@@ -186,13 +187,13 @@ shared Download "$HOME/Downloads" || fail "links changed by invalid option"
 # A missing default folder is skipped quietly; its link is kept, and the
 # folder is not created on the host.
 rmdir "$HOME/Videos"
-run_mounts || fail "missing host folder stopped the launch"
+assert_status 0 run_mounts
 ! grep -q 'destination=/lepton/shared/Movies,' "$work/mounts" || fail "missing Videos mounted"
 link_is /lepton/shared/Movies "$ext/Movies" || fail "missing Videos' link removed"
 [[ ! -e "$HOME/Videos" ]] || fail "missing Videos created"
 ! grep -q 'Movies' "$work/messages" || fail "missing default folder not quiet"
 # Asked for by name, it is reported.
-LEPTON_SHARED_FOLDERS=Videos run_mounts || fail "missing named default stopped the launch"
+LEPTON_SHARED_FOLDERS=Videos assert_status 0 run_mounts
 grep -q 'WARNING: shared folder Movies: .* is not there' "$work/messages" || fail "missing named default not reported"
 mkdir "$HOME/Videos"
 
@@ -203,7 +204,7 @@ ln -s "$HOME/Documents" "$ext/Documents"; ln -s "$HOME/Downloads" "$ext/Download
 mkdir -p "$ext/Music"; echo song > "$ext/Music/saved-by-game.ogg"     # Android's own, with a file
 mkdir -p "$ext/Pictures/.thumbnails"; echo uuid > "$ext/Pictures/.thumbnails/.database_uuid"  # Android's, empty
 unset LEPTON_SHARED_FOLDERS
-run_mounts || fail "old profile stopped with the new defaults"
+assert_status 0 run_mounts
 shared Documents "$HOME/Documents" && shared Download "$HOME/Downloads" && shared Movies "$HOME/Videos" ||
     fail "old links not updated to /lepton/shared"
 [[ "$(grep -c 'link updated to /lepton/shared' "$work/messages")" == 3 ]] || fail "no message for updated links"
@@ -212,13 +213,13 @@ shared Pictures "$HOME/Pictures" || fail "empty Android Pictures not replaced in
     fail "Android Music with files changed"
 grep -q 'Shared folder Music not linked' "$work/messages" || fail "no message for kept Android Music"
 for d in Documents Downloads Videos; do [[ -d "$HOME/$d" ]] || fail "host $d touched by update"; done
-run_mounts || fail "second launch of updated profile stopped"
+assert_status 0 run_mounts
 ! grep -q 'link updated' "$work/messages" || fail "links updated twice"
 # Old links for folders turned off are removed like current ones.
 use_profile 790
 mkdir -p "$ext"
 ln -s "$HOME/Documents" "$ext/Documents"; ln -s "$HOME/Downloads" "$ext/Download"; ln -s "$HOME/Videos" "$ext/Movies"
-LEPTON_SHARED_FOLDERS=Documents run_mounts || fail "old profile with one folder stopped"
+LEPTON_SHARED_FOLDERS=Documents assert_status 0 run_mounts
 shared Documents "$HOME/Documents" || fail "old Documents link not updated"
 android_folder Download && android_folder Movies || fail "old links of folders off kept"
 grep -q 'Shared folder off: Download' "$work/messages" && grep -q 'Shared folder off: Movies' "$work/messages" ||
@@ -226,7 +227,7 @@ grep -q 'Shared folder off: Download' "$work/messages" && grep -q 'Shared folder
 # An old-style link to some other folder is not Lepton's.
 use_profile 791
 mkdir -p "$ext"; ln -s "$HOME/Music" "$ext/Download"
-if run_mounts; then fail "foreign Download link replaced"; fi
+assert_status 3 run_mounts
 link_is "$HOME/Music" "$ext/Download" || fail "foreign Download link changed"
 
 # --- XDG user directories: localised, relocated, turned off, protected --------
@@ -243,7 +244,7 @@ XDG_DOCUMENTS_DIR="\$(touch $work/pwned)"
 XDG_PUBLICSHARE_DIR="\$HOME/Public"
 EOF
 unset LEPTON_SHARED_FOLDERS
-run_mounts || fail "XDG launch stopped"
+assert_status 0 run_mounts
 shared Download "$HOME/Téléchargements" || fail "localised Downloads not used"
 shared Music "$HOME/Musik" || fail "localised Music not used"
 shared Pictures "$work/media/Photo Drive/Bilder" || fail "relocated Pictures not used"
@@ -256,12 +257,12 @@ grep -q 'WARNING: shared folder Movies: your Movies folder is set to your home f
 ! grep -qE 'Desktop|Public' "$work/mounts" || fail "Desktop or Public shared"
 # Named explicitly, a folder set to HOME is an error, and nothing changes.
 snapshot > "$work/links.good"
-if LEPTON_SHARED_FOLDERS="Music,Videos" run_mounts; then fail "Videos set to HOME accepted by name"; fi
+LEPTON_SHARED_FOLDERS="Music,Videos" assert_status 3 run_mounts
 grep -q 'your Movies folder is set to your home folder' "$work/messages" || fail "no error for named HOME folder"
 diff <(snapshot) "$work/links.good" > /dev/null || fail "links changed by HOME folder error"
 # A relocated folder that isn't there (drive unplugged): not created, link kept.
 mv "$work/media" "$work/media.unplugged"
-run_mounts || fail "unplugged XDG Pictures stopped the launch"
+assert_status 0 run_mounts
 link_is /lepton/shared/Pictures "$ext/Pictures" || fail "unplugged XDG Pictures link removed"
 [[ ! -e "$work/media" ]] || fail "unplugged XDG folder created"
 mv "$work/media.unplugged" "$work/media"
@@ -274,28 +275,28 @@ XDG_MUSIC_DIR="/"
 XDG_PICTURES_DIR="$STEAM_COMPAT_DATA_PATH"
 XDG_VIDEOS_DIR="\$HOME/Videos"
 EOF
-run_mounts || fail "protected XDG folders stopped a default launch"
+assert_status 0 run_mounts
 for n in Documents Download Music Pictures; do not_shared "$n" || fail "protected XDG $n shared"; done
 shared Movies "$HOME/Videos" || fail "Videos not shared next to protected folders"
 [[ "$(grep -c '^WARNING: shared folder' "$work/messages")" == 4 ]] || fail "not every protected XDG folder reported"
-if LEPTON_SHARED_FOLDERS=Documents run_mounts; then fail "XDG /etc accepted by name"; fi
+LEPTON_SHARED_FOLDERS=Documents assert_status 3 run_mounts
 grep -q 'Documents: /etc is a system folder' "$work/messages" || fail "no error for named XDG /etc"
 # XDG_CONFIG_HOME is used when set.
 mkdir -p "$work/xdgconf"; printf 'XDG_MUSIC_DIR="%s"\n' "$HOME/Musik" > "$work/xdgconf/user-dirs.dirs"
-XDG_CONFIG_HOME="$work/xdgconf" LEPTON_SHARED_FOLDERS=Music run_mounts || fail "XDG_CONFIG_HOME launch stopped"
+XDG_CONFIG_HOME="$work/xdgconf" LEPTON_SHARED_FOLDERS=Music assert_status 0 run_mounts
 shared Music "$HOME/Musik" || fail "XDG_CONFIG_HOME not used"
 rm -f "$HOME/.config/user-dirs.dirs"
 
 # --- Music and Pictures used as custom names (round 2 profiles) ---------------
 use_profile 810
 mkdir -p "$work/other/Music"
-LEPTON_SHARED_FOLDERS="~/Music,~/Pictures" run_mounts || fail "custom ~/Music,~/Pictures stopped"
+LEPTON_SHARED_FOLDERS="~/Music,~/Pictures" assert_status 0 run_mounts
 shared Music "$HOME/Music" && shared Pictures "$HOME/Pictures" || fail "custom Music/Pictures"
 # The same profile with the new default: same links, nothing to change.
-run_mounts || fail "custom Music profile with default stopped"
+assert_status 0 run_mounts
 shared Music "$HOME/Music" && ! grep -q 'Music' "$work/messages" || fail "custom Music to default changed it"
 # A path in place of a default folder.
-LEPTON_SHARED_FOLDERS="Documents,Music=$work/other/Music" run_mounts || fail "Music=path stopped"
+LEPTON_SHARED_FOLDERS="Documents,Music=$work/other/Music" assert_status 0 run_mounts
 shared Music "$work/other/Music" && [[ "$(grep -c 'destination=/lepton/shared/Music,' "$work/mounts")" == 1 ]] ||
     fail "Music=path did not replace the default"
 
@@ -305,40 +306,40 @@ books="$HOME/Books"; films="$work/media/USB Drive/Films"; outside="$work/srv/Com
 mkdir -p "$books" "$films" "$outside"
 
 # A single path: shown under its final name.
-LEPTON_SHARED_FOLDERS="$books" run_mounts || fail "single custom path stopped"
+LEPTON_SHARED_FOLDERS="$books" assert_status 0 run_mounts
 shared Books "$books" || fail "Books not shared at /lepton/shared/Books"
 # Naming no default folder keeps all five: folders given are added to them.
 all_defaults_shared || fail "defaults dropped when only a path is listed"
 [[ "$(count_mounts)" == 6 ]] || fail "expected 6 mounts for defaults + Books, got $(count_mounts)"
 grep -qF "Shared folder Books: $books (read-write)" "$work/messages" || fail "no message for custom folder"
 # ~/ is expanded by Lepton (Steam passes it quoted), trailing / ignored.
-LEPTON_SHARED_FOLDERS="~/Books/" run_mounts || fail "~/ path stopped"
+LEPTON_SHARED_FOLDERS="~/Books/" assert_status 0 run_mounts
 shared Books "$books" || fail "~/Books not shared"
 
 # A name alone is a folder in your home; with spaces it is one name.
 mkdir -p "$HOME/My Comics"
-LEPTON_SHARED_FOLDERS="Books, My Comics:ro" run_mounts || fail "bare home folder names stopped"
+LEPTON_SHARED_FOLDERS="Books, My Comics:ro" assert_status 0 run_mounts
 shared Books "$books" && shared "My Comics" "$HOME/My Comics" ro && all_defaults_shared ||
     fail "bare names not shared next to the defaults"
 # none with folders: only those folders.
-LEPTON_SHARED_FOLDERS="none,Books" run_mounts || fail "none,Books stopped"
+LEPTON_SHARED_FOLDERS="none,Books" assert_status 0 run_mounts
 shared Books "$books" || fail "Books not shared with none"
 for d in "${defaults[@]}"; do not_shared "${d%%:*}" || fail "${d%%:*} shared with none,Books"; done
 # A bare name that isn't there stops the launch (it may be a misspelt default).
-if LEPTON_SHARED_FOLDERS="Picture" run_mounts; then fail "missing bare name accepted"; fi
+LEPTON_SHARED_FOLDERS="Picture" assert_status 3 run_mounts
 grep -q "'Picture': there is no folder Picture in your home folder" "$work/messages" || fail "no message for missing bare name"
 # A folder given under a default's name, or the same folder, replaces that
 # default instead of clashing with it.
-LEPTON_SHARED_FOLDERS="~/Downloads" run_mounts || fail "~/Downloads next to the defaults stopped"
+LEPTON_SHARED_FOLDERS="~/Downloads" assert_status 0 run_mounts
 shared Downloads "$HOME/Downloads" && not_shared Download && shared Music "$HOME/Music" ||
     fail "~/Downloads did not replace the default Download"
 mkdir -p "$work/other/Tunes"
-LEPTON_SHARED_FOLDERS="Music=$work/other/Tunes" run_mounts || fail "Music=path next to the defaults stopped"
+LEPTON_SHARED_FOLDERS="Music=$work/other/Tunes" assert_status 0 run_mounts
 shared Music "$work/other/Tunes" && shared Pictures "$HOME/Pictures" &&
     [[ "$(grep -c 'destination=/lepton/shared/Music,' "$work/mounts")" == 1 ]] || fail "Music=path did not replace the implicit Music"
 
 # Mixture of default names and paths, with spaces and outside HOME.
-LEPTON_SHARED_FOLDERS="Downloads, $books ,$films,Strips = $outside" run_mounts || fail "mixed list stopped"
+LEPTON_SHARED_FOLDERS="Downloads, $books ,$films,Strips = $outside" assert_status 0 run_mounts
 shared Download "$HOME/Downloads" || fail "Download not shared in mixed list"
 shared Books "$books" && shared Films "$films" && shared Strips "$outside" || fail "custom folders in mixed list"
 [[ "$(count_mounts)" == 4 ]] || fail "expected 4 shared mounts, got $(count_mounts)"
@@ -353,20 +354,20 @@ shared "Container Storage" "$lib/Container Storage" || fail "library Container S
 ! grep -qE "source=$lib(/obb)?," "$work/mounts" || fail "library folder or obb shared"
 
 # Old space-separated default names still work next to comma-separated paths.
-LEPTON_SHARED_FOLDERS="Documents Videos,$books" run_mounts || fail "spaces + path stopped"
+LEPTON_SHARED_FOLDERS="Documents Videos,$books" assert_status 0 run_mounts
 shared Documents "$HOME/Documents" && shared Movies "$HOME/Videos" && shared Books "$books" ||
     fail "spaces + path mapping"
 not_shared Download || fail "Download linked in spaces + path"
 
 # Repeated launch: same links, same mounts, no stray messages.
 cp "$work/mounts" "$work/mounts.before"; snapshot > "$work/links.before"
-LEPTON_SHARED_FOLDERS="Documents Videos,$books" run_mounts || fail "repeat launch stopped"
+LEPTON_SHARED_FOLDERS="Documents Videos,$books" assert_status 0 run_mounts
 cmp -s "$work/mounts" "$work/mounts.before" || fail "repeat launch changed the mounts"
 diff <(snapshot) "$work/links.before" > /dev/null || fail "repeat launch changed links"
 ! grep -q 'off\|WARNING\|ERROR\|updated' "$work/messages" || fail "repeat launch reported changes"
 
 # Read-only, for a path and a default folder.
-LEPTON_SHARED_FOLDERS="$films:ro,Downloads:RO" run_mounts || fail ":ro stopped"
+LEPTON_SHARED_FOLDERS="$films:ro,Downloads:RO" assert_status 0 run_mounts
 shared Films "$films" ro || fail "Films not read-only"
 shared Download "$HOME/Downloads" ro || fail "Downloads not read-only"
 grep -qF "Shared folder Films: $films (read-only)" "$work/messages" || fail "no read-only message"
@@ -375,11 +376,11 @@ grep -qF "Shared folder Download: $HOME/Downloads (read-only)" "$work/messages" 
 # Changing a mapping: same name, other folder. One link, one mount, new source.
 other="$work/other/Books"; mkdir -p "$other"
 LEPTON_SHARED_FOLDERS="$books" run_mounts
-LEPTON_SHARED_FOLDERS="$other" run_mounts || fail "changing Books stopped"
+LEPTON_SHARED_FOLDERS="$other" assert_status 0 run_mounts
 shared Books "$other" && [[ "$(grep -c 'destination=/lepton/shared/Books,' "$work/mounts")" == 1 ]] || fail "changed Books mapping"
 ! grep -qF "source=$books," "$work/mounts" || fail "old Books source still mounted"
 # Renaming: the old link goes, the new one appears.
-LEPTON_SHARED_FOLDERS="Novels=$books" run_mounts || fail "renaming stopped"
+LEPTON_SHARED_FOLDERS="Novels=$books" assert_status 0 run_mounts
 shared Novels "$books" || fail "Novels not shared"
 [[ ! -e "$ext/Books" && ! -L "$ext/Books" ]] || fail "stale Books link after rename"
 grep -q 'Shared folder off: Books' "$work/messages" || fail "no message for removed Books"
@@ -387,7 +388,7 @@ grep -q 'Shared folder off: Books' "$work/messages" || fail "no message for remo
 echo keep > "$ext/notes.txt"; mkdir -p "$ext/DCIM"; echo photo > "$ext/DCIM/p.jpg"
 ln -s /somewhere/else "$ext/MyLink"; ln -s /lepton/shared/Other "$ext/Odd"
 unset LEPTON_SHARED_FOLDERS
-run_mounts || fail "back to default stopped"
+assert_status 0 run_mounts
 [[ ! -L "$ext/Novels" ]] || fail "Novels link kept after removal"
 all_defaults_shared || fail "defaults not restored"
 [[ "$(count_mounts)" == 5 ]] || fail "custom mounts left after removal"
@@ -397,12 +398,12 @@ link_is /somewhere/else "$ext/MyLink" && link_is /lepton/shared/Other "$ext/Odd"
 
 # A custom name over Android's own folder: empty -> linked; with files -> kept.
 mkdir -p "$HOME/DCIM"
-LEPTON_SHARED_FOLDERS="$HOME/DCIM" run_mounts || fail "DCIM with files stopped the launch"
+LEPTON_SHARED_FOLDERS="$HOME/DCIM" assert_status 0 run_mounts
 [[ -d "$ext/DCIM" && ! -L "$ext/DCIM" && "$(cat "$ext/DCIM/p.jpg")" == photo ]] || fail "Android DCIM changed"
 not_shared DCIM || fail "DCIM mounted though not linked"
 grep -q 'Shared folder DCIM not linked' "$work/messages" || fail "no message for kept DCIM"
 rm -rf -- "$ext/DCIM"; mkdir "$ext/DCIM"
-LEPTON_SHARED_FOLDERS="$HOME/DCIM" run_mounts || fail "DCIM over empty folder stopped"
+LEPTON_SHARED_FOLDERS="$HOME/DCIM" assert_status 0 run_mounts
 shared DCIM "$HOME/DCIM" || fail "empty Android DCIM not replaced"
 LEPTON_SHARED_FOLDERS=none run_mounts; rm -f "$ext/MyLink" "$ext/Odd" "$ext/notes.txt"
 
@@ -410,30 +411,30 @@ LEPTON_SHARED_FOLDERS=none run_mounts; rm -f "$ext/MyLink" "$ext/Odd" "$ext/note
 # nothing else changes; it comes back when the folder does.
 LEPTON_SHARED_FOLDERS="$films,$books" run_mounts
 mv "$work/media" "$work/media.unplugged"
-LEPTON_SHARED_FOLDERS="$films,$books" run_mounts || fail "missing drive stopped the launch"
+LEPTON_SHARED_FOLDERS="$films,$books" assert_status 0 run_mounts
 link_is /lepton/shared/Films "$ext/Films" || fail "missing drive's link removed"
 ! grep -q 'Films' "$work/mounts" || fail "missing folder mounted"
 shared Books "$books" || fail "other folder affected by missing drive"
 grep -q "WARNING: shared folder Films: $films is not there" "$work/messages" || fail "no warning for missing folder"
 # A link to an unplugged drive counts as missing too.
 ln -s "$work/media/USB Drive/Films" "$HOME/FilmsLink"
-LEPTON_SHARED_FOLDERS="$HOME/FilmsLink" run_mounts || fail "dangling host link stopped the launch"
+LEPTON_SHARED_FOLDERS="$HOME/FilmsLink" assert_status 0 run_mounts
 grep -q 'shared folder FilmsLink: .* is not there' "$work/messages" || fail "dangling host link not reported missing"
 mv "$work/media.unplugged" "$work/media"
-LEPTON_SHARED_FOLDERS="$films,$books" run_mounts || fail "reconnected drive stopped"
+LEPTON_SHARED_FOLDERS="$films,$books" assert_status 0 run_mounts
 shared Films "$films" || fail "reconnected drive not shared"
 # A host symlink to a folder: mounted from the real folder, named after the link.
-LEPTON_SHARED_FOLDERS="$HOME/FilmsLink" run_mounts || fail "host symlink stopped"
+LEPTON_SHARED_FOLDERS="$HOME/FilmsLink" assert_status 0 run_mounts
 shared FilmsLink "$films" || fail "host symlink not resolved to its folder"
 # Links inside a shared folder are not followed or mounted.
 ln -s /etc "$films/etc-link"; ln -s "$outside" "$films/comics-link"
-LEPTON_SHARED_FOLDERS="$films" run_mounts || fail "folder with inner links stopped"
+LEPTON_SHARED_FOLDERS="$films" assert_status 0 run_mounts
 shared Films "$films" && ! grep -qE "source=(/etc|$outside)," "$work/mounts" ||
     fail "link inside a shared folder was mounted"
 rm -f "$films/etc-link" "$films/comics-link"
 # A host symlink that leads somewhere protected is refused.
 ln -s "$HOME/.ssh" "$HOME/Keys"
-if LEPTON_SHARED_FOLDERS="$HOME/Keys" run_mounts; then fail "link to ~/.ssh accepted"; fi
+LEPTON_SHARED_FOLDERS="$HOME/Keys" assert_status 3 run_mounts
 grep -q 'hidden folder of your home' "$work/messages" || fail "no error for link to ~/.ssh"
 rm -f "$HOME/FilmsLink" "$HOME/Keys"
 
@@ -463,16 +464,16 @@ for p in / "$HOME" "$work" /home /var/home /mnt /media /var/mnt /run/media /run/
          "$HOME/.ssh" "$HOME/.local/share/Steam" "$HOME/.config" \
          "$work/tool" "$work/tool/images" "$LEPTON_DATA_DIR" "$HOME/.local/share/lepton-compat-data/x" \
          "$STEAM_COMPAT_DATA_PATH" "$STEAM_COMPAT_DATA_PATH/external" "$steam/steamapps"; do
-    if lepton_shared_host_ok "$p" x; then fail "$p accepted"; fi
+    assert_status 1 lepton_shared_host_ok "$p" x
 done
 
 # --- Invalid options: launch stops, nothing at all is changed -----------------
-LEPTON_SHARED_FOLDERS="Documents,$books,$films:ro" run_mounts || fail "baseline for invalid tests"
+LEPTON_SHARED_FOLDERS="Documents,$books,$films:ro" assert_status 0 run_mounts
 snapshot > "$work/links.good"
 mkdir -p "$work/a/Books" "$work/b/Books"; echo x > "$work/file.txt"; mkdir -p "$work/locked"; chmod 000 "$work/locked"
 invalid() {
     local value="$1" expect="$2"
-    if LEPTON_SHARED_FOLDERS="$value" run_mounts; then fail "invalid option accepted: $value"; fi
+    LEPTON_SHARED_FOLDERS="$value" assert_status 3 run_mounts
     grep -qF -- "$expect" "$work/messages" || fail "no '$expect' for: $value"
     grep -q 'Shared folders unchanged' "$work/messages" || fail "no unchanged message for: $value"
     diff <(snapshot) "$work/links.good" > /dev/null || fail "links changed by invalid option: $value"
@@ -509,12 +510,12 @@ invalid "Downloads"$'\n'"$books" "control character"
 if [[ $(id -u) != 0 ]]; then invalid "$work/locked" "don't have permission"; fi
 chmod 755 "$work/locked"
 # Every problem is reported, not just the first.
-LEPTON_SHARED_FOLDERS="Photos,Android=$books,$work/file.txt" run_mounts || true
+LEPTON_SHARED_FOLDERS="Photos,Android=$books,$work/file.txt" assert_status 3 run_mounts
 [[ "$(grep -c 'ERROR: LEPTON_SHARED_FOLDERS' "$work/messages")" == 3 ]] || fail "not every problem reported"
 # A foreign link where a custom folder goes is found before anything changes.
 LEPTON_SHARED_FOLDERS="Documents,$books" run_mounts
 ln -s /elsewhere "$ext/Films"
-if LEPTON_SHARED_FOLDERS="$films" run_mounts; then fail "foreign Films link replaced"; fi
+LEPTON_SHARED_FOLDERS="$films" assert_status 3 run_mounts
 link_is /elsewhere "$ext/Films" || fail "foreign Films link changed"
 shared Documents "$HOME/Documents" && link_is /lepton/shared/Books "$ext/Books" ||
     fail "other links changed before the foreign-link stop"
@@ -525,11 +526,11 @@ unset STEAM_COMPAT_LIBRARY_PATHS LEPTON_SHARED_FOLDERS
 export STEAM_COMPAT_DATA_PATH="$work/lepton-compat-data/org.example.game"
 mkdir -p "$STEAM_COMPAT_DATA_PATH"
 ext="$STEAM_COMPAT_DATA_PATH/external"
-run_mounts || fail "lepton-play profile stopped"
+assert_status 0 run_mounts
 mounted "$ext" || fail "lepton-play external not mounted (dangling /data/media/0)"
 link_is "$ext" "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0" || fail "lepton-play media/0 link"
 all_defaults_shared || fail "lepton-play default folders"
-LEPTON_SHARED_FOLDERS="Music,$books" run_mounts || fail "lepton-play custom stopped"
+LEPTON_SHARED_FOLDERS="Music,$books" assert_status 0 run_mounts
 shared Music "$HOME/Music" && shared Books "$books" || fail "lepton-play custom folders"
 
 # A profile under /mnt or /tmp is hidden by Android's tmpfs: it is mounted
@@ -539,20 +540,20 @@ mkdir -p "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media"
 ext="$STEAM_COMPAT_DATA_PATH/external"
 mkdir -p "$ext"; printf 'kept\n' > "$ext/keep.txt"
 ln -s -- "$ext" "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0"
-run_mounts || fail "hidden-path profile stopped"
+assert_status 0 run_mounts
 mounted_at "$ext" /lepton/profile-external || fail "hidden-path profile not aliased"
 ! mounted "$ext" || fail "hidden-path profile mounted where Android hides it"
 link_is /lepton/profile-external "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0" || fail "hidden-path link not moved"
 grep -qx kept "$ext/keep.txt" || fail "hidden-path profile files changed"
 for alias in /lepton/shared/x /lepton/managed-obb /lepton; do
-    if LEPTON_PROFILE_EXTERNAL_STORAGE="$alias" run_mounts; then fail "overlapping alias $alias accepted"; fi
+    LEPTON_PROFILE_EXTERNAL_STORAGE="$alias" assert_status 3 run_mounts
 done
 
 # The experimental /lepton alias (run-apk.sh) keeps its own mount only.
 export STEAM_COMPAT_DATA_PATH="$work/lepton-compat-data/org.example.alias"
 mkdir -p "$STEAM_COMPAT_DATA_PATH"
 ext="$STEAM_COMPAT_DATA_PATH/external"
-LEPTON_PROFILE_EXTERNAL_STORAGE=/lepton/profile-external run_mounts || fail "alias profile stopped"
+LEPTON_PROFILE_EXTERNAL_STORAGE=/lepton/profile-external assert_status 0 run_mounts
 grep -qxF -- "type=bind,source=$ext,destination=/lepton/profile-external,rw" "$work/mounts" || fail "alias mount"
 ! mounted "$ext" || fail "alias profile also mounted at host path"
 link_is /lepton/profile-external "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0" || fail "alias media/0 link"
@@ -566,7 +567,7 @@ storage="$LEPTON_LIBRARY_ROOT/Container Storage"
 mkdir -p "$storage" "$LEPTON_LIBRARY_ROOT/org.example.game/obb"
 touch "$LEPTON_LIBRARY_ROOT/org.example.game/org.example.game.apk"
 ln -s "$books" "$storage/nested-link"
-LEPTON_SHARED_FOLDERS=none run_mounts || fail "managed storage stopped with optional sharing off"
+LEPTON_SHARED_FOLDERS=none assert_status 0 run_mounts
 shared "Container Storage" "$storage" || fail "common storage missing"
 [[ "$(count_mounts)" == 1 ]] || fail "optional or nested folders were mounted"
 ! grep -qF "source=$LEPTON_LIBRARY_ROOT," "$work/mounts" || fail "entire library was exposed"
@@ -582,7 +583,7 @@ ext="$STEAM_COMPAT_DATA_PATH/external"
 printf 'kept
 ' > "$ext/keep.txt"
 ln -sfnT -- "$ext" "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0"
-LEPTON_PROFILE_EXTERNAL_STORAGE= LEPTON_SHARED_FOLDERS=none run_mounts || fail "configured alias profile stopped"
+LEPTON_PROFILE_EXTERNAL_STORAGE= LEPTON_SHARED_FOLDERS=none assert_status 0 run_mounts
 mounted_at "$ext" /lepton/profile-external || fail "common storage profile alias missing"
 link_is /lepton/profile-external "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0" || fail "legacy alias not replaced"
 grep -qx kept "$ext/keep.txt" || fail "existing profile storage was changed"
@@ -595,7 +596,7 @@ export STEAM_COMPAT_DATA_PATH="$LEPTON_LIBRARY_ROOT/compatdata/org.example.game"
 mkdir -p "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media" "$STEAM_COMPAT_DATA_PATH/external"
 printf 'in library\n' > "$STEAM_COMPAT_DATA_PATH/external/keep.txt"
 ext="$STEAM_COMPAT_DATA_PATH/external"
-run_mounts || fail "launch with the profile in the library stopped"
+assert_status 0 run_mounts
 shared "Container Storage" "$storage" || fail "Container Storage missing for a profile in the library"
 shared Documents "$HOME/Documents" || fail "default folders missing for a profile in the library"
 ! grep -qF "source=$LEPTON_LIBRARY_ROOT," "$work/mounts" || fail "entire library was exposed"
@@ -609,12 +610,12 @@ invalid "Game=$STEAM_COMPAT_DATA_PATH/external" "holds Lepton's own data"
 for misplaced in "$LEPTON_LIBRARY_ROOT/org.example.game/profile" "$LEPTON_LIBRARY_ROOT/compatdata/a/b" \
                  "$LEPTON_LIBRARY_ROOT"; do
     mkdir -p "$misplaced"
-    if STEAM_COMPAT_DATA_PATH="$misplaced" run_mounts; then fail "profile accepted at $misplaced"; fi
+    STEAM_COMPAT_DATA_PATH="$misplaced" assert_status 3 run_mounts
     grep -q 'Android Library must be outside' "$work/messages" || fail "unclear refusal for $misplaced"
 done
 (
     is_sysbake() { return 0; }
-    LEPTON_SHARED_FOLDERS=none run_mounts || fail "sysbake mount setup stopped"
+    LEPTON_SHARED_FOLDERS=none assert_status 0 run_mounts
     [[ "$(count_mounts)" == 0 ]] || fail "sysbake received a shared-folder mount"
 )
 echo "PASS: managed Container Storage, optional override, reserved name, protected library, leptron run profile inside the library, and sysbake exclusion"

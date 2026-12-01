@@ -2,6 +2,7 @@
 # Disposable host fixtures: exercise real persistence functions, no Android boot.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$repo/tests/lib/assert-status.sh"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"; [[ -z "${LEPTON_PREFIX:-}" ]] || rm -rf -- "$LEPTON_PREFIX"' EXIT
 for fn in profile_has_no_mounts should_keep_app_data remove_baked_workdirs lepton_runtime_fingerprint existing_app_profile check_kept_app_data \
@@ -25,7 +26,7 @@ done
 for fn in google_play_mode lepton_session_name; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/google_games.sh")"
 done
-for fn in safe_storage_link continue_boot_after_bake; do
+for fn in safe_storage_link lepton_tell_player_shared continue_boot_after_bake; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/mounting.sh")"
 done
 print() { printf '%s' "$*"; }
@@ -95,7 +96,15 @@ mknod "$baked/app_overlay/OtherGame-arm64.apk" c 0 0
 extract_app_hash > "$baked/app_hash"
 touch "$baked/app_install_complete"
 assert_saved() { [[ "$(cat "$save")" == 'board=2048;level=7' && "$(cat "$STEAM_COMPAT_DATA_PATH/external/save")" == shared ]]; }
-refuses() { if check_kept_app_data; then echo 'FAIL: unsafe reuse accepted'; exit 1; fi; [[ -z "$APP_REUSE_VALIDATED" ]]; assert_saved; }
+refuses() {
+    assert_status 1 check_kept_app_data
+    # Also check the process-local reuse flag. The strict invocation above
+    # verifies failures before this intentional status capture disables -e.
+    local status=0
+    check_kept_app_data || status=$?
+    [[ "$status" == 1 && -z "$APP_REUSE_VALIDATED" ]]
+    assert_saved
+}
 # Exercise the launcher's actual teardown body for session lengths and a signal.
 eval "$(sed -n '/^        function teardown()/,/^        }/p' "$repo/compat_tool/lepton")"
 eval "$(sed -n '/^        function handle_signal()/,/^        }/p' "$repo/compat_tool/lepton")"
@@ -207,7 +216,7 @@ uninherit_lepton_lock() { :; }
 adb_port() { echo 5555; }
 apk_path_in_container() { return 1; }
 podman_attach() { :; }
-if install_app; then echo 'FAIL: install failure not returned'; exit 1; fi
+assert_status 1 install_app
 assert_saved
 # continue_boot must never reset private storage.
 continue_boot_after_bake; assert_saved
@@ -227,30 +236,32 @@ MOUNTED=yes remove_baked_workdirs
 # are retained. No recursive deletion or symlink following.
 safe_storage_link "$STEAM_COMPAT_DATA_PATH/external" "$work/link"
 safe_storage_link "$STEAM_COMPAT_DATA_PATH/external" "$work/link"
-! safe_storage_link /other "$work/link"
+msg assert_status 1 safe_storage_link /other "$work/link"
+grep -q "a link in its Android shared storage" "$work/dialog"
+[[ "$(readlink -- "$work/link")" == "$STEAM_COMPAT_DATA_PATH/external" ]]
 mkdir "$work/real"; echo irreplaceable > "$work/real/save"
-! safe_storage_link /other "$work/real"
+msg assert_status 1 safe_storage_link /other "$work/real"
+grep -q "a file or folder is in the way" "$work/dialog"
 [[ "$(cat "$work/real/save")" == irreplaceable ]]
 # No implicit reset, no active reset; explicit reset only targets this baked dir.
-! clear_baked_app_data error
-CONTAINER_EXISTS=0 RUNNING=true LEPTON_RESET_APP_DATA=true check_kept_app_data && exit 1
+assert_status 1 clear_baked_app_data error
+CONTAINER_EXISTS=0 RUNNING=true LEPTON_RESET_APP_DATA=true msg assert_status 1 check_kept_app_data
+grep -q "is still running, so its data was not reset. Nothing was deleted." "$work/dialog"
 assert_saved
 # The shared reset refuses a profile it cannot certainly reset (here a link
 # where Lepton keeps a folder): nothing is deleted, the launch stops.
 mkdir -p "$work/elsewhere-internal"; echo precious > "$work/elsewhere-internal/keep"
 ln -s "$work/elsewhere-internal" "$STEAM_COMPAT_DATA_PATH/internal"
-if LEPTON_RESET_APP_DATA=true check_kept_app_data; then
-    echo 'FAIL: refused reset accepted'; exit 1
-fi
+LEPTON_RESET_APP_DATA=true msg assert_status 1 check_kept_app_data
+grep -q "data was not reset: .*not a real folder" "$work/dialog"
 assert_saved
 [[ "$(cat "$work/elsewhere-internal/keep")" == precious ]]
 rm "$STEAM_COMPAT_DATA_PATH/internal"
 [[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
 # A failure in the helper is a failed reset, never a launch.
 lepton_library_helper() { return 1; }
-if LEPTON_RESET_APP_DATA=true check_kept_app_data; then
-    echo 'FAIL: failed reset accepted'; exit 1
-fi
+LEPTON_RESET_APP_DATA=true msg assert_status 1 check_kept_app_data
+grep -q "data was not reset" "$work/dialog"
 assert_saved
 lepton_library_helper() { python3 -E "$repo/compat_tool/tools/android-library-runtime" "$@"; }
 mkdir -p "$work/compatdata/456/baked"; echo neighbour > "$work/compatdata/456/baked/save"

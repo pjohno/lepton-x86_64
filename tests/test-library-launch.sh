@@ -6,6 +6,7 @@
 # library's drive is missing, and nothing is created at its location.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+source "$repo/tests/lib/assert-status.sh"
 work="$(mktemp -d)"
 work="$(realpath -e -- "$work")"
 trap 'rm -rf -- "$work"' EXIT
@@ -77,7 +78,8 @@ for target in "$download" "" "$HOME/.local/share/Steam/steamapps/common/G/game.a
     grep -q 'Container Storage not shared this launch: Android Library unavailable' <<< "$out" ||
         fail "unavailable Container Storage not logged"
 done
-if out="$(resolve "$managed")"; then fail "managed launch continued without its library"; fi
+assert_status 3 resolve "$managed" > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'DIE: This game is in the Android Library, which is not available' <<< "$out" || fail "unclear managed error: $out"
 grep -q 'Reconnect its drive' "$work/popup" || fail "no actionable popup"
 [[ ! -e "$work/SD Card" ]] || fail "a replacement library location was created"
@@ -85,7 +87,7 @@ grep -q 'Reconnect its drive' "$work/popup" || fail "no actionable popup"
 # A mount point left behind by the drive is not the library either.
 mkdir -p "$library"
 out="$(resolve "$download")" && grep -qx 'root=' <<< "$out" || fail "empty mount point used as library"
-if resolve "$managed" > /dev/null; then fail "empty mount point accepted for a managed launch"; fi
+assert_status 3 resolve "$managed" > /dev/null
 [[ -z "$(ls -A "$library")" ]] || fail "files created at the empty mount point"
 rm -rf "$work/SD Card"
 
@@ -139,9 +141,9 @@ mkdir -p "$profile"
 (source "$LEPTON_DIR/android_library.sh"; lepton_managed_profile "$profile" existing) || fail "legacy profile refused"
 printf '{"schema_version": 1, "package": "org.example.game", "installed": null, "pending": null}\n' \
     > "$profile/lepton-managed.json"
-if out="$(source "$LEPTON_DIR/android_library.sh"; lepton_managed_profile "$profile" existing)"; then
-    fail "managed profile reused by an unmanaged launch"
-fi
+source "$LEPTON_DIR/android_library.sh"
+assert_status 3 lepton_managed_profile "$profile" existing > "$work/refusal"
+out="$(cat "$work/refusal")"
 grep -q 'belongs to an Android Library app' <<< "$out" || fail "unclear managed-profile error"
 
 echo "PASS: managed launches need the library; unmanaged, Steam and Google Play launches continue without Container Storage; nothing created on a missing drive; reconnection; damaged settings; managed profile reuse; interrupted library update finished at launch"
