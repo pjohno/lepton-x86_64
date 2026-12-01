@@ -107,13 +107,13 @@ The installer also adds these entries to the application menu and the desktop:
 Open **Leptron: Tool Update**. It lists the releases published on
 GitHub and offers:
 
-- **Update** an installed version when a newer release exists. During the alpha
-  period, alpha releases count as updates.
-- **Install the latest alpha** (preselected during the alpha period), or **the
-  latest stable release**. If none of that kind has been published yet, it says
-  so.
+- **Update** an installed version when a newer release exists. An installed
+  prerelease (alpha or beta) is offered newer prereleases too.
+- **Install the latest prerelease** (preselected until the first stable
+  release; currently the beta), or **the latest stable release**. If none of
+  that kind has been published yet, it says so.
 - **Choose from all published versions.** Each version shows its date, whether
-  it's an alpha, its size, and whether it is signed.
+  it's a prerelease, its size, and whether it is signed.
 - **Repair an existing installation:** reinstall the same version over it.
 - **Manage installs:** opens **Leptron: Manage Installs**.
 

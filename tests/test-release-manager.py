@@ -202,20 +202,43 @@ class Releases(Base):
         unflagged, _ = M.parse_releases([self.publish("v0.4.0-alpha", bundle_files("v0.4.0-alpha"))])
         self.assertTrue(unflagged[0].prerelease)
 
-    def test_pagination_and_alpha_default(self):
-        page1 = [self.publish("v0.1.0", bundle_files("v0.1.0"))]
-        page2 = [self.publish("v0.2.0-alpha", bundle_files("v0.2.0-alpha"), prerelease=True)]
+    def test_pagination_and_prerelease_default(self):
+        page1 = [self.publish("v0.1.0", bundle_files("v0.1.0")),
+                 self.publish("v0.3.0-alpha", bundle_files("v0.3.0-alpha"), prerelease=True)]
+        page2 = [self.publish("v0.4.0-beta.1", bundle_files("v0.4.0-beta.1"), prerelease=True)]
         self.transport.pages = {M.API: (page1, "https://api.github.com/page2"),
                                 "https://api.github.com/page2": (page2, None)}
         releases, _ = M.fetch_releases(self.transport)
-        self.assertEqual([r.tag for r in releases], ["v0.2.0-alpha", "v0.1.0"])
+        self.assertEqual([r.tag for r in releases], ["v0.4.0-beta.1", "v0.3.0-alpha", "v0.1.0"])
         ui = FakeUI(answers=[None])
         with mock.patch.object(M, "installed_tools", return_value=[]):
             with self.assertRaises(M.Cancelled):
                 M.main_menu(ui, self.transport)
-        self.assertEqual(ui.last_rows[0][0], "alpha")  # alpha preselected during the alpha period
-        self.assertIn("v0.2.0-alpha", ui.last_rows[0][1])
+        # Until the first stable release the newest prerelease is preselected.
+        self.assertEqual(ui.last_rows[0][0], "prerelease")
+        self.assertIn("v0.4.0-beta.1", ui.last_rows[0][1])
+        self.assertIn("(prerelease,", ui.last_rows[0][1])
+        self.assertNotIn("alpha", ui.last_rows[0][1].replace("v0.3.0-alpha", ""))
         self.assertIn("v0.1.0", ui.last_rows[1][1])
+
+    def test_beta_follows_alpha(self):
+        """An alpha install is offered the beta: SemVer orders v0.4.0-beta.1
+        after every v0.3 and v0.4 alpha, and before v0.4.0."""
+        tags = ["v0.4.0", "v0.4.0-beta.1", "v0.4.0-beta.0", "v0.4.0-alpha", "v0.3.0-alpha", "v0.4.0-beta.10",
+                "v0.4.0-rc.1"]
+        ordered = [str(v) for v in sorted(M.parse_version(t) for t in tags)]
+        self.assertEqual(ordered, ["v0.3.0-alpha", "v0.4.0-alpha", "v0.4.0-beta.0", "v0.4.0-beta.1",
+                                   "v0.4.0-beta.10", "v0.4.0-rc.1", "v0.4.0"])
+        releases, _ = M.parse_releases([self.publish(t, bundle_files(t), prerelease=True)
+                                        for t in ("v0.3.0-alpha", "v0.4.0-beta.1")])
+        installed = {"variant": "base", "version": M.parse_version("v0.3.0-alpha")}
+        self.assertEqual(M.update_for(installed, releases).tag, "v0.4.0-beta.1")
+        self.assertEqual(M.packaged_tool_id("v0.4.0-beta.1"), "lepton_x86_64_v0_4_0_beta_1")
+
+    def test_manager_version_is_raised_with_every_change_since_the_alpha(self):
+        # The installer replaces the shared copy when its version is not
+        # lower, so a later v0.3.0-alpha install (version 3) must not win.
+        self.assertGreaterEqual(M.MANAGER_VERSION, 4)
 
     def test_missing_category_is_explained(self):
         self.transport.pages = {M.API: ([self.publish("v0.1.0-alpha", bundle_files("v0.1.0-alpha"),
