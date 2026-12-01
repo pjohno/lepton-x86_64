@@ -338,10 +338,12 @@ install -m 755 "$repo/compat_tool/tools/lepton-google-play-gui" \
 install -m 755 "$repo/compat_tool/tools/lepton-release-manager" \
     "$tmp/payload/compat_tool/tools/lepton-release-manager"
 # The Leptron icon for the desktop and menu entries the installer adds, and
-# its badged variants for the utilities (install, update, manage, check).
+# its badged variants for the utilities (install, update, manage, check) and
+# for the Google tools of GApps installs. Every bundle carries them, so a
+# GApps bundle customised from the base bundle has them too.
 install -D -m 644 "$repo/extra/artwork/leptron-icon-black.svg" \
     "$tmp/payload/compat_tool/artwork/leptron-icon.svg"
-for badge in add update manage check; do
+for badge in add update manage check google-add google-signin google-play google-artwork; do
     install -m 644 "$repo/extra/artwork/utilities/leptron-$badge-black.svg" \
         "$tmp/payload/compat_tool/artwork/leptron-$badge.svg"
 done

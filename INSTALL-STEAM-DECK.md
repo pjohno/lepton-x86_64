@@ -2,8 +2,10 @@
 
 This guide gets Android games running from Steam on a Steam Deck with AMD
 hardware graphics. Leptron installs the **Lepton** compatibility tool, so
-Steam, the desktop shortcuts and this guide call it Lepton; the `leptron`
-command manages your Android apps. There are two ways to install:
+Steam and this guide call the runtime Lepton; the `leptron` command and the
+five **Leptron:** desktop utilities manage your Android apps. Leptron is in
+beta: the Steam Deck is the main target, and desktop Linux is experimental.
+There are two ways to install:
 
 - **[From GitHub Releases](#install-from-github-releases)**: for most people. No
   SSH, Git or developer tools are needed.
@@ -47,7 +49,7 @@ for Fedora, host requirements and the Gamescope debugging override.
 ## Install from GitHub Releases
 
 Releases are published at <https://github.com/pjohno/lepton-x86_64/releases>.
-Each release of version `VERSION` (for example `v0.1.0-alpha`) has these files:
+Each release of version `VERSION` (for example `v0.4.0-beta.1`) has these files:
 
 | File | Purpose |
 | --- | --- |
@@ -107,13 +109,13 @@ The installer also adds these entries to the application menu and the desktop:
 Open **Leptron: Tool Update**. It lists the releases published on
 GitHub and offers:
 
-- **Update** an installed version when a newer release exists. During the alpha
-  period, alpha releases count as updates.
-- **Install the latest alpha** (preselected during the alpha period), or **the
-  latest stable release**. If none of that kind has been published yet, it says
-  so.
+- **Update** an installed version when a newer release exists. An installed
+  prerelease (alpha or beta) is offered newer prereleases too.
+- **Install the latest prerelease** (preselected until the first stable
+  release; currently the beta), or **the latest stable release**. If none of
+  that kind has been published yet, it says so.
 - **Choose from all published versions.** Each version shows its date, whether
-  it's an alpha, its size, and whether it is signed.
+  it's a prerelease, its size, and whether it is signed.
 - **Repair an existing installation:** reinstall the same version over it.
 - **Manage installs:** opens **Leptron: Manage Installs**.
 
@@ -245,10 +247,10 @@ The installer:
    overwrite unless asked to replace), or with `--steam-compat` to
    `~/.steam/root/compatibilitytools.d/<install directory>` (see
    [below](#installing-into-steams-compatibility-tool-folder-optional));
-4. registers the Steam compatibility tool **lepton base-20261104 x86_64 (community)**.
+4. registers the Steam compatibility tool, for example **lepton v0.4.0-beta.1 x86_64 (community)**.
    The version comes first so it shows in Steam's narrow menus; bundles with
    GApps, NDK or Widevine add them after it, for example
-   **lepton v0.2.0-alpha x86_64 (community, GApps + NDK)**;
+   **lepton v0.4.0-beta.1 x86_64 (community, GApps + NDK)**;
 5. writes `~/.config/lepton-x86_64/<tool id>.env` and makes it the default;
 6. links `leptron` into `~/.local/bin`, the only command it puts on your
    `PATH`, and the tools the menu entries use (`lepton-add-game`,
@@ -260,9 +262,11 @@ The installer:
    application menu (Games), with the
    Leptron icon (Install Game, Check Graphics and Manage Installs carry a +,
    display or spanner badge; Leptron: Tool Update an up-and-down arrow); GApps
-   bundles also add **Lepton: Add Google game**, **Lepton: Google sign-in**,
-   **Lepton: Add Google Play to Steam** and **Lepton: Google Play artwork**
-   (see [GAPPS.md](GAPPS.md));
+   bundles also add **Leptron: Add Google Game**, **Leptron: Google Sign-in**,
+   **Leptron: Add Google Play to Steam** and **Leptron: Google Play Artwork**,
+   each named with the bundle (for example "Leptron: Add Google Game
+   (v0.4.0-beta.1-gapps)") and with the Leptron icon carrying a G and the
+   tool's badge (see [GAPPS.md](GAPPS.md));
 8. GApps bundles only: in a window opened for you, if Google Play is not yet in
    Steam, asks **Would you like to add Google Play to your Steam library?**
    ([Google Play in Steam](GAPPS.md#google-play-in-steam)). Declining changes
@@ -402,7 +406,7 @@ tool, like a manually installed GE-Proton:
 
 ```text
 ~/.steam/root/compatibilitytools.d/
-└── lepton_x86_64_v0_2_0_alpha/
+└── lepton_x86_64_v0_4_0_beta_1/
     ├── compatibilitytool.vdf      # registers the tool ("install_path" ".")
     ├── toolmanifest.vdf           # starts ./lepton-x86_64-entry %verb%
     ├── lepton-x86_64-entry        # forwards to compat_tool/lepton-x86_64-entry
@@ -707,11 +711,15 @@ Lepton bundle: no Java and no Android SDK.
 `~/.config/lepton-x86_64/android-library.json`. Keep the drive mounted at
 the same path; Steam shortcuts point to the APK inside it. Choose a location
 outside Steam's library folders and Lepton's profile folders. The library
-holds the APKs, OBB files, per-app settings and Container Storage, but no
-Android profiles. A Steam shortcut's profile stays in
-`steamapps/compatdata/<AppID>`, and `leptron run` uses
-`~/.local/share/lepton-compat-data/<package>`. Each is a separate Android
-installation and updates when it next launches.
+holds the APKs, OBB files, per-app settings, Container Storage and the
+profiles of `leptron run`, in `compatdata/<package>`. A Steam shortcut's
+profile stays in Steam's `steamapps/compatdata/<AppID>`. Each is a separate
+Android installation and updates when it next launches. `leptron run
+--data-root DIR` uses `DIR/<package>` instead. A `leptron run` profile made
+before v0.4.0-beta.1 in `~/.local/share/lepton-compat-data/<package>` is
+used where it is if it belongs to this library and app, and nothing is
+moved. If Leptron can't tell, `leptron run` stops and explains how to choose
+with `--data-root`.
 
 **Library on an SD card.** The card must use a Linux filesystem: ext4, which
 is what SteamOS's own Format SD card uses, or btrfs. A FAT32, exFAT or NTFS
@@ -762,9 +770,15 @@ shortcut in Steam once you no longer need it. A profile created by the
 library can't be launched from a copy of the APK outside it, and Lepton says
 so instead of changing it.
 
-**Steam and standalone launches.** A game's Steam shortcut and `leptron run`
-use the same library APK but separate Android profiles, so their saves and
-settings are separate. Updates reach each profile on its next launch.
+**Steam and standalone launches.** Adding a game to Steam (Install Game, or
+`leptron add-to-steam`) and playing it without Steam (`leptron run`) are two
+alternatives; neither needs the other. They use the same library APK but
+separate Android profiles: Steam's `steamapps/compatdata/<AppID>` and the
+library's `compatdata/<package>`. Their saves, settings, installed app data
+and Google sign-ins are separate, and adding a game you played with `leptron
+run` to Steam starts a new profile rather than moving or sharing the old one.
+An update made in the library reaches each profile on its next launch. Both
+show in **Leptron: Manage Games** and `leptron profiles list`.
 
 ## Removing games, Android data and the library
 
@@ -816,7 +830,10 @@ In a terminal, add `--dry-run` to any of these commands to see the list
 without changing anything. Without `--yes`, the command asks before going
 ahead. `leptron profiles list` shows the profile IDs; profiles of a Steam
 shortcut are `steam-<AppID>`, and those of `leptron run` are
-`standalone-<package>`.
+`standalone-<package>`, with a short suffix when the same package has
+profiles in more than one place (two libraries, or the library and the old
+location). Profiles of a library on a removed SD card are not listed and are
+never changed.
 
 ### Safety
 

@@ -106,7 +106,7 @@ commit (the bundle records the commit and whether the tree was clean):
 ```bash
 bash image-14/scripts/internal/deploy-compat-x86_64.sh --package-only --execute \
   --stage-dir "$VALIDATED_STAGE" --bundle-dir "$RELEASE_BUNDLE_DIR" \
-  --bundle-id v0.1.1-alpha
+  --bundle-id v0.4.0-beta.1
 ```
 
 This refreshes host runtime scripts and injected launcher hooks in a temporary
@@ -253,10 +253,18 @@ Workspaces, stages, Google inputs, signing keys and credentials never are.
 
 ## First stable release
 
-The release manager preselects the newest alpha while `ALPHA_PERIOD = True`
-in `compat_tool/tools/lepton-release-manager`. Set it to `False` (and raise
-`MANAGER_VERSION`) in the commit for the first stable release, so stable
-releases become the default choice.
+The release manager preselects the newest prerelease (alpha, beta or rc)
+while `PRERELEASE_PERIOD = True` in `compat_tool/tools/lepton-release-manager`.
+Set it to `False` (and raise `MANAGER_VERSION`) in the commit for the first
+stable release, so stable releases become the default choice.
+
+Raise `MANAGER_VERSION` whenever the release manager changes. Every bundle's
+installer replaces the shared copy in `~/.local/share/lepton-release-manager`
+unless the installed copy's version is higher, so an unchanged number lets an
+older bundle installed later put its older copy back. Version 4 is the first
+after v0.3.0-alpha (version 3). Released managers find later releases by
+their tags and asset names (`lepton-x86_64-TAG.tar.gz`, `.sha256`,
+`.install.sh`, `.sha256.sig`), so keep both unchanged.
 
 ## Release signing
 

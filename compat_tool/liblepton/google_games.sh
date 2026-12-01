@@ -55,7 +55,7 @@ function prepare_launch_file()
         die "The Google Play launcher needs a Steam launch (STEAM_COMPAT_DATA_PATH)."
     [[ -f "${FILE}" && -r "${FILE}" ]] ||
         die "Cannot read the Google Play launch file: ${FILE}" \
-            "Add Google Play to Steam again with \"Lepton: Add Google Play to Steam\"."
+            "Add Google Play to Steam again with \"Leptron: Add Google Play to Steam\"."
     PACKAGE="$(sed -n 's/^package=\([A-Za-z0-9_.]*\)[[:space:]]*$/\1/p' -- "${FILE}" | head -n 1)"
     [[ "${PACKAGE}" == "${PLAY_STORE_PACKAGE}" ]] ||
         die "Unsupported launch file (only Google Play can be opened this way): ${FILE}"

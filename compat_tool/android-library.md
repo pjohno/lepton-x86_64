@@ -65,6 +65,7 @@ an APK you already play creates a separate profile.
 ```text
 ROOT/.lepton-library.json        identity marker, matched against the settings file
 ROOT/Container Storage/          common folder
+ROOT/compatdata/PACKAGE/         leptron run's Android profile (reserved; not an app)
 ROOT/PACKAGE/PACKAGE.apk|.apkm   active APK, the stable Steam shortcut target
 ROOT/PACKAGE/config.json         active metadata and the user's per-app settings
 ROOT/PACKAGE/obb/                versioned OBB files
@@ -309,7 +310,11 @@ Discovery looks in the following places:
 - `compatdata/` of every Steam library in `libraryfolders.vdf`, including
   SD cards. A library whose drive is missing is reported, and nothing in it
   is listed or changed.
-- `~/.local/share/lepton-compat-data/` (`leptron run`).
+- `compatdata/` of every connected library (configured or used before):
+  `leptron run`'s profiles since v0.4.0-beta.1. Each entry is checked on its
+  own. A link is not followed, and the folder is never deleted as a whole.
+- `~/.local/share/lepton-compat-data/`: `leptron run`'s profiles from
+  earlier versions, still found and still used.
 - Every profile named by a receipt (`.profiles/`) of a connected library:
   the configured one, any library used before
   (`~/.config/lepton-x86_64/android-libraries.json`, kept by `forget`) and
@@ -359,6 +364,7 @@ Games only explains it and opens it in the file manager.
 | `google-play` | The Google Play shortcut's target, or its fixed AppID (`crc32('"<target>"Google Play (Lepton)') \| 0x80000000`) when the shortcut is gone | Shared: every Play Store game and the sign-in. Never orphaned; reset or remove needs `--shared` |
 | `steam-game` | `compatdata/<AppID>` with a store AppID (below 2³¹) | Steam manages these: never orphaned |
 | `legacy` | `internal/<package>` or `baked/app_mount_dir` | Shortcuts made before the library, straight to an APK |
+| `google-game` | Add Google Game's record file `lepton-google-game` beside Lepton's folders (GApps installs) | A game with its own Google sign-in, outside the library. `reset` keeps the record (Google Sign-in lists the game by it); `remove` deletes it too |
 | `unknown` | None of these | For example a profile whose first launch was interrupted, or one that was reset |
 
 **Orphans.** A profile is called orphaned only on positive evidence, and only
@@ -401,6 +407,51 @@ checks again that nothing is mounted anywhere inside each folder it deletes
 from, so nothing is deleted if the mount is still there. Otherwise the
 refusal suggests restarting the Deck, which clears leftover mounts. Nothing
 is ever unmounted by force.
+
+### leptron run's profiles in the library
+
+Steam launches keep their profile in Steam's `compatdata/<AppID>`.
+`leptron run` and `leptron apply` pass `lepton-play --data-root
+ROOT/compatdata` (`standalone_data_root` in `leptron`), so their profile is
+`ROOT/compatdata/PACKAGE`. Both choose the same way:
+
+1. `--data-root DIR` given: `DIR`, as before.
+2. `ROOT/compatdata/PACKAGE` exists: the library's.
+3. Otherwise, a profile in the old default
+   `~/.local/share/lepton-compat-data/PACKAGE` is looked at, and never moved:
+   - its receipt (`baked/lepton-managed.json`) names this package and this
+     library's ID, or this library's `.profiles/` receipt names that folder:
+     it is used where it is, and the launch says so;
+   - its receipt names another library: the library's own new profile is
+     used, and the old one is left alone;
+   - anything else (no receipt, a damaged one, no library recorded):
+     `leptron run` and `apply` stop, change nothing, and print the two
+     `--data-root` choices.
+4. No profile anywhere: the library's.
+
+`lepton-play` creates `ROOT/compatdata` (mode 0700, no inherited ACL) and
+refuses it if it is a link or not the user's. The launcher normally refuses a
+profile inside the library, so that no Steam folder or profile mount can
+expose the library. It allows exactly `ROOT/compatdata/PACKAGE`, a real
+folder, because of a profile it mounts only `external/` and its overlay
+layers. Every other overlap, and any profile elsewhere in the library, is
+still refused. Shared folders can never hold the library, its `compatdata`
+or a profile.
+
+Profile management treats `compatdata` as reserved. Discovery scans the
+`compatdata` of every connected library (the configured one, and those used
+before), entry by entry, as well as the old location. It finds profiles whose
+app or receipt has gone. Their IDs are `standalone-PACKAGE`, with a hash
+suffix when the same package has profiles in several places. Profiles of a
+library on a removed card are not listed. `status --json` reports their disk
+use as `profiles_size`, separate from `apps_size` and `storage_size`.
+`uninstall` keeps them, and `--purge` removes those of the app.
+`library reset|remove` remove every profile that belongs to the library,
+including those of apps uninstalled before. `library remove` then removes
+`compatdata` only if it is empty. The folder is never deleted as a whole:
+ambiguous profiles, links and other files in it are kept. The shader cache
+(`~/.cache/lepton-shadercache/PACKAGE`) is shared by every `leptron run`
+profile of a package, so it is deleted only with the last of them.
 
 ### Operations
 
@@ -545,7 +596,8 @@ data was reset". A failure later in the same launch replaces the notice.
 - `deck-clean-slate.sh --game-data` stays self-contained, because it must
   work with broken installs and it removes them. It uses the same
   identification rule and deletes only Lepton's folders, but it scans only
-  Steam's main library and `lepton-compat-data`.
+  Steam's main library and `lepton-compat-data`, not a library's
+  `compatdata`.
 
 ## Launcher changes outside the library
 

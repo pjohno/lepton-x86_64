@@ -169,7 +169,7 @@ reset; UI=kdialog USERS="$U1	123	Player One
 $U2	456	
 " LIST_PICK="$U2" NO_ON='Optional: Steam library artwork' run
 grep -qx -- "--google-play --userdata $U2" "$work/log"
-[[ "$(tr '\n' '|' < "$work/ui.radiolist")" == "--title|Lepton: Google Play|--radiolist|Add Google Play for which Steam account?|$U1|Player One (account ID 123)|off|$U2|Steam account ID 456|off|" ]]
+[[ "$(tr '\n' '|' < "$work/ui.radiolist")" == "--title|Leptron: Add Google Play to Steam|--radiolist|Add Google Play for which Steam account?|$U1|Player One (account ID 123)|off|$U2|Steam account ID 456|off|" ]]
 # Artwork later for the second account: the prompt says so and the import names it.
 reset; printf '%s\t-\t\n%s\t3000000002\tGoogle Play (Lepton)\t\n' "$U1" "$U2" > "$work/status"
 picks CANCEL CANCEL CANCEL CANCEL "$work/home/Downloads/icon.png"

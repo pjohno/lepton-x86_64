@@ -70,8 +70,8 @@ the Play Store:
 - Steam's **Stop** ends Android.
 - Next time, your games, sign-in and saves are still there.
 
-If you skipped it, add it later with **Lepton: Add Google Play to Steam**, and
-artwork with **Lepton: Google Play artwork**.
+If you skipped it, add it later with **Leptron: Add Google Play to Steam**, and
+artwork with **Leptron: Google Play Artwork**.
 
 Games installed this way share the Google Play shortcut's Android data. Games
 added with **Leptron: Install Game** have their own. Not every Play Store

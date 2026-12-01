@@ -91,7 +91,7 @@ launcher app, only Android's own Play Store and home screen.
   Update**), it asks **Would you like to add Google Play to your Steam
   library?** Declining changes nothing else; the bundle is installed either way.
   It asks only if no Google Play shortcut exists yet, so updates don't ask again.
-- **Later:** double-tap **Lepton: Add Google Play to Steam (<bundle>)**, or in a
+- **Later:** double-tap **Leptron: Add Google Play to Steam (<bundle>)**, or in a
   terminal, with Steam exited:
 
   ```bash
@@ -101,7 +101,7 @@ launcher app, only Android's own Play Store and home screen.
   Add `--dry-run` to check first (this works while Steam runs). With several
   Steam accounts, add `--userdata ~/.steam/root/userdata/<account ID>`;
   without it the command lists the accounts and stops. The desktop tools
-  (Google Play and **Lepton: Add Google game**) show a list of the accounts, by
+  (Google Play and **Leptron: Add Google Game**) show a list of the accounts, by
   profile name and account ID, when there is more than one.
 
 Steam must be **fully closed** while its library is changed. Lepton asks you to
@@ -165,9 +165,18 @@ with a different Android image refuses to start Google Play: it keeps the data
 and shows which installed tool created it. Select that tool in **Properties >
 Compatibility** to continue. Lepton never resets, migrates or repairs the
 profile by itself. There is no migration between Android builds yet. The only
-way to change images is the explicit reset (`LEPTON_RESET_APP_DATA=true`, see
-the [launch options](README.md#launch-options)), which **deletes every game
-installed through Google Play, their saves and the sign-in**.
+way to change images is an explicit reset (`LEPTON_RESET_APP_DATA=true`, see
+the [launch options](README.md#launch-options), or **Leptron: Manage Games**),
+which **deletes every game installed through Google Play, their saves and the
+sign-in**.
+
+**Leptron: Manage Games** lists this profile as "SHARED: Google Play and every
+game installed from it". "Find and clean orphaned profiles" never offers it,
+even when its shortcut was deleted. Resetting or deleting it asks a second
+time, saying that it holds every game installed from Google Play, their
+saves and the Google sign-in (`leptron profiles reset|remove` need
+`--shared`). It is never offered in "Delete several profiles". While the
+Android Library is available, Google Play shares its Container Storage too.
 
 ### Artwork (optional)
 
@@ -176,7 +185,7 @@ for example from <https://www.steamgriddb.com/game/5451976> (respect each
 image's licence), then import them:
 
 - right after adding Google Play (the tool offers it), or later with
-  **Lepton: Google Play artwork (<bundle>)**, which does not recreate the
+  **Leptron: Google Play Artwork (<bundle>)**, which does not recreate the
   shortcut.
 
 One file is chosen per kind, and Cancel skips a kind:
@@ -251,15 +260,36 @@ they were performed on a Deck.
 
 ## Registration, install/play, then Gaming Mode
 
-**Tap-only (recommended).** GApps installs put two icons on the desktop:
+**Tap-only (recommended).** GApps installs put four entries on the desktop
+and in the menu, each named with the bundle so several GApps installs can be
+told apart: **Leptron: Add Google Game**, **Leptron: Google Sign-in**,
+**Leptron: Add Google Play to Steam** and **Leptron: Google Play Artwork**.
+Their icons are the Leptron icon with a G and the tool's badge (+, a person,
+a play triangle, a picture). Bundles made before v0.4.0-beta.1 keep the
+generic system icons. Installing or updating a GApps bundle replaces its own
+entries; removing it (Leptron: Manage Installs) removes only its own. The two
+for Google games:
 
-- **Lepton: Add Google game (<bundle>)**: pick the game (`.apk` or `.apkm`) and
+- **Leptron: Add Google Game (<bundle>)**: pick the game (`.apk` or `.apkm`) and
   confirm its name. Step 1 opens Android in a window, installs the game and
   shows the Play Store: sign in to Google and tap **Done**. Step 2 opens the
   game: check it and tap **Done**. Step 3 asks you to exit Steam, then adds a
   normal Steam shortcut. If Google says the device is not certified, the dialog
   shows the GSF ID to register at google.com/android/uncertified.
-- **Lepton: Google sign-in (<bundle>)**: sign in again for a Google game.
+- **Leptron: Google Sign-in (<bundle>)**: sign in again for a Google game.
+
+**Limitation in v0.4.0-beta.1: Add Google Game bypasses the Android Library.**
+It installs the game from the file you pick, in the shortcut's own profile,
+not in the library, so the library's data-preserving updates and `leptron
+update` do not apply to it, and the downloaded file must stay where it is.
+Container Storage is shared with it like with every other game while the
+library is available. To update such a game, use the Play
+Store inside it, or add the newer file again with Add Google Game. Leptron:
+Manage Games lists these profiles as "Google game (Add Google Game, outside
+the library)" and can reset or delete them: reset keeps the game's entry for
+Google Sign-in, delete removes it too. A library game that needs Google
+services can be played with a GApps tool selected in its Properties >
+Compatibility, but its Google sign-in is then done inside the game.
 
 Google games use the **normal Steam launch path**, like every other game. Their
 installed app, saved data and Google sign-in live in the shortcut's Steam

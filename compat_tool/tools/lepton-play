@@ -30,7 +30,8 @@ Options:
   --tool ID|DIR      Lepton install to use (default: the install containing
                      this command, else ~/.config/lepton-x86_64/default.env)
   --data-root DIR    Parent of the per-game folders
-                     (default: ~/.local/share/lepton-compat-data)
+                     (default: ~/.local/share/lepton-compat-data; leptron run
+                     and apply pass the Android Library's compatdata)
   --shared-folders LIST
                      Override optional folder sharing for this launch
   --dry-run          Print the tool, package and folders; change nothing

@@ -1,15 +1,41 @@
-# Release validation: Leptron and the Android Library
+# Release validation: Leptron v0.4.0-beta.1
+
+The candidate is branch `release/v0.4.0-beta`: `main` with the Android
+Library (PR #44), library and profile management (PR #45), the launch option
+reset and stale-profile cleanup (PR #46), and the release fixes below.
+`v0.4.0-beta.0` was built from `main` for internal hardware testing on Steam
+Deck, AMD and Intel.
 
 Use a disposable library and profiles. Keep the logs, package versions,
 Steam AppIDs and bundle checksums with the release review. Move the final
-results into the pull request before merging.
+results into the pull request before merging. **Nothing below is a hardware
+pass unless a result is recorded with its bundle ID.**
 
-Functionality is frozen for this release candidate: what follows is
-validation. The checklist is [at the end](#release-validation-checklist).
+Functionality is frozen: what follows is validation. The checklist is
+[at the end](#release-validation-checklist).
 
-## Changes in this release candidate
+## Changes since v0.4.0-beta.0
 
-Since `v0.4.0-leptron-1`, the last bundle tested on hardware:
+| Change | Commit | Automated coverage | Hardware |
+| --- | --- | --- | --- |
+| `leptron run` profiles: a symbolic link at `~/.cache/lepton-shadercache/PACKAGE` was resolved, so its target (any folder) was planned for deletion as "shader cache". Only the cache folder's location is resolved now; a link is kept | `13fc729` | `test-profile-management.py` (`test_a_linked_shader_cache_is_never_followed`; failed before the fix) | Checklist H |
+| `library reset`/`remove` also remove the profiles of apps uninstalled earlier; before, they were left behind and, once the library was forgotten, never offered by clean | `13fc729` | `test-profile-management.py` (`test_reset_includes_…`, `test_remove_includes_…`; failed before the fix) | Checklist H |
+| Tool Update: prerelease wording (the beta is preselected until the first stable release), `MANAGER_VERSION` 4 so a later alpha install cannot put the older manager back | `ba5f8db` | `test-release-manager.py` (beta after alpha, update offered to an alpha install, version); the v0.3.0-alpha manager was run against a v0.4.0-beta.1 release list (below) | Checklist I |
+| GApps entries renamed **Leptron: Add Google Game**, **Google Sign-in**, **Add Google Play to Steam**, **Google Play Artwork** (bundle suffix kept), with new icons (G badge and +, person, play, picture; light, dark, black; SVG and PNG), in every bundle; older bundles keep generic icons | this branch | `test-deploy-packaging.sh` (icons in the archive and installed; names and icons of the four entries; reinstall without duplicates; two GApps bundles and the base bundle side by side; removing one keeps the others' entries), `test-release-install.sh`, `test-google-play-gui.sh` (dialog title) | Checklist J |
+| `lepton-customize` dropped `compat_tool/artwork`, so customised (GApps, NDK) bundles had no Leptron icons and their installer put generic icons back on the shared entries | this branch | `test-customize.py` (artwork kept in the stage; failed before the fix) | Checklist J |
+| Add Google Game profiles listed as `google-game`; remove deletes their record file, reset keeps it | this branch | `test-profile-management.py` (`test_google_games_are_…`) | Checklist J |
+| `leptron run`/`apply` keep the profile in `<library>/compatdata/<package>`; an old-location profile that belongs to the library is used in place, an uncertain one stops with the `--data-root` choices; `--data-root` still wins. Discovery, IDs, sizes, clean, purge and library reset/remove cover library `compatdata`, never deleting it as a whole. The launcher allows exactly that profile location inside the library | this branch | `test-android-library.py` (`test_run_and_apply_choose_the_same_profile`: every selection case, a library path with a space), `test-profile-management.py` (`LibraryProfileTests`: three profiles of one package, two libraries, sizes, uninstalled app, clean, purge, reset/remove with ambiguous, linked and unrelated entries, disconnected card, linked `compatdata`), `test-shared-folders.sh` (mounts and refusals with the profile in the library; misplaced profiles refused) | Checklist K |
+| Release notes, documentation | this branch | — | — |
+
+The launch option reset for library games (`c54cd8c`) and stale-profile
+cleanup in Manage Games (`f044ab0`) were in `main` after beta.0 was built.
+A package-only bundle of them on the beta.0 stage was installed on a Steam
+Deck and briefly checked (2026-12-01): the new code was confirmed installed
+and "seemed to work". That is not yet a recorded pass of checklists E and H.
+
+## Changes since v0.4.0-leptron-1
+
+The bundle tested on hardware before beta.0:
 
 | Change | Commit | Automated coverage | Hardware |
 | --- | --- | --- | --- |
@@ -22,8 +48,8 @@ Since `v0.4.0-leptron-1`, the last bundle tested on hardware:
 | Install Game installs into the Android Library | `1290dee` | `test-install-game-gui.py`: the real GUI, `leptron`, library and `lepton-add-game` with scripted dialogs | Checklists C, D, E |
 | Unmanaged shortcuts no longer created; docs present one system | `b012a00` | `test-add-game-tool-selection.py` (refused outside the library; library apps and `--unmanaged`), `test-library-launch.sh` (legacy launches) | Checklist F |
 | A new library is refused at a drive's top folder (also with `--yes`), with the corrected path; Install Game offers `Android_Library` inside; `list`/`status` ignore unrelated package-like names | `c107645` | `test-android-library.py` (empty and occupied mount points, `--yes`, `--dry-run --json`, custom names, an existing top-level library still listed, adopted and forgotten, unrelated items ignored, damaged and interrupted entries reported), `test-install-game-gui.py` (SD card top folder declined and accepted) | Checklist B |
-| `LEPTON_RESET_APP_DATA=true` resets Android Library games (was refused) through the same reset as `leptron profiles reset`; a notice when the game closes says to remove the option; folders owned by subordinate IDs are moved in Podman's namespace (also fixes `profiles reset`/`remove` on the Deck) | this branch | `test-launch-reset.sh` (real launcher functions and runtime helper: library files, splits, OBBs, Container Storage, shortcut, artwork and other profiles kept; refused while running, mounted, busy, unavailable, linked, under `apply`, without Podman; option left enabled), `test-profile-management.py` (same result as `profiles reset`; refusals; rename fallback), `test-keep-app-data.sh`, `test-persistence-subuid.sh` (real Podman, subordinate-UID folders) | Checklist E |
-| Manage Games: profiles of earlier releases recognised (Lepton 3 and pre-fingerprint layouts); "needs your check" vs "NOT SAFE TO DELETE" with reasons; Open folder; Delete it anyway (`--force`) after a warning; Delete several profiles (one plan); leftover mounts of stopped containers; processes named | this branch | `test-profile-management.py` (`LegacyProfileTests`, look-alikes, several IDs, mount recovery and the whole-folder mount check), `test-manage-games-gui.py` (unsafe opened never deleted, warning declined and accepted, several with zenity and kdialog) | Checklist H |
+| `LEPTON_RESET_APP_DATA=true` resets Android Library games (was refused) through the same reset as `leptron profiles reset`; a notice when the game closes says to remove the option; folders owned by subordinate IDs are moved in Podman's namespace (also fixes `profiles reset`/`remove` on the Deck) | `c54cd8c` | `test-launch-reset.sh` (real launcher functions and runtime helper: library files, splits, OBBs, Container Storage, shortcut, artwork and other profiles kept; refused while running, mounted, busy, unavailable, linked, under `apply`, without Podman; option left enabled), `test-profile-management.py` (same result as `profiles reset`; refusals; rename fallback), `test-keep-app-data.sh`, `test-persistence-subuid.sh` (real Podman, subordinate-UID folders) | Checklist E |
+| Manage Games: profiles of earlier releases recognised (Lepton 3 and pre-fingerprint layouts); "needs your check" vs "NOT SAFE TO DELETE" with reasons; Open folder; Delete it anyway (`--force`) after a warning; Delete several profiles (one plan); leftover mounts of stopped containers; processes named | `f044ab0` | `test-profile-management.py` (`LegacyProfileTests`, look-alikes, several IDs, mount recovery and the whole-folder mount check), `test-manage-games-gui.py` (unsafe opened never deleted, warning declined and accepted, several with zenity and kdialog) | Checklist H |
 
 ### Automated results (2026-11-30, at `b012a00` with this commit's test update)
 
@@ -190,13 +216,17 @@ Run on a Steam Deck (SteamOS, Gaming and Desktop Mode) unless marked. Record
 pass or fail, with the bundle ID, in the pull request.
 
 **A. Installation and upgrade**
-- Fresh install on a Deck that never had Lepton: the four Leptron entries on
-  the desktop and in the menu, with the Leptron icon; only `leptron` in
+- Fresh install on a Deck that never had Lepton: the five Leptron entries
+  (Install Game, Manage Games, Tool Update, Check Graphics, Manage Installs)
+  on the desktop and in the menu, with their icons; only `leptron` in
   `~/.local/bin`.
 - Upgrade over a Deck with `v0.3.0` or `v0.4.0-leptron-1`: the old Lepton
   entries are replaced, not duplicated; existing games still launch.
 - Leptron: Tool Update, Check Graphics and Manage Installs open and work;
   Manage Installs removes an older install and keeps game data.
+- Fedora AMD and Fedora Intel (experimental desktop): install with
+  `--install-profile local-desktop`; Check Graphics reports the expected
+  driver; one library game launches and keeps its saves.
 
 **B. Library location**
 - First Install Game with the default `~/Android_Library`.
@@ -270,9 +300,9 @@ pass or fail, with the bundle ID, in the pull request.
 - KDE Plasma (kdialog) and GNOME (zenity): Install Game end to end,
   including the account list with two accounts.
 
-## After this release: profile and library management
+## Profile and library management
 
-On the `feature/library-management` branch, not in this release candidate:
+Part of this release (PR #45 and #46):
 `leptron profiles list|info|reset|remove|clean`, `uninstall
 --remove-profiles|--remove-shortcuts|--remove-artwork|--purge`,
 `remove-from-steam`, `library reset|remove [--path]`, `list --json`, sizes in
@@ -338,3 +368,62 @@ On the `feature/library-management` branch, not in this release candidate:
   including one needing a check; one warning, one list, one confirmation;
   only those go. A running game, Google Play and unsafe folders are not
   offered.
+
+**I. Tool Update and the beta (after the draft release exists, before publishing)**
+- On a Deck with `v0.3.0-alpha` installed, open its **Tool Update** (version 3):
+  the draft is not offered. After publishing as a prerelease, it lists
+  `v0.4.0-beta.1` first, preselected, and offers it as the update of the
+  alpha install. Installing replaces Tool Update with version 4 (title
+  "Leptron: Tool Update", "Install the latest prerelease (beta)").
+- Afterwards, installing the `v0.3.0-alpha` bundle again (alongside) keeps
+  Tool Update at version 4.
+- Automated so far (2026-12-01): the `v0.3.0-alpha` manager code, given a
+  release list with `v0.2.0-alpha`, `v0.3.0-alpha` and `v0.4.0-beta.1`,
+  discovered all three, preselected `v0.4.0-beta.1`, offered it as the update
+  of both alpha installs, and expects the same asset names as this release's
+  tooling. Its installer arguments (`--new`, `--into`, `--steam-compat`,
+  `--pause`) are still accepted.
+
+**J. GApps bundle (one you built yourself; Google files never go into the base release)**
+- Customise the beta.1 base bundle into a GApps bundle (`lepton-customize`)
+  and install it beside the base install: four entries named **Leptron: Add
+  Google Game / Google Sign-in / Add Google Play to Steam / Google Play
+  Artwork (<bundle>)**, with the G icons, on the desktop and in the menu; the
+  base install's five entries keep their Leptron icons.
+- Install it again (update): still four Google entries, not eight.
+- Install a second GApps bundle: its four entries are added, named with its
+  bundle. Remove one with Manage Installs: only its entries go.
+- Install a GApps bundle made before beta.1: generic icons on its Google
+  entries, no errors.
+- With the GApps tool selected, a library game installs and plays from
+  Steam; Container Storage is visible in it and in Google Play.
+- Manage Games: Google Play is listed as SHARED, never offered by "Find and
+  clean" or "Delete several profiles", and asks a second time before reset
+  or delete. A game added with Add Google Game is listed as a Google game;
+  reset keeps it in Google Sign-in's list; delete removes it from there.
+- Existing Google Play and Add Google Game shortcuts after upgrading: the
+  same AppIDs, artwork and saves; the sign-in is kept when the runtime
+  fingerprint is unchanged.
+
+**K. `leptron run` profiles in the library (Deck and one desktop)**
+- With the library in `~/Android_Library`: `leptron run <game>` creates
+  `~/Android_Library/compatdata/<package>`; play, quit, run again: saves
+  kept. `leptron apply` after `leptron update` updates that same profile
+  (check `leptron info`: one standalone receipt).
+- Library on an ext4 SD card in a folder with a space: the same; remove the
+  card: `leptron run` stops with the reconnect message; Manage Games no
+  longer lists that profile and offers nothing for it; reinsert.
+- A Deck with a `leptron run` profile from beta.0 in
+  `~/.local/share/lepton-compat-data/<package>`: `leptron run` says it is
+  using the existing profile and the saves are there; nothing is created in
+  the library. Remove that profile's receipt by hand (disposable copy):
+  `leptron run` stops with the two `--data-root` choices.
+- `leptron run <game> --data-root ~/elsewhere`: uses `~/elsewhere/<package>`.
+- Manage Games: the profile shows as `leptron run`, with its size; reset and
+  delete work; "Find and clean" offers it after `leptron uninstall` of the
+  game; the library page shows "leptron run data". Reset and remove the
+  library: `compatdata` goes only when empty.
+- Shared folders and Container Storage visible in a `leptron run` game whose
+  profile is in the library; `LEPTON_SHARED_FOLDERS` naming the library is
+  refused.
+- Steam shortcuts and their `compatdata` are unchanged throughout.

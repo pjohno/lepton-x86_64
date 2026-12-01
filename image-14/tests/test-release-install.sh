@@ -142,7 +142,7 @@ check(icon.read_bytes() == (repo / "extra/artwork/leptron-icon-black.svg").read_
 ICONS = {"lepton-x86_64-add-game": "add", "lepton-x86_64-gpu-check": "check",
          "lepton-x86_64-manage-installs": "manage", "lepton-x86_64-manage-games": "icon",
          "lepton-release-manager": "update"}
-for badge in ("add", "update", "manage", "check"):
+for badge in ("add", "update", "manage", "check", "google-add", "google-signin", "google-play", "google-artwork"):
     check((share / ("lepton-release-manager/leptron-%s.svg" % badge)).read_bytes() ==
           (repo / ("extra/artwork/utilities/leptron-%s-black.svg" % badge)).read_bytes(), "%s icon installed" % badge)
 

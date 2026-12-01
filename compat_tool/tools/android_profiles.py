@@ -37,8 +37,10 @@ import lepton_steam as steam_files
 
 FINGERPRINT = "lepton-runtime-fingerprint"
 RECEIPT = "lepton-managed.json"
-# What the launcher creates in a profile folder. Nothing else there is ours.
+# What the launcher creates in a profile folder. Nothing else there is ours,
+# except Add Google Game's record of the game (GApps installs), a small file.
 OWNED = ("baked", "internal", "external", "lepton-apkm", "media0")
+GOOGLE_GAME = "lepton-google-game"
 TRASH = ".lepton-removing"
 # Files Proton keeps in compatdata. A folder holding them is not only ours.
 PROTON = ("pfx", "version", "config_info", "tracked_files", "pfx.lock")
@@ -473,7 +475,7 @@ def identify(directory):
     except PermissionError:
         problem = "the folder cannot be read"
         return {"owned": [], "identified": False, "problems": [problem], "blockers": [problem], "trash": False,
-                "fingerprint": None, "managed": None, "others": [], "evidence": None}
+                "fingerprint": None, "managed": None, "others": [], "evidence": None, "google_game": False}
     except OSError:
         return None
     owned = sorted(names & set(OWNED))
@@ -511,10 +513,12 @@ def identify(directory):
     elif not trash and "baked" not in owned:
         problems.append("it has no baked/ folder with a Lepton runtime fingerprint (only " +
                         ", ".join(f"{name}/" for name in owned) + ")")
-    others = sorted(names - set(OWNED) - {TRASH})
+    google_game = GOOGLE_GAME in names and (directory / GOOGLE_GAME).is_file() and \
+        not (directory / GOOGLE_GAME).is_symlink()
+    others = sorted(names - set(OWNED) - {TRASH} - ({GOOGLE_GAME} if google_game else set()))
     problems = blockers + problems
     return {"owned": owned, "trash": trash, "fingerprint": fingerprint, "managed": managed, "problems": problems,
-            "blockers": blockers, "evidence": evidence,
+            "blockers": blockers, "evidence": evidence, "google_game": google_game,
             "identified": not problems and (evidence is not None or trash), "others": others}
 
 
@@ -560,8 +564,17 @@ def candidates(env, index):
                 for child in sorted(compat.iterdir(), key=lambda path: path.name):
                     if child.name.isdigit() and is_real_dir(child):
                         yield child, "steam", apps
-    root = standalone_root()
-    if is_real_dir(root):
+    # leptron run's profiles: in each connected library's compatdata (the
+    # default since v0.4.0-beta.1), and in the old default location. Each
+    # entry is checked on its own; a library's compatdata folder itself is
+    # never a profile, and a link there is not followed.
+    roots = [standalone_root()]
+    for library in env.known:
+        if library["available"] and library.get("path"):
+            roots.append(Path(library["path"]) / lib.PROFILES)
+    for root in roots:
+        if not is_real_dir(root):
+            continue
         with contextlib.suppress(OSError):
             for child in sorted(root.iterdir()):
                 if is_real_dir(child):
@@ -586,6 +599,8 @@ def describe(directory, location, steam_library, env, index, owners):
         kind = "library"
     elif google_play:
         kind = "google-play"
+    elif found["google_game"]:
+        kind = "google-game"  # Add Google Game: its own profile, outside the library
     elif appid is not None and appid < steam_files.SHORTCUT_APPID:
         kind = "steam-game"
     elif package:
@@ -627,7 +642,7 @@ def describe(directory, location, steam_library, env, index, owners):
         "launch": "steam" if location == "steam" else "standalone", "package": package, "name": name or package,
         "identified": found["identified"], "problems": found["problems"], "blockers": found["blockers"],
         "evidence": found["evidence"], "owned": found["owned"],
-        "other_files": found["others"], "fingerprint": found["fingerprint"],
+        "other_files": found["others"], "google_game": found["google_game"], "fingerprint": found["fingerprint"],
         "tool": env.tool(found["fingerprint"]) if found["fingerprint"] else None,
         "library": library, "receipts": index.get(str(path), []),
         "shortcuts": shortcuts, "shortcut_exists": (bool(shortcuts) if env.shortcuts_complete else None)
@@ -712,6 +727,12 @@ def discover(env):
         if profile is not None:
             profiles.append(profile)
     assign_ids(profiles)
+    # leptron run profiles of one package (in several libraries, or the old
+    # location) share one shader cache: it goes only with the last of them.
+    for profile in profiles:
+        profile["shader_cache_shared"] = profile["location"] == "standalone" and sum(
+            1 for other in profiles if other["location"] == "standalone"
+            and Path(other["path"]).name == Path(profile["path"]).name) > 1
     return profiles, [{"receipt": str(receipt), "profile": profile} for receipt, profile in stale]
 
 
@@ -829,13 +850,23 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
             plan.delete(path / name, path, {"baked": "Android data, installed app and accounts",
                                             "external": "the profile's shared storage",
                                             "internal": "app data"}.get(name, "Lepton files"))
+        if profile.get("google_game"):
+            # Reset keeps it: Google Sign-in lists the game by it.
+            plan.delete(path / GOOGLE_GAME, path, "Add Google Game's record of the game")
         for name in profile["other_files"]:
             plan.keep(path / name, "not created by Lepton")
         plan.add("rmdir", path=str(path), label="the profile folder, if nothing else is in it")
         if profile["location"] == "standalone":
-            shaders = Path(os.path.realpath(standalone_shaders() / path.name))
-            if is_real_dir(shaders):
-                plan.delete(shaders, shaders.parent, "shader cache")
+            # Only the cache folder's location is resolved, never the app's
+            # entry in it: a link there leads to something not Lepton's.
+            root = Path(os.path.realpath(standalone_shaders()))
+            shaders = root / path.name
+            if profile.get("shader_cache_shared"):
+                plan.keep(shaders, "shader cache, shared with another leptron run profile of the same app")
+            elif is_real_dir(shaders):
+                plan.delete(shaders, root, "shader cache")
+            elif os.path.lexists(shaders):
+                plan.keep(shaders, "not a real folder (a symbolic link is never followed)")
     for receipt in profile["receipts"]:
         plan.add("receipt", path=receipt)
     if profile["shortcuts"] and mode == "remove":
@@ -1014,10 +1045,19 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
     if os.path.realpath(root) != str(root) or Path(root).is_symlink():
         plan.refuse(f"{root} must be given as a real path, without symbolic links")
         return plan
+    packages = set()
     for directory in lib.app_entries(root):
         package = directory.name
+        packages.add(package)
         app_actions(plan, env, profiles, root, library_id, package, True, not keep_shortcuts, not keep_shortcuts,
                     keep_shortcuts)
+    # Profiles of apps uninstalled before (uninstall keeps them). Left here,
+    # they would outlive the library: once it is forgotten they count as
+    # "library not connected" and clean never takes them.
+    belong, _ = managed_profiles_of(profiles, library_id)
+    for profile in belong:
+        if profile["package"] not in packages:
+            profile_actions(plan, profile, env, "remove")
     storage = root / lib.STORAGE
     if delete_storage:
         with contextlib.suppress(OSError):
@@ -1031,6 +1071,12 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
         for entry in sorted(Path(root).iterdir()):
             if entry.name == TRASH or ROOT_TEMPORARY.fullmatch(entry.name):
                 plan.delete(entry, root, "leftovers of an interrupted library operation")
+            elif entry.name == lib.PROFILES and is_real_dir(entry):
+                # leptron run's profiles, each removed above when it belongs to
+                # this library; never deleted as a whole.
+                if mode == "remove":
+                    plan.add("rmdir", path=str(entry), label="the leptron run profiles folder, if nothing else "
+                                                             "is in it")
             elif entry.name in (lib.MARKER, lib.STORAGE) or lib.is_app_entry(entry):
                 continue
             else:

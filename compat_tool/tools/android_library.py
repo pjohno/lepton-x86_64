@@ -41,6 +41,9 @@ PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 DIGEST = re.compile(r"[a-f0-9]{64}")
 SIGNER = re.compile(r"(?im)^Signer (?:#\d+|\(minSdkVersion=[^\r\n]+\)) certificate SHA-256 digest: ([a-f0-9]{64})[ \t]*$")
 STORAGE = "Container Storage"
+# leptron run's Android profiles: ROOT/compatdata/PACKAGE. Reserved: it is
+# not an app (no package name), and never deleted as a whole.
+PROFILES = "compatdata"
 MARKER = ".lepton-library.json"
 CANDIDATE = ".candidate"
 JOURNAL = ".update"

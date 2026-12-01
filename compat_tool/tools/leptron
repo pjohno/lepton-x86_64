@@ -206,13 +206,17 @@ def location_report(found, sizes=False):
     except lib.Unavailable as exc:
         reason = str(exc)
     report = dict(configured=True, path=str(root), available=reason is None, reason=reason,
-                  default=str(DEFAULT_LIBRARY), apps_size=None, storage_size=None)
+                  default=str(DEFAULT_LIBRARY), apps_size=None, storage_size=None, profiles_size=None)
     if reason is None and sizes:
         # The library's own folders only: a library at the top of a drive
         # shares it with other files, which are not the library's.
         import android_profiles as profiles
         report["apps_size"] = sum(profiles.disk_usage(directory)[0] for directory in lib.app_entries(root))
         report["storage_size"] = profiles.disk_usage(root / lib.STORAGE)[0]
+        # leptron run's profiles in the library (0 when there are none yet);
+        # Steam profiles live in Steam's compatdata and are not counted here.
+        compat = root / lib.PROFILES
+        report["profiles_size"] = profiles.disk_usage(compat)[0] if profiles.is_real_dir(compat) else 0
     return report
 
 
@@ -297,6 +301,7 @@ def print_status(found):
     if available:
         print(f"Android Library:   {root} (available)")
         print(f"Container Storage: {root / lib.STORAGE} (shared with every Lepton profile)")
+        print(f"leptron run data:  {root / lib.PROFILES}/<package>")
     try:
         tool = lib.apksigner()
     except ValueError as exc:
@@ -391,6 +396,52 @@ def apps_report(root):
     return apps
 
 
+def standalone_data_root(root, package):
+    """The --data-root for leptron run and apply: ROOT/compatdata, so the
+    profile is ROOT/compatdata/PACKAGE. A profile made before, in the old
+    default ~/.local/share/lepton-compat-data/PACKAGE, is used instead while
+    the library has none, if it positively belongs to this library and app;
+    one that belongs elsewhere is left alone; an uncertain one stops with
+    the choices. Nothing is moved or deleted. Returns (data root, note)."""
+    import android_profiles as profiles
+    library_root = root / lib.PROFILES
+    if os.path.lexists(library_root / package):
+        return library_root, None
+    old_root = profiles.standalone_root()
+    old = old_root / package
+    if not os.path.lexists(old):
+        return library_root, None
+    library_id = lib.marker_id(root)
+    reason = None
+    try:
+        receipt = lib.read_json(old / "baked" / profiles.RECEIPT)
+        if receipt.get("package") != package:
+            reason = f"its Android Library receipt names {receipt.get('package')}"
+        else:
+            recorded = (receipt.get("library") or {}).get("id") if isinstance(receipt.get("library"), dict) else None
+            if recorded and recorded == library_id:
+                return old_root, (f"Using the existing profile {old}, made before leptron run kept profiles in the "
+                                  "library. Its saves stay there; nothing was moved.")
+            if recorded:
+                return library_root, (f"Note: the profile {old} belongs to another Android Library and is kept. "
+                                      f"This library's profile is {library_root / package}.")
+            named = {item.get("profile") for item in lib.profile_receipts(root / package)}
+            if str(Path(os.path.realpath(old))) in named or str(old) in named:
+                return old_root, (f"Using the existing profile {old}, made before leptron run kept profiles in the "
+                                  "library. Its saves stay there; nothing was moved.")
+            reason = "it does not record which Android Library it belongs to"
+    except FileNotFoundError:
+        reason = "it was not made by the Android Library (no receipt)"
+    except (OSError, ValueError) as exc:
+        reason = f"its receipt cannot be read ({exc})"
+    raise ValueError(
+        f"An earlier leptron run profile of {package} is at {old}, but Leptron cannot tell whether it belongs "
+        f"to this library: {reason}. Nothing was changed.\n"
+        f"  To keep using it:            leptron run {package} --data-root '{old_root}'\n"
+        f"  To start afresh in the library: leptron run {package} --data-root '{library_root}'\n"
+        "Starting afresh keeps the old profile; Leptron: Manage Games can delete it later.")
+
+
 def describe_profile(profile):
     """One profile, for profiles info."""
     import android_profiles as profiles
@@ -433,6 +484,7 @@ def describe_profile(profile):
 
 
 PROFILE_TYPES = {"library": "Android Library app", "legacy": "sideloaded APK (before the library)",
+                 "google-game": "Google game (Add Google Game, outside the library)",
                  "google-play": "Google Play (all games installed from Google Play)",
                  "steam-game": "Steam game", "unknown": "unknown app"}
 PROFILE_STATUS = {"ok": "in use by a shortcut or app", "orphaned": "ORPHANED", "in-use": "running",
@@ -654,7 +706,10 @@ def main():
                                 help="All of the above: reclaim all storage the app uses")
         if name in {"run", "apply"}:
             action.add_argument("--tool")
-            action.add_argument("--data-root", type=Path)
+            action.add_argument("--data-root", type=Path,
+                                help="Folder holding the app's profile folder (default: the library's "
+                                     "compatdata, or an earlier profile of this library in "
+                                     "~/.local/share/lepton-compat-data)")
             action.add_argument("--shared-folders")
         if name == "add-to-steam":
             action.add_argument("--name")
@@ -838,6 +893,12 @@ def main():
         elif cmd == "config":
             edit_config(args, root, directory, config)
         else:
+            if cmd in {"apply", "run"} and args.data_root is None:
+                # run and apply choose the same profile: the library's, unless
+                # --data-root names another.
+                args.data_root, note = standalone_data_root(root, args.package)
+                if note:
+                    print(note, file=sys.stderr)
             tool = lib.TOOLS / ("lepton-play" if cmd in {"apply", "run"} else "lepton-add-game")
             interpreter = sys.executable if cmd == "add-to-steam" else "bash"
             argv = [interpreter, str(tool), str(apk)]
