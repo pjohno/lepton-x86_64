@@ -108,7 +108,10 @@ class LibraryCase(unittest.TestCase):
         lib.promote_candidate(self.root / package)
 
     def cli(self, *args, check=True):
-        return subprocess.run([str(tools / "leptron"), *args], text=True, capture_output=True, check=check)
+        # These CLI checks expect noninteractive behavior, even when the suite
+        # runs from a terminal (or a background job with terminal stdin).
+        return subprocess.run([str(tools / "leptron"), *args], text=True, capture_output=True,
+                              stdin=subprocess.DEVNULL, check=check)
 
 
 class LibraryTests(LibraryCase):
@@ -1344,7 +1347,8 @@ class CommandTests(LibraryCase):
         os.environ["RECORD"] = str(self.record)
 
     def leptron(self, *args, check=True):
-        return subprocess.run([str(self.tools / "leptron"), *args], text=True, capture_output=True, check=check)
+        return subprocess.run([str(self.tools / "leptron"), *args], text=True, capture_output=True,
+                              stdin=subprocess.DEVNULL, check=check)
 
     def calls(self):
         calls = [json.loads(line) for line in self.record.read_text().splitlines()]
