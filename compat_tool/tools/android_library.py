@@ -371,6 +371,7 @@ def initialize(path, dry_run=False, allow_existing_files=False):
                     created.append(marker)
                     sync_dir(path)
                 atomic_json(conf, dict(state, path=str(path)))
+                remember(state["id"], path)
         except BaseException:
             # Undo only what this call created, and only while it is still
             # empty: files that were already there are never touched.
@@ -382,7 +383,8 @@ def initialize(path, dry_run=False, allow_existing_files=False):
 
 
 def forget():
-    """Remove the library association. Library files and profiles are kept."""
+    """Remove the library association. Library files and profiles are kept,
+    and the library stays in the list of known libraries."""
     conf = settings_path()
     found = configured()
     if found is None:
@@ -391,6 +393,65 @@ def forget():
         conf.unlink()
         sync_dir(conf.parent)
     return found[0]
+
+
+# Libraries used before ----------------------------------------------------
+# Every library this user configured, by identity, including forgotten ones,
+# so profiles can name their library while its drive is disconnected and an
+# old library (for example one at the top of an SD card) can be found again.
+
+def known_path():
+    return settings_path().with_name("android-libraries.json")
+
+
+def known_libraries():
+    """{library id: path} of every library configured before. Never fails."""
+    try:
+        libraries = read_json(known_path()).get("libraries")
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(libraries, dict):
+        return {}
+    return {key: value["path"] for key, value in libraries.items()
+            if isinstance(key, str) and isinstance(value, dict) and isinstance(value.get("path"), str)}
+
+
+def remember(library_id, path, keep=True):
+    """Record (or with KEEP false drop) a known library. The caller holds the
+    configuration lock. A failure here never fails the caller."""
+    with contextlib.suppress(OSError, ValueError):
+        libraries = {key: {"path": value} for key, value in known_libraries().items()}
+        if keep:
+            libraries[library_id] = {"path": str(path)}
+        else:
+            libraries.pop(library_id, None)
+        atomic_json(known_path(), {"schema_version": 1, "libraries": libraries})
+
+
+def marker_id(root):
+    """The identity in ROOT's library marker, or None if ROOT holds no valid
+    library (missing, an empty mount point, or a damaged marker)."""
+    try:
+        real_dir(root)
+        real_dir(root / STORAGE)
+        value = read_json(root / MARKER).get("id")
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def library_state(library_id, path=None):
+    """Where the library LIBRARY_ID is and whether it is connected:
+    {"id", "path", "configured", "available"}. PATH is a hint from a profile
+    receipt; the configuration and the known libraries come first."""
+    found = None
+    with contextlib.suppress(ValueError, OSError):
+        found = configured()
+    is_configured = found is not None and found[1].get("id") == library_id
+    location = found[0] if is_configured else known_libraries().get(library_id) or path
+    available = location is not None and marker_id(Path(location)) == library_id
+    return {"id": library_id, "path": str(location) if location else None, "configured": is_configured,
+            "available": available}
 
 
 # Files ----------------------------------------------------------------------

@@ -70,7 +70,9 @@ class LibraryCase(unittest.TestCase):
         self.extractor = script(self.home / "extractor", EXTRACTOR)
         self.signer = script(self.home / "apksigner", APKSIGNER)
         env = patch.dict(os.environ, {"HOME": temp.name, "XDG_CONFIG_HOME": str(self.home / "config"),
-                                      "LEPTON_APK_EXTRACTOR": str(self.extractor), "LEPTON_APKSIGNER": "none"})
+                                      "LEPTON_APK_EXTRACTOR": str(self.extractor), "LEPTON_APKSIGNER": "none",
+                                      # Never the real Podman: no Lepton container exists here.
+                                      "LEPTON_PODMAN": str(self.home / "no-podman")})
         env.start()
         self.addCleanup(env.stop)
         self.root = lib.initialize(self.home / "Android Library")
@@ -358,6 +360,9 @@ class LibraryTests(LibraryCase):
 
     def test_status_and_init_json_for_front_ends(self):
         status = json.loads(self.cli("status", "--json").stdout)
+        # Disk use of the library's apps and of Container Storage (filesystem-dependent).
+        self.assertIsInstance(status.pop("apps_size"), int)
+        self.assertIsInstance(status.pop("storage_size"), int)
         self.assertEqual(status, dict(configured=True, path=str(self.root), available=True, reason=None,
                                       default=str(self.home / "Android_Library")))
         self.root.rename(self.home / "away")
@@ -994,6 +999,9 @@ class ProfileTests(LibraryCase):
         self.assertEqual(code_dir, f"/data/app/~~x1==/{package}-y==")
         self.assertRegex(code_id, "^[0-9a-f]{64}$")
         self.assertEqual(self.receipt()["installed"]["code"]["version_code"], 1)
+        # The profile names its library, so it is still attributed to it
+        # while that library's drive is disconnected or after leptron forget.
+        self.assertEqual(self.receipt()["library"], {"id": lib.marker_id(self.root), "path": str(self.root)})
         self.assertEqual(len(self.android.installs), 1)
         self.assertEqual(self.launch(), [code_dir, code_id])  # nothing to do
         self.assertEqual(len(self.android.installs), 1)
@@ -1179,7 +1187,8 @@ with open(os.environ["RECORD"], "a") as log:
                               apply_only=os.environ.get("LEPTON_LIBRARY_APPLY_ONLY"))) + "\n")
 '''
 COMMANDS = {"init", "status", "inspect", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
-            "discard", "recover", "restore-apk", "reinstall", "uninstall", "config"}
+            "discard", "recover", "restore-apk", "reinstall", "uninstall", "config", "profiles", "library",
+            "remove-from-steam"}
 
 
 class CommandTests(LibraryCase):
@@ -1191,7 +1200,7 @@ class CommandTests(LibraryCase):
         self.addCleanup(install.cleanup)
         self.tools = Path(install.name) / "compat_tool/tools"
         self.tools.mkdir(parents=True)
-        for name in ("leptron", "android_library.py", "lepton_steam.py", "lepton-manage-installs"):
+        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_steam.py", "lepton-manage-installs"):
             (self.tools / name).write_bytes((tools / name).read_bytes())
             (self.tools / name).chmod(0o755)
         # lepton-play runs under bash and lepton-add-game under Python; both record their arguments.
