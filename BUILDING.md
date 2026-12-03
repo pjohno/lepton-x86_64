@@ -1,8 +1,9 @@
 # Build Leptron from source
 
-This guide goes from a fresh clone to Steam Deck bundles: a **base** bundle
-and, optionally, a **GApps + NDK** bundle (Google Play services and ARM64 app
-translation). Installing a bundle on the Deck is covered in
+This guide goes from a fresh clone to Steam Deck bundles: a **base** bundle,
+which runs x86_64 and ARM64 Android apps (ARM64 through the source-built
+Leptronator translator), and, optionally, bundles with **GApps** (Google Play
+services) or **Widevine**. The base bundle needs no Google files. Installing a bundle on the Deck is covered in
 [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md).
 
 Nothing here downloads Google apps or games: you supply those files. The one
@@ -309,6 +310,41 @@ In `.build-env`, set:
   created by step 2 and must not be inside this repository;
 - `LEPTON_BUILD_JOBS`: parallel compile jobs (6 suits 24 GB of RAM).
 
+**Translator sources.** The base bundle runs ARM64 Android apps through
+Leptronator, compiled from source during the build. Its two repositories are
+pinned to exact commits in
+[`image-14/leptronator/sources.lock`](image-14/leptronator/sources.lock):
+
+- `https://github.com/pjohno/leptronator.git` (the translator)
+- `https://github.com/pjohno/platform_frameworks_libs_native_bridge_support.git`
+  (guest libraries)
+
+The build fetches exactly those commits into the AOSP projects
+`frameworks/libs/binary_translation` and `frameworks/libs/native_bridge_support`.
+Nothing else needs to be downloaded or copied by hand. While these repositories
+are private, your account needs GitHub read access to both. Use either:
+
+- HTTPS through Git's credential helper, for example
+  `gh auth login` then `gh auth setup-git`; or
+- SSH, by adding to `.build-env`:
+
+  ```bash
+  LEPTRONATOR_BT_SOURCE="git@github.com:pjohno/leptronator.git"
+  LEPTRONATOR_NBS_SOURCE="git@github.com:pjohno/platform_frameworks_libs_native_bridge_support.git"
+  ```
+
+  These variables only change where the pinned commits are fetched from. Any
+  remote or local mirror that contains them works.
+
+Check access before starting (it fetches only the two pinned commits into a
+temporary directory and never prompts for a password):
+
+```bash
+bash image-14/scripts/build-leptronator-x86_64.sh --check-sources
+```
+
+`do_build_x86_64.sh` runs the same check before any expensive step.
+
 **Optional Google inputs (for the GApps + NDK bundle).** Download the Android
 SDK system image *Google Play Intel x86_64 Atom System Image, API 34,
 revision 14* (`x86_64-34_r14.zip`), for example with Android Studio's SDK
@@ -348,8 +384,9 @@ Run these from the repository root. Each stops with `[FAIL]` and a log path if
 something is wrong; nothing is ever copied to the Deck by these steps.
 
 ```bash
-# 1. Check the computer and configuration
+# 1. Check the computer, configuration and translator source access
 bash image-14/scripts/preflight-x86_64.sh fresh        # 'existing' if the checkout already exists
+bash image-14/scripts/build-leptronator-x86_64.sh --check-sources
 
 # 2. Download and prepare the Android sources (patched for Lepton)
 bash image-14/scripts/prepare-x86_64.sh --execute      # '--reset' if the checkout already exists
@@ -357,16 +394,26 @@ bash image-14/scripts/prepare-x86_64.sh --execute      # '--reset' if the checko
 # 3. Compile Android and package its rootfs
 bash image-14/scripts/build-images-x86_64.sh --execute
 
-# 4. Base bundle
+# 3b. Compile the pinned ARM64 translator (writes leptronator-payload/ in the workspace)
+bash image-14/scripts/build-leptronator-x86_64.sh --execute
+
+# 4. Base bundle: native x86_64 and ARM64 apps, no Google components
 bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --bundle-id base-20261104
 
-# 5. GApps + NDK bundle (needs the optional Google inputs)
-bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --bundle-id gapps-ndk-20261104 \
-    --with-gapps --with-ndk
+# 5. Optional GApps bundle (needs the optional Google inputs)
+bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --bundle-id gapps-20261104 \
+    --with-gapps
 ```
 
-Step 5 also accepts `--with-widevine` (software Widevine L3 from the same
-Google image; see [GAPPS.md](GAPPS.md)).
+Step 5 also accepts `--with-widevine`, alone or with `--with-gapps` (software
+Widevine L3 from the same Google image; see [GAPPS.md](GAPPS.md)). Both keep
+the built-in translator. Steps 1 to 5 in one command:
+`bash image-14/do_build_x86_64.sh --execute --bundle-id ID [--with-gapps] [--with-widevine]`.
+
+Steps 4 and 5 use the payload from step 3b. If it is missing, they stop and
+say so. `--with-ndk` (Google's proprietary translator from the Google inputs) and
+`--native-only` remain only for development comparison bundles and cannot be
+combined with the built-in translator.
 
 What each step does:
 
@@ -387,6 +434,12 @@ What each step does:
 3. **Build images** compiles `system.img` and `vendor.img` inside the builder
    container, copies them to `images/` and unpacks them to `rootfs/`,
    replacing those from any earlier build.
+   **3b. Build the translator** checks out the pinned Leptronator and
+   native_bridge_support commits, compiles them with the same Android 14
+   toolchain in the builder container (product `aosp_leptronator_x86_64`),
+   collects the allowlisted ARM64 payload with its source record and
+   `SHA256SUMS`, and audits its C++ ABI. It refuses to overwrite an existing
+   `leptronator-payload/`: move or remove that folder to rebuild it.
 4. **and 5. Make bundle** each create a stage, add the Deck tools
    (inotify-tools, plus ADB for local testing only), boot Android once to bake its first-boot data (private
    Podman storage, no GPU needed) in `stages/<ID>/`, then write the bundle to
@@ -595,11 +648,18 @@ incremental path.
 bash image-14/scripts/preflight-x86_64.sh existing
 bash image-14/scripts/prepare-x86_64.sh --reset
 bash image-14/scripts/build-images-x86_64.sh --execute
+mv "$LEPTON_OUTPUT_DIR/leptronator-payload" "$LEPTON_OUTPUT_DIR/leptronator-payload.old"  # if one exists
+bash image-14/scripts/build-leptronator-x86_64.sh --execute
 bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --bundle-id base-YYYYMMDD
 ```
 
-Every new stage builds the open-source NDK compatibility shim with AOSP Clang
-for Android x86_64, even for base bundles. It ships outside the rootfs at
+`--reset` returns the two translator projects to the Android manifest's
+revisions. The translator step checks out the pinned commits again and
+recompiles only what changed.
+
+Native-only and NDK comparison stages (`--native-only`, `--with-ndk`) build the
+open-source NDK compatibility shim with AOSP Clang for Android x86_64. Stages
+with the built-in translator do not need it and leave it out. It ships outside the rootfs at
 `compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so` and is validated with
 `readelf` before staging and packaging. It is not Google's translator: base
 metadata remains `gapps: false`, `ndk: false`, and it stays inactive until the
@@ -677,9 +737,11 @@ bash image-14/scripts/build-incremental-bundle-x86_64.sh \
 `--from-stage` is optional and reuses only verified ADB/inotify tools from an
 existing stage; it never reuses that stage's sysbake. Omit it to provision tools
 normally. ADB is not redistributed in the archive. Forward `--with-gapps`,
-`--with-ndk`, `--with-widevine`, their input options, tool identity and sysbake
-options as needed; these features remain opt-in. No files are transferred or
-installed by this wrapper.
+`--with-widevine`, their input options, tool identity and sysbake options as
+needed; these features remain opt-in. The wrapper also compiles the pinned
+translator into the new folder. `--leptronator-payload DIR` reuses an existing
+payload instead; `--native-only` and `--with-ndk` build comparison bundles
+without it. No files are transferred or installed by this wrapper.
 
 The new folder must not exist. It will contain:
 
@@ -687,6 +749,7 @@ The new folder must not exist. It will contain:
 | --- | --- |
 | `images/` | New system/vendor images, `SHA256SUMS`, `BUILD-INFO.txt` |
 | `rootfs/` | New flattened rootfs, including its own image-provenance record |
+| `leptronator-payload/` | ARM64 translator payload compiled from the pinned sources |
 | `stage/` | New compatibility tool and fresh sysbake for those images |
 | `bundles/` | `lepton-x86_64-fullscreen-test.tar.gz`, its `.sha256` and `.install.sh` |
 
@@ -702,8 +765,11 @@ The same operations can be run separately:
 ```bash
 bash image-14/scripts/build-images-x86_64.sh --execute \
   --images-dir "$TEST_OUT/images" --rootfs-dir "$TEST_OUT/rootfs"
+bash image-14/scripts/build-leptronator-x86_64.sh --execute \
+  --output "$TEST_OUT/leptronator-payload"
 bash image-14/scripts/make-deck-bundle-x86_64.sh --execute \
   --bundle-id fullscreen-test --rootfs-source "$TEST_OUT/rootfs" \
+  --leptronator-payload "$TEST_OUT/leptronator-payload" \
   --stage-dir "$TEST_OUT/stage" --bundle-dir "$TEST_OUT/bundles" \
   --from-stage "$LEPTON_OUTPUT_DIR/stages/v0.1.0-alpha"
 ```
@@ -873,4 +939,6 @@ podman unshare rm -rf "$LEPTON_OUTPUT_DIR"                         # everything
   checkout (see [image-14/docs/BUILD-x86_64.md](image-14/docs/BUILD-x86_64.md)).
 - How a stage is assembled: [image-14/docs/DECK-STAGING.md](image-14/docs/DECK-STAGING.md);
   first-boot baking: [image-14/docs/isolated-sysbake.md](image-14/docs/isolated-sysbake.md).
+- The built-in ARM64 translator: [image-14/docs/leptronator.md](image-14/docs/leptronator.md);
+  its licence and notice texts: [image-14/docs/leptronator-notices.md](image-14/docs/leptronator-notices.md).
 - Testing APKs locally on the build computer: [FEDORA-DEBUGGING.md](FEDORA-DEBUGGING.md).
