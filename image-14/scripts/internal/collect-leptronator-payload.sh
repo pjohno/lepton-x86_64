@@ -157,8 +157,11 @@ done < <(find "$p" -type f -print0)
     echo "Teto source patches: $teto"
     echo "C++ runtime: Route A, static libc++ 18 (clang-r510928 android_libc++/platform_noexcept/x86_64)"
     echo "Toolchain: clang-r510928"
-    echo "Licence: Apache-2.0 (Leptronator LICENSE/NOTICE; Digitalis translator repo has no LICENSE file; 27 added files lack headers, see leptronator/docs/PROVENANCE.md)."
-    echo "NOT FOR DISTRIBUTION until licensing is clarified."
+    echo "Licence: Leptronator and native_bridge_support are Apache-2.0 (licenses/LICENSE, NOTICE,"
+    echo "  NBS-LICENSE, NBS-NOTICE). The Digitalis sources are treated as Apache-2.0 under the"
+    echo "  maintainer's assessment in Leptronator's leptronator/docs/PROVENANCE.md; 27 files added"
+    echo "  by Digitalis carry no licence header. Teto changes: licenses/TETO-NOTICE."
+    echo "  Third-party and AOSP texts per payload file: licenses/PAYLOAD-NOTICES.txt."
 } > "$work/PROVENANCE.txt"
 
 translator=$TREE/frameworks/libs/binary_translation
@@ -179,6 +182,57 @@ if [[ -n "$teto_notice" ]]; then
     mkdir -p "$work/licenses"
     install -m 644 -- "$teto_notice" "$work/licenses/TETO-NOTICE"
 fi
+
+# Every payload file needs its licence and notice texts. The table names them
+# per file; AOSP texts come from the prepared checkout the payload was built in.
+notices=$ROOT/leptronator/payload-notices.txt
+[[ -f "$notices" ]] || fail "Missing $notices"
+mkdir -p "$work/licenses/aosp"
+mapfile -t files < <(cut -c67- "$work/SHA256SUMS")
+declare -A texts_for=() source_of=()
+set -f
+while read -r name source patterns; do
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ && -n "$source" && -n "$patterns" ]] ||
+        fail "Invalid line in payload-notices.txt: $name $source"
+    if [[ "$source" == - ]]; then
+        text=$name
+    else
+        text=aosp/$name
+        [[ "$source" != /* && "$source" != *..* && -f "$TREE/$source" && ! -L "$TREE/$source" ]] ||
+            fail "Missing notice in the Android checkout: $source"
+        [[ -z "${source_of[$name]:-}" || "${source_of[$name]}" == "$source" ]] ||
+            fail "Notice $name has two sources"
+        source_of[$name]=$source
+        [[ -e "$work/licenses/$text" ]] || install -m 644 -- "$TREE/$source" "$work/licenses/$text"
+    fi
+    [[ -f "$work/licenses/$text" && ! -L "$work/licenses/$text" ]] || fail "Missing licence text: licenses/$text"
+    matched=false
+    for rel in "${files[@]}"; do
+        for pattern in $patterns; do
+            # shellcheck disable=SC2053 # pattern match intended
+            if [[ "$rel" == $pattern ]]; then
+                [[ " ${texts_for[$rel]:-} " == *" $text "* ]] || texts_for[$rel]+=" $text"
+                matched=true
+            fi
+        done
+    done
+    [[ "$matched" == true ]] || fail "payload-notices.txt line matches no payload file: $name $patterns"
+done < "$notices"
+set +f
+{
+    echo "Licence and notice texts for each file of payload $id"
+    echo "Paths are relative to this licenses/ directory. aosp/ texts are copied"
+    echo "from the Android checkout ($(sed -n 's/^AOSP_BASE=//p' "$ROOT/leptronator/sources.lock")):"
+    for name in $(printf '%s\n' "${!source_of[@]}" | sort); do
+        echo "  aosp/$name <- ${source_of[$name]}"
+    done
+    echo
+    for rel in "${files[@]}"; do
+        [[ -n "${texts_for[$rel]:-}" ]] || fail "No licence text for payload file $rel"
+        echo "$rel:${texts_for[$rel]}"
+    done
+} > "$work/licenses/PAYLOAD-NOTICES.txt"
 
 rm -- "$excluded"
 mv -T --no-clobber -- "$work" "$dest"

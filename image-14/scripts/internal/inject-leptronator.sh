@@ -7,11 +7,13 @@
 #
 #   inject-leptronator.sh --check|--execute --rootfs DIR --payload PAYLOAD_ID_DIR --output NEW_DIR
 #
-# PAYLOAD_ID_DIR is a collect-payload.sh output (payload/, SHA256SUMS,
-# INVENTORY.txt, PROVENANCE.txt). --execute creates NEW_DIR containing:
+# PAYLOAD_ID_DIR is a collect-leptronator-payload.sh output (payload/,
+# SHA256SUMS, INVENTORY.txt, PROVENANCE.txt, licenses/). --execute creates
+# NEW_DIR containing:
 #   rootfs/                         independent rootfs with the bridge
 #   LEPTRONATOR-INJECTION-REPORT.txt audit and provenance
 #   payload-PROVENANCE.txt, payload-INVENTORY.txt, payload-SHA256SUMS
+#   licenses/                       licence and notice texts of the payload
 #
 # Not injected, ever: Google NDK translation, ro.ndk_translation.*,
 # berberis.rc, binfmt_misc registrations, program runners,
@@ -225,6 +227,18 @@ for file in LICENSE NOTICE TETO-NOTICE NBS-LICENSE NBS-NOTICE \
         install -D -m 644 -- "$path" "$work/licenses/$file"
     fi
 done
+# AOSP texts named in image-14/leptronator/payload-notices.txt and the
+# per-file index written by the collector.
+notices=$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/../../leptronator/payload-notices.txt
+[[ -f "$notices" ]] || fail "Missing $notices"
+mapfile -t aosp_texts < <(awk '!/^[[:space:]]*(#|$)/ && $2 != "-" { print $1 }' "$notices" | sort -u)
+if [[ -e "$pdir/licenses/PAYLOAD-NOTICES.txt" ]]; then
+    for file in PAYLOAD-NOTICES.txt "${aosp_texts[@]/#/aosp/}"; do
+        path=$pdir/licenses/$file
+        [[ -f "$path" && ! -L "$path" ]] || fail "Missing or unexpected license file: $path"
+        install -D -m 644 -- "$path" "$work/licenses/$file"
+    done
+fi
 {
     echo 'Experimental Lepton Android 14 rootfs with the Leptronator (Digitalis/Berberis) ARM64 native bridge'
     echo "Created: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -241,7 +255,9 @@ done
     for rel in "${props[@]}"; do
         echo "Original $rel sha256 $(sha256sum "$src/$rel" | cut -d' ' -f1)"
     done
-    echo 'NOT FOR DISTRIBUTION: Digitalis licensing unresolved.'
+    echo 'Licences: licenses/ (per payload file: licenses/PAYLOAD-NOTICES.txt when present).'
+    echo 'Translator licensing and provenance: payload-PROVENANCE.txt and Leptronator'"'"'s'
+    echo '  leptronator/docs/PROVENANCE.md (Digitalis sources assessed as Apache-2.0).'
 } > "$work/LEPTRONATOR-INJECTION-REPORT.txt"
 [[ ! -e "$out" ]] || fail 'Destination appeared during preparation'
 mv -T -- "$work" "$out"
