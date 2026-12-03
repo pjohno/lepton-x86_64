@@ -7,7 +7,10 @@
 # Current pair: the Leptronator v0.1.0-alpha.1 sources (Vulkan baseline with
 # the Teto reservation, FPCR and BRK fixes) plus the publication-ready
 # licensing, attribution and documentation commits of 2026-12-03. Those add
-# Apache-2.0 modification notices and documents and change no code. The
+# Apache-2.0 modification notices (comment lines) and documents and change
+# no code. Rebuilt from this pair, the payload differs from alpha.1 only in
+# the source line numbers of assertion messages (and the resulting string
+# layout and references) and in build IDs (checked 2026-12-03). The
 # previous, alpha.1-equivalent pins were
 # c8621fb010dd8007e4eb2c67c4619d53b525ffdb and
 # 4657874da45b02286c31e12b857668ba3b5e7582. Each repository's HISTORY.md maps
