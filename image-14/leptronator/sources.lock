@@ -4,15 +4,19 @@
 # is configured outside this file, via LEPTRONATOR_BT_SOURCE and
 # LEPTRONATOR_NBS_SOURCE; see BUILDING.md, "Translator sources".
 # Change a revision only after the new pair is built, audited and smoke-tested.
-# Current pair: Leptronator v0.1.0-alpha.1 sources (Vulkan baseline with the
-# Teto reservation, FPCR and BRK fixes). The commits were re-recorded with
-# the maintainer identity on 2026-12-03 without any change to their trees;
-# each repository's HISTORY.md maps the earlier hashes, which stay
-# fetchable from archive/pre-authorship-2026-12-03/* tags.
+# Current pair: the Leptronator v0.1.0-alpha.1 sources (Vulkan baseline with
+# the Teto reservation, FPCR and BRK fixes) plus the publication-ready
+# licensing, attribution and documentation commits of 2026-12-03. Those add
+# Apache-2.0 modification notices and documents and change no code. The
+# previous, alpha.1-equivalent pins were
+# c8621fb010dd8007e4eb2c67c4619d53b525ffdb and
+# 4657874da45b02286c31e12b857668ba3b5e7582. Each repository's HISTORY.md maps
+# the pre-2026-12-03 hashes, which stay fetchable from
+# archive/pre-authorship-2026-12-03/* tags.
 LEPTRONATOR_URL=https://github.com/pjohno/leptronator.git
-LEPTRONATOR_REV=c8621fb010dd8007e4eb2c67c4619d53b525ffdb
+LEPTRONATOR_REV=2d1dae94b7860eb710f99a2ee6f04aff2fe38b35
 NBS_URL=https://github.com/pjohno/platform_frameworks_libs_native_bridge_support.git
-NBS_REV=4657874da45b02286c31e12b857668ba3b5e7582
+NBS_REV=49d998e3f76bb3e9ab30742bd41d1a2f102fb218
 # Upstream bases (informational; contained in the histories above)
 DIGITALIS_BASE=246557a31ba5ba055b897d377fb8ced8afbcb5be
 NBS_AOSP_BASE=ffd3f17ebbb244c01c274b6f527d016efc393813
