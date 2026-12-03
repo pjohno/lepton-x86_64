@@ -143,4 +143,91 @@ get_app_activity() { echo .Main; }
 [[ "$(lepton_launch_commands)" == 'am start com.example.game/.Main' ]]
 [[ "$(lepton_observed_app_id)" == com.example.game ]]
 
-echo 'PASS: Google Play launcher: launch file, GApps requirement, no APK or app observer, launch rc, profile reuse and safe refusal'
+# Simulate the first online Play Services replacement. A new APK path appears
+# before Package Manager allows clients to start the package.
+(
+    stock_path=package:/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk
+    updated_path=package:/data/app/com.google.android.gms/base.apk
+    trace="$work/gms-trace"
+    mkdir -p "$LEPTON_TEST_ROOTFS/system/product/priv-app/Phonesky"
+    touch "$LEPTON_TEST_ROOTFS/system/product/priv-app/Phonesky/Phonesky.apk"
+    lock_lepton() { echo lock >> "$trace"; }
+    unlock_lepton() {
+        google_services_wait_pending || fail 'readiness wait has no retry marker'
+        echo unlock >> "$trace"
+    }
+    sleep() {
+        echo poll >> "$trace"
+        SECONDS=$((SECONDS + $1))
+    }
+    timeout() {
+        [[ "$scenario" != vanilla ]] || fail 'Vanilla probed for Play Services'
+        [[ "$1" == --kill-after=1 && "$2" -gt 0 && "$2" -le 5 ]] || fail 'Play Services probe is unbounded'
+        case "$6" in
+            /system/bin/pm)
+                if [[ "$scenario" == updated || ( "$scenario" != stalled && -s "$trace" ) ]]; then
+                    [[ "$scenario" != unavailable ]] || return 1
+                    echo "$updated_path"
+                else
+                    echo "$stock_path"
+                fi ;;
+            /system/bin/dumpsys)
+                if [[ "$7" == connectivity ]]; then
+                    printf 'Active default network: 100\n'
+                    if [[ "$scenario" == offline ]]; then
+                        printf 'NetworkAgentInfo{network{100} Capabilities: INTERNET\n'
+                        printf 'NetworkAgentInfo{network{101} Capabilities: INTERNET&VALIDATED\n'
+                    else
+                        printf 'NetworkAgentInfo{network{100} Capabilities: INTERNET&VALIDATED\n'
+                    fi
+                else
+                    echo 'Frozen packages:'
+                    if [[ "$scenario" == replacing && "$(cat "$trace")" == unlock ]]; then
+                        echo '  package=com.google.android.gms, refCounts=1'
+                    else
+                        echo '  (none)'
+                    fi
+                fi ;;
+            *) fail "unexpected Play Services probe: $*" ;;
+        esac
+    }
+    for scenario in offline updated; do
+        : > "$trace"
+        prepare_google_services_for_game
+        [[ ! -s "$trace" ]] || fail "unexpected Play Services wait for $scenario"
+    done
+    scenario=replacing
+    : > "$trace"
+    prepare_google_services_for_game
+    [[ "$(cat "$trace")" == $'unlock\npoll\npoll\nlock' ]] || fail 'Play Services replacement did not settle before launch'
+    scenario=unavailable
+    : > "$trace"
+    prepare_google_services_for_game
+    [[ "$(cat "$trace")" == $'unlock\nlock' ]] || fail 'Play Services probe did not restore the launcher lock'
+    scenario=stalled
+    SECONDS=0
+    : > "$trace"
+    prepare_google_services_for_game > "$work/stalled-log"
+    ((SECONDS >= 88 && SECONDS <= 90)) || fail 'Play Services did not stop waiting at the deadline'
+    grep -Fq 'readiness timed out' "$work/stalled-log"
+    [[ "$(tail -1 "$trace")" == lock ]] || fail 'Play Services timeout did not restore the launcher lock'
+    not google_services_wait_pending
+
+    # A stopped first launch keeps its installed APKs. If Play Services
+    # finishes before the next boot, clear the retry marker promptly.
+    touch "$(google_services_wait_marker)"
+    google_services_wait_pending
+    scenario=updated
+    : > "$trace"
+    prepare_google_services_for_game
+    [[ ! -s "$trace" ]] || fail 'already provisioned profile waited after cancellation'
+    not google_services_wait_pending
+
+    scenario=vanilla
+    rm "$LEPTON_TEST_ROOTFS/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
+    : > "$trace"
+    prepare_google_services_for_game
+    [[ ! -s "$trace" ]] || fail 'Vanilla waited for Play Services'
+)
+
+echo 'PASS: Google Play launcher, profile safety and first-launch Play Services readiness'

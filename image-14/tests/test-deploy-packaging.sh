@@ -102,6 +102,22 @@ done
 ) > "$work/no-checkout-shim.log"
 tar -xOf "$out/lepton-x86_64-no-checkout-shim.tar.gz" ./compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so | cmp "$shim" -
 
+# Leptronator stages can carry old staging tools, but the resulting archive
+# must carry only its own bridge and launcher.
+bridge_root="$stage/compat_tool/images/rootfs"
+cp "$bridge_root/system/build.prop" "$work/base-build.prop"
+printf 'ro.build.version.sdk=34\nro.dalvik.vm.native.bridge=libberberis_arm64.so\n' > "$bridge_root/system/build.prop"
+mkdir -p "$bridge_root/system/lib64"
+reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id missing-berberis
+touch "$bridge_root/system/lib64/libberberis_arm64.so" "$bridge_root/system/lib64/libndk_translation.so"
+reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id mixed-bridge
+rm "$bridge_root/system/lib64/libndk_translation.so"
+run --package-only --execute --stage-dir "$stage" --bundle-dir "$out" --bundle-id leptronator-fixture > "$work/leptronator-package.log"
+tar -tzf "$out/lepton-x86_64-leptronator-fixture.tar.gz" > "$work/leptronator-contents"
+grep -qx './compat_tool/images/rootfs/system/lib64/libberberis_arm64.so' "$work/leptronator-contents"
+not grep -E '/ndk_auxv/|/libndk_translation\.so$' "$work/leptronator-contents"
+rm "$bridge_root/system/lib64/libberberis_arm64.so"
+cp "$work/base-build.prop" "$bridge_root/system/build.prop"
 
 reject --package-only --check --stage-dir "$stage" --bundle-dir "$stage/recursive" --bundle-id fixture
 reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id '../wrong'

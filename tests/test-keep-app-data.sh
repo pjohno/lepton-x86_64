@@ -23,7 +23,7 @@ eval "$(grep '^LEPTON_NOTICE_LINE=' "$repo/compat_tool/liblepton/utils.sh")"
 for fn in lepton_managed_app lepton_managed_profile lepton_managed_check_reset; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/android_library.sh")"
 done
-for fn in google_play_mode lepton_session_name; do
+for fn in google_play_mode lepton_session_name lepton_rootfs_dir rootfs_has_leptronator; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/google_games.sh")"
 done
 for fn in safe_storage_link lepton_tell_player_shared continue_boot_after_bake; do

@@ -89,6 +89,9 @@ class BuildIntegrationTests(unittest.TestCase):
                           '[[ "$BUILDER" == lepton-builder-ubuntu26:latest ]]\n'
                           'printf "%s %s\\n" "${0##*/}" "$1" >> "$CHILD_TRACE"\n'
                           + ('exit 73\n' if name == 'build-images-x86_64.sh' else ''))
+                # Translator source access is checked first, before any Android work.
+                write(repo / 'image-14/scripts/build-leptronator-x86_64.sh',
+                      '#!/bin/bash\nprintf "%s %s\\n" "${0##*/}" "$1" >> "$CHILD_TRACE"\n')
                 # Dependency probes and Podman image lookups must stay offline.
                 for name in ('podman', 'rsync', 'df', 'curl', 'unzip', 'make', 'cargo',
                              'cc', 'weston', 'systemctl', 'getfattr', 'setfattr',
@@ -104,6 +107,7 @@ class BuildIntegrationTests(unittest.TestCase):
                                         env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
                 self.assertEqual(trace.read_text().splitlines(), [
+                    'build-leptronator-x86_64.sh --check-sources',
                     'preflight-x86_64.sh fresh', 'prepare-x86_64.sh --check',
                     'prepare-x86_64.sh --execute', 'preflight-x86_64.sh existing',
                     'build-images-x86_64.sh --check'])

@@ -66,6 +66,9 @@ class PreflightTests(unittest.TestCase):
             write(self.repo / name, 'fixture\n')
         for name in ('prepare-x86_64.sh', 'build-images-x86_64.sh', 'internal/deploy-compat-x86_64.sh'):
             write(self.repo / 'image-14/scripts' / name, '#!/bin/bash\nprintf "%s\\n" "$0 $*" >> "$EXPENSIVE_LOG"\nexit 0\n')
+        # Source access is network-bound; the real check is tested by hand.
+        write(self.repo / 'image-14/scripts/build-leptronator-x86_64.sh',
+              '#!/bin/bash\n[[ "$1" == --check-sources && -z "${SOURCES_UNREACHABLE:-}" ]]\n')
         write(self.repo / '.build-env', f'LEPTON_OUTPUT_DIR="{self.workspace}"\n'
               'LEPTON_BUILD_TARGET=aosp_lepton_x86_64-ap2a-userdebug\n'
               'LEPTON_BUILD_JOBS=1\nLEPTON_MIN_FREE_GIB=0\n'
@@ -271,13 +274,17 @@ while True: time.sleep(1)
 
     def test_bundle_check_refuses_before_creating_stage_without_binder(self):
         self.no_binder()
-        out = self.run_check('make-deck-bundle-x86_64.sh', ('--check', '--bundle-id', 'test'), ok=False)
+        out = self.run_check('make-deck-bundle-x86_64.sh', ('--check', '--native-only', '--bundle-id', 'test'), ok=False)
         self.assertIn('Android BinderFS unavailable', out)
         self.assertFalse((self.workspace / 'stages').exists())
         self.assertFalse((self.work / 'expensive').exists())
 
+    def test_standard_bundle_requires_the_built_in_payload(self):
+        out = self.run_check('make-deck-bundle-x86_64.sh', ('--check', '--bundle-id', 'test'), ok=False)
+        self.assertIn('Run build-leptronator-x86_64.sh --execute first', out)
+
     def test_bundle_check_covers_hosts_before_checking_generated_assets(self):
-        out = self.run_check('make-deck-bundle-x86_64.sh', ('--check', '--bundle-id', 'test'))
+        out = self.run_check('make-deck-bundle-x86_64.sh', ('--check', '--native-only', '--bundle-id', 'test'))
         self.assertIn('Full Steam Deck bundle: READY', out)
         self.assertIn('Generated stage assets and Android boot are validated', out)
         self.assertIn('--check', (self.work / 'expensive').read_text())
@@ -303,7 +310,7 @@ while True: time.sleep(1)
         before = self.default_acl(shared)
         stage = shared / 'not-yet' / 'stage'
         out = self.run_check('make-deck-bundle-x86_64.sh',
-                             ('--check', '--bundle-id', 'test', '--stage-dir', str(stage)), ok=False)
+                             ('--check', '--native-only', '--bundle-id', 'test', '--stage-dir', str(stage)), ok=False)
         self.assertIn(f'would inherit the default POSIX ACL of {shared}', out)
         self.assertIn('Staged rootfs carries POSIX ACLs', out)
         self.assertIn(f'setfacl -k "{shared}"', out)
@@ -314,7 +321,7 @@ while True: time.sleep(1)
         # The default workspace stage location is checked the same way.
         self.workspace.mkdir(exist_ok=True)
         self.default_acl(self.workspace)
-        out = self.run_check('make-deck-bundle-x86_64.sh', ('--check', '--bundle-id', 'test'), ok=False)
+        out = self.run_check('make-deck-bundle-x86_64.sh', ('--check', '--native-only', '--bundle-id', 'test'), ok=False)
         self.assertIn(f'would inherit the default POSIX ACL of {self.workspace}', out)
         self.assertFalse((self.workspace / 'stages').exists())
 
@@ -323,14 +330,14 @@ while True: time.sleep(1)
         shared.mkdir()
         self.default_acl(shared)
         out = self.run_check('make-deck-bundle-x86_64.sh',
-                             ('--check', '--bundle-id', 'test', '--bundle-dir', str(shared / 'bundles')))
+                             ('--check', '--native-only', '--bundle-id', 'test', '--bundle-dir', str(shared / 'bundles')))
         self.assertIn('the archive does not record ACLs, so this is harmless', out)
         self.assertIn('Bundle pipeline preflight passed', out)
         self.assertFalse((shared / 'bundles').exists())
 
     def test_bundle_check_without_acls_passes(self):
         out = self.run_check('make-deck-bundle-x86_64.sh',
-                             ('--check', '--bundle-id', 'test', '--stage-dir', str(self.work / 'a/b/stage')))
+                             ('--check', '--native-only', '--bundle-id', 'test', '--stage-dir', str(self.work / 'a/b/stage')))
         self.assertNotIn('POSIX ACL', out)
         self.assertIn('Bundle pipeline preflight passed', out)
         self.assertFalse((self.work / 'a').exists())
@@ -338,7 +345,7 @@ while True: time.sleep(1)
     def test_bundle_check_rejects_a_stage_path_through_a_file(self):
         write(self.work / 'afile', 'x\n')
         out = self.run_check('make-deck-bundle-x86_64.sh',
-                             ('--check', '--bundle-id', 'test', '--stage-dir', str(self.work / 'afile/stage')), ok=False)
+                             ('--check', '--native-only', '--bundle-id', 'test', '--stage-dir', str(self.work / 'afile/stage')), ok=False)
         self.assertIn('Cannot check the stage location for inherited POSIX ACLs', out)
 
     def test_fresh_check_without_builder_still_checks_all_hosts(self):
@@ -346,6 +353,16 @@ while True: time.sleep(1)
         self.assertIn('Full Steam Deck bundle: READY', out)
         self.assertIn('Builder image is absent', out)
         self.assertFalse((self.work / 'expensive').exists())
+
+    def test_fresh_build_stops_when_translator_sources_are_unreachable(self):
+        out = self.run_check('../do_build_x86_64.sh', ('--execute', '--bundle-id', 'test'),
+                             ok=False, SOURCES_UNREACHABLE='1')
+        self.assertIn('Pinned Leptronator sources are not reachable; no expensive work started', out)
+        self.assertFalse((self.work / 'expensive').exists())
+        # Development comparisons do not compile the translator, so need no access.
+        out = self.run_check('../do_build_x86_64.sh', ('--check', '--native-only', '--bundle-id', 'test'),
+                             SOURCES_UNREACHABLE='1')
+        self.assertNotIn('not reachable', out)
 
     def test_incremental_bundle_also_refuses_before_compilation(self):
         self.no_binder()
@@ -372,7 +389,7 @@ while True: time.sleep(1)
                              LEPTON_PREFLIGHT_DRM=str(drm), LEPTON_PREFLIGHT_DEV_DRI=str(nodes))
         self.assertIn('[PASS] Intel sysbake render-node access', out)
         out = self.run_check('make-deck-bundle-x86_64.sh',
-                             ('--check', '--bundle-id', 'intel', '--sysbake-rendering', 'intel'),
+                             ('--check', '--native-only', '--bundle-id', 'intel', '--sysbake-rendering', 'intel'),
                              LEPTON_PREFLIGHT_DRM=str(drm), LEPTON_PREFLIGHT_DEV_DRI=str(nodes))
         self.assertIn('[PASS] Intel sysbake render-node access', out)
         self.assertIn('Full Steam Deck bundle: READY', out)

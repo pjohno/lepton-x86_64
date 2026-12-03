@@ -142,6 +142,19 @@ inst v0.1.0-alpha || { cat "$work/out"; fail 'legacy install'; }
     fail 'version-first name (legacy)'
 [[ "$(envval lepton_x86_64_v0_1_0_alpha LEPTON_X86_LAYOUT)" == legacy ]]
 
+# Installing a tool alone registers it without touching shared Lepton files
+# or Steam's existing game configuration.
+before="$(snapshot)"
+inst custom --tool-only --check || { cat "$work/out"; fail 'tool-only check'; }
+[[ "$(snapshot)" == "$before" ]] || fail 'tool-only check changed files'
+not inst custom --tool-only --remove lepton_x86_64_v0_1_0_alpha
+inst custom --tool-only || { cat "$work/out"; fail 'tool-only install'; }
+tool_only="$tools/lepton_x86_64_custom"
+[[ "$(registered_name "$tool_only/compatibilitytool.vdf")" == 'My Lepton' ]]
+chmod -R u+rwX -- "$tool_only"
+rm -rf -- "$tool_only"
+[[ "$(snapshot)" == "$before" ]] || fail 'tool-only changed shared files'
+
 # 3. A second install with the same tool ID is refused, in either layout.
 not inst v0.1.0-alpha --steam-compat
 grep -q 'already installed at' "$work/out"

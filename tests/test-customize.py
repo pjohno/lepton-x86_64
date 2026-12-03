@@ -71,6 +71,7 @@ class CustomizeTests(unittest.TestCase):
         self.bootstrap.mkdir(parents=True)
         self.tool = self.bootstrap / 'lepton-customize'
         shutil.copyfile(SCRIPT, self.tool)
+        shutil.copyfile(SCRIPT.with_name("lepton_bundle_lib.py"), self.tool.with_name("lepton_bundle_lib.py"))
         self.stage = self.root / 'stage'
         self.archive = self.root / 'lepton-x86_64-v0.2.0-alpha.tar.gz'
         self.checksum = Path(str(self.archive) + '.sha256')
@@ -156,6 +157,39 @@ class CustomizeTests(unittest.TestCase):
         return argparse.Namespace(bundle=self.archive, checksum=self.checksum, signature=None,
                                   trusted_signers=None, allow_unsigned=False,
                                   stage_dir=str(self.stage), check=False, execute=True)
+
+    def leptronator_base(self):
+        self.metadata['translator'] = 'leptronator'
+        self.put('BUNDLE.json', json.dumps(self.metadata).encode(), 0o644)
+        for name in M.NDK_REQUIRED:
+            self.nodes.pop(name)
+        system = M.ROOTFS + 'system/build.prop'
+        self.put(system, self.nodes[system][0].replace(b'bridge=0', b'bridge=libberberis_arm64.so')
+                 .replace(b'abilist=x86_64', b'abilist=x86_64,arm64-v8a')
+                 .replace(b'abilist64=x86_64', b'abilist64=x86_64,arm64-v8a'), 0o644)
+        vendor = M.ROOTFS + 'vendor/build.prop'
+        self.put(vendor, self.nodes[vendor][0].replace(b'abilist=x86_64', b'abilist=x86_64,arm64-v8a')
+                 .replace(b'abilist64=x86_64', b'abilist64=x86_64,arm64-v8a'), 0o644)
+        hashes = []
+        for name in sorted(M.bundle_lib.LEPTRONATOR_FILES):
+            content = ('payload for ' + name).encode()
+            self.put(M.ROOTFS + name, content)
+            hashes.append(f'{digest(content)}  {name}\n')
+        manifest = M.bundle_lib.LEPTRONATOR_MANIFEST
+        self.put(manifest, ''.join(hashes).encode(), 0o644)
+
+    def test_leptronator_base_keeps_verified_arm64_payload_without_ndk_shim(self):
+        self.leptronator_base()
+        manifest = M.bundle_lib.LEPTRONATOR_MANIFEST
+        self.write_bundle()
+        self.cli()
+        self.assertEqual((self.stage / manifest).read_bytes(), self.nodes[manifest][0])
+        self.assertFalse((self.stage / M.SHIM).exists())
+        self.put(M.ROOTFS + M.bundle_lib.LEPTRONATOR_MARKER, b'modified')
+        self.write_bundle()
+        self.stage = self.root / 'tampered-stage'
+        result = self.cli('--check', ok=False)
+        self.assertIn('Invalid Leptronator payload checksum', result.stderr)
 
     def test_valid_standalone_stage_no_compiler_adb_aosp_or_source_needed(self):
         original = self.archive.read_bytes()

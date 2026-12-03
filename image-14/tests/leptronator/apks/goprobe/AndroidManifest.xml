@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Leptronator device-side Go runtime probe (ARM64-only). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.lepton.leptronator.goprobe"
+    android:versionCode="1"
+    android:versionName="1">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+    <application android:label="Leptronator Go probe" android:extractNativeLibs="true">
+        <activity android:name="dev.lepton.leptronator.goprobe.MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
