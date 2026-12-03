@@ -18,3 +18,9 @@ LEPTON_MIN_FREE_GIB=200
 #   bash image-14/scripts/prepare-google-inputs.sh --zip x86_64-34_r14.zip --output DIR
 # LEPTON_GOOGLE_IMAGES="DIR/logical-partitions"
 # LEPTON_NDK_PAYLOAD="DIR/ndk-translation/payload"
+
+# ARM64 translator sources. The build fetches the commits pinned in
+# image-14/leptronator/sources.lock from their canonical HTTPS URLs, using
+# your Git credentials. To fetch over SSH or from a mirror instead:
+# LEPTRONATOR_BT_SOURCE="git@github.com:pjohno/leptronator.git"
+# LEPTRONATOR_NBS_SOURCE="git@github.com:pjohno/platform_frameworks_libs_native_bridge_support.git"

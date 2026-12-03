@@ -36,7 +36,7 @@ case "$ACTION" in --check|--sync-only|--resume-sync|--vendor-only|--patch-only|-
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 IMAGE="$ROOT/image-14"
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 [[ -f "$CONFIG" ]] || { echo "ERROR: Missing $CONFIG" >&2; exit 1; }
 # Trusted local developer-controlled shell configuration only.
 source "$CONFIG"
@@ -53,6 +53,7 @@ done
 }
 source "$IMAGE/scripts/lib/workspace.sh"
 lepton_workspace
+lepton_source_cache_mount || { echo 'Invalid LEPTON_SOURCE_OBJECT_CACHE' >&2; exit 1; }
 TARGET="$LEPTON_AOSP_DIR"
 PARENT=$(dirname -- "$TARGET")
 LOG_DIR="$LEPTON_LOG_DIR"
@@ -268,7 +269,7 @@ run_in_builder() {
     --group-add keep-groups \
     --security-opt=label=disable \
     --hostname=lepton-build \
-    -e TERM=xterm \
+    -e TERM=xterm "${LEPTON_SOURCE_CACHE_MOUNT[@]}" \
     -v "$IMAGE:/workspace:ro" \
     -v "$TARGET:/workspace/output:rw" \
     -w /workspace/output \

@@ -21,7 +21,7 @@ while (($#)); do
         *) echo "Unknown preflight argument: $1" >&2; exit 2 ;;
     esac
 done
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 
 pass() { printf '[PASS] %s\n' "$*"; }
 info() { printf '[INFO] %s\n' "$*"; }

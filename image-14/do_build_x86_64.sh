@@ -6,14 +6,16 @@ set -Eeuo pipefail
 
 IMAGE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="$(cd -- "$IMAGE_DIR/.." && pwd -P)"
-CONFIG="$REPO/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$REPO/.build-env}"
 MODE=''
 BUNDLE_ID=''
 SYSBAKE_TIMEOUT=600
 SYSBAKE_RENDERING=software
 WITH_NDK=false
+NATIVE_ONLY=false
 NDK_PAYLOAD=''
 WITH_GAPPS=false
+WITH_WIDEVINE=false
 GOOGLE_IMAGES=''
 TOOL_ID=''
 TOOL_NAME=''
@@ -25,6 +27,8 @@ Usage:
   bash image-14/do_build_x86_64.sh --execute --bundle-id ID [--sysbake-timeout SECONDS]
   Optional: --with-ndk --ndk-payload /path/to/extracted/payload
             --with-gapps --google-images /path/to/logical-partitions
+Add --with-widevine separately for optional Widevine, or --native-only
+for a native x86_64 comparison. The standard build compiles Leptronator.
             --tool-id lepton_unique_id --tool-name "Lepton GApps"
             --sysbake-rendering software|amd|intel (default software)
 GApps includes Play services, GSF, Play Store, Chrome and Trichrome, extracted
@@ -65,8 +69,10 @@ while (( $# )); do
         --sysbake-rendering)
             (( $# >= 2 )) || fail '--sysbake-rendering requires software, amd or intel'
             SYSBAKE_RENDERING="$2"; shift 2 ;;
+        --native-only) NATIVE_ONLY=true; shift ;;
         --with-ndk) WITH_NDK=true; shift ;;
         --with-gapps) WITH_GAPPS=true; shift ;;
+        --with-widevine) WITH_WIDEVINE=true; shift ;;
         --google-images) GOOGLE_IMAGES="${2:?}"; shift 2 ;;
         --tool-id) TOOL_ID="${2:?}"; shift 2 ;;
         --tool-name) TOOL_NAME="${2:?}"; shift 2 ;;
@@ -95,6 +101,7 @@ lepton_workspace
 # Validate inputs before path guards and host probes, so a wrong flag is
 # reported directly rather than behind an unrelated or slower check.
 [[ "$WITH_NDK" == true || -z "$NDK_PAYLOAD" ]] || fail '--ndk-payload requires --with-ndk'
+[[ "$NATIVE_ONLY" == false || "$WITH_NDK" == false ]] || fail 'Choose only one translator mode'
 DEPLOY_ARGS=()
 if [[ "$WITH_NDK" == true ]]; then
     NDK_PAYLOAD="$(realpath -e -- "${NDK_PAYLOAD:-${LEPTON_NDK_PAYLOAD:-}}")" || fail 'An existing local NDK payload is required'
@@ -103,12 +110,20 @@ if [[ "$WITH_NDK" == true ]]; then
     DEPLOY_ARGS=(--with-ndk --ndk-payload "$NDK_PAYLOAD")
 fi
 
-[[ "$WITH_GAPPS" == true || -z "$GOOGLE_IMAGES" ]] || fail '--google-images requires --with-gapps'
-if [[ "$WITH_GAPPS" == true ]]; then
+[[ "$WITH_GAPPS" == true || "$WITH_WIDEVINE" == true || -z "$GOOGLE_IMAGES" ]] ||
+    fail '--google-images requires --with-gapps or --with-widevine'
+if [[ "$WITH_GAPPS" == true || "$WITH_WIDEVINE" == true ]]; then
     GOOGLE_IMAGES="$(realpath -e -- "${GOOGLE_IMAGES:-${LEPTON_GOOGLE_IMAGES:-}}")" || fail 'Local Google logical images required'
     source "$IMAGE_DIR/scripts/lib/google-services.sh"
+    DEPLOY_ARGS+=(--google-images "$GOOGLE_IMAGES")
+fi
+if [[ "$WITH_GAPPS" == true ]]; then
     google_services_check "$GOOGLE_IMAGES" true true
-    DEPLOY_ARGS+=(--with-gapps --google-images "$GOOGLE_IMAGES")
+    DEPLOY_ARGS+=(--with-gapps)
+fi
+if [[ "$WITH_WIDEVINE" == true ]]; then
+    widevine_check "$GOOGLE_IMAGES"
+    DEPLOY_ARGS+=(--with-widevine)
 fi
 BUNDLE_ARGS=()
 if [[ -n "$TOOL_ID" ]]; then
@@ -167,9 +182,15 @@ command -v python3 >/dev/null || fail 'Missing preflight executable: python3 (in
 CAPABILITY_ARGS=()
 [[ "$WITH_GAPPS" == false ]] || CAPABILITY_ARGS+=(--with-gapps)
 [[ "$WITH_NDK" == false ]] || CAPABILITY_ARGS+=(--with-ndk)
+[[ "$WITH_WIDEVINE" == false ]] || CAPABILITY_ARGS+=(--with-widevine)
 python3 "$IMAGE_DIR/scripts/internal/check-host-capabilities.py" --workflow complete \
     --workspace "$LEPTON_WORKSPACE" --rendering "$SYSBAKE_RENDERING" \
     --jobs "${LEPTON_BUILD_JOBS:-1}" --min-free-gib "${LEPTON_MIN_FREE_GIB:-200}" "${CAPABILITY_ARGS[@]}" || fail 'Complete bundle host capabilities are missing; no expensive work started'
+if [[ "$WITH_NDK" == false && "$NATIVE_ONLY" == false ]]; then
+    # The translator is compiled after Android; prove source access first.
+    bash "$IMAGE_DIR/scripts/build-leptronator-x86_64.sh" --check-sources ||
+        fail 'Pinned Leptronator sources are not reachable; no expensive work started'
+fi
 
 info "Source commit: $(git -C "$REPO" rev-parse HEAD)"
 info "Android checkout (must be new): $TARGET"
@@ -223,6 +244,13 @@ done
 # build-images-x86_64.sh also packaged the rootfs (workspace rootfs/).
 [[ -f "$LEPTON_ROOTFS_DIR/system/build.prop" ]] ||
     fail 'Missing packaged rootfs after the image build'
+
+if [[ "$WITH_NDK" == false && "$NATIVE_ONLY" == false ]]; then
+    step 'Build the pinned Leptronator ARM64 payload'
+    payload="${LEPTON_LEPTRONATOR_PAYLOAD:-$LEPTON_WORKSPACE/leptronator-payload}"
+    bash "$IMAGE_DIR/scripts/build-leptronator-x86_64.sh" --execute --output "$payload"
+    DEPLOY_ARGS+=(--leptronator-payload "$payload")
+fi
 
 step 'Create standalone compatibility-tool stage'
 mkdir -p -- "$LEPTON_STAGES_DIR" "$BUNDLE_DIR"

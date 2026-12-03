@@ -1,0 +1,25 @@
+# Leptronator source lock: exact translator sources for Lepton's
+# ARM64 bridge builds (image-14/scripts/build-leptronator-x86_64.sh).
+# Canonical repository URLs only. Local access (SSH aliases, local mirrors)
+# is configured outside this file, via LEPTRONATOR_BT_SOURCE and
+# LEPTRONATOR_NBS_SOURCE; see BUILDING.md, "Translator sources".
+# Change a revision only after the new pair is built, audited and smoke-tested.
+# Current pair: Leptronator v0.1.0-alpha.1 sources (Vulkan baseline with the
+# Teto reservation, FPCR and BRK fixes). The commits were re-recorded with
+# the maintainer identity on 2026-12-03 without any change to their trees;
+# each repository's HISTORY.md maps the earlier hashes, which stay
+# fetchable from archive/pre-authorship-2026-12-03/* tags.
+LEPTRONATOR_URL=https://github.com/pjohno/leptronator.git
+LEPTRONATOR_REV=c8621fb010dd8007e4eb2c67c4619d53b525ffdb
+NBS_URL=https://github.com/pjohno/platform_frameworks_libs_native_bridge_support.git
+NBS_REV=4657874da45b02286c31e12b857668ba3b5e7582
+# Upstream bases (informational; contained in the histories above)
+DIGITALIS_BASE=246557a31ba5ba055b897d377fb8ced8afbcb5be
+NBS_AOSP_BASE=ffd3f17ebbb244c01c274b6f527d016efc393813
+# Build environment
+AOSP_BASE=android-14.0.0_r75
+AOSP_MANIFEST=e3b1a5113daede938922ed29c36806e0aac2ecb3
+TOOLCHAIN=clang-r510928
+LUNCH=aosp_leptronator_x86_64-ap2a-userdebug
+CXX_RUNTIME=route-a-static-libcxx18-noexcept
+TETO_PATCHES=3ba3e754dcffe349e6923dce0eadbcf0b264dfb3 6af0d88d25a1939861dfe77e3d4b7483bfb845d0 558c400f5e25662dd90d2be7de64fbc158dff4bc

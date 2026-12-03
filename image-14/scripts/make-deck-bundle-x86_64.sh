@@ -8,7 +8,7 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 MODE=''
 BUNDLE_ID=''
 STAGE=''
@@ -17,6 +17,9 @@ DECK_IP=''
 SYSBAKE_RENDERING=software
 SYSBAKE_TIMEOUT=600
 DEPLOY_ARGS=()
+NATIVE_ONLY=false
+WITH_NDK=false
+LEPTRONATOR_PAYLOAD=''
 PROVISION_ARGS=()
 BUNDLE_ARGS=()
 CAPABILITY_ARGS=()
@@ -35,6 +38,9 @@ Options:
   --stage-dir DIR             New stage (default: workspace stages/ID)
   --bundle-dir DIR            Archive directory (default: workspace bundles/)
   --rootfs-source DIR         Alternative packaged Android 14 x86_64 rootfs
+  --leptronator-payload DIR   Use a verified ARM64 payload from the normal builder
+                              (default: workspace leptronator-payload/)
+  --native-only               Build a native x86_64 comparison bundle
   --with-ndk [--ndk-payload DIR]          Add local ARM64 NDK translation
   --with-gapps [--google-images DIR]      Add local Google Play services
                               (default inputs: workspace google-inputs/)
@@ -64,9 +70,12 @@ while (($#)); do
         --stage-dir) STAGE="${2:?--stage-dir requires DIR}"; shift 2 ;;
         --bundle-dir) BUNDLE_DIR="${2:?--bundle-dir requires DIR}"; shift 2 ;;
         --deck-ip) DECK_IP="${2:?--deck-ip requires IPv4}"; shift 2 ;;
+        --native-only) NATIVE_ONLY=true; shift ;;
+        --leptronator-payload) LEPTRONATOR_PAYLOAD="${2:?--leptronator-payload requires a path}"; shift 2 ;;
         --rootfs-source|--ndk-payload|--google-images|--services-jar)
             DEPLOY_ARGS+=("$1" "${2:?$1 requires a value}"); shift 2 ;;
-        --with-ndk|--with-gapps|--with-widevine) DEPLOY_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
+        --with-ndk) WITH_NDK=true; DEPLOY_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
+        --with-gapps|--with-widevine) DEPLOY_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
         --tool-id|--tool-name) BUNDLE_ARGS+=("$1" "${2:?$1 requires a value}"); shift 2 ;;
         --from-stage|--adb-zip) PROVISION_ARGS+=("$1" "${2:?$1 requires a value}"); shift 2 ;;
         --sysbake-rendering) SYSBAKE_RENDERING="${2:?}"; shift 2 ;;
@@ -87,6 +96,15 @@ source "$CONFIG"
 : "${LEPTON_OUTPUT_DIR:?Set LEPTON_OUTPUT_DIR in .build-env}"
 source "$SCRIPT_DIR/lib/workspace.sh"
 lepton_workspace
+if [[ "$NATIVE_ONLY" == true || "$WITH_NDK" == true ]]; then
+    [[ -z "$LEPTRONATOR_PAYLOAD" ]] || fail 'Choose only one translator mode'
+    [[ "$NATIVE_ONLY" == false || "$WITH_NDK" == false ]] || fail 'Choose only one translator mode'
+else
+    LEPTRONATOR_PAYLOAD="${LEPTRONATOR_PAYLOAD:-${LEPTON_LEPTRONATOR_PAYLOAD:-$LEPTON_WORKSPACE/leptronator-payload}}"
+    [[ -f "$LEPTRONATOR_PAYLOAD/SHA256SUMS" ]] ||
+        fail "Missing ARM64 payload at $LEPTRONATOR_PAYLOAD. Run build-leptronator-x86_64.sh --execute first."
+    DEPLOY_ARGS+=(--leptronator-payload "$LEPTRONATOR_PAYLOAD")
+fi
 
 STAGE="$(realpath -m -- "${STAGE:-$LEPTON_STAGES_DIR/$BUNDLE_ID}")"
 BUNDLE_DIR="$(realpath -m -- "${BUNDLE_DIR:-$LEPTON_DECK_BUNDLE_DIR}")"

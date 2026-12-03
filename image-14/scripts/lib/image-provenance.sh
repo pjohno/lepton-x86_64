@@ -17,6 +17,10 @@ LEPTON_IMAGE_INPUTS=(
     image-14/patches
     image-14/.buildscripts
     image-14/scripts/prepare-x86_64.sh
+    image-14/leptronator
+    image-14/scripts/build-leptronator-x86_64.sh
+    image-14/scripts/internal/collect-leptronator-payload.sh
+    image-14/scripts/lib/leptronator-product.sh
 )
 
 # Folders prepare-x86_64.sh copies into the Android checkout once
@@ -65,7 +69,7 @@ LEPTON_CUSTOM_PATCHES=(
 image_source_status() (
     set -Eeuo pipefail
     local repo="$1" aosp="$2" entry src dst project patch expected custom matching
-    local inputs=clean trees=match patches=applied
+    local inputs=clean trees=match patches=applied translator_product
     local -a tree_problems=() patch_problems=()
     [[ -z "$(git -C "$repo" status --porcelain -- "${LEPTON_IMAGE_INPUTS[@]}")" ]] || inputs=modified
     for entry in "${LEPTON_COPIED_TREES[@]}"; do
@@ -81,7 +85,11 @@ image_source_status() (
                 [[ "${custom%%|*}" != "${entry#*|}" ]] || matching+=("${custom#*|}")
             done
             expected="$src"
-            if ((${#matching[@]})); then
+            translator_product=false
+            if [[ "${entry#*|}" == device/waydroid/waydroid && -e "$dst/leptronator_x86_64" ]]; then
+                translator_product=true
+            fi
+            if ((${#matching[@]})) || [[ "$translator_product" == true ]]; then
                 expected="$(mktemp -d)"
                 cp -a -- "$src/." "$expected/"
                 rm -rf -- "$expected/.git"
@@ -89,6 +97,11 @@ image_source_status() (
                     git -C "$expected" apply --no-index "$repo/image-14/patches/$patch" >/dev/null 2>&1 ||
                         { trees=differ; tree_problems+=("${entry#*|} expected patch failed"); }
                 done
+                if [[ "$translator_product" == true ]]; then
+                    source "$repo/image-14/scripts/lib/leptronator-product.sh"
+                    lepton_install_translator_product "$repo/image-14/leptronator/product" "$expected" ||
+                        { trees=differ; tree_problems+=("${entry#*|} expected translator product failed"); }
+                fi
             fi
             if ! diff -rq --no-dereference --exclude=.git -- "$expected" "$dst" >/dev/null 2>&1; then
                 trees=differ; tree_problems+=("${entry#*|}")

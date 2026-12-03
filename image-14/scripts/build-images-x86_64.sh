@@ -55,7 +55,7 @@ ISOLATED=false
 }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 
 [[ -f "$CONFIG" ]] || {
   echo "Missing $CONFIG" >&2
@@ -69,6 +69,7 @@ source "$ROOT/image-14/scripts/lib/workspace.sh"
 RAW_IMAGES="${IMAGES_OVERRIDE:-${LEPTON_IMAGES_DIR:-$LEPTON_OUTPUT_DIR/images}}"
 RAW_ROOTFS="${ROOTFS_OVERRIDE:-${LEPTON_ROOTFS_DIR:-$LEPTON_OUTPUT_DIR/rootfs}}"
 lepton_workspace
+lepton_source_cache_mount || { echo 'Invalid LEPTON_SOURCE_OBJECT_CACHE' >&2; exit 1; }
 DEFAULT_IMAGES="$LEPTON_IMAGES_DIR"
 DEFAULT_ROOTFS="$LEPTON_ROOTFS_DIR"
 LEPTON_IMAGES_DIR="$(lepton_output_path "$RAW_IMAGES")"
@@ -190,16 +191,23 @@ if [[ "$ISOLATED" == true ]]; then
   # The source status checks each project's patches as a stack. Later
   # hwcomposer patches (0011, 0012) edit 0009's lines, so 0009 alone only
   # explains a failure; checked first, it rejected every correct checkout.
-  if ! image_source_status "$ROOT" "$TARGET"; then
+  source_ok=true
+  source_status="$(image_source_status "$ROOT" "$TARGET")" || source_ok=false
+  printf '%s\n' "$source_status"
+  if [[ "$source_ok" == false ]]; then
     patch="$ROOT/image-14/patches/0009-hwc-local-wayland-fullscreen.patch"
     project="$TARGET/hardware/waydroid"
-    if ! git -C "$project" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    # Diagnose 0009 only when the stack check itself reports it. Otherwise a
+    # correct hwcomposer stack (0011/0012 edit 0009's lines, so 0009 never
+    # reverses alone) would hide the real cause listed above, such as other
+    # projects' missing patches.
+    if [[ "$source_status" == *"${patch##*/}"* ]]; then
       if git -C "$project" apply --check "$patch" >/dev/null 2>&1; then
         fail "Local hwcomposer patch is missing but can be applied safely. Run: git -C '$project' apply '$patch'; then rerun (no reset or clean)."
       fi
       fail 'Local hwcomposer source is inconsistent with patch 0009; inspect hardware/waydroid and restore the expected source changes without resetting the checkout'
     fi
-    fail 'Prepared source content differs from this branch; reconcile the listed files/patches without a reset or clean'
+    fail 'Prepared source content differs from this branch; reconcile the listed files/patches (prepare-x86_64.sh --reset re-prepares a checkout that is behind this branch)'
   fi
   [[ ! -e "$RUNNING" ]] || fail 'Previous build was interrupted; inspect/repair it separately before an isolated build (no cleanup performed)'
 fi
@@ -449,7 +457,7 @@ podman run --rm -i --cidfile "$CID_FILE" \
   -v "$ROOT/image-14:/workspace:ro" \
   -v "$TARGET:/workspace/output:rw" \
   "${GLSLANG_MOUNT[@]}" \
-  "${MESA_CLC_MOUNT[@]}" \
+  "${MESA_CLC_MOUNT[@]}" "${LEPTON_SOURCE_CACHE_MOUNT[@]}" \
   -w /workspace/output \
   "$BUILDER" /bin/bash -se <<'INNER' &
 set -Eeo pipefail

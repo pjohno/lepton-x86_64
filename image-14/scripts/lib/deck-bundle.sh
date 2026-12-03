@@ -136,9 +136,19 @@ if [[ -f "$stage/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCo
         (cd "$stage/compat_tool/images/rootfs" && sha256sum -c "$stage/compat_tool/provenance/gapps/SHA256SUMS" >/dev/null)
     fi
 fi
-# Packaging needs the staged binary, never AOSP or a checkout build artifact.
-bash "$repo/compat_tool/liblepton/ndk_auxv/validate.sh" \
-    "$stage/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
+rootfs="$stage/compat_tool/images/rootfs"
+ndk_compat_excludes=()
+if grep -qx 'ro.dalvik.vm.native.bridge=libberberis_arm64.so' "$rootfs/system/build.prop" 2>/dev/null; then
+    if [[ ! -f "$rootfs/system/lib64/libberberis_arm64.so" ||
+          -e "$rootfs/system/lib64/libndk_translation.so" ]]; then
+        echo 'ERROR: inconsistent Leptronator rootfs' >&2; exit 1
+    fi
+    ndk_compat_excludes+=(--exclude='/liblepton/ndk_auxv/')
+else
+    # Packaging needs the staged binary, never AOSP or a checkout build artifact.
+    bash "$repo/compat_tool/liblepton/ndk_auxv/validate.sh" \
+        "$stage/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
+fi
 for program in rsync tar gzip sha256sum awk grep mktemp install; do
     command -v "$program" >/dev/null || { echo "ERROR: missing $program" >&2; exit 1; }
 done
@@ -238,7 +248,8 @@ mkdir -p -- "$tmp/payload"
     echo "ERROR: missing stage components" >&2
     exit 1
 }
-rsync -a --no-owner --no-group --exclude='/liblepton/apk_extractor/target/' --exclude=__pycache__/ -- "$stage/compat_tool/" "$tmp/payload/compat_tool/"
+rsync -a --no-owner --no-group --exclude='/liblepton/apk_extractor/target/' \
+    --exclude=__pycache__/ "${ndk_compat_excludes[@]}" -- "$stage/compat_tool/" "$tmp/payload/compat_tool/"
 # Google's adb may be in the stage for local testing, but is never
 # redistributed: the Deck installer downloads and verifies it from Google.
 rsync -a --no-owner --no-group --exclude='/platform-tools/' \
@@ -260,10 +271,12 @@ fi
 # Earlier stages did not ship compat_tool/tools; create the destination before
 # overlaying the newer launch helpers.
 mkdir -p -- "$tmp/payload/compat_tool/liblepton" "$tmp/payload/compat_tool/tools"
-rsync -a --no-owner --no-group --exclude=/bin/ --exclude=__pycache__/ -- "$repo/compat_tool/liblepton/ndk_auxv/" \
-    "$tmp/payload/compat_tool/liblepton/ndk_auxv/"
-bash "$repo/compat_tool/liblepton/ndk_auxv/validate.sh" \
-    "$tmp/payload/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
+if (( ${#ndk_compat_excludes[@]} == 0 )); then
+    rsync -a --no-owner --no-group --exclude=/bin/ --exclude=__pycache__/ -- "$repo/compat_tool/liblepton/ndk_auxv/" \
+        "$tmp/payload/compat_tool/liblepton/ndk_auxv/"
+    bash "$repo/compat_tool/liblepton/ndk_auxv/validate.sh" \
+        "$tmp/payload/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
+fi
 for script in "${runtime_scripts[@]}"; do
     install -m 755 "$repo/compat_tool/liblepton/$script" \
         "$tmp/payload/compat_tool/liblepton/$script"
@@ -314,7 +327,11 @@ done
 # Client customisation (stage, inject, adb, sysbake, package) reuses this
 # bundle's compiled assets and helpers. None needs an AOSP checkout.
 mkdir -p "$tmp/payload/tools/customize/internal" "$tmp/payload/tools/customize/lib"
-for helper in sysbake-isolated-x86_64.sh inject-ndk-translation.sh extract-ndk-translation.sh; do
+customize_helpers=(sysbake-isolated-x86_64.sh)
+if (( ${#ndk_compat_excludes[@]} == 0 )); then
+    customize_helpers+=(inject-ndk-translation.sh extract-ndk-translation.sh)
+fi
+for helper in "${customize_helpers[@]}"; do
     install -m 755 "$repo/image-14/scripts/internal/$helper" "$tmp/payload/tools/customize/internal/$helper"
 done
 install -m 644 "$repo/image-14/scripts/internal/private_storage.py" "$tmp/payload/tools/customize/internal/private_storage.py"
@@ -415,9 +432,23 @@ if [[ -n "$image_info" && -f "$image_info" ]] && grep -q '^Rootfs hwcomposer SHA
     fi
 fi
 bundle_prop="$(sha256sum "$tmp/payload/compat_tool/images/rootfs/system/build.prop" 2>/dev/null | cut -d' ' -f1 || true)"
-if [[ "$hwc_matches" == true && -n "$image_info" && -f "$image_info" && -n "$bundle_prop" ]] &&
-   grep -qx "Rootfs build.prop SHA256: $bundle_prop" "$image_info"; then
-    cp -- "$image_info" "$tmp/payload/tools/IMAGE-PROVENANCE.txt"
+image_out="$tmp/payload/tools/IMAGE-PROVENANCE.txt"
+injection="$tmp/payload/compat_tool/leptronator-provenance/LEPTRONATOR-INJECTION-REPORT.txt"
+if [[ "$hwc_matches" == true && -n "$image_info" && -f "$image_info" && -n "$bundle_prop" ]]; then
+    if grep -qx "Rootfs build.prop SHA256: $bundle_prop" "$image_info"; then
+        cp -- "$image_info" "$image_out"
+    elif (( ${#ndk_compat_excludes[@]} != 0 )) && [[ -f "$injection" ]] &&
+         grep -qx "Staged system/build.prop sha256 $bundle_prop" "$injection"; then
+        original_prop="$(sed -n 's/^Original system\/build.prop sha256 //p' "$injection")"
+        if [[ "$original_prop" =~ ^[0-9a-f]{64}$ ]] &&
+           grep -qx "Rootfs build.prop SHA256: $original_prop" "$image_info"; then
+            sed 's/^Rootfs build.prop SHA256:/Base rootfs build.prop SHA256:/' "$image_info" > "$image_out"
+            printf 'Rootfs build.prop SHA256: %s\n' "$bundle_prop" >> "$image_out"
+            printf 'Translator payload SHA256: %s\n' "$(sha256sum "${injection%/*}/payload-SHA256SUMS" | cut -d' ' -f1)" >> "$image_out"
+        fi
+    fi
+fi
+if [[ -f "$image_out" ]]; then
     printf 'Image provenance: tools/IMAGE-PROVENANCE.txt\n' >> "$tmp/payload/tools/BUNDLE-PROVENANCE.txt"
 else
     printf 'Image provenance: not recorded (rootfs not from the latest recorded image build)\n' \
