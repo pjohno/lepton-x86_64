@@ -872,6 +872,15 @@ function install_app()
 
     podman_attach sh -c "setprop lepton.active_app_id $(extract_app_id "${APK_PATH}")" 2>/dev/null
 
+    # Android networking can be unavailable during the first launch. A local
+    # Steam sideload can use the package manager through the running container.
+    if is_steamlaunch && rootfs_has_leptronator; then
+        local -a LOCAL_SPLITS=()
+        mapfile -t LOCAL_SPLITS < <(apkm_split_paths)
+        lepton_library_helper sideload "$LEPTON_CONTEXT" "$APK_PATH" "${LOCAL_SPLITS[@]}"
+        return $?
+    fi
+
     # Standalone development installation: use Podman directly instead of
     # relying on the host-to-container ADB connection.
     # x86_64 port: split bundles always use the adb route below.

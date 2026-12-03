@@ -396,7 +396,9 @@ case "${COMMAND}" in
             local LOGCAT_CAPTURE_PID=''
             if [[ "${EARLY_SHUTDOWN}" == "1" ]]; then
                 println "Early shutdown detected (<30s); profile retained"
-                ndk_note_early_exit
+                if declare -F ndk_note_early_exit >/dev/null; then
+                    ndk_note_early_exit
+                fi
             fi
             if [[ -n "${LEPTON_DUMP_LOGCAT:-}" ]] || [[ "${EARLY_SHUTDOWN}" == "1" ]]; then
                 println "Collecting bounded logcat alongside shutdown: $(logcat_debug_dir)"
@@ -447,8 +449,8 @@ case "${COMMAND}" in
         app_start_time="$EPOCHSECONDS"
         # The container is running: teardown now owns the prefix.
         trap - EXIT
-        trap "handle_signal SIGINT" INT
-        trap "handle_signal SIGTERM" TERM
+        trap 'handle_signal SIGINT; exit 130' INT
+        trap 'handle_signal SIGTERM; exit 143' TERM
         trap "handle_signal ERR" ERR
         logcat_debug "post-start-container"
 
@@ -459,10 +461,17 @@ case "${COMMAND}" in
             # Android Library: Android's package manager installs or updates
             # the app natively (lepton_managed_install tells the player why
             # if it cannot).
+            prepare_google_services=false
+            if rootfs_has_google_services && { google_services_wait_pending || lepton_managed_install_pending; }; then
+                prepare_google_services=true
+            fi
             if lepton_managed_install; then
                 if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
                     teardown
                     exit 0
+                fi
+                if [[ "$prepare_google_services" == true ]]; then
+                    prepare_google_services_for_game
                 fi
                 continue_boot_after_bake
             else
@@ -473,9 +482,12 @@ case "${COMMAND}" in
             clear_app_install_complete
             if install_app; then
                 # x86_64 port: patch ARM64 wait hints; pick the translator mode.
-                ndk_prepare_installed_app
+                if declare -F ndk_prepare_installed_app >/dev/null; then
+                    ndk_prepare_installed_app
+                fi
                 update_baked_app_metadata
                 mark_app_install_complete
+                prepare_google_services_for_game
                 # If the app is not baked yet, the container will wait for a
                 # property.
                 continue_boot_after_bake
@@ -489,6 +501,9 @@ case "${COMMAND}" in
                 teardown
                 exit 1
             fi
+        elif google_services_wait_pending; then
+            prepare_google_services_for_game
+            continue_boot_after_bake
         fi
 
         lepton_managed_app || auto_install_apps

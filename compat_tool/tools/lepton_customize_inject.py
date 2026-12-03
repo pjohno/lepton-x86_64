@@ -347,6 +347,10 @@ def run(args, core):
     for tool in sorted(tools):
         core.require(shutil.which(tool), f'Missing host command: {tool}; install {PACKAGES.get(tool, "coreutils/findutils/grep as appropriate")}')
     stage, metadata, _ = view.validate()
+    source_props = core.properties(view.read(core.ROOTFS + 'system/build.prop'))
+    leptronator = source_props.get('ro.dalvik.vm.native.bridge') == 'libberberis_arm64.so'
+    core.require(not (leptronator and selected['ndk']),
+                 'This bundle already includes Leptronator. Use a native-only development base for NDK.')
     check_write_paths(source, selected, core)
     helpers = source / 'tools/customize'
     flags = ['--with-' + name for name, enabled in selected.items() if enabled]
@@ -431,13 +435,16 @@ def run(args, core):
             shell_function(library, 'widevine_inject', [rootfs, inputs / 'logical-partitions',
                            target / 'compat_tool/provenance/widevine'], core, env)
             verify_component_manifest(rootfs, target / 'compat_tool/provenance/widevine/SHA256SUMS', core)
-        for name in (core.SHIM, core.EXTRACTOR, core.INOTIFY, core.INOTIFY_LIB, 'tools/bin/inotifywait',
-                     core.ROOTFS + 'vendor/lib64/hw/vulkan.radeon.so'):
+        base_assets = [core.EXTRACTOR, core.INOTIFY, core.INOTIFY_LIB, 'tools/bin/inotifywait',
+                       core.ROOTFS + 'vendor/lib64/hw/vulkan.radeon.so']
+        if not leptronator:
+            base_assets.append(core.SHIM)
+        for name in base_assets:
             core.require(file_hash(target / name, core) == file_hash(source / name, core), f'Precompiled/base asset changed: {name}')
         for part in ('system', 'vendor'):
             name = part + '/build.prop'
             props = core.properties((rootfs / name).read_bytes())
-            expected = 'libndk_translation.so' if selected['ndk'] else '0'
+            expected = 'libndk_translation.so' if selected['ndk'] else source_props['ro.dalvik.vm.native.bridge']
             if part == 'system':
                 core.require(props.get('ro.dalvik.vm.native.bridge') == expected, 'Result has incorrect native bridge property')
                 if selected['ndk']:
@@ -461,11 +468,15 @@ def run(args, core):
         for file in ('SOURCE.txt', 'SOURCE.properties', 'BUILD.prop', 'SOURCE-IMAGES.sha256'):
             shutil.copy2(inputs / file, provenance / file)
         library = runpy.run_path(str(Path(__file__).resolve().parent / 'lepton_bundle_lib.py'))
+        if leptronator:
+            payload_manifest = target / library['LEPTRONATOR_MANIFEST']
+            verify_component_manifest(rootfs, payload_manifest, core)
         try:
             rootfs_digest = library['tree_digest'](library['scan_directory'](rootfs))
         except library['BundleError'] as exc:
             raise core.InvalidBundle(str(exc)) from None
         stage.update(state='customized', components=selected, source_bundle=metadata,
+                     translator=library['stage_translator'](rootfs),
                      google_source=google_identity, sysbake_required=True,
                      android=dict(rootfs_tree_sha256=rootfs_digest))
         (target / 'STAGE.json').write_text(json.dumps(stage, indent=2) + '\n')

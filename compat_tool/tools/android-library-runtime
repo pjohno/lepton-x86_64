@@ -6,6 +6,7 @@ Messages for the user go to stderr. Values for the launcher go to stdout.
 """
 import argparse
 import contextlib
+from functools import partial
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -216,7 +217,7 @@ class Android:
         if written != size or hasher.hexdigest() != digest:
             raise ValueError(f"{name} changed while it was being installed (size or SHA256 differs)")
 
-    def install(self, sources, on_created):
+    def install(self, sources, on_created, *, legacy_overlay=False):
         # -g grants requested runtime permissions, as Lepton's unmanaged
         # installs do, so a game is not stopped at a permission prompt.
         result = self.pm("install-create", "-r", "-g", "--user", "0", timeout=self.timeout)
@@ -229,9 +230,13 @@ class Android:
             on_created(session)
             for source in sources:
                 self.upload(session, source)
-            result = self.run("/system/bin/cmd_real", "package", "install-commit", session, timeout=self.timeout)
+            # The legacy hook moves the code into the Steam app overlay after
+            # the commit. Managed Library profiles keep Android's code paths.
+            cmd = "/system/bin/cmd" if legacy_overlay else "/system/bin/cmd_real"
+            result = self.run(cmd, "package", "install-commit", session, timeout=self.timeout)
             output = (result.stdout.strip() or result.stderr.strip())
-            if result.returncode or output != "Success":
+            success = "Success" in output.splitlines() if legacy_overlay else output == "Success"
+            if result.returncode or not success:
                 if output.startswith("Failure"):
                     raise Rejected(output)
                 raise ValueError(f"Android installation did not finish: {output}")
@@ -465,6 +470,23 @@ def unpack_apkm(path, cache):
         (cache / "lepton-abi").write_text((abi or "none").replace("_v8a", "-v8a") + "\n")
 
 
+def sideload(context, apks):
+    """Install local Steam shortcut code through the legacy overlay hook."""
+    base, *splits = apks
+    selected = {"base.apk": base}
+    for path in splits:
+        if path.name in selected or not re.fullmatch(r"[A-Za-z0-9_.-]+\.apk", path.name):
+            raise ValueError(f"Invalid split APK name: {path.name}")
+        selected[path.name] = path
+    android = Android(context)
+    android.wait_ready()
+    sources = [
+        (name, path.stat().st_size, lib.sha256(path), partial(path.open, "rb"))
+        for name, path in selected.items()
+    ]
+    android.install(sources, lambda _: None, legacy_overlay=True)
+
+
 def location():
     """Line 1: configured library path (empty if none). Line 2: "available",
     or the reason it is not. Never fails for an unavailable library."""
@@ -488,6 +510,9 @@ def main():
     unpack = actions.add_parser("unpack")
     unpack.add_argument("archive", type=Path)
     unpack.add_argument("cache", type=Path)
+    local_install = actions.add_parser("sideload")
+    local_install.add_argument("context")
+    local_install.add_argument("apks", type=Path, nargs="+")
     app = actions.add_parser("app")
     app.add_argument("target")
     profile = actions.add_parser("profile")
@@ -510,6 +535,8 @@ def main():
         location()
     elif args.action == "unpack":
         unpack_apkm(args.archive, args.cache)
+    elif args.action == "sideload":
+        sideload(args.context, args.apks)
     elif args.action == "app":
         root = lib.library()
         app = lib.runtime_app(root, args.target) if root is not None else None

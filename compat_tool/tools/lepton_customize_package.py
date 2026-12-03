@@ -545,9 +545,13 @@ def check_components(root, state, core):
     for name in L.COMPONENTS:
         core.require(actual[name] == expected[name],
                      f'Rootfs {name} presence ({actual[name]}) does not match the stage record ({expected[name]})')
-    bridge = core.properties((rootfs / 'system/build.prop').read_bytes()).get('ro.dalvik.vm.native.bridge')
-    core.require(bridge == ('libndk_translation.so' if actual['ndk'] else '0'),
-                 f'Native bridge property {bridge!r} does not match NDK presence')
+    translator = checked(core, L.stage_translator, rootfs)
+    core.require(state.get('translator', translator) == translator,
+                 'Stage translator does not match the rootfs')
+    if translator == 'leptronator':
+        manifest = regular(root, L.LEPTRONATOR_MANIFEST, core)
+        checked(core, L.leptronator_manifest, manifest.read_bytes())
+        verify_manifest(rootfs, manifest, core)
     for name, folder in (('ndk', 'compat_tool/ndk-provenance'), ('gapps', 'compat_tool/provenance/gapps'),
                          ('widevine', 'compat_tool/provenance/widevine')):
         manifest = root / folder / 'SHA256SUMS'
@@ -666,7 +670,8 @@ def package_main(args, core):
     original = (source_files.get('BUNDLE-PROVENANCE.txt') or b'').decode('utf-8', 'replace')
     generated = {
         'BUNDLE.json': L.bundle_metadata(args.bundle_id, args.tool_id, args.tool_name, args.tool_id, components,
-                                         origin='lepton-customize', source_bundle_id=metadata.get('bundle_id')).encode(),
+                                         origin='lepton-customize', source_bundle_id=metadata.get('bundle_id'),
+                                         translator=checked(core, L.stage_translator, root / L.ROOTFS)).encode(),
         'STEAM-DECK-INSTALL.txt': L.install_text(args.tool_name, args.bundle_id, name + '.install.sh',
                                                  args.tool_id, args.tool_id).encode(),
         'tools/BUNDLE-PROVENANCE.txt': provenance_text(args, state, metadata, source, components,
@@ -842,8 +847,11 @@ def validate_complete(bundle, core):
             continue
         core.require(actual[name] == flags[name], f'BUNDLE.json {name}={str(flags[name]).lower()} does not match '
                      f'the rootfs ({"present" if actual[name] else "absent"})')
-    core.require(props.get('ro.dalvik.vm.native.bridge') == ('libndk_translation.so' if flags['ndk'] else '0'),
-                 'Native bridge property does not match the bundle NDK flag')
+    translator = checked(core, L.translator_for_rootfs, props, flags['ndk'],
+                         kinds.get(L.LEPTRONATOR_MARKER) == 'f')
+    checked(core, L.metadata_translator, metadata, translator)
+    if translator == 'leptronator':
+        core.validate_leptronator_bundle(bundle)
     for name, member in bundle.members.items():
         if name.startswith(tuple(L.ROOTFS + part + '/' for part in ('data', 'cache', 'metadata'))):
             core.require(not member.isreg(), f'User state found in rootfs: {name}')

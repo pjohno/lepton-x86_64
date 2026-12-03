@@ -21,7 +21,11 @@ import sys
 import tarfile
 import tempfile
 
+import runpy
+import types
+
 HERE = Path(__file__).resolve().parent
+bundle_lib = types.SimpleNamespace(**runpy.run_path(str(HERE / "lepton_bundle_lib.py")))
 ROOTFS = 'compat_tool/images/rootfs/'
 SHIM = 'compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so'
 EXTRACTOR = 'compat_tool/liblepton/apk_extractor/bin/apk-info-extractor'
@@ -46,6 +50,9 @@ REQUIRED = ['BUNDLE.json', 'tools/BUNDLE-PROVENANCE.txt', 'tools/IMAGE-PROVENANC
             ROOTFS + 'system/build.prop', ROOTFS + 'vendor/build.prop',
             ROOTFS + 'system/etc/init/hw/init.rc', ROOTFS + 'system/bin/sh',
             ROOTFS + 'vendor/lib64/hw/vulkan.radeon.so']
+NDK_REQUIRED = {SHIM, 'tools/customize/internal/inject-ndk-translation.sh',
+                'tools/customize/internal/extract-ndk-translation.sh',
+                'compat_tool/liblepton/ndk_auxv/runtime.sh', 'compat_tool/liblepton/ndk_auxv/arm64_hints.py'}
 REQUIRED += ['compat_tool/liblepton/' + name + '.sh' for name in RUNTIME]
 EXECUTABLES = ['compat_tool/lepton', 'compat_tool/lepton-x86_64-entry', EXTRACTOR,
                INOTIFY, 'tools/bin/inotifywait', ROOTFS + 'system/bin/sh',
@@ -228,7 +235,7 @@ def retained(name):
             return len(parts) == 2 or parts[2] in {'rootfs', 'rootfs_overlay'}
         # artwork: the desktop entries' icons. Without it a customised bundle's
         # installer would put generic icons back on the shared entries.
-        return parts[1] in {'liblepton', 'tools', 'release-keys', 'provenance', 'ndk-provenance', 'lepton', 'artwork',
+        return parts[1] in {'liblepton', 'tools', 'release-keys', 'provenance', 'ndk-provenance', 'leptronator-provenance', 'lepton', 'artwork',
                             'lepton-x86_64-entry', 'toolmanifest.vdf'} or (len(parts) == 2 and name.endswith('.md'))
     if parts[0] == 'tools':
         return len(parts) == 1 or parts[1] in {'bin', 'native', 'lib', 'licenses', 'customize'} or (len(parts) == 2 and name.endswith('.txt'))
@@ -306,20 +313,29 @@ class Bundle:
         return needed
 
     def validate(self):
-        for name in REQUIRED:
-            self.regular(name)
-        for name in EXECUTABLES:
-            require(self.members[self.regular(name)].mode & 0o111, f'Executable bit missing: {name}')
-        # Reading in archive order limits backwards seeks in large gzip bundles.
-        names = sorted(set(REQUIRED), key=lambda n: self.members[self.regular(n)].offset_data)
-        data = {name: self.read(name) for name in names}
-        for name in REQUIRED:
-            require(data[name], f'Empty required bundle file: {name}')
-        metadata = json.loads(data['BUNDLE.json'], object_pairs_hook=unique_keys)
+        metadata_bytes = self.read('BUNDLE.json')
+        metadata = json.loads(metadata_bytes, object_pairs_hook=unique_keys)
         require(isinstance(metadata, dict) and type(metadata.get('format_version')) is int and
                 metadata['format_version'] == 2, 'Unsupported BUNDLE.json format (expected format_version 2)')
         require(metadata.get('gapps') is False and metadata.get('ndk') is False and
                 metadata.get('widevine', False) is False, 'Source must be a standard base bundle (optional components disabled)')
+        props = properties(self.read(ROOTFS + 'system/build.prop'))
+        try:
+            translator = bundle_lib.translator_for_rootfs(
+                props, False, ROOTFS + bundle_lib.LEPTRONATOR_MARKER in self.members)
+            bundle_lib.metadata_translator(metadata, translator)
+        except bundle_lib.BundleError as exc:
+            raise InvalidBundle(str(exc)) from None
+        leptronator = translator == 'leptronator'
+        required = set(REQUIRED) - NDK_REQUIRED if leptronator else set(REQUIRED)
+        for name in EXECUTABLES:
+            require(self.members[self.regular(name)].mode & 0o111, f'Executable bit missing: {name}')
+        names = sorted(required, key=lambda n: self.members[self.regular(n)].offset_data)
+        data = {name: self.read(name) for name in names}
+        for name in required:
+            require(data[name], f'Empty required bundle file: {name}')
+        if leptronator:
+            validate_leptronator_bundle(self)
         for field, pattern in [('bundle_id', r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}'),
                                ('tool_id', r'[A-Za-z0-9_]{1,96}'),
                                ('install_directory', r'[A-Za-z0-9][A-Za-z0-9._-]{0,95}')]:
@@ -331,11 +347,11 @@ class Bundle:
         props = properties(data[ROOTFS + 'system/build.prop'])
         require(props.get('ro.build.version.sdk') == '34' and props.get('ro.product.cpu.abi') == 'x86_64',
                 'Expected Android 14/API 34 x86_64 rootfs')
-        require(props.get('ro.dalvik.vm.native.bridge') == '0', 'Base rootfs must have its native bridge disabled')
         for propfile in ('system/build.prop', 'vendor/build.prop'):
             for key, value in properties(data[ROOTFS + propfile]).items():
                 if key.endswith(('.abilist', '.abilist64')):
-                    require(value == 'x86_64', f'Unexpected base ABI property: {key}={value}')
+                    require(value == ('x86_64,arm64-v8a' if leptronator else 'x86_64'),
+                            f'Unexpected base ABI property: {key}={value}')
                 if key.endswith('.abilist32'):
                     require(value == '', f'Unexpected 32-bit base ABI property: {key}={value}')
         for name in self.members:
@@ -351,15 +367,16 @@ class Bundle:
             require(not any(v.startswith('GLIBC_') for values in android['versions'].values() for v in values)
                     and (android['interpreter'] is None or android['interpreter'].startswith(('/system/', '/apex/'))),
                     f'Host binary found in Android rootfs: {name}')
-        shim = elf_info(data[SHIM], SHIM)
-        require(shim['type'] == 'DYN' and shim['soname'] == 'liblepton_ndk_auxv.so' and
-                not shim['needed'] and not shim['interpreter'] and not shim['versions'],
-                'Invalid dependency-free Android NDK shim')
+        if not leptronator:
+            shim = elf_info(data[SHIM], SHIM)
+            require(shim['type'] == 'DYN' and shim['soname'] == 'liblepton_ndk_auxv.so' and
+                    not shim['needed'] and not shim['interpreter'] and not shim['versions'],
+                    'Invalid dependency-free Android NDK shim')
         require(data['tools/bin/inotifywait'].startswith(b'#!/bin/sh\n') and
                 b'/native/inotifywait' in data['tools/bin/inotifywait'] and
                 b'LD_LIBRARY_PATH' in data['tools/bin/inotifywait'], 'Invalid inotifywait wrapper')
         validate_host_binaries({name: data[name] for name in (EXTRACTOR, INOTIFY, INOTIFY_LIB)})
-        return metadata, data['BUNDLE.json']
+        return metadata, metadata_bytes
 
     def extract(self, destination):
         directories = {}
@@ -437,6 +454,18 @@ def elf_info(data, name):
                 needed=re.findall(r'Shared library: \[([^\]]+)\]', text), versions=versions,
                 soname=soname[1] if soname else None,
                 definitions=set(re.findall(r'Name: (\S+)', text.split('Version needs section', 1)[0])))
+
+
+def validate_leptronator_bundle(bundle):
+    try:
+        entries = bundle_lib.leptronator_manifest(bundle.read(bundle_lib.LEPTRONATOR_MANIFEST))
+    except (bundle_lib.BundleError, UnicodeError) as exc:
+        raise InvalidBundle(str(exc)) from None
+    ordered = sorted(entries, key=lambda n: bundle.members[bundle.regular(ROOTFS + n)].offset_data)
+    for name in ordered:
+        data = bundle.read(ROOTFS + name)
+        require(hashlib.sha256(data).hexdigest() == entries[name], f'Invalid Leptronator payload checksum: {name}')
+
 
 
 def validate_host_binaries(binaries):
@@ -615,7 +644,6 @@ COMPANIONS = {'inject': 'lepton_customize_inject.py', 'adb': 'lepton_customize_p
 
 
 def companion_main(command, argv):
-    import runpy
     import zipfile
     def interrupted(signum, frame):
         raise InvalidBundle(f'Interrupted by signal {signum}; no partial stage or output is published')

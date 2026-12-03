@@ -404,7 +404,7 @@ function setup_props()
         props_echo "lepton.active_app_id=$(get_app_id)"
     fi
 
-    if is_app_baked; then
+    if is_app_baked && ! google_services_wait_pending; then
         props_echo "ro.lepton.app_baked=1"
     fi
 

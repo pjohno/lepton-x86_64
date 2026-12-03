@@ -24,6 +24,16 @@ FINGERPRINT_INPUTS = (ROOTFS + 'system/build.prop', ROOTFS + 'vendor/build.prop'
                       ROOTFS + 'system/framework/services.jar', SYSBAKE + 'system/packages.xml')
 GAPPS_MARKER = 'system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
 NDK_MARKER = 'system/lib64/libndk_translation.so'
+LEPTRONATOR_MARKER = 'system/lib64/libberberis_arm64.so'
+LEPTRONATOR_MANIFEST = 'compat_tool/leptronator-provenance/payload-SHA256SUMS'
+LEPTRONATOR_FILES = frozenset({
+    LEPTRONATOR_MARKER, 'system/bin/arm64/linker64',
+    'system/lib64/arm64/libc.so', 'system/lib64/arm64/libEGL.so',
+    'system/lib64/arm64/libGLESv2.so', 'system/lib64/arm64/libvulkan.so',
+    'system/lib64/libberberis_proxy_libEGL.so',
+    'system/lib64/libberberis_proxy_libGLESv2.so',
+    'system/lib64/libberberis_proxy_libvulkan.so',
+})
 WIDEVINE_NAME = 'com.google.android.widevine'
 WIDEVINE_DIR = 'vendor/apex/' + WIDEVINE_NAME
 WIDEVINE_FILES = ('apex_manifest.pb', 'bin/hw/android.hardware.drm-service.widevine',
@@ -473,6 +483,34 @@ def detect_components(kind_of, read):
     return dict(gapps=gapps, ndk=ndk, widevine=widevine)
 
 
+def translator_for_rootfs(props, ndk, leptronator):
+    require(not (ndk and leptronator), 'Rootfs contains two ARM64 translators')
+    name = 'ndk' if ndk else 'leptronator' if leptronator else 'none'
+    expected = {'ndk': 'libndk_translation.so', 'leptronator': 'libberberis_arm64.so', 'none': '0'}
+    require(props.get('ro.dalvik.vm.native.bridge') == expected[name],
+            'Native bridge property does not match the installed translator')
+    return name
+
+
+def metadata_translator(metadata, actual):
+    require(metadata.get('translator', actual) == actual,
+            'BUNDLE.json translator does not match the installed translator')
+    return actual
+
+
+def leptronator_manifest(data):
+    entries = {}
+    for line in data.decode('ascii').splitlines():
+        match = re.fullmatch(r'([a-f0-9]{64})  (system/[A-Za-z0-9_./+-]+)', line)
+        require(match is not None, 'Invalid Leptronator checksum record')
+        digest, path = match.groups()
+        require(all(part not in ('', '.', '..') for part in path.split('/')) and path not in entries,
+                f'Invalid or duplicate Leptronator path: {path}')
+        entries[path] = digest
+    require(LEPTRONATOR_FILES <= entries.keys(), 'Incomplete Leptronator payload manifest')
+    return entries
+
+
 def stage_components(rootfs):
     rootfs = Path(rootfs)
 
@@ -487,6 +525,19 @@ def stage_components(rootfs):
             return 'd'
         return 'f' if path.is_file() else None
     return detect_components(kind_of, lambda name: (rootfs / name).read_bytes())
+
+
+def stage_translator(rootfs):
+    rootfs = Path(rootfs)
+    props = {}
+    for line in (rootfs / 'system/build.prop').read_text().splitlines():
+        if '=' in line and not line.startswith('#'):
+            key, value = line.split('=', 1)
+            props[key] = value
+    for name in (NDK_MARKER, LEPTRONATOR_MARKER):
+        path = rootfs / name
+        require(not path.is_symlink(), f'Unexpected symlink: {path}')
+    return translator_for_rootfs(props, (rootfs / NDK_MARKER).is_file(), (rootfs / LEPTRONATOR_MARKER).is_file())
 
 
 def implied_kind(kinds, name):
@@ -594,7 +645,8 @@ def write_metadata(payload, bundle, tool, name, directory, archive, installer):
     components = stage_components(payload / ROOTFS)
     # An empty name means the default (an explicit --tool-name is kept).
     name = name or default_display_name(bundle, components)
-    (payload / 'BUNDLE.json').write_text(bundle_metadata(bundle, tool, name, directory, components))
+    (payload / 'BUNDLE.json').write_text(bundle_metadata(bundle, tool, name, directory, components,
+                                                          translator=stage_translator(payload / ROOTFS)))
     (payload / 'STEAM-DECK-INSTALL.txt').write_text(install_text(name, bundle, installer, directory, tool))
     return components
 

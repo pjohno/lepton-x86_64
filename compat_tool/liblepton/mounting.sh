@@ -1,7 +1,9 @@
 #!/bin/bash
 
 LEPTON_IMAGE_DIR=$(realpath "${LEPTON_DIR}/../images")
-source "${LEPTON_DIR}/ndk_auxv/runtime.sh"
+if [[ -f "${LEPTON_DIR}/ndk_auxv/runtime.sh" ]]; then
+    source "${LEPTON_DIR}/ndk_auxv/runtime.sh"
+fi
 
 PODMAN_CMDLINE=()
 function podman_cmdline()
@@ -1062,7 +1064,12 @@ function generate_zygote_launch_rc()
         fi
     done
 
-    configure_ndk_compat "${ZYGOTE_LAUNCH_RC}"
+    if declare -F configure_ndk_compat >/dev/null; then
+        configure_ndk_compat "${ZYGOTE_LAUNCH_RC}"
+    elif [[ "${LEPTON_NDK_COMPAT:-auto}" == true ]]; then
+        echo 'ERROR: This bundle does not ship NDK compatibility' >&2
+        return 1
+    fi
 
     # provide a vr config file
     println "    setenv VR_PATHREG_OVERRIDE /vendor/etc/openvrpaths.vrpath" >> "${ZYGOTE_LAUNCH_RC}"

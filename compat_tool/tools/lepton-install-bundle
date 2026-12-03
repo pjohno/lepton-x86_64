@@ -39,6 +39,7 @@ REMOVE_IDS=()
 KEEP_PREVIOUS=false
 ALLOW_NON_AMD=false
 STEAM_COMPAT=false
+TOOL_ONLY=false
 ARCHIVE=''
 
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
@@ -67,6 +68,8 @@ Options:
                    moves a ~/.local/share install into Steam's folder (same tool
                    ID, shortcuts and saved profiles; the old copy is kept until
                    the move has succeeded)
+  --tool-only      Install and register a new self-contained Steam tool only.
+                   Keep the current default, command links and desktop entries.
   --remove TOOL_ID Remove another install after a successful install (repeatable;
                    see lepton-manage-installs --list)
   --allow-non-amd  Allow unsupported GPU/bundle combinations for software testing
@@ -124,6 +127,7 @@ while (($#)); do
         --remove) REMOVE_IDS+=("${2:?--remove needs a tool ID}"); shift 2 ;;
         --keep-previous) KEEP_PREVIOUS=true; shift ;;
         --steam-compat) STEAM_COMPAT=true; shift ;;
+        --tool-only) TOOL_ONLY=true; STEAM_COMPAT=true; NEW=true; shift ;;
         --allow-non-amd) ALLOW_NON_AMD=true; shift ;;
         --adb-zip) ADB_ZIP="${2:?--adb-zip needs a ZIP file}"; shift 2 ;;
         --pause) PAUSE=true; shift ;;
@@ -133,6 +137,7 @@ while (($#)); do
     esac
 done
 [[ "$NEW" == false || ( "$REPLACE" == false && -z "$INTO" ) ]] || fail '--new cannot be combined with --replace or --into'
+[[ "$TOOL_ONLY" == false || ${#REMOVE_IDS[@]} == 0 ]] || fail '--tool-only cannot be combined with --remove'
 
 # Keep detection inside the installer: transferred .install.sh files need no
 # source checkout. Other host tools use --detect-profile for the same policy.
@@ -617,6 +622,10 @@ register_args=(--execute)
 [[ -z "$INTO" ]] || register_args+=(--replace)
 python3 "$DEST/compat_tool/tools/lepton-register-tool" "${register_args[@]}" ||
     rollback 'Steam registration failed'
+
+if [[ "$TOOL_ONLY" == true ]]; then
+    exit 0
+fi
 
 mkdir -p -- "$CONFIG_DIR"
 env_file="$CONFIG_DIR/$TOOL_ID.env"

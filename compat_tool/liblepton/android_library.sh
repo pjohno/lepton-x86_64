@@ -189,5 +189,7 @@ function lepton_managed_install()
             "Nothing has been deleted. Run leptron info $(get_app_id) for details."
         return 1
     fi
-    ndk_prepare_managed_app "${RESULT[0]}" "${RESULT[1]}"
+    if declare -F ndk_prepare_managed_app >/dev/null; then
+        ndk_prepare_managed_app "${RESULT[0]}" "${RESULT[1]}"
+    fi
 }
