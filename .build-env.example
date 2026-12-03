@@ -13,6 +13,12 @@ LEPTON_BUILD_CONTAINER="lepton-builder-ubuntu26:latest"
 LEPTON_BUILD_JOBS=6
 LEPTON_MIN_FREE_GIB=200
 
+# Optional: translator payload location (default: $LEPTON_OUTPUT_DIR/leptronator-payload).
+# LEPTON_LEPTRONATOR_PAYLOAD="${LEPTON_OUTPUT_DIR}/leptronator-payload"
+# Optional: Git object cache used through alternates by the AOSP checkout,
+# mounted read-only into the build containers. Leave unset normally.
+# LEPTON_SOURCE_OBJECT_CACHE="/absolute/path/to/object-cache"
+
 # Optional Google inputs for --with-gapps and --with-ndk. Make both from the
 # Google Play API 34 x86_64 emulator image zip you downloaded yourself:
 #   bash image-14/scripts/prepare-google-inputs.sh --zip x86_64-34_r14.zip --output DIR
@@ -20,7 +26,9 @@ LEPTON_MIN_FREE_GIB=200
 # LEPTON_NDK_PAYLOAD="DIR/ndk-translation/payload"
 
 # ARM64 translator sources. The build fetches the commits pinned in
-# image-14/leptronator/sources.lock from their canonical HTTPS URLs, using
-# your Git credentials. To fetch over SSH or from a mirror instead:
+# image-14/leptronator/sources.lock from their canonical HTTPS URLs
+# (anonymously once the repositories are public; while they are private,
+# with your Git credentials). To fetch over SSH or from a mirror or local
+# clone instead:
 # LEPTRONATOR_BT_SOURCE="git@github.com:pjohno/leptronator.git"
 # LEPTRONATOR_NBS_SOURCE="git@github.com:pjohno/platform_frameworks_libs_native_bridge_support.git"

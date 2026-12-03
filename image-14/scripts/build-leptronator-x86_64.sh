@@ -55,7 +55,7 @@ check_sources() {
         git init -q --bare "$sources_probe/$name"
         if ! git -C "$sources_probe/$name" -c gc.auto=0 fetch -q --depth=1 --no-tags -- "$source" "$revision" 2>"$sources_probe/$name.err"; then
             sed 's/^/    /' "$sources_probe/$name.err" >&2
-            fail "Cannot fetch pinned $name $revision from $source. Configure GitHub access for this account (see BUILDING.md, \"Translator sources\")."
+            fail "Cannot fetch pinned $name $revision from $source. Check network access, and, while the repositories are private, GitHub read access for this account (see BUILDING.md, \"Translator sources\")."
         fi
         printf '[PASS] Pinned %s source reachable: %s %s\n' "$name" "$source" "$revision"
     done <<EOF

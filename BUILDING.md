@@ -310,6 +310,20 @@ In `.build-env`, set:
   created by step 2 and must not be inside this repository;
 - `LEPTON_BUILD_JOBS`: parallel compile jobs (6 suits 24 GB of RAM).
 
+Optional settings, for special cases only:
+
+- `LEPTON_BUILD_CONFIG`: an environment variable, not a `.build-env` line.
+  It names a different configuration file to use instead of this
+  checkout's `.build-env`, for example to keep a second workspace with its
+  own settings.
+- `LEPTON_LEPTRONATOR_PAYLOAD`: where the translator step writes, and the
+  bundle step reads, the translator payload. The default is
+  `$LEPTON_OUTPUT_DIR/leptronator-payload`.
+- `LEPTON_SOURCE_OBJECT_CACHE`: the absolute path of a Git object cache. If
+  your AOSP checkout borrows objects from such a cache through Git
+  alternates, the build containers mount it read-only at the same path.
+  Leave it unset if you don't know that you need it.
+
 **Translator sources.** The base bundle runs ARM64 Android apps through
 Leptronator, compiled from source during the build. Its two repositories are
 pinned to exact commits in
@@ -321,20 +335,25 @@ pinned to exact commits in
 
 The build fetches exactly those commits into the AOSP projects
 `frameworks/libs/binary_translation` and `frameworks/libs/native_bridge_support`.
-Nothing else needs to be downloaded or copied by hand. While these repositories
-are private, your account needs GitHub read access to both. Use either:
+Nothing else needs to be downloaded or copied by hand.
 
-- HTTPS through Git's credential helper, for example
-  `gh auth login` then `gh auth setup-git`; or
-- SSH, by adding to `.build-env`:
+- **Public repositories (the normal case):** nothing to configure. The build
+  fetches the pinned commits anonymously over HTTPS.
+- **While the repositories are private** (pre-release development only):
+  your account needs GitHub read access to both. Use either:
+  - HTTPS through Git's credential helper, for example
+    `gh auth login` then `gh auth setup-git`; or
+  - SSH, by adding to `.build-env`:
 
-  ```bash
-  LEPTRONATOR_BT_SOURCE="git@github.com:pjohno/leptronator.git"
-  LEPTRONATOR_NBS_SOURCE="git@github.com:pjohno/platform_frameworks_libs_native_bridge_support.git"
-  ```
+    ```bash
+    LEPTRONATOR_BT_SOURCE="git@github.com:pjohno/leptronator.git"
+    LEPTRONATOR_NBS_SOURCE="git@github.com:pjohno/platform_frameworks_libs_native_bridge_support.git"
+    ```
 
-  These variables only change where the pinned commits are fetched from. Any
-  remote or local mirror that contains them works.
+`LEPTRONATOR_BT_SOURCE` and `LEPTRONATOR_NBS_SOURCE` only change where the
+pinned commits are fetched from. Any remote or local clone that contains them
+works, for example a local clone for offline builds. The commits themselves
+always come from `sources.lock`, and the build checks the result.
 
 Check access before starting (it fetches only the two pinned commits into a
 temporary directory and never prompts for a password):
