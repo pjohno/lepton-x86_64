@@ -34,7 +34,9 @@ def main():
         option = '--gui-manage' if '--gui-manage' in help_result.stdout else '--gui'
         command = [option if arg in ('--gui', '--gui-manage') else arg for arg in command]
     with tempfile.TemporaryFile() as log:
-        result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+        terminal = sys.stdout.isatty()
+        result = subprocess.run(command, stdout=None if terminal else log,
+                                stderr=None if terminal else subprocess.STDOUT)
         if result.returncode:
             log.seek(0, os.SEEK_END)
             size = log.tell()

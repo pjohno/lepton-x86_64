@@ -150,6 +150,18 @@ class DesktopTests(unittest.TestCase):
     def select(self,identifier,*args):
         subprocess.run([sys.executable,str(TOOLS/'lepton-manage-installs'), '--set-default',identifier,*args],env=self.env,check=True,capture_output=True)
 
+    def test_terminal_desktop_launch_keeps_interactive_stdout(self):
+        master,slave=os.openpty()
+        self.addCleanup(os.close,master)
+        try:
+            result=subprocess.run([str(self.commands/'lepton-desktop-launch'),sys.executable,'-c',
+                                   "import sys; assert sys.stdout.isatty(); print('terminal prompt visible')"],
+                                  env=self.env,stdout=slave,stderr=subprocess.PIPE,text=True,timeout=20)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn(b'terminal prompt visible',os.read(master,4096))
+        finally:
+            os.close(slave)
+
     def test_actual_custom_install_never_replaces_base_management(self):
         config=self.home/'.local/share/Steam/config/config.vdf'
         config.parent.mkdir(exist_ok=True);config.write_text('preserve existing game assignments')
