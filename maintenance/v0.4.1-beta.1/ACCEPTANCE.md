@@ -31,3 +31,12 @@ Real Android boots, application persistence and Steam Deck GUI/hardware tests
 remain pending. Matching platform digests establishes identity, not runtime
 acceptance. ARM64 translator, TV, VR, microG, new Widevine and cross-image
 migration remain outside this maintenance release.
+
+Acceptance refinement: install base/custom versions in both orders, including
+GApps, NDK and combined flags with arbitrary custom names. Verify management
+always selects the newest base by semantic version; remove it and test older
+base fallback, then custom-only fallback. Verify mixed-runtime game selection
+prompts and explicit older runtime overrides, without changing existing games.
+Execute the actual desktop/menu Exec lines against both manager versions and
+check visible diagnostics for a missing/failing helper. Verify list columns and
+JSON/TSV contracts after deleting shortcuts/profiles externally.

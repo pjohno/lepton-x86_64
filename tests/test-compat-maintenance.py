@@ -98,27 +98,28 @@ class InstallCase(unittest.TestCase):
 
     def test_gui_default_and_cancel(self):
         with patch.object(self.manager, 'dialog_tool', return_value='zenity'), \
+             patch.object(self.manager, 'dialog', return_value=True), \
              patch.object(self.manager, 'choose', return_value=['lepton_b']), \
              patch.object(sys, 'argv', ['manage', '--gui-default']):
             self.manager.main()
         self.assertEqual(self.manager.default_tool(), 'lepton_b')
         with patch.object(self.manager, 'choose', return_value=None), \
              patch.object(self.manager, 'dialog_tool', return_value='kdialog'), \
+             patch.object(self.manager, 'dialog', return_value=True), \
              patch.object(sys, 'argv', ['manage', '--gui-default']):
             self.manager.main()
         self.assertEqual(self.manager.default_tool(), 'lepton_b')
 
-    def test_single_tool_requires_confirmation_and_noninteractive_id(self):
+    def test_base_runtime_is_automatic_and_explicit_choice_can_cancel(self):
         self.manager.set_default(self.entry('lepton_a'))
         (self.b / 'compat_tool/images/rootfs/system/build.prop').unlink()
         with patch.object(sys.stdin, 'isatty', return_value=False):
-            with self.assertRaisesRegex(ValueError, '--tool-id'):
-                self.manager.select_tool()
-        with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value=''):
-            self.assertIsNone(self.manager.select_tool())
-        self.assertEqual(self.manager.select_tool(requested='lepton_a')['id'], 'lepton_a')
-        with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='1'):
             self.assertEqual(self.manager.select_tool()['id'], 'lepton_a')
+            with self.assertRaisesRegex(ValueError, '--tool-id'):
+                self.manager.select_tool(force=True)
+        with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value=''):
+            self.assertIsNone(self.manager.select_tool(force=True))
+        self.assertEqual(self.manager.select_tool(requested='lepton_a')['id'], 'lepton_a')
 
     def test_broken_conflicting_tools_are_not_selectable(self):
         (self.a / 'compat_tool/sysbake/system/packages.xml').unlink()

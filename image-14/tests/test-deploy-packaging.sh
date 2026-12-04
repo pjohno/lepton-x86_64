@@ -7,6 +7,12 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 deploy="$repo/image-14/scripts/internal/deploy-compat-x86_64.sh"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
+mkdir -m 700 "$work/runtime"
+export XDG_RUNTIME_DIR="$work/runtime"
+mkdir "$work/isolated-bin"
+printf '#!/bin/sh\n[ "$1" = unshare ] || exit 1\nshift\n[ "$1" = cat ] || exit 1\nexec "$@"\n' > "$work/isolated-bin/podman"
+chmod +x "$work/isolated-bin/podman"
+export PATH="$work/isolated-bin:$PATH"
 # Installs below use a synthetic home; this host's Podman/Binder/Steam are
 # irrelevant (test-host-check.sh covers the check; one case below runs it).
 export LEPTON_SKIP_HOST_CHECK=1
@@ -200,8 +206,8 @@ grep -Fq '"from_oslist" "android"' "$vdf"
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-run-apk")" == "$dest/tests/runtime/run-apk.sh" ]]
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game-gui")" == "$dest/compat_tool/tools/lepton-add-game-gui" ]]
 [[ -f "$dest/compat_tool/tools/lepton-steam-account.sh" ]]
-grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-add-game-gui\"" "$deck_home/.local/share/applications/lepton-x86_64-add-game.desktop"
-grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-manage-games\"" "$deck_home/.local/share/applications/lepton-x86_64-manage-games.desktop"
+grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-desktop-launch\" \"$deck_home/.local/share/lepton-commands/lepton-add-game-gui\"" "$deck_home/.local/share/applications/lepton-x86_64-add-game.desktop"
+grep -Fqx "Exec=\"$deck_home/.local/share/lepton-commands/lepton-desktop-launch\" \"$deck_home/.local/share/lepton-commands/lepton-manage-games\"" "$deck_home/.local/share/applications/lepton-x86_64-manage-games.desktop"
 [[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-manage-games")" == "$dest/compat_tool/tools/lepton-manage-games" ]]
 [[ -f "$dest/compat_tool/tools/android_profiles.py" ]]
 for entry in add-game:add:'Install Game' gpu-check:check:'Check Graphics' manage-installs:manage:'Manage Installs' \
@@ -420,7 +426,7 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_D
 g_dest="$g_home/.local/share/lepton_gapps_gapps_fixture"
 for kind in add sign-in; do
     icon="$g_home/.local/share/applications/lepton-x86_64-google-$kind-lepton_gapps_gapps_fixture.desktop"
-    grep -Fq "Exec=\"$g_dest/compat_tool/tools/lepton-google-game-gui\"" "$icon"
+    grep -Fq "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" \"$g_dest/compat_tool/tools/lepton-google-game-gui\"" "$icon"
     [[ -x "$g_home/Desktop/${icon##*/}" ]]
     if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$icon"; fi
 done
@@ -443,8 +449,8 @@ not grep -q 'Name=Lepton: ' "$g_apps"/lepton-x86_64-google-*.desktop
 [[ -x "$g_dest/compat_tool/tools/lepton-google-play-gui" ]]
 play_icon="$g_home/.local/share/applications/lepton-x86_64-google-play-lepton_gapps_gapps_fixture.desktop"
 art_icon="$g_home/.local/share/applications/lepton-x86_64-google-play-artwork-lepton_gapps_gapps_fixture.desktop"
-grep -Fqx "Exec=\"$g_dest/compat_tool/tools/lepton-google-play-gui\"" "$play_icon"
-grep -Fqx "Exec=\"$g_dest/compat_tool/tools/lepton-google-play-gui\" --artwork" "$art_icon"
+grep -Fqx "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" \"$g_dest/compat_tool/tools/lepton-google-play-gui\"" "$play_icon"
+grep -Fqx "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" \"$g_dest/compat_tool/tools/lepton-google-play-gui\" --artwork" "$art_icon"
 grep -q 'Name=Leptron: Add Google Play to Steam (gapps-fixture)' "$play_icon"
 [[ -x "$g_home/Desktop/${play_icon##*/}" && -x "$g_home/Desktop/${art_icon##*/}" ]]
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$play_icon" "$art_icon"; fi
@@ -487,7 +493,7 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_D
 [[ -x "$g_home/.local/share/lepton_x86_64_fixture/compat_tool/lepton" ]]
 grep -Fqx 'Name=Leptron: Install Game' "$g_apps/lepton-x86_64-add-game.desktop"
 [[ "$(compgen -G "$g_apps/lepton-x86_64-google-*" | wc -l)" == 8 ]]
-grep -Fq "Exec=\"$g_home/.local/share/lepton_gapps_gapps_second/compat_tool/tools/lepton-google-game-gui\"" \
+grep -Fq "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" \"$g_home/.local/share/lepton_gapps_gapps_second/compat_tool/tools/lepton-google-game-gui\"" \
     "$g_apps/lepton-x86_64-google-add-lepton_gapps_gapps_second.desktop"
 tar -tzf "$out/lepton-x86_64-gapps-fixture.tar.gz" > "$work/gapps-contents"
 not grep -Eq '(^|/)adb$|platform-tools' "$work/gapps-contents"

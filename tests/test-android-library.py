@@ -466,7 +466,7 @@ class LibraryTests(LibraryCase):
         self.install(self.apk("game.apk"))
         self.mounted(card)
         before = self.snapshot(card)
-        self.assertIn(package, self.cli("list").stdout)
+        self.assertIn(package, self.cli("list", "--tsv").stdout)
         self.assertIn("(available)", self.cli("status").stdout)
         self.assertEqual(json.loads(self.cli("init", "--path", str(card), "--json").stdout)["state"], "library")
         self.assertIn("Stopped using", self.cli("forget").stdout)
@@ -484,7 +484,7 @@ class LibraryTests(LibraryCase):
         (self.root / "my.settings/config.json").write_text('{"theme": "dark"}')
         (self.root / "org.elsewhere.app").symlink_to(self.home)
         (self.root / "Steam.Games").mkdir()
-        listed = self.cli("list")
+        listed = self.cli("list", "--tsv")
         self.assertEqual([line.split("\t")[0] for line in listed.stdout.splitlines()], [package])
         self.assertEqual(listed.stderr, "")
         status = self.cli("status")
@@ -508,7 +508,7 @@ class LibraryTests(LibraryCase):
         for name, make in damaged.items():
             (self.root / name).mkdir()
             make(self.root / name)
-        listed = self.cli("list", check=False)
+        listed = self.cli("list", "--tsv", check=False)
         self.assertEqual(listed.returncode, 1)
         self.assertEqual([line.split("\t")[0] for line in listed.stdout.splitlines()], [package])
         errors = {line.split("\t")[0] for line in listed.stderr.splitlines() if "\tERROR " in line}
@@ -1034,7 +1034,7 @@ class ChecksumTests(LibraryCase):
                     self.install(source)
                 self.assertEqual(self.library_files(), before)
                 self.assertEqual(lib.app_entries(self.root), [])
-        self.assertNotIn(package, self.cli("list").stdout)
+        self.assertNotIn(package, self.cli("list", "--tsv").stdout)
         # The command line reports a bad file without a traceback and adds nothing.
         result = self.cli("install", str(damaged), check=False)
         self.assertNotEqual(result.returncode, 0)

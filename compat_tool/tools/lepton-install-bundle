@@ -309,6 +309,7 @@ BUNDLE_ID="${meta[3]}"; HAS_GAPPS="${meta[4]}"; HAS_NDK="${meta[5]}"; HAS_WIDEVI
     fail "Invalid install directory name in BUNDLE.json: $INSTALL_NAME"
 MANAGE="$TEMP/compat_tool/tools/lepton-manage-installs"
 [[ -f "$MANAGE" ]] || fail 'Bundle lacks lepton-manage-installs'
+[[ -f "$TEMP/compat_tool/tools/lepton-desktop-launch" ]] || fail 'Bundle lacks the desktop dispatcher; use a matching installer and bundle'
 manage() { python3 "$MANAGE" "$@"; }
 # FOUND_DIR=<directory> of an install (status 0), or status 1 if there is
 # none. Other problems (e.g. two installs with this tool ID) stop here.
@@ -634,7 +635,7 @@ env_file="$CONFIG_DIR/$TOOL_ID.env"
     printf 'LEPTON_X86_DISPLAY=desktop\n'
 } > "$env_file.tmp"
 mv -f -- "$env_file.tmp" "$env_file"
-# Keep an explicitly selected valid default when adding another tool.
+# Follow the newest valid base management tool; game assignments are separate.
 python3 "$DEST/compat_tool/tools/lepton-manage-installs" --ensure-default --new-id "$TOOL_ID" ||
     rollback 'Could not select or preserve the default compatibility tool'
 pass "Settings: $env_file"
@@ -686,7 +687,7 @@ cat > "$apps/lepton-x86_64-add-game.desktop" <<DESKTOP
 Type=Application
 Name=Leptron: Install Game
 Comment=Add an APK to Steam with the Lepton x86_64 compatibility tool
-Exec="$private_bin/lepton-add-game-gui"
+Exec="$private_bin/lepton-desktop-launch" "$private_bin/lepton-add-game-gui"
 Icon=$icon_add
 Terminal=false
 Categories=Game;
@@ -696,7 +697,7 @@ cat > "$apps/lepton-x86_64-gpu-check.desktop" <<DESKTOP
 Type=Application
 Name=Leptron: Check Graphics
 Comment=Boot Android once and check the selected graphics driver
-Exec=$check_exec
+Exec="$private_bin/lepton-desktop-launch" $check_exec
 Icon=$icon_check
 Terminal=$check_terminal
 Categories=Game;
@@ -705,8 +706,8 @@ cat > "$apps/lepton-x86_64-manage-installs.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Leptron: Manage Installs
-Comment=Remove old Lepton x86_64 installs and backups
-Exec="$private_bin/lepton-manage-installs" --gui-manage
+Comment=Refresh base management selection or remove Lepton installs and backups
+Exec="$private_bin/lepton-desktop-launch" "$private_bin/lepton-manage-installs" --gui-manage
 Icon=$icon_manage
 Terminal=false
 Categories=Game;
@@ -716,7 +717,7 @@ cat > "$apps/lepton-x86_64-manage-games.desktop" <<DESKTOP
 Type=Application
 Name=Leptron: Manage Games
 Comment=Reset, remove and clean up Android games, their data and the Android Library
-Exec="$private_bin/lepton-manage-games"
+Exec="$private_bin/lepton-desktop-launch" "$private_bin/lepton-manage-games"
 Icon=$icon_games
 Terminal=false
 Categories=Game;
@@ -744,7 +745,7 @@ if [[ -f "$manager_src" ]]; then
     fi
     if [[ "$new_version" =~ ^[0-9]+$ ]] && (( new_version >= old_version )); then
         mkdir -p -- "$manager_home"
-        for file in lepton-release-manager lepton-manage-installs lepton_steam.py; do
+        for file in lepton-release-manager lepton-manage-installs lepton_steam.py lepton-desktop-launch; do
             install -m 755 "$DEST/compat_tool/tools/$file" "$manager_home/.$file.new"
             mv -f -- "$manager_home/.$file.new" "$manager_home/$file"
         done
@@ -755,7 +756,7 @@ if [[ -f "$manager_src" ]]; then
 Type=Application
 Name=Leptron: Tool Update
 Comment=Install, update or repair Lepton x86_64 from its GitHub releases
-Exec="$manager_home/lepton-release-manager"
+Exec="$manager_home/lepton-desktop-launch" "$manager_home/lepton-release-manager"
 Icon=$icon_update
 Terminal=false
 Categories=Game;
@@ -782,7 +783,7 @@ if [[ "$HAS_GAPPS" == true ]]; then
 Type=Application
 Name=$label
 Comment=Google sign-in and Steam shortcuts for games that need Google services
-Exec="$google_gui"$args
+Exec="$private_bin/lepton-desktop-launch" "$google_gui"$args
 Icon=$icon
 Terminal=false
 Categories=Game;
@@ -809,7 +810,7 @@ DESKTOP
 Type=Application
 Name=$label
 Comment=$comment
-Exec="$play_gui"$args
+Exec="$private_bin/lepton-desktop-launch" "$play_gui"$args
 Icon=$icon
 Terminal=false
 Categories=Game;

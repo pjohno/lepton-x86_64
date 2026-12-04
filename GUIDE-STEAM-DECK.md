@@ -80,7 +80,7 @@ don't work. See [GAPPS.md](GAPPS.md#google-play-in-steam).
 
 ## Choosing the runtime for a game
 
-Install Game asks you to confirm a compatibility tool before adding its Steam
-shortcut. Cancelling keeps Steam unchanged. Manage Installs can select the
-default used by desktop commands; existing games keep their own assignments.
-See [management and safe recovery](MAINTENANCE.md) before removing stale data.
+General utilities use the latest base management tool. New games select the
+latest base automatically if only base runtimes are installed; mixed variants
+show a chooser with the latest base suggested. Existing games keep their own
+assignments. See [management and safe recovery](MAINTENANCE.md).

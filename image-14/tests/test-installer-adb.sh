@@ -37,7 +37,7 @@ for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.p
 done
 
     printf '#!/bin/sh\n' > "$payload/tools/bin/inotifywait"
-    cp "$repo/compat_tool/tools/lepton_steam.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
+    cp "$repo/compat_tool/tools/lepton-desktop-launch" "$repo/compat_tool/tools/lepton_steam.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
         "$payload/compat_tool/tools/"
     printf '{"format_version": 2, "bundle_id": "%s", "tool_id": "lepton_x86_64_%s", "display_name": "Lepton %s",
  "install_directory": "lepton_x86_64_%s", "gapps": false, "ndk": false}\n' "$id" "$id" "$id" "$id" > "$payload/BUNDLE.json"

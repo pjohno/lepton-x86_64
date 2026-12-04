@@ -613,8 +613,9 @@ Each has a focused test:
 
 ## Maintenance releases and recovery
 
-All v0.4.x tools preserve profiles for the same image variant. Adding a Steam
-shortcut requires an explicit tool choice; scripts use `--tool-id TOOL_ID`.
+All v0.4.x tools preserve profiles for the same image variant. Base-only new Steam
+shortcuts use the newest base; mixed variants prompt for a runtime. Scripts
+can explicitly select any installed runtime using `--tool-id TOOL_ID`.
 Changing the default does not reassign existing shortcuts. After external
 profile/shortcut deletion, reuse the library APK and recreate its shortcut;
 reimport is unnecessary. Reconnect unavailable drives before cleanup.

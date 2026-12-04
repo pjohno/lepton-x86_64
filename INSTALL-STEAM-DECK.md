@@ -936,8 +936,9 @@ its progress. A launcher-only update cannot add that Android fix to an old image
 
 ## Maintenance tool selection
 
-Additional v0.4.x installs preserve your valid default. Open **Leptron: Manage
-Installs** to choose another default, or use `leptron tools set-default TOOL_ID`.
-The default supplies desktop commands; each Steam game retains its own tool.
-When adding a game, explicitly confirm a tool even if only one is installed.
-For scripts use `--tool-id`. See [management and recovery](MAINTENANCE.md).
+Bash and general desktop utilities follow the latest valid base version, using
+semantic version ordering. Custom GApps/NDK installations do not replace it.
+Manage Installs refreshes these links and safely handles older manager versions.
+New games use the latest base automatically in base-only environments; mixed
+runtime variants show a chooser. Scripts can explicitly use `--tool-id`.
+Existing Steam assignments stay unchanged. See [management](MAINTENANCE.md).

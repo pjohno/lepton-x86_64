@@ -4,8 +4,8 @@ Host compatibility-tool maintenance using the published v0.4.0-beta.1 Android
 platform. Android rootfs, image-side overlays, sysbake, sysbake.xattrs and runtime
 fingerprint are preserved. No Android rebuild, property changes or rebake.
 
-- CLI and GUI default installation selection, validation and journal recovery.
-- Explicit tool choice for managed app and Google shortcut creation.
+- Automatic latest-base management selection, validation and journal recovery.
+- Metadata-aware game runtime selection, independent of management selection.
 - Current-Linux-user Steam process checks.
 - Read-only inspection of subordinate-UID Android metadata through Podman.
 - Stale registration/assignment audit and confirmed shortcut repairs with backups.
@@ -24,3 +24,10 @@ v0.4.0 is not required before v0.4.1. Later v0.4.1 betas should focus on fixes.
 Automated fixtures do not establish actual Android runtime or Deck acceptance.
 Different standard/GApps/NDK/Widevine variants require independent baselines and
 bidirectional tests. No custom variant has been packaged in this session.
+
+Acceptance improvements: management automatically follows the newest valid base
+version, with custom-only fallback. Game runtime selection is separate and
+metadata-driven. Base-only games default to the newest base; mixed variants
+prompt. Desktop dispatch adapts legacy manager arguments and shows failures.
+`leptron list` has aligned resource-status columns; JSON remains unchanged and
+legacy TSV is available with `--tsv`.

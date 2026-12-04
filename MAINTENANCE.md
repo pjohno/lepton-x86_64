@@ -1,14 +1,17 @@
 # Managing v0.4.x compatibility tools
 
-A default installation supplies the `leptron` command and desktop utilities.
-Each Steam game has its own compatibility tool assignment. Changing the default
-preserves Steam assignments and Android profiles.
+Management selection and game runtime selection are independent.
+The `leptron` Bash command and general desktop/menu utilities follow the newest
+valid **base** installation, ordered by semantic version (including prereleases).
+Installing GApps, NDK, combined or other customised images never displaces a
+base management installation. Removal falls back to the next newest base; if
+none remains, a valid custom installation keeps management accessible.
 
 ```bash
 leptron tools list --json
 leptron tools default
-leptron tools set-default TOOL_ID
-leptron tools choose --dialog
+leptron tools auto-default             # refresh management links
+leptron tools choose --dialog          # explicitly choose any game runtime
 leptron tools audit
 leptron shortcuts list
 leptron shortcuts set-tool APPID --tool-id TOOL_ID --userdata ACCOUNT --dry-run
@@ -17,30 +20,57 @@ leptron containers list
 leptron containers clean --dry-run
 ```
 
-**Leptron: Manage Installs** offers default selection and removal. Installations
-in Lepton's own folder and Steam's compatibility tool folder are supported.
-Missing, incomplete or conflicting tools cannot be selected. Capability fields
-show known metadata; an unknown capability is never inferred from a folder name.
-Installing an additional tool preserves a valid selected default. Removing the
-default selects a valid survivor, or clears the default when none remain.
-Default changes use a lock, recovery journal and atomic file replacements.
-Older tools retain the per-tool env and `default.env` format. The original
-v0.4.0-beta.1 installer keeps its historical default-selection behaviour;
-reselect your preferred default after using that older installer. The links are
-replaced individually; a killed update is recovered by the next management
-operation. Uncoordinated older managers should not run concurrently.
+Base/custom classification uses BUNDLE.json component flags and customisation
+provenance, not folder names or friendly labels. Older metadata without the
+Widevine flag follows its documented false default when GApps/NDK are explicit.
+Unknown legacy installations are described as unknown and cannot silently win
+over a known base. Semantic versions come from metadata; custom identifiers may
+use their recorded source version. Unknown-version ties retain a valid current
+selection, then use a deterministic ID tie-break without pretending it is a
+version ordering. Management cannot be pinned to an older/custom runtime while
+a newer base exists; use per-game selection instead. The compatibility
+`tools set-default ID` command validates this policy rather than overriding it.
 
-Adding a managed app to Steam requires confirming a tool, even with one install.
-The default is suggested. Scripts must supply `--tool-id TOOL_ID`:
+When only base versions are installed, new games automatically use the latest
+valid base. With distinct/custom/unknown runtimes present, the chooser suggests
+the latest base and shows version, GApps and ARM64 translation capabilities.
+Explicit `--tool-id` always wins, including older versions. Ambiguous
+noninteractive creation requires that override. A sole fully identified custom
+runtime can be selected when it is the only eligible runtime. To list all
+versions explicitly, use `tools choose --dialog`; Steam's per-game Compatibility
+settings and CLI `--tool-id` allow deliberately using an older base.
 
 ```bash
-leptron add-to-steam com.example.game --tool-id lepton_x86_64_v0_4_1_beta_1
+leptron add-to-steam com.example.game --tool-id lepton_x86_64_v0_4_0_beta_1
 ```
 
-Install Game and Google Play/Game windows select once. Cancelling selection
-leaves Steam unchanged. Artwork-only updates preserve the existing assignment.
-Internal runtime-profile and unmanaged APK paths retain their developer routing.
-Google game setup selects a GApps tool before launching Android.
+**Leptron: Manage Installs** refreshes automatic management selection and removes
+installations. Installation/removal/default refresh updates the Bash and private
+command links together. A stable desktop dispatcher adapts `--gui-manage` to
+`--gui` for v0.4.0 managers and displays failures with diagnostic details.
+Existing generated entries are upgraded without rewriting unrelated desktop
+files. Version-specific Google entries retain their fixed runtime paths.
+The stable release updater remains accessible after all installs are removed.
+Older releases keep their own feature sets; install the new base tool for the
+new CLI/listing features. After running an original older installer that writes
+its old default policy, run the current manager's `--auto-default` to restore
+base selection. Do not run uncoordinated older managers concurrently.
+
+No management selection reassigns an existing Steam game or changes Android
+profiles. Existing assignments survive game updates and new tool installs.
+Default env/command links retain the older formats and use locks, fsynced
+recovery journals and atomic individual replacements.
+
+## Application list
+
+`leptron list` shows aligned **App Name | Name | Version | Steam Shortcut |
+Steam Compat | Library Data** columns, sorted by label and package. Statuses
+refer to resources found on disk, not stale receipt counts. Orphaned managed
+compatdata remains visible after its shortcut/tool is deleted. Externally deleted
+profiles no longer count as data. Unavailable Steam libraries are reported and
+never treated as evidence authorising deletion. Listing creates no app data.
+`list --json` retains the existing schema; `list --tsv` provides the legacy
+package/label/version/APK tab-separated output for scripts.
 
 Audit reports stale registrations and unavailable assignments. Historical
 assignments can belong to Steam store games and remain read-only. Shortcut

@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# LEPTON_DESKTOP_DISPATCHER=1
+"""Stable desktop dispatcher: selected-tool capabilities and visible failures."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def failure(message):
+    print(message, file=sys.stderr)
+    if shutil.which('zenity'):
+        result = subprocess.run(['zenity', '--error', '--no-markup', '--title=Leptron: utility failed', '--width=600', '--text=' + message])
+        if result.returncode == 0:
+            return
+    if shutil.which('kdialog'):
+        subprocess.run(['kdialog', '--title', 'Leptron: utility failed', '--error', message])
+
+
+def main():
+    if len(sys.argv) < 2:
+        failure('No desktop utility was specified. Reinstall or repair the compatibility tool.')
+        return 2
+    command = sys.argv[1:]
+    if Path(command[0]).name == 'lepton-manage-installs' and ('--gui-manage' in command[1:] or
+            ('--gui' in command[1:] and not any(arg in command for arg in ('--exclude', '--prompt', '--quiet-if-empty')))):
+        help_result = subprocess.run([command[0], '--help'], text=True, capture_output=True)
+        if help_result.returncode:
+            failure('Cannot inspect the selected installation manager:\n' + help_result.stderr[-4000:])
+            return help_result.returncode
+        option = '--gui-manage' if '--gui-manage' in help_result.stdout else '--gui'
+        command = [option if arg in ('--gui', '--gui-manage') else arg for arg in command]
+    with tempfile.TemporaryFile() as log:
+        result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
+        if result.returncode:
+            log.seek(0, os.SEEK_END)
+            size = log.tell()
+            log.seek(max(0, size - 6000))
+            detail = log.read().decode('utf-8', 'replace')
+            failure('Could not complete ' + Path(command[0]).name + ' (exit ' + str(result.returncode) + ').\n'
+                    'Check the selected default with leptron tools default, or repair the installation.\n\n' + detail)
+        return result.returncode
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except OSError as exc:
+        failure('Cannot launch the selected Lepton utility: ' + str(exc) + '\nSelect or repair a valid default installation.')
+        sys.exit(1)

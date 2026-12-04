@@ -396,6 +396,83 @@ def apps_report(root):
     return apps
 
 
+def application_table(root):
+    """Read resources from disk, never infer live data from old receipts alone."""
+    import android_profiles as profiles
+    import lepton_steam as steam
+    import unicodedata
+    steam_root = steam.steam_root(required=False)
+    shortcuts, complete = steam.all_shortcuts(steam_root) if steam_root else ([], True)
+    if not complete:
+        raise ValueError('Cannot read every Steam shortcut; application status is unavailable')
+    libraries = steam.library_folders(steam_root) if steam_root else []
+    for apps, available in libraries:
+        if not available:
+            print('Steam library unavailable; its data cannot be checked: ' + str(apps.parent), file=sys.stderr)
+    # Discover orphaned managed profiles even after their shortcuts/tools vanish.
+    managed_steam = set()
+    library_id = lib.marker_id(root)
+    for apps, available in libraries:
+        folder = apps / 'compatdata'
+        if not available or not profiles.is_real_dir(folder):
+            continue
+        for path in folder.iterdir():
+            if not path.name.isdigit() or not profiles.is_real_dir(path):
+                continue
+            found = profiles.identify(path)
+            managed = found and found.get('managed')
+            if managed and (managed.get('library') or {}).get('id') == library_id:
+                managed_steam.add(managed['package'])
+    rows, failed = [], False
+    for directory in lib.app_entries(root):
+        try:
+            _, config, apk = lib.load_app(root, directory.name, verify=True)
+            matches = [s for s in shortcuts if Path(s['exe'].strip('"')).resolve() == apk.resolve()]
+            compat = directory.name in managed_steam or any(
+                profiles.is_real_dir(apps / 'compatdata' / str(s['appid']))
+                for apps, available in libraries if available for s in matches)
+            standalone = False
+            for receipt in lib.profile_receipts(directory):
+                recorded = receipt.get('profile')
+                if not isinstance(recorded, str) or not Path(recorded).is_absolute():
+                    continue
+                path = Path(recorded)
+                if not profiles.is_real_dir(path):
+                    continue
+                found = profiles.identify(path)
+                managed = found and found.get('managed')
+                if found and found['identified'] and (not managed or managed.get('package') == directory.name):
+                    if receipt.get('kind') == 'standalone':
+                        standalone = True
+                    elif any(available and path.parent == apps / 'compatdata' for apps, available in libraries):
+                        compat = True
+            for path in (root / lib.PROFILES / directory.name, profiles.standalone_root() / directory.name):
+                if not profiles.is_real_dir(path):
+                    continue
+                found = profiles.identify(path)
+                managed = found and found.get('managed')
+                if found and found['identified'] and found['owned'] and (path.parent == root / lib.PROFILES or
+                        (managed and managed.get('package') == directory.name and
+                         (managed.get('library') or {}).get('id') == library_id)):
+                    standalone = True
+            rows.append([config['name'], directory.name, version(config),
+                         'Y' if matches else 'N', 'Y' if compat else 'N', 'Y' if standalone else 'N'])
+        except (OSError, ValueError) as exc:
+            failed = True
+            print(f'{directory.name}\tERROR {exc}', file=sys.stderr)
+    rows.sort(key=lambda row: (row[0].casefold(), row[1].casefold(), row[1]))
+    def clean(value):
+        return ''.join(c if c.isprintable() else ' ' for c in str(value))
+    def width(value):
+        return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in value)
+    rows = [['App Name', 'Name', 'Version', 'Steam Shortcut', 'Steam Compat', 'Library Data']] + rows
+    rows = [[clean(cell) for cell in row] for row in rows]
+    widths = [max(width(row[i]) for row in rows) for i in range(6)]
+    for row in rows:
+        print(' | '.join(cell + ' ' * (size - width(cell)) for cell, size in zip(row, widths)).rstrip())
+    return int(failed)
+
+
 def standalone_data_root(root, package):
     """The --data-root for leptron run and apply: ROOT/compatdata, so the
     profile is ROOT/compatdata/PACKAGE. A profile made before, in the old
@@ -645,6 +722,7 @@ def main():
     actions.add_parser("list").add_argument("--json", action="store_true")
     actions.add_parser("audit")
     actions.add_parser("default")
+    actions.add_parser("auto-default", help="Refresh the newest valid base management tool (custom fallback if none remains)")
     actions.add_parser("set-default").add_argument("tool_id")
     actions.add_parser("choose").add_argument("--dialog", action="store_true")
     containers = commands.add_parser("containers", help="Inspect and remove stopped Lepton containers only")
@@ -681,8 +759,10 @@ def main():
                                   "the library; changes nothing")
     inspect.add_argument("file", type=Path)
     inspect.add_argument("--json", action="store_true")
-    commands.add_parser("list", help="List apps and check their library files").add_argument(
-        "--json", action="store_true", help="Print the apps as JSON")
+    listing = commands.add_parser("list", help="List apps and resource status in aligned columns")
+    formats = listing.add_mutually_exclusive_group()
+    formats.add_argument("--json", action="store_true", help="Print the existing JSON interface")
+    formats.add_argument("--tsv", action="store_true", help="Legacy package, label, version and APK tab-separated output")
     commands.add_parser("forget", help="Stop using the configured library; no files are deleted")
     for name in ("install", "update"):
         action = commands.add_parser(name, help="Copy an APK or APKM into the library" if name == "install" else
@@ -832,14 +912,18 @@ def main():
                 raise ValueError('No valid default' + (': ' + key if key else ''))
             print(key)
             return 0
+        if args.action == "auto-default":
+            manager.reconcile_default(automatic=True)
+            print('Management tool: ' + (manager.default_tool() or 'none'))
+            return 0
         if args.action == "choose":
-            entry = manager.select_tool(gui=args.dialog)
+            entry = manager.select_tool(gui=args.dialog, force=True)
             if entry is None:
                 return 1
             print(entry['id'])
             return 0
-        manager.set_default(manager.lookup(manager.valid_installs(), args.tool_id))
-        print('Default compatibility tool: ' + args.tool_id)
+        manager.select_management(args.tool_id)
+        print('Management tool: ' + args.tool_id)
         return 0
     if cmd == "profiles":
         return profiles_command(args)
@@ -909,6 +993,8 @@ def main():
         if cmd == "list" and args.json:
             print(json.dumps({"schema_version": 1, "library": str(root), "apps": apps_report(root)}, indent=4))
             return 0
+        if cmd == "list" and not args.tsv:
+            return application_table(root)
         if cmd == "list":
             failed = False
             for directory in lib.app_entries(root):

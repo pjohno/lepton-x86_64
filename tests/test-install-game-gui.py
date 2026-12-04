@@ -103,7 +103,7 @@ class InstallGameTests(unittest.TestCase):
         shutil.copy2(TOOLS / "lepton-add-game", self.tools / "lepton-add-game.real")
         library_tests.script(self.tools / "lepton-add-game", SHIM)
         (self.tools / "lepton-gamescope-bridge").touch()
-        (self.install_root / "BUNDLE.json").write_text(json.dumps({"tool_id": TOOL_ID, "gapps": False}))
+        (self.install_root / "BUNDLE.json").write_text(json.dumps({"tool_id": TOOL_ID, "gapps": False, "ndk": False, "widevine": False}))
         for name in ("compat_tool/lepton", "compat_tool/liblepton/liblepton.sh",
                      "compat_tool/images/rootfs/system/build.prop", "compat_tool/images/rootfs/vendor/build.prop",
                      "compat_tool/images/rootfs/system/framework/services.jar", "compat_tool/sysbake/system/packages.xml"):
@@ -221,7 +221,7 @@ class InstallGameTests(unittest.TestCase):
         download = self.apk("Example Game.apk")
         original = download.read_bytes()
         self.install_new(download)
-        self.assertEqual(self.kinds(), ["file", "list", "entry", "list", "question", "info"])
+        self.assertEqual(self.kinds(), ["file", "list", "entry", "question", "info"])
         # Default preselected: the user taps it, nothing to type.
         location = next(d for d in self.dialogs if d["kind"] == "list")["args"]
         self.assertEqual(location[location.index("default") - 1], "TRUE")
@@ -229,7 +229,7 @@ class InstallGameTests(unittest.TestCase):
         apk = self.library_apk()
         self.assertTrue(apk.is_file())
         # The app is a normal library app: leptron lists it.
-        listed = self.leptron("list").stdout.splitlines()
+        listed = self.leptron("list", "--tsv").stdout.splitlines()
         self.assertEqual([line.split("\t")[:2] for line in listed], [[PACKAGE, "Example Game"]])
         # The shortcut targets the library APK, never the download.
         entries = self.shortcuts(self.users[0])
@@ -249,12 +249,12 @@ class InstallGameTests(unittest.TestCase):
         download = self.apkm("Bundle.apkm")
         self.assertEqual(self.gui([{"kind": "file", "output": str(download)}, {"kind": "entry", "output": ""},
                                    question("Steam is closed")], "kdialog"), 0, self.text("error"))
-        self.assertEqual(self.kinds(), ["file", "entry", "list", "question", "info"])  # no location question
+        self.assertEqual(self.kinds(), ["file", "entry", "question", "info"])  # no location question
         self.assertTrue(all(d["ui"] == "kdialog" for d in self.dialogs))
         apk = self.library_apk(".apkm")
         self.assertEqual([(e["AppName"], e["Exe"]) for e in self.shortcuts(self.users[0])],
                          [("Bundle Game", f'"{apk}"')])
-        self.assertEqual(self.leptron("list").stdout.split("\t")[0], PACKAGE)
+        self.assertEqual(self.leptron("list", "--tsv").stdout.split("\t")[0], PACKAGE)
 
     def test_custom_location_and_occupied_folders(self):
         card = self.base / "SD Card"

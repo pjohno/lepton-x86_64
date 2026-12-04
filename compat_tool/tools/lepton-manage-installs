@@ -301,6 +301,76 @@ def default_tool():
         return None
 
 
+def semantic_version(value):
+    if not isinstance(value, str):
+        return (0,)
+    match = re.fullmatch(r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?', value or '')
+    if not match:
+        return (0,)
+    pre = match[4]
+    identifiers = []
+    for part in pre.split('.') if pre else []:
+        if part.isdigit() and len(part) > 1 and part.startswith('0'):
+            return (0,)
+        identifiers.append((0, int(part)) if part.isdigit() else (1, part))
+    return (1, *map(int, match.group(1, 2, 3)), int(pre is None), tuple(identifiers))
+
+
+def newest_install(entries):
+    current = default_tool()
+    return max(entries, key=lambda e: (semantic_version(e.get('version') or e.get('bundle')), e['id'] == current, e['id'])) if entries else None
+
+
+def management_install(entries):
+    base = [entry for entry in entries if entry.get('variant') == 'base']
+    return newest_install(base or entries)
+
+
+def select_management(requested):
+    with installation_lock():
+        entries = valid_installs()
+        selected = lookup(entries, requested)
+        pool = [entry for entry in entries if entry.get('variant') == 'base'] or entries
+        preferred = newest_install(pool)
+        # An explicit ID can break a tie between equal latest base versions;
+        # it is not a pin and cannot override a newer base or select a custom.
+        if selected not in pool or semantic_version(selected.get('version') or selected.get('bundle')) != semantic_version(preferred.get('version') or preferred.get('bundle')):
+            fail('Management must use the newest valid base installation. Select an older game runtime with --tool-id instead.')
+        set_default(selected)
+
+
+def reconcile_default(automatic=False):
+    # Management always follows the newest authoritative base. A custom-only
+    # environment keeps its utilities accessible without changing game mappings.
+    with installation_lock():
+        set_default(management_install(valid_installs()))
+        return default_tool()
+
+
+def installation_variant(directory, metadata):
+    flags = {key: metadata.get(key) if type(metadata.get(key)) is bool else None
+             for key in ('gapps', 'ndk', 'widevine')}
+    # Older BUNDLE.json schemas explicitly documented omitted Widevine as false.
+    if 'widevine' not in metadata and all(type(metadata.get(k)) is bool for k in ('gapps', 'ndk')):
+        flags['widevine'] = False
+    markers = {'gapps': 'system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk',
+               'ndk': 'system/lib64/libndk_translation.so',
+               'widevine': 'vendor/apex/com.google.android.widevine'}
+    for key, relative in markers.items():
+        if flags[key] is None and (directory / 'compat_tool/images/rootfs' / relative).exists():
+            flags[key] = True
+    origin = metadata.get('origin')
+    declared = metadata.get('image_variant', metadata.get('variant'))
+    custom = metadata.get('customized') is True or origin not in (None, '', 'official', 'base') or declared not in (None, '', 'base', 'standard')
+    if custom or any(value is True for value in flags.values()):
+        kind = 'custom'
+    elif all(value is False for value in flags.values()):
+        kind = 'base'
+    else:
+        kind = 'unknown'
+    return kind, flags
+
+
 def validation(entry):
     """Reasons an installation cannot be selected. No capability guessing."""
     problems = []
@@ -346,7 +416,7 @@ def valid_installs():
     return [entry for entry in discover() if not validation(entry)]
 
 
-def select_tool(requested=None, gui=False, capability=None):
+def select_tool(requested=None, gui=False, capability=None, force=False):
     """Explicit choice even for one installation. Cancellation writes nothing."""
     entries = valid_installs()
     if capability:
@@ -355,15 +425,21 @@ def select_tool(requested=None, gui=False, capability=None):
         return lookup(entries, requested)
     if not entries:
         fail('No valid compatibility tools found; repair or install a tool first')
-    entries.sort(key=lambda e: (not e['default'], e['id']))
+    recommended = management_install(entries)
+    if not force and (all(e.get('variant') == 'base' for e in entries) or
+                      (len(entries) == 1 and entries[0].get('variant') == 'custom' and
+                       all(type(value) is bool for value in entries[0]['capabilities'].values()))):
+        return recommended
+    entries.sort(key=lambda e: (e is recommended, e.get('variant') == 'base',
+                                  semantic_version(e.get('version') or e.get('bundle')), e['id']), reverse=True)
     if gui:
         picked = choose(dialog_tool(), 'Select the compatibility tool for this Steam shortcut. '
-                        'The default is suggested; confirm your choice.',
+                        'The newest base is suggested where available; confirm your choice.',
                         [(e['id'], describe(e), i == 0) for i, e in enumerate(entries)],
                         'Compatibility tool', radio=True)
         return lookup(entries, picked[0]) if picked else None
     if not sys.stdin.isatty():
-        fail('Explicit compatibility tool selection required: use --tool-id TOOL_ID (see leptron tools list)')
+        fail('Ambiguous runtime variants: explicit compatibility tool selection required; use --tool-id TOOL_ID (see leptron tools list)')
     for i, entry in enumerate(entries, 1):
         print(f'{i}. {describe(entry)}', file=sys.stderr)
     choice = input('Select tool number (Enter cancels): ').strip()
@@ -417,8 +493,9 @@ def discover():
         entry = dict(id=key, dir=str(directory), name=name or key, kind=kind,
                      layout=layout_of(directory, tools), vdf=vdf, env=env,
                      bundle=meta.get("bundle_id") or "", conflict=False)
-        entry['capabilities'] = {key: meta.get(key) if isinstance(meta.get(key), bool) else None
-                                 for key in ('gapps', 'ndk', 'widevine')}
+        entry['variant'], entry['capabilities'] = installation_variant(directory, meta)
+        entry['version'] = next((value for value in (meta.get('version'), meta.get('bundle_id'), meta.get('source_bundle_id'))
+                                 if isinstance(value, str) and semantic_version(value) != (0,)), '')
         if kind == "install":
             for other in entries:
                 if other["kind"] == "install" and other["id"] == key:
@@ -670,7 +747,7 @@ def recover_default():
     if not journal.exists():
         return
     original = json.loads(journal.read_text())
-    allowed = {str(CONFIG / 'default.env')} | {str(link) for link, _ in default_links()}
+    allowed = {str(CONFIG / 'default.env'), str(CONFIG / '.default-pin')} | {str(link) for link, _ in default_links()}
     if not isinstance(original, dict) or not set(original) <= allowed:
         fail('Invalid default recovery journal; inspect ' + str(journal))
     for name, target in original.items():
@@ -716,7 +793,9 @@ def set_default(entry):
                 temp.replace(env)
                 sync_directory(CONFIG)
                 entry['env'] = str(env)
-        updates = {CONFIG / 'default.env': Path(entry['env']).name if entry else None}
+        refresh_desktop_dispatcher(entry)
+        updates = {CONFIG / 'default.env': Path(entry['env']).name if entry else None,
+                   CONFIG / '.default-pin': None}
         for link, relative in default_links():
             target = Path(entry['dir']) / relative if entry else None
             updates[link] = str(target) if target and target.exists() else None
@@ -751,9 +830,63 @@ def set_default(entry):
                     with contextlib.suppress(OSError, ValueError):
                         commands = [shlex.split(line[5:]) for line in icon.read_text().splitlines()
                                     if line.startswith('Exec=')]
-                        if len(commands) == 1 and commands[0] and commands[0][0] in {
-                                str(PRIVATE_BIN / command) for command in LINKS}:
+                        if len(commands) == 1 and default_desktop_command(commands[0]):
                             icon.unlink()
+
+
+def default_desktop_command(args):
+    if args and args[0] == str(PRIVATE_BIN / 'lepton-desktop-launch'):
+        args = args[1:]
+    helpers = {str(PRIVATE_BIN / helper) for helper in LINKS}
+    return bool(args) and (args[0] in helpers or
+        (Path(args[0]).name == 'konsole' and len(args) > 2 and args[1] == '-e' and args[2] in helpers))
+
+
+def refresh_desktop_dispatcher(entry):
+    source = Path(__file__).resolve().with_name('lepton-desktop-launch')
+    if not source.is_file() and entry:
+        source = Path(entry['dir']) / 'compat_tool/tools/lepton-desktop-launch'
+    if not source.is_file():
+        return  # old standalone manager or a minimal fixture
+    PRIVATE_BIN.mkdir(parents=True, exist_ok=True)
+    destination = PRIVATE_BIN / 'lepton-desktop-launch'
+    if destination.is_symlink():
+        fail('Unexpected desktop dispatcher symlink; repair it before selecting a default')
+    if destination.exists() and b'LEPTON_DESKTOP_DISPATCHER=1' not in destination.read_bytes()[:512]:
+        fail('Unrecognised desktop dispatcher file; retained: ' + str(destination))
+    temporary = destination.with_name('.desktop-launch-' + uuid.uuid4().hex)
+    try:
+        shutil.copyfile(source, temporary)
+        temporary.chmod(0o755)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    # Only our four default-following utilities; per-version Google launchers stay intact.
+    for directory in (DATA / 'applications', HOME / 'Desktop'):
+        for name in DESKTOP_ENTRIES:
+            path = directory / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            text = path.read_text()
+            lines = text.splitlines(keepends=True)
+            for i, line in enumerate(lines):
+                if not line.startswith('Exec='):
+                    continue
+                args = shlex.split(line[5:])
+                if str(destination) in args:
+                    break
+                if not default_desktop_command(args):
+                    break
+                escaped = str(destination).replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$')
+                lines[i] = 'Exec="' + escaped + '" ' + line[5:]
+                temp = path.with_name('.desktop-' + uuid.uuid4().hex)
+                try:
+                    temp.write_text(''.join(lines))
+                    temp.chmod(stat.S_IMODE(path.stat().st_mode))
+                    temp.replace(path)
+                finally:
+                    temp.unlink(missing_ok=True)
+                break
 
 
 def removal_snapshot(entries):
@@ -830,10 +963,8 @@ def remove_locked(keys, execute, expected=None):
         removed_default = any(e["default"] for e in selected)
         links_broken = any(link.is_symlink() and not link.exists() for link, _ in default_links())
         if removed_default or links_broken or current not in [e["id"] for e in remaining]:
-            with_env = sorted((e for e in remaining if e.get("env")),
-                              key=lambda e: Path(e["env"]).stat().st_mtime, reverse=True)
-            new_default = (with_env or remaining or [None])[0]
-            set_default(new_default)
+            reconcile_default()
+            new_default = next((e for e in remaining if e['id'] == default_tool()), None)
             messages.append("Default install: " + (new_default["name"] if new_default else "none (no installs left)"))
         if any(e["kind"] == "install" for e in selected):
             messages.append("Restart Steam when convenient to refresh its compatibility tool list.")
@@ -888,10 +1019,10 @@ def describe(entry):
     if entry.get('bundle'):
         parts.append(entry['bundle'])
     if 'capabilities' in entry:
-        parts.append(', '.join(key + ': ' + ('unknown' if value is None else 'yes' if value else 'no')
+        parts.append(entry.get('variant', 'unknown') + ' variant; ' + ', '.join({'gapps': 'GApps', 'ndk': 'ARM64 translation', 'widevine': 'Widevine'}[key] + ': ' + ('unknown' if value is None else 'yes' if value else 'no')
                                for key, value in entry['capabilities'].items()))
     if entry["default"]:
-        parts.append("[default]")
+        parts.append("[management default]")
     if entry["conflict"]:
         parts.append("[DUPLICATE TOOL ID]")
     if entry["kind"] == "install":
@@ -902,6 +1033,14 @@ def describe(entry):
         parts.append("%d saved app profile(s), e.g. Google sign-in" % entry["profiles"])
     parts.append(entry["dir"])
     return " - ".join(parts)
+
+
+def management_description(entry):
+    if entry is None:
+        return 'No valid installation remains.'
+    message = ('Newest valid base management installation:\n' if entry.get('variant') == 'base' else
+               'No base installation is available; using a valid custom/legacy management fallback:\n')
+    return message + describe(entry)
 
 
 def gui_remove(exclude, prompt, quiet_if_empty):
@@ -976,9 +1115,10 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--list", action="store_true", help="List installs and backups")
     action.add_argument('--default', action='store_true', help='Show the configured default tool')
-    action.add_argument('--set-default', metavar='TOOL_ID', help='Select the default; keeps Steam assignments')
-    action.add_argument('--ensure-default', action='store_true', help='Installer: retain a valid default or select --new-id')
-    action.add_argument('--gui-default', action='store_true', help='View tools and select the default in a window')
+    action.add_argument('--set-default', metavar='TOOL_ID', help='Validate/refresh the automatic management default; games use --tool-id for older runtimes')
+    action.add_argument('--auto-default', action='store_true', help='Refresh the newest valid base management tool (custom fallback if no base remains)')
+    action.add_argument('--ensure-default', action='store_true', help='Installer: select the newest valid base management tool')
+    action.add_argument('--gui-default', action='store_true', help='Refresh automatic base management selection in a window')
     action.add_argument('--choose-tool', action='store_true', help='Confirm a tool for a new Steam shortcut')
     parser.add_argument('--dialog', action='store_true', help='With --choose-tool: use a window')
     parser.add_argument('--capability', choices=('gapps', 'ndk', 'widevine'))
@@ -1009,35 +1149,36 @@ def main():
     if args.gui_manage:
         ui = dialog_tool()
         picked = choose(ui, "Manage compatibility tools (Steam assignments stay as selected per game)",
-                        [("default", "View tools / select default", True),
+                        [("default", "Refresh management: newest base version", True),
                          ("remove", "Remove installations", False)], "Action", radio=True)
         if not picked:
             return 0
         if picked == ["remove"]:
             return gui_remove(set(), args.prompt, False)
-        entry = select_tool(gui=True)
-        if entry is not None:
-            set_default(entry)
+        reconcile_default()
+        selected = next((e for e in valid_installs() if e['id'] == default_tool()), None)
+        dialog(ui, 'info', management_description(selected) +
+               '\nGame runtime assignments are unchanged.')
         return 0
     if args.default:
         current = default_tool()
         entries = [e for e in valid_installs() if e['id'] == current]
         print(current if entries else 'No valid default' + (': ' + current if current else ''))
         return 0 if entries else 3
-    if args.set_default or args.ensure_default:
-        entries = valid_installs()
-        key = args.set_default or (default_tool() if any(e['id'] == default_tool() for e in entries) else args.new_id)
-        if not key:
-            fail('No default tool ID supplied')
-        set_default(lookup(entries, key))
-        print('Default compatibility tool: ' + key)
+    if args.set_default or args.ensure_default or args.auto_default:
+        if args.set_default:
+            select_management(args.set_default)
+        else:
+            reconcile_default(automatic=args.auto_default)
+        print('Management tool: ' + (default_tool() or 'none'))
         return 0
     if args.choose_tool or args.gui_default:
-        entry = select_tool(gui=args.dialog or args.gui_default, capability=args.capability)
+        entry = management_install(valid_installs()) if args.gui_default else select_tool(gui=args.dialog, capability=args.capability)
         if entry is None:
             return 1 if args.choose_tool else 0
         if args.gui_default:
-            set_default(entry)
+            reconcile_default()
+            dialog(dialog_tool(), 'info', management_description(entry))
         else:
             print(entry['id'])
         return 0
