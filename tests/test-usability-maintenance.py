@@ -48,6 +48,45 @@ class DefaultTests(unittest.TestCase):
         self.assertEqual(self.manager.semantic_version('v0.4.1+abc'),self.manager.semantic_version('0.4.1+other'))
         self.assertLess(self.manager.semantic_version('v0.4.1-beta.01'),self.manager.semantic_version(versions[0]))
 
+    def test_google_unknown_versions_and_ambiguous_legacy_entries(self):
+        for path in (self.a,self.b):
+            self.metadata(path,bundle_id='custom name',gapps=True,ndk=True)
+            helper=path/'compat_tool/tools/lepton-google-game-gui'
+            helper.write_text('#!/bin/sh\nexit 0\n');helper.chmod(0o755)
+        with patch.object(self.manager,'dialog_tool',return_value='zenity'),patch.object(self.manager,'choose',return_value=None) as chooser:
+            self.assertIsNone(self.manager.google_command('add'))
+            self.assertFalse(any(row[2] for row in chooser.call_args.args[2]))
+            self.version(self.a,'v0.4.1')
+            self.assertIsNone(self.manager.google_command('add'))
+            self.assertFalse(any(row[2] for row in chooser.call_args.args[2]))
+            self.version(self.b,'v0.4.1+other-build')
+            self.assertIsNone(self.manager.google_command('add'))
+            self.assertFalse(any(row[2] for row in chooser.call_args.args[2]))
+        apps=self.home/'.local/share/applications';apps.mkdir(parents=True,exist_ok=True)
+        entry=self.entry('lepton_a')
+        legacy=apps/'lepton-x86_64-google-add-lepton_a.desktop'
+        original='[Desktop Entry]\nType=Application\nComment=Google sign-in and Steam shortcuts for games that need Google services\nIcon=list-add\nName=Leptron: Add Google Game (prior release)\nExec="'+str(self.a/'compat_tool/tools/lepton-google-game-gui')+'"\nTerminal=false\nCategories=Game;\n'
+        legacy.write_text(original)
+        self.assertTrue(self.manager.legacy_google_entry(legacy,[entry]))
+        for kind, (label, helper, args, _, _) in self.manager.GOOGLE_UTILITIES.items():
+            candidate=apps/('lepton-x86_64-google-'+kind+'-lepton_a.desktop')
+            command=[str(self.manager.PRIVATE_BIN/'lepton-desktop-launch'),str(self.a/'compat_tool/tools'/helper),*args]
+            candidate.write_text('[Desktop Entry]\nType=Application\nComment='+self.manager.GOOGLE_LEGACY_COMMENTS[kind]+'\nIcon='+self.manager.GOOGLE_UTILITIES[kind][4]+'\nName=Leptron: '+label+' (previous release)\nExec='+shlex.join(command)+'\nTerminal=false\nCategories=Game;\n')
+            self.assertTrue(self.manager.legacy_google_entry(candidate,[entry]))
+            candidate.unlink()
+        for extra in ('X-User-Customized=true\n','Exec=another-command\n','[Desktop Action user]\n'):
+            legacy.write_text(original+extra)
+            self.assertFalse(self.manager.legacy_google_entry(legacy,[entry]))
+        shared=apps/'lepton-x86_64-google-add.desktop';shared.write_text('user-owned shared filename')
+        legacy.write_text(original)
+        self.manager.refresh_google_desktops()
+        self.assertEqual(shared.read_text(),'user-owned shared filename')
+        self.assertTrue(legacy.exists())
+        shared.unlink();shared.symlink_to(self.a/'BUNDLE.json')
+        saved=(self.a/'BUNDLE.json').read_bytes()
+        self.manager.refresh_google_desktops()
+        self.assertTrue(shared.is_symlink());self.assertEqual((self.a/'BUNDLE.json').read_bytes(),saved)
+
     def test_base_install_order_first_newer_then_older(self):
         self.version(self.a,'v0.4.0-beta.1');self.version(self.b,'v0.4.1-beta.1')
         aside=self.home/'b-aside';self.b.rename(aside)
@@ -173,8 +212,90 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(config.read_text(),'preserve existing game assignments')
         for icon in (self.home/'.local/share/applications').glob('*google*.desktop'):
             command=next(line[5:] for line in icon.read_text().splitlines() if line.startswith('Exec='))
-            self.assertIn('arbitrary-custom-name/compat_tool/tools/',command)
+            self.assertIn('--google ',command)
+            result=self.desktop(icon);self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('arbitrary-custom-name/compat_tool/tools/',(self.work/'exec.log').read_text())
         self.assertEqual(self.desktop(self.icon).returncode,0)
+
+    def google_install(self, identifier, version, ndk=False):
+        data=json.loads((self.payload/'BUNDLE.json').read_text())
+        data.update(tool_id=identifier,install_directory=identifier,bundle_id='custom-'+identifier,
+                    source_bundle_id=version,origin='lepton-customize',gapps=True,ndk=ndk)
+        (self.payload/'BUNDLE.json').write_text(json.dumps(data));self.pack();self.install()
+        return self.home/'.local/share'/identifier
+
+    def refresh(self):
+        return subprocess.run([sys.executable,str(TOOLS/'lepton-manage-installs'),'--auto-default'],env=self.env,check=True,capture_output=True)
+
+    def test_shared_google_execution_choice_cancel_migration_replacement_removal(self):
+        first=self.google_install('lepton_unusual','v0.4.1-beta.2')
+        apps=self.home/'.local/share/applications'
+        names=['add','sign-in','play','play-artwork']
+        profile=first/'.runtime-profile.google/save';profile.parent.mkdir();profile.write_text('account state')
+        config=self.home/'.local/share/Steam/config/config.vdf';config.parent.mkdir(exist_ok=True);config.write_text('existing assignments and Google Play shortcut')
+        legacy=apps/'lepton-x86_64-google-sign-in-lepton_unusual.desktop'
+        legacy.write_text('[Desktop Entry]\nType=Application\nComment=Google sign-in and Steam shortcuts for games that need Google services\nIcon=system-users\nName=Leptron: Google Sign-in (custom-lepton_unusual)\nExec="'+str(first/'compat_tool/tools/lepton-google-game-gui')+'" --sign-in\nTerminal=false\nCategories=Game;\n')
+        custom=apps/'lepton-x86_64-google-my-own.desktop'
+        custom.write_text('[Desktop Entry]\nName=My Google shortcut\nExec="'+str(first/'compat_tool/tools/lepton-google-game-gui')+'"\n')
+        original=custom.read_bytes()
+        self.refresh();self.assertFalse(legacy.exists());self.assertEqual(custom.read_bytes(),original)
+        for folder in (apps,self.home/'Desktop'):
+            for name in names:
+                result=self.desktop(folder/('lepton-x86_64-google-'+name+'.desktop'))
+                self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(str(first),(self.work/'exec.log').read_text())
+        second=self.google_install('lepton_other','v0.4.1-beta.10',True)
+        second_profile=second/'.runtime-profile.google/account'
+        second_profile.parent.mkdir();second_profile.write_text('replacement account state')
+        (self.work/'exec.log').unlink()
+        # The dialog mock cancels: none of the runtime helpers may run.
+        icon=apps/'lepton-x86_64-google-add.desktop'
+        def snapshot():
+            return {str(p.relative_to(self.home)): (('link',os.readlink(p)) if p.is_symlink()
+                    else ('file',p.read_bytes(),p.stat().st_mode))
+                    for p in self.home.rglob('*') if p.is_symlink() or p.is_file()}
+        before=snapshot()
+        self.assertEqual(self.desktop(icon).returncode,0)
+        self.assertEqual(snapshot(),before)
+        self.assertFalse((self.work/'exec.log').exists())
+        ui=(self.work/'ui.log').read_text()
+        self.assertIn('TRUE lepton_other',ui)
+        self.assertIn('ARM64 translation: yes',ui)
+        I.write(self.bin/'zenity','#!/bin/sh\ncase "$1" in --list) echo lepton_unusual;; esac\n',True)
+        self.assertEqual(self.desktop(icon).returncode,0)
+        self.assertIn(str(first),(self.work/'exec.log').read_text())
+        # Replacement preserves account state and shared entry count.
+        self.install('--replace')
+        self.assertEqual(second_profile.read_text(),'replacement account state')
+        self.assertEqual(profile.read_text(),'account state')
+        for folder in (apps,self.home/'Desktop'):
+            self.assertEqual(sum((folder/('lepton-x86_64-google-'+name+'.desktop')).exists() for name in names),4)
+        for identifier,remaining in [('lepton_other',True),('lepton_unusual',False)]:
+            subprocess.run([sys.executable,str(TOOLS/'lepton-manage-installs'),'--remove',identifier,'--execute'],env=self.env,check=True,capture_output=True)
+            self.assertEqual(icon.exists(),remaining)
+            self.assertEqual(custom.read_bytes(),original)
+        self.assertEqual(config.read_text(),'existing assignments and Google Play shortcut')
+        self.assertEqual((self.home/'.local/bin/leptron').resolve(),self.dest/'compat_tool/tools/leptron')
+
+    def test_google_before_base_and_unknown_capability_not_eligible(self):
+        # Remove base, then install custom first; adding a base must retain
+        # the same four shared Google commands and restore base management.
+        subprocess.run([sys.executable,str(TOOLS/'lepton-manage-installs'),'--remove','lepton_test','--execute'],env=self.env,check=True,capture_output=True)
+        custom=self.google_install('lepton_odd','v0.4.1',True)
+        icon=self.home/'Desktop/lepton-x86_64-google-play.desktop'
+        before=icon.read_bytes()
+        data=json.loads((self.payload/'BUNDLE.json').read_text())
+        data.update(tool_id='lepton_test',install_directory='lepton_test',bundle_id='v0.4.1-beta.1',gapps=False,ndk=False,origin='official')
+        (self.payload/'BUNDLE.json').write_text(json.dumps(data));self.pack();self.install()
+        self.assertEqual(icon.read_bytes(),before)
+        self.assertEqual(self.desktop(icon).returncode,0)
+        self.assertIn(str(custom),(self.work/'exec.log').read_text())
+        data=json.loads((custom/'BUNDLE.json').read_text());data.pop('gapps')
+        (custom/'BUNDLE.json').write_text(json.dumps(data));self.refresh()
+        self.assertFalse(icon.exists())
+        result=subprocess.run([str(self.commands/'lepton-desktop-launch'),'--google','play'],env=self.env,capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('No valid GApps installation',result.stderr)
 
     def test_all_generated_general_execs_follow_latest_base_then_old_fallback(self):
         old=self.home/'.local/share/lepton_old';shutil.copytree(self.dest,old,symlinks=True)
@@ -198,6 +319,17 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(lines)
             self.assertTrue(all(str(expected)+'/' in line for line in lines),lines)
             self.assertEqual(save.read_bytes(),b'keep application data')
+        # The selected base is now the real v0.4.0 manager. Its removal UI
+        # cannot reconcile shared entries itself; the dispatcher must do so.
+        custom=self.google_install('lepton_google_legacy_ui','v0.4.1',True)
+        google=self.home/'Desktop/lepton-x86_64-google-add.desktop'
+        self.assertTrue(google.exists())
+        I.write(self.bin/'zenity','#!/bin/sh\ncase "$1" in --list) printf "%s\\n" "'+str(custom)+'";; esac\n',True)
+        result=self.desktop(self.icon)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertFalse(custom.exists())
+        self.assertFalse(google.exists())
+        self.assertEqual((self.home/'.local/bin/leptron').resolve(),old/'compat_tool/tools/leptron')
 
     def test_generated_exec_new_old_and_new_again_with_visible_errors(self):
         result=self.desktop(self.icon);self.assertEqual(result.returncode,0,result.stderr)

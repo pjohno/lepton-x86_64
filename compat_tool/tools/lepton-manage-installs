@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+# LEPTON_GOOGLE_RESOLVER=1
 """List and remove Lepton x86_64 installations for the current user.
 
   lepton-manage-installs --list                 # show installs and backups
@@ -794,6 +795,7 @@ def set_default(entry):
                 sync_directory(CONFIG)
                 entry['env'] = str(env)
         refresh_desktop_dispatcher(entry)
+        refresh_google_desktops()
         updates = {CONFIG / 'default.env': Path(entry['env']).name if entry else None,
                    CONFIG / '.default-pin': None}
         for link, relative in default_links():
@@ -861,7 +863,21 @@ def refresh_desktop_dispatcher(entry):
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
-    # Only our four default-following utilities; per-version Google launchers stay intact.
+    for source, name, marker in ((Path(__file__).resolve(), 'lepton-google-resolver', b'LEPTON_GOOGLE_RESOLVER=1'),
+                                 (Path(__file__).resolve().with_name('lepton_steam.py'), 'lepton_steam.py', b'Steam shortcut discovery shared by lepton-add-game')):
+        target = PRIVATE_BIN / name
+        if not source.is_file():
+            continue
+        if target.is_symlink() or (target.exists() and marker not in target.read_bytes()[:512]):
+            fail('Unrecognised Google resolver file; retained: ' + str(target))
+        temp = target.with_name('.google-resolver-' + uuid.uuid4().hex)
+        try:
+            shutil.copyfile(source, temp)
+            temp.chmod(0o755)
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
+    # General utilities follow the management installation.
     for directory in (DATA / 'applications', HOME / 'Desktop'):
         for name in DESKTOP_ENTRIES:
             path = directory / name
@@ -887,6 +903,128 @@ def refresh_desktop_dispatcher(entry):
                 finally:
                     temp.unlink(missing_ok=True)
                 break
+
+
+# Shared Google launchers are owned only when their marker and command match.
+GOOGLE_UTILITIES = {
+    'add': ('Add Google Game', 'lepton-google-game-gui', (), 'google-add', 'list-add'),
+    'sign-in': ('Google Sign-in', 'lepton-google-game-gui', ('--sign-in',), 'google-signin', 'system-users'),
+    'play': ('Add Google Play to Steam', 'lepton-google-play-gui', (), 'google-play', 'list-add'),
+    'play-artwork': ('Google Play Artwork', 'lepton-google-play-gui', ('--artwork',), 'google-artwork', 'image-x-generic'),
+}
+
+GOOGLE_LEGACY_COMMENTS = {
+    'add': 'Google sign-in and Steam shortcuts for games that need Google services',
+    'sign-in': 'Google sign-in and Steam shortcuts for games that need Google services',
+    'play': 'Add Google Play (Lepton) to the Steam library: install and play Android games from the Play Store',
+    'play-artwork': 'Import downloaded Steam library artwork for Google Play (Lepton)',
+}
+
+
+def google_installs(kind):
+    helper = GOOGLE_UTILITIES[kind][1]
+    return [e for e in valid_installs()
+            if e['capabilities'].get('gapps') is True
+            and (Path(e['dir']) / 'compat_tool/tools' / helper).is_file()]
+
+
+def google_command(kind):
+    entries = google_installs(kind)
+    if not entries:
+        fail('No valid GApps installation supports this utility. Install or repair a GApps-enabled tool.')
+    entries.sort(key=lambda e: (semantic_version(e.get('version')), e['id']), reverse=True)
+    selected = entries[0]
+    if len(entries) > 1:
+        best = semantic_version(selected.get('version'))
+        identifiable = (all(semantic_version(e.get('version')) != (0,) for e in entries)
+                        and sum(semantic_version(e.get('version')) == best for e in entries) == 1)
+        picked = choose(dialog_tool(), 'Choose the GApps installation whose Google profiles and account state you want to use.',
+                        [(e['id'], describe(e) + (' - source version ' + e['version'] if e.get('version') else ''),
+                          identifiable and i == 0) for i, e in enumerate(entries)], 'Google runtime', radio=True)
+        if not picked:
+            return None
+        selected = lookup(entries, picked[0])
+    # Revalidate after a potentially long-running dialog, without creating profiles.
+    selected = lookup(google_installs(kind), selected['dir'])
+    _, helper, args, _, _ = GOOGLE_UTILITIES[kind]
+    return [str(Path(selected['dir']) / 'compat_tool/tools' / helper), *args]
+
+
+def legacy_google_entry(path, entries):
+    """Conservative signature of historical installer output, never path substrings."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    lines = path.read_text().splitlines()
+    pairs = [line.split('=', 1) for line in lines if '=' in line]
+    fields = dict(pairs)
+    allowed = {'Type', 'Name', 'Comment', 'Exec', 'Icon', 'Terminal', 'Categories'}
+    if (len(pairs) != len(fields) or set(fields) != allowed
+            or [line for line in lines if line.startswith('[')] != ['[Desktop Entry]']):
+        return False
+    for entry in entries:
+        for kind, (label, helper, args, icon, fallback) in GOOGLE_UTILITIES.items():
+            if path.name != 'lepton-x86_64-google-' + kind + '-' + entry['id'] + '.desktop':
+                continue
+            # Replacement can change bundle metadata at the same registered ID
+            # and path. Recognise the historical label shape, not the new version.
+            name = fields.get('Name', '')
+            if not any(name.startswith(prefix + label + ' (') and name.endswith(')')
+                       for prefix in ('Leptron: ', 'Lepton: ')):
+                continue
+            if (fields.get('Comment') != GOOGLE_LEGACY_COMMENTS[kind]
+                    or fields.get('Icon') not in (fallback, str(DATA / 'lepton-release-manager' / ('leptron-' + icon + '.svg')))):
+                continue
+            command = shlex.split(fields.get('Exec', ''))
+            if command and command[0] == str(PRIVATE_BIN / 'lepton-desktop-launch'):
+                command = command[1:]
+            if command == [str(Path(entry['dir']) / 'compat_tool/tools' / helper), *args] and fields.get('Type') == 'Application' and fields.get('Terminal') == 'false' and fields.get('Categories') == 'Game;':
+                return True
+    return False
+
+
+def refresh_google_desktops():
+    entries = discover()
+    eligible = {kind: bool(google_installs(kind)) for kind in GOOGLE_UTILITIES}
+    for directory in (DATA / 'applications', HOME / 'Desktop'):
+        if not directory.exists():
+            if directory == HOME / 'Desktop':
+                continue
+            directory.mkdir(parents=True)
+        for kind, (label, _, _, icon, fallback) in GOOGLE_UTILITIES.items():
+            path = directory / ('lepton-x86_64-google-' + kind + '.desktop')
+            command = '"' + str(PRIVATE_BIN / 'lepton-desktop-launch').replace('\\', '\\\\').replace('"', '\\"').replace('$', '\\$').replace('`', '\\`') + '" --google ' + kind
+            owned = (path.is_file() and not path.is_symlink()
+                     and 'X-Leptron-Shared-Google=1' in path.read_text().splitlines()
+                     and ('Exec=' + command) in path.read_text().splitlines())
+            if path.exists() or path.is_symlink():
+                if not owned:
+                    continue  # retain an unrelated/user-created file
+            if not eligible[kind]:
+                if owned:
+                    path.unlink()
+                continue
+            artwork = DATA / 'lepton-release-manager' / ('leptron-' + icon + '.svg')
+            text = ('[Desktop Entry]\nType=Application\nName=Leptron: ' + label + '\n'
+                    'Comment=Choose an installed GApps runtime for this Google utility\n'
+                    'Exec=' + command + '\nIcon=' + (str(artwork) if artwork.is_file() else fallback) +
+                    '\nTerminal=false\nCategories=Game;\nX-Leptron-Shared-Google=1\n')
+            temporary = path.with_name('.google-desktop-' + uuid.uuid4().hex)
+            try:
+                temporary.write_text(text)
+                temporary.chmod(0o755)
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+        for path in directory.glob('lepton-x86_64-google-*.desktop'):
+            with contextlib.suppress(OSError, ValueError):
+                if legacy_google_entry(path, entries):
+                    # Keep the original if its shared replacement was blocked by a user file.
+                    for candidate in GOOGLE_UTILITIES:
+                        if any(path.name == 'lepton-x86_64-google-' + candidate + '-' + e['id'] + '.desktop' for e in entries):
+                            replacement = directory / ('lepton-x86_64-google-' + candidate + '.desktop')
+                            if replacement.is_file() and 'X-Leptron-Shared-Google=1' in replacement.read_text().splitlines():
+                                path.unlink()
+                                break
 
 
 def removal_snapshot(entries):
@@ -943,14 +1081,12 @@ def remove_locked(keys, execute, expected=None):
             # Steam a registered, half-deleted tool.
             registration.rename(directory / DISABLED_REGISTRATION)
         remove_tree(entry["dir"])
-        # Icons that start something inside this install (e.g. Google games).
-        for icons in (DATA / "applications", HOME / "Desktop"):
-            for icon in icons.glob("lepton-x86_64-*.desktop") if icons.is_dir() else ():
-                try:
-                    if entry["dir"] + "/" in icon.read_text(encoding="utf-8", errors="replace"):
+        # Only positively identified installer-created legacy Google entries.
+        for icons in (DATA / 'applications', HOME / 'Desktop'):
+            for icon in icons.glob('lepton-x86_64-google-*.desktop'):
+                with contextlib.suppress(OSError, ValueError):
+                    if legacy_google_entry(icon, [entry]):
                         icon.unlink()
-                except OSError:
-                    pass
         # A standalone (legacy) registration names the removed directory.
         vdf = entry.get("vdf")
         if vdf and Path(vdf).parent != directory:
@@ -958,6 +1094,7 @@ def remove_locked(keys, execute, expected=None):
         if entry.get("env"):
             Path(entry["env"]).unlink(missing_ok=True)
     if execute:
+        refresh_google_desktops()
         remaining = valid_installs()
         current = default_tool()
         removed_default = any(e["default"] for e in selected)

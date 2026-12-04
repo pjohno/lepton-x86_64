@@ -767,59 +767,9 @@ DESKTOP
         info "Kept the newer Leptron: Tool Update (version $old_version) in $manager_home"
     fi
 fi
-if [[ "$HAS_GAPPS" == true ]]; then
-    # Google games use saved profiles inside THIS install, so these icons point
-    # at its own copy (not the default install's links).
-    google_gui="$DEST/compat_tool/tools/lepton-google-game-gui"
-    for kind in add sign-in; do
-        entry="lepton-x86_64-google-$kind-$TOOL_ID.desktop"
-        if [[ "$kind" == add ]]; then
-            label="Leptron: Add Google Game ($BUNDLE_ID)"; args=''; icon="$(google_icon google-add list-add)"
-        else
-            label="Leptron: Google Sign-in ($BUNDLE_ID)"; args=' --sign-in'; icon="$(google_icon google-signin system-users)"
-        fi
-        cat > "$apps/$entry" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=$label
-Comment=Google sign-in and Steam shortcuts for games that need Google services
-Exec="$private_bin/lepton-desktop-launch" "$google_gui"$args
-Icon=$icon
-Terminal=false
-Categories=Game;
-DESKTOP
-        [[ ! -d "$desktop_dir" ]] || install -m 755 "$apps/$entry" "$desktop_dir/$entry"
-    done
-    pass "Google game icons: Leptron: Add Google Game, Leptron: Google Sign-in ($BUNDLE_ID)"
-    # Google Play launcher: one Steam shortcut for the Play Store (and
-    # optional artwork). Also follows THIS install, like the icons above.
-    play_gui="$DEST/compat_tool/tools/lepton-google-play-gui"
-    if [[ -f "$play_gui" ]]; then
-        for kind in add artwork; do
-            if [[ "$kind" == add ]]; then
-                entry="lepton-x86_64-google-play-$TOOL_ID.desktop"
-                label="Leptron: Add Google Play to Steam ($BUNDLE_ID)"; args=''; icon="$(google_icon google-play list-add)"
-                comment='Add Google Play (Lepton) to the Steam library: install and play Android games from the Play Store'
-            else
-                entry="lepton-x86_64-google-play-artwork-$TOOL_ID.desktop"
-                label="Leptron: Google Play Artwork ($BUNDLE_ID)"; args=' --artwork'; icon="$(google_icon google-artwork image-x-generic)"
-                comment='Import downloaded Steam library artwork for Google Play (Lepton)'
-            fi
-            cat > "$apps/$entry" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=$label
-Comment=$comment
-Exec="$private_bin/lepton-desktop-launch" "$play_gui"$args
-Icon=$icon
-Terminal=false
-Categories=Game;
-DESKTOP
-            [[ ! -d "$desktop_dir" ]] || install -m 755 "$apps/$entry" "$desktop_dir/$entry"
-        done
-        pass "Google Play icons: Leptron: Add Google Play to Steam, Leptron: Google Play Artwork ($BUNDLE_ID)"
-    fi
-fi
+# Refresh shared Google entries after artwork and stable helpers are installed.
+python3 "$DEST/compat_tool/tools/lepton-manage-installs" --ensure-default --new-id "$TOOL_ID" ||
+    rollback 'Could not refresh shared Google utilities'
 
 installed_manage="$DEST/compat_tool/tools/lepton-manage-installs"
 # Move a saved app profile into the new copy. Within one filesystem this is a
@@ -920,7 +870,7 @@ if [[ "$GOOGLE_PLAY_HINT" == true ]]; then
     cat <<EOF
 
 Google Play in Steam (optional; this is a GApps install):
-  "Leptron: Add Google Play to Steam ($BUNDLE_ID)" (desktop icon or menu), or,
+  "Leptron: Add Google Play to Steam" (desktop icon or menu), or,
   with Steam exited: $DEST/compat_tool/tools/lepton-add-game --google-play --tool-id $TOOL_ID
   (several Steam accounts: add --userdata ~/.steam/root/userdata/<number>)
 EOF

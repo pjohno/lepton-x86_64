@@ -91,7 +91,7 @@ launcher app, only Android's own Play Store and home screen.
   Update**), it asks **Would you like to add Google Play to your Steam
   library?** Declining changes nothing else; the bundle is installed either way.
   It asks only if no Google Play shortcut exists yet, so updates don't ask again.
-- **Later:** double-tap **Leptron: Add Google Play to Steam (<bundle>)**, or in a
+- **Later:** double-tap **Leptron: Add Google Play to Steam**, or in a
   terminal, with Steam exited:
 
   ```bash
@@ -185,7 +185,7 @@ for example from <https://www.steamgriddb.com/game/5451976> (respect each
 image's licence), then import them:
 
 - right after adding Google Play (the tool offers it), or later with
-  **Leptron: Google Play Artwork (<bundle>)**, which does not recreate the
+  **Leptron: Google Play Artwork**, which does not recreate the
   shortcut.
 
 One file is chosen per kind, and Cancel skips a kind:
@@ -261,22 +261,32 @@ they were performed on a Deck.
 ## Registration, install/play, then Gaming Mode
 
 **Tap-only (recommended).** GApps installs put four entries on the desktop
-and in the menu, each named with the bundle so several GApps installs can be
-told apart: **Leptron: Add Google Game**, **Leptron: Google Sign-in**,
+and in the menu: **Leptron: Add Google Game**, **Leptron: Google Sign-in**,
 **Leptron: Add Google Play to Steam** and **Leptron: Google Play Artwork**.
 Their icons are the Leptron icon with a G and the tool's badge (+, a person,
 a play triangle, a picture). Bundles made before v0.4.0-beta.1 keep the
-generic system icons. Installing or updating a GApps bundle replaces its own
-entries; removing it (Leptron: Manage Installs) removes only its own. The two
+generic system icons. Since v0.4.1-beta.1 these are four shared entries, regardless
+of how many GApps installations you keep. Launching one automatically uses the
+sole eligible GApps installation, or asks which runtime to use when several
+are available. The dialogue shows versions and capabilities, including ARM
+translation, and suggests the latest version when it can identify one reliably.
+Choose an older runtime to access its existing Google profiles and account state.
+Cancel leaves everything unchanged. Installing a GApps variant never changes
+the base management default or existing Steam assignments.
+
+Installation and removal refresh the shared entries; removing the last eligible
+GApps installation removes them. Matching entries from previous installers are
+migrated conservatively; user-created or ambiguous shortcuts are retained.
+Existing Google Play Steam shortcuts are left unchanged. The two utilities
 for Google games:
 
-- **Leptron: Add Google Game (<bundle>)**: pick the game (`.apk` or `.apkm`) and
+- **Leptron: Add Google Game**: pick the game (`.apk` or `.apkm`) and
   confirm its name. Step 1 opens Android in a window, installs the game and
   shows the Play Store: sign in to Google and tap **Done**. Step 2 opens the
   game: check it and tap **Done**. Step 3 asks you to exit Steam, then adds a
   normal Steam shortcut. If Google says the device is not certified, the dialog
   shows the GSF ID to register at google.com/android/uncertified.
-- **Leptron: Google Sign-in (<bundle>)**: sign in again for a Google game.
+- **Leptron: Google Sign-in**: sign in again for a Google game.
 
 **Limitation in v0.4.0-beta.1: Add Google Game bypasses the Android Library.**
 It installs the game from the file you pick, in the shortcut's own profile,

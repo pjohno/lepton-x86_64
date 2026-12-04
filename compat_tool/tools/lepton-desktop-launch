@@ -3,6 +3,7 @@
 # LEPTON_DESKTOP_DISPATCHER=1
 """Stable desktop dispatcher: selected-tool capabilities and visible failures."""
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,17 +21,36 @@ def failure(message):
         subprocess.run(['kdialog', '--title', 'Leptron: utility failed', '--error', message])
 
 
+def google_resolver():
+    resolver = Path(__file__).resolve().with_name('lepton-google-resolver')
+    sys.dont_write_bytecode = True  # cancelling must not create even an import cache
+    sys.path.insert(0, str(resolver.parent))
+    return runpy.run_path(str(resolver))
+
+
 def main():
     if len(sys.argv) < 2:
         failure('No desktop utility was specified. Reinstall or repair the compatibility tool.')
         return 2
     command = sys.argv[1:]
+    if command[0] == '--google':
+        if len(command) != 2:
+            raise ValueError('Specify one Google utility.')
+        module = google_resolver()
+        if command[1] not in module['GOOGLE_UTILITIES']:
+            raise ValueError('Unknown Google utility: ' + command[1])
+        command = module['google_command'](command[1])
+        if command is None:
+            return 0  # cancel without launching or changing anything
+
+    legacy_manager = False
     if Path(command[0]).name == 'lepton-manage-installs' and ('--gui-manage' in command[1:] or
             ('--gui' in command[1:] and not any(arg in command for arg in ('--exclude', '--prompt', '--quiet-if-empty')))):
         help_result = subprocess.run([command[0], '--help'], text=True, capture_output=True)
         if help_result.returncode:
             failure('Cannot inspect the selected installation manager:\n' + help_result.stderr[-4000:])
             return help_result.returncode
+        legacy_manager = '--auto-default' not in help_result.stdout
         option = '--gui-manage' if '--gui-manage' in help_result.stdout else '--gui'
         command = [option if arg in ('--gui', '--gui-manage') else arg for arg in command]
     with tempfile.TemporaryFile() as log:
@@ -44,12 +64,16 @@ def main():
             detail = log.read().decode('utf-8', 'replace')
             failure('Could not complete ' + Path(command[0]).name + ' (exit ' + str(result.returncode) + ').\n'
                     'Check the selected default with leptron tools default, or repair the installation.\n\n' + detail)
+        if result.returncode == 0 and legacy_manager:
+            # A v0.4.0 removal UI predates shared Google entries and base-only
+            # management selection. Repair the host links using the stable resolver.
+            google_resolver()['reconcile_default']()
         return result.returncode
 
 
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         failure('Cannot launch the selected Lepton utility: ' + str(exc) + '\nSelect or repair a valid default installation.')
         sys.exit(1)

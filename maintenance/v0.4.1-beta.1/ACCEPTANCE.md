@@ -40,3 +40,9 @@ prompts and explicit older runtime overrides, without changing existing games.
 Execute the actual desktop/menu Exec lines against both manager versions and
 check visible diagnostics for a missing/failing helper. Verify list columns and
 JSON/TSV contracts after deleting shortcuts/profiles externally.
+
+- Verify the four shared Google desktop/menu entries with one GApps runtime, multiple
+  GApps/NDK variants and custom installation names. Check newest-version suggestion,
+  explicit older selection, cancellation, replacement with account state retained, last-
+  GApps removal, conservative legacy migration and unchanged Steam/Google Play
+  assignments.

@@ -13,7 +13,8 @@ fingerprint are preserved. No Android rebuild, property changes or rebake.
 - Conservative clean-slate cleanup with canonical profile plans and mount guards.
 - Bundle-to-bundle maintenance packaging without an AOSP workspace.
 
-See [management](../../MAINTENANCE.md), [packaging](../../RELEASING.md#bundle-to-bundle-maintenance-packaging)
+See [management](../../MAINTENANCE.md), [packaging](../../RELEASING.md#bundle-to-bundle-
+maintenance-packaging)
 and the [acceptance checklist](ACCEPTANCE.md).
 
 Version policy: v0.n.0 changes the Android platform; v0.n.m changes host files
@@ -31,3 +32,9 @@ metadata-driven. Base-only games default to the newest base; mixed variants
 prompt. Desktop dispatch adapts legacy manager arguments and shows failures.
 `leptron list` has aligned resource-status columns; JSON remains unchanged and
 legacy TSV is available with `--tsv`.
+
+Google desktop and menu utilities now share four entries across all installed GApps
+variants. Runtime selection happens at launch, preserving per-installation accounts and
+profiles; cancellation changes nothing. Legacy installer entries are conservatively
+migrated, and the shared utilities remain until the last eligible installation is removed.
+Steam game assignments and existing Google Play shortcuts are untouched.

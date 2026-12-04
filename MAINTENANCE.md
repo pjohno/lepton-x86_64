@@ -49,7 +49,22 @@ installations. Installation/removal/default refresh updates the Bash and private
 command links together. A stable desktop dispatcher adapts `--gui-manage` to
 `--gui` for v0.4.0 managers and displays failures with diagnostic details.
 Existing generated entries are upgraded without rewriting unrelated desktop
-files. Version-specific Google entries retain their fixed runtime paths.
+files.
+
+Google utilities use four shared entries and select a valid GApps runtime when
+launched. A sole eligible runtime is automatic; multiple runtimes prompt with
+versions and capabilities. The latest uniquely identifiable semantic version
+is preselected. Cancellation launches nothing and does not change profiles,
+accounts, Steam assignments or Google Play shortcuts. General management remains
+on the newest base. Installer-created legacy Google entries are migrated only
+when their filename, label, comment, icon and exact launch command match the
+historical installer signature for a known installation;
+ambiguous or user-created files are retained. Shared entries are removed after
+the last eligible runtime is removed. A private resolver copy keeps this policy
+independent of the selected base manager's feature set. After a v0.4.0
+management window completes, the dispatcher reconciles shared entries and
+base management selection with the stable resolver.
+
 The stable release updater remains accessible after all installs are removed.
 Older releases keep their own feature sets; install the new base tool for the
 new CLI/listing features. After running an original older installer that writes
