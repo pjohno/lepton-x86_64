@@ -13,6 +13,10 @@ mkdir -p "$work/bin" "$home/.local/share/Steam/compatibilitytools.d" "$home/.con
 make_install() {  # make_install TOOL_ID DISPLAY_NAME
     local dir="$home/.local/share/$1"
     mkdir -p "$dir/compat_tool/liblepton" "$dir/compat_tool/tools"
+    for name in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar sysbake/system/packages.xml tools/leptron; do
+        mkdir -p "$dir/compat_tool/$(dirname "$name")"
+        printf 'fixture\n' > "$dir/compat_tool/$name"
+    done
     printf '#!/bin/sh\n' > "$dir/compat_tool/lepton"
     printf '#!/bin/sh\n' > "$dir/compat_tool/tools/lepton-add-game"
     printf '"compatibilitytools"\n{\n "compat_tools"\n {\n  "%s"\n  {\n   "install_path" "%s/compat_tool"\n   "display_name" "%s"\n  }\n }\n}\n' \
@@ -20,6 +24,8 @@ make_install() {  # make_install TOOL_ID DISPLAY_NAME
     printf 'LEPTON_X86_TOOL_ID=%s\nLEPTON_X86_INSTALL_DIR=%s\n' "$1" "$dir" > "$home/.config/lepton-x86_64/$1.env"
 }
 
+printf '#!/bin/sh\n[ "$1" = unshare ] || exit 1\nshift\nexec "$@"\n' > "$work/bin/podman"
+chmod +x "$work/bin/podman"
 cat > "$work/bin/zenity" <<'SH'
 #!/bin/bash
 echo "zenity $*" >> "$UI_LOG"
@@ -39,7 +45,7 @@ case "$3" in
 esac
 SH
 chmod +x "$work/bin/zenity" "$work/bin/kdialog"
-run() { env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$home" PATH="$work/bin:/usr/bin:/bin" \
+run() { env -u XDG_RUNTIME_DIR -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$home" PATH="$work/bin:/usr/bin:/bin" \
         LEPTON_DIALOG="${DIALOG:-zenity}" UI_LOG="$work/ui.log" "$@"; }
 manage() { run python3 "$tool" "$@"; }
 reset() { rm -f "$work/ui.log"*; }
@@ -109,7 +115,7 @@ make_install lepton_b 'Lepton B'
 mkdir -p "$home/.local/bin" "$home/.local/share/lepton-commands" "$home/.local/share/applications"
 ln -s "$home/.local/share/lepton_a/compat_tool/tools/lepton-add-game" "$home/.local/share/lepton-commands/lepton-add-game"
 ln -s "$home/.local/share/lepton_a/compat_tool/tools/leptron" "$home/.local/bin/leptron"
-touch "$home/.local/share/applications/lepton-x86_64-add-game.desktop"
+printf '[Desktop Entry]\nExec="%s/lepton-add-game-gui"\n' "$home/.local/share/lepton-commands" > "$home/.local/share/applications/lepton-x86_64-add-game.desktop"
 reset; DIALOG=kdialog PICK=lepton_b manage --gui
 [[ ! -e "$home/.local/share/lepton_b" ]]
 manage --remove lepton_a --execute > "$work/last.log"

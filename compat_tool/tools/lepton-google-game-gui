@@ -142,7 +142,7 @@ launch() {
         for ((i = 0; i < 120; i++)); do alive "$pid" || break; sleep 1; done
     fi
     wait "$pid" 2>/dev/null || true
-    pkill -f "^avahi-publish-service lepton-steamlaunch-$appid " 2>/dev/null || true
+    pkill -u "$(id -u)" -f "^avahi-publish-service lepton-steamlaunch-$appid " 2>/dev/null || true
     return "$user_done"
 }
 
@@ -211,6 +211,13 @@ choose_steam_account "$ADD_GAME" "$UI" "$TITLE" "Add \"$name\" for which Steam a
 # Google sign-in games keep their data in the shortcut's compatdata, so they
 # stay outside the Android Library (Google integration, GApps installs only).
 USER_ARGS=(--userdata "$STEAM_USERDATA" --unmanaged)
+
+tool_id="$(python3 "$TOOLS/lepton-manage-installs" --choose-tool --dialog --capability gapps)" || exit 0
+USER_ARGS+=(--tool-id "$tool_id")
+ROOT="$(python3 "$TOOLS/lepton-manage-installs" --print-dir "$tool_id")" || exit 1
+ENTRY="$ROOT/compat_tool/lepton-x86_64-entry"
+ADD_GAME="$ROOT/compat_tool/tools/lepton-add-game"
+GSF_READER="$ROOT/tests/runtime/read-gsf-id.py"
 
 # The shortcut's Steam AppID decides its compatdata, where sign-in and game
 # data live; prepare it before the shortcut exists.

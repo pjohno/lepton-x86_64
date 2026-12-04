@@ -103,12 +103,18 @@ class InstallGameTests(unittest.TestCase):
         shutil.copy2(TOOLS / "lepton-add-game", self.tools / "lepton-add-game.real")
         library_tests.script(self.tools / "lepton-add-game", SHIM)
         (self.tools / "lepton-gamescope-bridge").touch()
-        (self.install_root / "BUNDLE.json").write_text(json.dumps({"tool_id": TOOL_ID}))
+        (self.install_root / "BUNDLE.json").write_text(json.dumps({"tool_id": TOOL_ID, "gapps": False}))
+        for name in ("compat_tool/lepton", "compat_tool/liblepton/liblepton.sh",
+                     "compat_tool/images/rootfs/system/build.prop", "compat_tool/images/rootfs/vendor/build.prop",
+                     "compat_tool/images/rootfs/system/framework/services.jar", "compat_tool/sysbake/system/packages.xml"):
+            path = self.install_root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
         # Steam: one account to start with, a registered Lepton tool.
         self.steam = self.base / "Steam"
         (self.steam / "compatibilitytools.d").mkdir(parents=True)
         (self.steam / "compatibilitytools.d" / f"{TOOL_ID}.vdf").write_text(
-            f'"compatibilitytools"\n{{\n "install_path" "{self.install_root}/compat_tool"\n}}\n')
+            f'"compatibilitytools" {{ "compat_tools" {{ "{TOOL_ID}" {{ "install_path" "{self.install_root}/compat_tool" }} }} }}')
         (self.steam / "config").mkdir()
         (self.steam / "config/config.vdf").write_text('"CompatToolMapping"\n{\n}\n')
         self.users = [self.add_account("123", "Player One")]
@@ -164,6 +170,10 @@ class InstallGameTests(unittest.TestCase):
 
     # ------------------------------------------------------------ running
     def gui(self, rules, ui="zenity", **extra):
+        rules = list(rules)
+        # Accept the explicit tool choice unless this test supplies its own answer.
+        if not any(rule.get("match") == "compatibility tool" for rule in rules):
+            rules.append({"kind": "list", "match": "compatibility tool", "output": TOOL_ID})
         (self.base / "rules.json").write_text(json.dumps(rules))
         log = self.base / "dialogs.log"
         log.unlink(missing_ok=True)
@@ -171,7 +181,7 @@ class InstallGameTests(unittest.TestCase):
                                 env=dict(self.env, LEPTON_DIALOG=ui, **extra), timeout=120)
         self.dialogs = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         left = json.loads((self.base / "rules.json").read_text())
-        self.assertEqual(left, [], f"unused dialog answers; dialogs were {self.kinds()}\n{result.stderr}")
+        self.assertEqual([r for r in left if r.get("match") != "compatibility tool"], [], f"unused dialog answers; dialogs were {self.kinds()}\n{result.stderr}")
         return result.returncode
 
     def kinds(self):
@@ -211,7 +221,7 @@ class InstallGameTests(unittest.TestCase):
         download = self.apk("Example Game.apk")
         original = download.read_bytes()
         self.install_new(download)
-        self.assertEqual(self.kinds(), ["file", "list", "entry", "question", "info"])
+        self.assertEqual(self.kinds(), ["file", "list", "entry", "list", "question", "info"])
         # Default preselected: the user taps it, nothing to type.
         location = next(d for d in self.dialogs if d["kind"] == "list")["args"]
         self.assertEqual(location[location.index("default") - 1], "TRUE")
@@ -239,7 +249,7 @@ class InstallGameTests(unittest.TestCase):
         download = self.apkm("Bundle.apkm")
         self.assertEqual(self.gui([{"kind": "file", "output": str(download)}, {"kind": "entry", "output": ""},
                                    question("Steam is closed")], "kdialog"), 0, self.text("error"))
-        self.assertEqual(self.kinds(), ["file", "entry", "question", "info"])  # no location question
+        self.assertEqual(self.kinds(), ["file", "entry", "list", "question", "info"])  # no location question
         self.assertTrue(all(d["ui"] == "kdialog" for d in self.dialogs))
         apk = self.library_apk(".apkm")
         self.assertEqual([(e["AppName"], e["Exe"]) for e in self.shortcuts(self.users[0])],

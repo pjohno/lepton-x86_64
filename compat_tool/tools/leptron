@@ -640,6 +640,30 @@ def remove_from_steam_command(args, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    tools = commands.add_parser("tools", help="Installed compatibility tools and default selection")
+    actions = tools.add_subparsers(dest="action", required=True)
+    actions.add_parser("list").add_argument("--json", action="store_true")
+    actions.add_parser("audit")
+    actions.add_parser("default")
+    actions.add_parser("set-default").add_argument("tool_id")
+    actions.add_parser("choose").add_argument("--dialog", action="store_true")
+    containers = commands.add_parser("containers", help="Inspect and remove stopped Lepton containers only")
+    actions = containers.add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    clean = actions.add_parser("clean")
+    clean.add_argument("--dry-run", action="store_true")
+    clean.add_argument("--yes", action="store_true")
+    shortcuts = commands.add_parser("shortcuts", help="Repair unavailable tools on existing Lepton shortcuts")
+    actions = shortcuts.add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    for action in ("set-tool", "remove"):
+        repair = actions.add_parser(action)
+        repair.add_argument("appid", type=int)
+        repair.add_argument("--userdata", help="Steam account ID")
+        if action == "set-tool":
+            repair.add_argument("--tool-id", required=True)
+        repair.add_argument("--dry-run", action="store_true")
+        repair.add_argument("--yes", action="store_true")
     init = commands.add_parser("init", help=f"Choose the library location (default {DEFAULT_LIBRARY})")
     init.add_argument("--path", type=Path)
     init.add_argument("--dry-run", action="store_true")
@@ -770,6 +794,53 @@ def main():
         plan_options(action)
     args = parser.parse_args()
     cmd = args.command
+    if cmd == "containers":
+        import lepton_stale_resources as resources
+        if args.action == 'list':
+            print(json.dumps(resources.inventory(), indent=2))
+            return 0
+        return resources.clean(args.dry_run, args.yes)
+    if cmd == "shortcuts":
+        import lepton_tool_health as health
+        if args.action == "list":
+            print(json.dumps(health.audit(), indent=2))
+            return 0
+        return health.change_shortcut(args.appid, getattr(args, 'tool_id', None), args.userdata,
+                                      args.dry_run, args.yes, args.action == 'remove')
+    if cmd == "tools":
+        if args.action == "audit":
+            import lepton_tool_health as health
+            print(json.dumps(health.audit(), indent=2))
+            return 0
+        import lepton_steam
+        manager = lepton_steam.manage_module()
+        if args.action == "list":
+            entries = manager.discover()
+            for entry in entries:
+                entry['problems'] = manager.validation(entry)
+            if args.json:
+                print(json.dumps(entries, indent=2))
+            else:
+                for entry in entries:
+                    print(entry['id'] + ': ' + manager.describe(entry) +
+                          (' [unavailable: ' + '; '.join(entry['problems']) + ']' if entry['problems'] else ''))
+            return 0
+        if args.action == "default":
+            key = manager.default_tool()
+            entries = [e for e in manager.valid_installs() if e['id'] == key]
+            if not entries:
+                raise ValueError('No valid default' + (': ' + key if key else ''))
+            print(key)
+            return 0
+        if args.action == "choose":
+            entry = manager.select_tool(gui=args.dialog)
+            if entry is None:
+                return 1
+            print(entry['id'])
+            return 0
+        manager.set_default(manager.lookup(manager.valid_installs(), args.tool_id))
+        print('Default compatibility tool: ' + args.tool_id)
+        return 0
     if cmd == "profiles":
         return profiles_command(args)
     if cmd == "library":

@@ -300,7 +300,8 @@ if [[ -n "$existing" ]]; then
     show info "\"$existing\" is already in Steam for $STEAM_ACCOUNT. No second shortcut was added.$extra"
     exit 0
 fi
-steam_args=(add-to-steam "$package" --name "$name" --userdata "$STEAM_USERDATA")
+tool_id="$(python3 "$TOOLS/lepton-manage-installs" --choose-tool --dialog)" || not_in_steam
+steam_args=(add-to-steam "$package" --name "$name" --userdata "$STEAM_USERDATA" --tool-id "$tool_id")
 
 # Check before asking the user to close Steam (a dry run works while Steam runs).
 check="$(leptron "${steam_args[@]}" --dry-run)" || fail_box "\"$name\" cannot be added to Steam:

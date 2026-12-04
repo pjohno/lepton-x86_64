@@ -20,6 +20,10 @@ for file in lepton toolmanifest.vdf liblepton/liblepton.sh liblepton/app_metadat
 done
 printf 'binderfs-ensure\n' > "$stage/compat_tool/images/rootfs/system/etc/init/hw/init.rc"
 printf 'ro.build.version.sdk=34\nro.dalvik.vm.native.bridge=0\n' > "$stage/compat_tool/images/rootfs/system/build.prop"
+mkdir -p "$stage/compat_tool/images/rootfs/vendor" "$stage/compat_tool/images/rootfs/system/framework"
+printf 'fixture-vendor\n' > "$stage/compat_tool/images/rootfs/vendor/build.prop"
+printf 'fixture-services\n' > "$stage/compat_tool/images/rootfs/system/framework/services.jar"
+printf '# validated overlay, deliberately different from checkout\n' > "$stage/compat_tool/images/rootfs_overlay/system/bin/cmd"
 printf 'test-radv\n' > "$stage/compat_tool/images/rootfs/vendor/lib64/hw/vulkan.radeon.so"
 printf '#!/bin/sh\n' > "$stage/compat_tool/images/rootfs_overlay/system/bin/binderfs-ensure"
 chmod +x "$stage/compat_tool/images/rootfs_overlay/system/bin/binderfs-ensure"
@@ -140,10 +144,11 @@ tar -xOf "$archive" ./STEAM-DECK-INSTALL.txt | grep -q 'installer needs an inter
 not grep -q 'apk_extractor/target/' "$work/contents"
 tar -xOf "$archive" ./compat_tool/toolmanifest.vdf | grep -Fq '"commandline" "/lepton-x86_64-entry %verb% --"'
 grep -qx './compat_tool/lepton-x86_64-entry' "$work/contents"
-for file in compat_tool/liblepton/properties.sh compat_tool/liblepton/networking.sh compat_tool/images/rootfs_overlay/system/bin/cmd tests/runtime/run-apk.sh tests/runtime/unpack-apkm.py tests/runtime/read-gsf-id.py; do
+for file in compat_tool/liblepton/properties.sh compat_tool/liblepton/networking.sh tests/runtime/run-apk.sh tests/runtime/unpack-apkm.py tests/runtime/read-gsf-id.py; do
     tar -xOf "$archive" "./$file" > "$work/packaged-source"
     cmp "$repo/$file" "$work/packaged-source"
 done
+tar -xOf "$archive" ./compat_tool/images/rootfs_overlay/system/bin/cmd | cmp - "$stage/compat_tool/images/rootfs_overlay/system/bin/cmd"
 not rg -q 'runtime-profile|podman-storage|apks/' "$work/contents"
 tar -xOf "$archive" ./BUNDLE.json > "$work/BUNDLE.json"
 python3 - "$work/BUNDLE.json" <<'PYMETA'
@@ -311,10 +316,12 @@ PYINTO
 grep -Fq "\"$legacy/compat_tool\"" "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
 grep -Fq '"lepton fixture x86_64 (community)"' "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
 not compgen -G "$legacy.previous-*" > /dev/null
-[[ "$(readlink "$deck_home/.config/lepton-x86_64/default.env")" == lepton_x86_64_dev.env ]]
-[[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game")" == "$legacy/compat_tool/tools/lepton-add-game" ]]
+[[ "$(readlink "$deck_home/.config/lepton-x86_64/default.env")" == lepton_x86_64_fixture.env ]]
+[[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game")" == "$dest/compat_tool/tools/lepton-add-game" ]]
 # --into requires an existing install.
 if deck --into lepton_missing > "$work/into-missing.log" 2>&1; then echo 'FAIL: --into missing accepted'; exit 1; fi
+# Explicit selection is preserved on install; removal selects a valid survivor.
+manage --set-default lepton_x86_64_dev
 # Remove the default install: default moves to the remaining install.
 manage --remove lepton_x86_64_dev --execute > "$work/remove-default.log"
 [[ ! -e "$legacy" && ! -e "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf" ]]

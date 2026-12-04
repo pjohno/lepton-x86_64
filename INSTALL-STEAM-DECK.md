@@ -933,3 +933,11 @@ its progress. A launcher-only update cannot add that Android fix to an old image
 | Desktop Mode: game too large, or fullscreen when it shouldn't be | Remove `LEPTON_DESKTOP_FULLSCREEN` / `LEPTON_RESOLUTION` from the launch options. Alt+F4 closes a fullscreen game. |
 | Lepton missing in Steam's compatibility list | Restart Steam after installing. |
 | Logs | `~/.steam/steam/logs/lepton-*.log`; GPU-check logs are listed at the end of its output. |
+
+## Maintenance tool selection
+
+Additional v0.4.x installs preserve your valid default. Open **Leptron: Manage
+Installs** to choose another default, or use `leptron tools set-default TOOL_ID`.
+The default supplies desktop commands; each Steam game retains its own tool.
+When adding a game, explicitly confirm a tool even if only one is installed.
+For scripts use `--tool-id`. See [management and recovery](MAINTENANCE.md).

@@ -14,6 +14,17 @@ mkdir -p "$root/compat_tool/tools" "$root/tests/runtime" "$work/bin" "$home/Down
          "$root/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore"
 touch "$root/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
 cp "$repo/compat_tool/tools/lepton-google-game-gui" "$repo/compat_tool/tools/lepton-steam-account.sh" "$root/compat_tool/tools/"
+cat > "$root/compat_tool/tools/lepton-manage-installs" <<'PYMANAGER'
+import os, sys
+if '--steam-root' in sys.argv:
+    print(os.path.join(os.environ['HOME'], '.local/share/Steam'))
+elif '--print-dir' in sys.argv:
+    print(os.path.join(os.environ['HOME'], '.local/share/lepton_gapps_x'))
+elif os.environ.get('CANCEL_TOOL'):
+    sys.exit(1)
+else:
+    print('lepton_gapps_test')
+PYMANAGER
 U1="$home/.local/share/Steam/userdata/123" U2="$home/.local/share/Steam/userdata/456"
 gui="$root/compat_tool/tools/lepton-google-game-gui"
 
@@ -67,14 +78,18 @@ run() { env HOME="$home" PATH="$work/bin:/usr/bin:/bin" LEPTON_DIALOG=zenity LOG
 reset() { rm -f "$work/log" "$work/ui"*; }
 data="$compat/3999999999"
 
+# Tool choice is made before Android starts; cancellation has no data side effects.
+reset; CANCEL_TOOL=1 run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game'
+[[ ! -e "$work/log" && ! -e "$data" ]] || { echo 'FAIL: tool cancellation launched Android'; exit 1; }
+
 # Full flow: sign-in launch, check launch (both stopped with TERM), normal shortcut.
 reset; DONE_ON='register ID|is open' run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game'
 grep -qx "entry waitforexitandrun -- $home/Downloads/Game.apkm signin=true appid=3999999999 data=$data nobridge=true" "$work/log"
 grep -qx "entry waitforexitandrun -- $home/Downloads/Game.apkm signin=false appid=3999999999 data=$data nobridge=true" "$work/log"
 grep -qx 'stopped-by-TERM signin=true' "$work/log" && grep -qx 'stopped-by-TERM signin=false' "$work/log"
 [[ "$(cat "$data/lepton-google-game")" == "$home/Downloads/Game.apkm"$'\n''My Game' ]]
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged --dry-run" "$work/log"
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged --tool-id lepton_gapps_test --dry-run" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged --tool-id lepton_gapps_test" "$work/log"
 [[ ! -e "$work/ui.list" ]]  # one Steam account: no list
 ! grep -q -- '--runtime-profile' "$work/log"
 grep -q 'register ID 3912345678901234567' "$work/ui"
@@ -95,15 +110,15 @@ reset
 if NO_ON='already has saved' FAKE_ADD_FAIL=1 run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game'; then echo 'FAIL: add failure accepted'; exit 1; fi
 grep -q 'Steam is still running. Nothing was changed.' "$work/ui.--error"
 reset; NO_ON='Step 3 of 3' run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' || true
-! grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged" "$work/log"
+! grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U1 --unmanaged --tool-id lepton_gapps_test" "$work/log"
 
 # Several Steam accounts: chosen before Android starts; both calls name it.
 reset; NO_ON='already has saved' run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' USERS="$U1	123	Player One
 $U2	456	Player Two
 " LIST_PICK="$U2"
 grep -Fqx -- '--text=Add "My Game" for which Steam account?' "$work/ui.list"
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged --dry-run" "$work/log"
-grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged --tool-id lepton_gapps_test --dry-run" "$work/log"
+grep -qx "add-game $home/Downloads/Game.apkm --name My Game --userdata $U2 --unmanaged --tool-id lepton_gapps_test" "$work/log"
 grep -q 'Step 3 of 3: add "My Game" to Steam for Player Two (account ID 456)' "$work/ui"
 # Cancelled: Android never starts and Steam is not touched.
 reset; run PICK="$home/Downloads/Game.apkm" NAME_ANSWER='My Game' USERS="$U1	123	Player One

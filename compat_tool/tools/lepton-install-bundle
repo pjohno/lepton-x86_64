@@ -533,7 +533,7 @@ SOURCE
 }
 provide_adb
 
-if pgrep -x steam >/dev/null 2>&1; then
+if pgrep -u "$(id -u)" -x 'steam|steam.sh|steamwebhelper' >/dev/null 2>&1; then
     info 'Steam is running: it will only see the new tool after a restart'
 fi
 
@@ -634,27 +634,13 @@ env_file="$CONFIG_DIR/$TOOL_ID.env"
     printf 'LEPTON_X86_DISPLAY=desktop\n'
 } > "$env_file.tmp"
 mv -f -- "$env_file.tmp" "$env_file"
-ln -sfn -- "$TOOL_ID.env" "$CONFIG_DIR/default.env"
-pass "Settings: $env_file (now the default install)"
-
-# leptron is the only command put on the user's PATH. The menu entries and
-# tools reach this (the default) install's other programs through private
-# links, which lepton-manage-installs moves when the default changes.
+# Keep an explicitly selected valid default when adding another tool.
+python3 "$DEST/compat_tool/tools/lepton-manage-installs" --ensure-default --new-id "$TOOL_ID" ||
+    rollback 'Could not select or preserve the default compatibility tool'
+pass "Settings: $env_file"
 bin_dir="$HOME/.local/bin"
 private_bin="$DATA_HOME/lepton-commands"
-mkdir -p -- "$private_bin"
-ln -sfn -- "$DEST/compat_tool/tools/lepton-add-game" "$private_bin/lepton-add-game"
-ln -sfn -- "$DEST/tests/runtime/run-apk.sh" "$private_bin/lepton-run-apk"
-ln -sfn -- "$DEST/compat_tool/tools/lepton-add-game-gui" "$private_bin/lepton-add-game-gui"
-ln -sfn -- "$DEST/compat_tool/tools/lepton-in-terminal" "$private_bin/lepton-in-terminal"
-ln -sfn -- "$DEST/compat_tool/tools/lepton-manage-installs" "$private_bin/lepton-manage-installs"
-ln -sfn -- "$DEST/compat_tool/tools/lepton-manage-games" "$private_bin/lepton-manage-games"
-ln -sfn -- "$DEST/compat_tool/tools/lepton-play" "$private_bin/lepton-play"
-if [[ -x "$DEST/compat_tool/tools/leptron" ]]; then
-    mkdir -p -- "$bin_dir"
-    ln -sfn -- "$DEST/compat_tool/tools/leptron" "$bin_dir/leptron"
-    pass "Command: $bin_dir/leptron"
-fi
+
 # Earlier versions linked lepton-* commands into ~/.local/bin; remove those
 # links (only links to Lepton installs, never other programs' files).
 python3 "$DEST/compat_tool/tools/lepton-manage-installs" --remove-obsolete-commands ||
@@ -720,7 +706,7 @@ cat > "$apps/lepton-x86_64-manage-installs.desktop" <<DESKTOP
 Type=Application
 Name=Leptron: Manage Installs
 Comment=Remove old Lepton x86_64 installs and backups
-Exec="$private_bin/lepton-manage-installs" --gui
+Exec="$private_bin/lepton-manage-installs" --gui-manage
 Icon=$icon_manage
 Terminal=false
 Categories=Game;
@@ -758,7 +744,7 @@ if [[ -f "$manager_src" ]]; then
     fi
     if [[ "$new_version" =~ ^[0-9]+$ ]] && (( new_version >= old_version )); then
         mkdir -p -- "$manager_home"
-        for file in lepton-release-manager lepton-manage-installs; do
+        for file in lepton-release-manager lepton-manage-installs lepton_steam.py; do
             install -m 755 "$DEST/compat_tool/tools/$file" "$manager_home/.$file.new"
             mv -f -- "$manager_home/.$file.new" "$manager_home/$file"
         done

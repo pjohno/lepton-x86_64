@@ -14,6 +14,93 @@ import struct
 import tempfile
 import zlib
 
+
+def text_vdf(text):
+    """Parse text VDF and retain value spans for edits preserving other bytes.
+
+    Comments, escaped quotes and braces in strings are handled as tokens.
+    Duplicate keys are refused rather than selecting an arbitrary assignment.
+    Paths in SPANS are case folded. Values in DATA retain original spelling.
+    """
+    token = re.compile(r'\s+|//[^\n]*|"(?:[^"\\]|\\.)*"|[{}]|[^\s{}"]+')
+    tokens = []
+    end = 0
+    for match in token.finditer(text):
+        if match.start() != end:
+            raise ValueError('Malformed text VDF')
+        end = match.end()
+        value = match.group()
+        if value.isspace() or value.startswith('//'):
+            continue
+        if value.startswith('"'):
+            value = re.sub(r'\\(.)', lambda m: {'n': '\n', 't': '\t', 'r': '\r'}.get(m[1], m[1]), value[1:-1])
+        tokens.append((value, match.start(), match.end(), match.group() in ('{', '}')))
+    if end != len(text):
+        raise ValueError('Malformed text VDF string')
+    spans, index = {}, 0
+
+    def node(path=(), nested=False):
+        nonlocal index
+        data, keys = {}, set()
+        while index < len(tokens):
+            key, start, stop, brace = tokens[index]
+            index += 1
+            if brace:
+                if key == '}' and nested:
+                    return data, stop
+                raise ValueError('Unexpected VDF brace')
+            folded = key.casefold()
+            if folded in keys or index >= len(tokens):
+                raise ValueError('Duplicate key or missing value in text VDF: ' + key)
+            keys.add(folded)
+            value, vstart, vend, brace = tokens[index]
+            index += 1
+            if brace:
+                if value != '{':
+                    raise ValueError('Missing VDF value')
+                value, vend = node(path + (folded,), True)
+            data[key] = value
+            spans[path + (folded,)] = (start, vend)
+        if nested:
+            raise ValueError('Unterminated text VDF object')
+        return data, len(text)
+    data, _ = node()
+    return data, spans
+
+
+def compatibility_assignments(steam):
+    """All Steam mappings, including store games and historical entries."""
+    config = steam / 'config/config.vdf'
+    if not config.is_file():
+        return [], None
+    text = config.read_text(encoding='utf-8')
+    data, spans = text_vdf(text)
+    found = []
+
+    def visit(data, path=()):
+        for key, value in data.items():
+            here = path + (key.casefold(),)
+            if key.casefold() == 'compattoolmapping':
+                found.append((here, value))
+            elif isinstance(value, dict):
+                visit(value, here)
+    visit(data)
+    if len(found) > 1:
+        raise ValueError('Multiple Steam compatibility mapping sections; refusing ambiguous configuration')
+    if not found:
+        return [], None
+    path, mappings = found[0]
+    if not isinstance(mappings, dict):
+        raise ValueError('Malformed Steam compatibility mapping section')
+    rows = []
+    for appid, value in mappings.items():
+        if not appid.isdigit() or not isinstance(value, dict):
+            raise ValueError('Malformed Steam compatibility assignment')
+        fields = {k.casefold(): v for k, v in value.items()}
+        rows.append(dict(appid=int(appid), tool=fields.get('name', ''),
+                         span=spans[path + (appid,)]))
+    return rows, (path, spans[path])
+
 TOOLS = Path(__file__).resolve().parent
 # Non-Steam shortcut AppIDs have the top bit set; store games never do.
 SHORTCUT_APPID = 0x80000000
@@ -39,11 +126,15 @@ def steam_root(required=True):
     return manage_module().steam_root(required=required)
 
 
-def steam_running():
+def steam_running(uid=None):
+    """Only processes owned by the Linux user whose Steam files we edit."""
+    uid = os.getuid() if uid is None else uid
     for entry in proc_root().iterdir():
         if not entry.name.isdigit():
             continue
         try:
+            if entry.stat().st_uid != uid:
+                continue
             comm = (entry / "comm").read_text().strip()
         except (OSError, UnicodeError):
             continue

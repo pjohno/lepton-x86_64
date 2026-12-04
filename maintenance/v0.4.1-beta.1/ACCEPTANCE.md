@@ -1,0 +1,33 @@
+# Pending manual acceptance
+
+Use disposable profiles and libraries. Do not reset existing user profiles.
+No Steam Deck deployment or publication is authorised by this checklist.
+
+- Install old/new tools side by side in both supported layouts. Verify the
+  selected default survives another install, old installer reuse and removal.
+  Confirm changing the default never changes game assignments.
+- Confirm Install Game and Google Play/Game choice and cancellation with one
+  and several tools; test both Zenity and KDialog and multiple Steam accounts.
+- Create a profile with v0.4.0-beta.1, install an app, save identifiable data,
+  launch with v0.4.1-beta.1, verify and add data, then switch back and verify all
+  data. Include receipts, library updates, default env and Steam assignments.
+- Repeat for each independently validated custom variant; never share a
+  profile between different fingerprints to bypass validation.
+- Test current-user Steam running, another Linux user's Steam running, both,
+  and neither. Never terminate another user's processes.
+- Remove a disposable shortcut/profile externally while retaining its library;
+  recreate the shortcut without reimporting the APK. Test a disconnected card.
+- Test managed reset through Gaming Mode launch options. Verify APKs, OBBs,
+  Container Storage and unrelated profiles survive.
+- Audit a missing tool, duplicate registration and historical store mapping;
+  repair an identified shortcut and verify backups and profile preservation.
+- Clean a stopped labelled disposable container; preserve running containers,
+  mounted profiles and unrelated Podman resources. Exercise interrupted cleanup.
+- Check shared-folder defaults/custom mappings (#37) and account selection
+  (#43). Revisit RetroArch stale emulated storage (#15) with disposable data;
+  never bypass an image fingerprint mismatch.
+
+Real Android boots, application persistence and Steam Deck GUI/hardware tests
+remain pending. Matching platform digests establishes identity, not runtime
+acceptance. ARM64 translator, TV, VR, microG, new Widevine and cross-image
+migration remain outside this maintenance release.

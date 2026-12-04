@@ -3,7 +3,19 @@
 # Local regression suite: synthetic stages, no Android build/boot or network.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+# Keep launcher locks and runtime sockets away from the developer's session.
+workflow_runtime="$(mktemp -d /tmp/lepton-workflow-runtime.XXXXXXXX)"
+trap 'rm -rf -- "$workflow_runtime"' EXIT
+export XDG_RUNTIME_DIR="$workflow_runtime"
+# Fail closed for host Podman commands; fixture tests supply their own mocks.
+mkdir "$workflow_runtime/bin"
+printf '#!/bin/sh\n[ "$1" = unshare ] || exit 1\nshift\n[ "$1" = cat ] || exit 1\nexec "$@"\n' > "$workflow_runtime/bin/podman"
+chmod +x "$workflow_runtime/bin/podman"
+export PATH="$workflow_runtime/bin:$PATH"
 bash "$repo/tests/test-shell-assertions.sh"
+python3 -B "$repo/tests/test-compat-maintenance.py" -v
+python3 -B "$repo/tests/test-maintenance-packaging.py" -v
+python3 -B "$repo/tests/test-maintenance-safety.py" -v
 for test_name in test-build-pipeline-cli test-deploy-compat-rootfs-source test-deploy-packaging test-installer-adb test-install-local test-release-install test-publish-release test-inject-ndk-translation-odm test-workspace-and-inputs test-image-provenance; do
     bash "$repo/image-14/tests/$test_name.sh"
 done

@@ -1,0 +1,43 @@
+{
+  "archive_sha256": "e47315eed73ed1eab3ad7f8804994960fce31d2775d2e087a1bd4ba29b6cbecf",
+  "bundle": {
+    "format_version": 2,
+    "bundle_id": "v0.4.0-beta.1",
+    "tool_id": "lepton_x86_64_v0_4_0_beta_1",
+    "display_name": "lepton v0.4.0-beta.1 x86_64 (community)",
+    "install_directory": "lepton_x86_64_v0_4_0_beta_1",
+    "gapps": false,
+    "ndk": false,
+    "widevine": false
+  },
+  "sections": {
+    "rootfs": {
+      "stage_sha256": "5e9f87677c6ce643414ec9099dec11dc8ea934da5883889ebb314e38203202c0",
+      "archive_sha256": "5e9f87677c6ce643414ec9099dec11dc8ea934da5883889ebb314e38203202c0",
+      "entries": 4104,
+      "identical": true
+    },
+    "sysbake": {
+      "stage_sha256": "885f642222f6e35ff3482c93ac0c296750091744329422ad4645bf3fdc2e7ffd",
+      "archive_sha256": "885f642222f6e35ff3482c93ac0c296750091744329422ad4645bf3fdc2e7ffd",
+      "entries": 1169,
+      "identical": true
+    },
+    "overlay": {
+      "stage_sha256": "196ecc635cdd72a08eb50a3f95d4304780ba5afdb32afaefb53eeea0108e4532",
+      "archive_sha256": "196ecc635cdd72a08eb50a3f95d4304780ba5afdb32afaefb53eeea0108e4532",
+      "entries": 25,
+      "identical": true
+    },
+    "xattrs": {
+      "stage_sha256": "2c5ba905f4c17e5a575049898fca67a76c98c9e93e282d6deebb87020c0fdbdf",
+      "packaged_sha256": "2c5ba905f4c17e5a575049898fca67a76c98c9e93e282d6deebb87020c0fdbdf",
+      "identical": true
+    }
+  },
+  "fingerprint": {
+    "stage": "b48be89fb9e2eb6dc309e01e454efd35aa173042ddde5724b71025b9aad5912a",
+    "archive": "b48be89fb9e2eb6dc309e01e454efd35aa173042ddde5724b71025b9aad5912a"
+  },
+  "verified": true
+}

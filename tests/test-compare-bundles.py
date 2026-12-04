@@ -130,6 +130,14 @@ class CompareTests(unittest.TestCase):
         self.assertTrue(report['sysbake']['identical'])
         self.assertTrue(report['fingerprint']['identical'], 'mode-only change does not alter fingerprint content')
 
+    def test_image_overlay_is_a_runtime_input(self):
+        entries = base_entries()
+        entries['./compat_tool/images/rootfs_overlay/system/bin/cmd'] = (b'changed overlay', 0o755)
+        report = self.compare(entries, expect=1)
+        self.assertFalse(report['image_overlay']['identical'])
+        self.assertFalse(report['summary']['runtime_inputs_identical'])
+        self.assertFalse(report['summary']['differences_confined_to_launcher_tooling_metadata'])
+
     def test_fingerprint_input_change(self):
         entries = base_entries()
         entries[R + 'vendor/build.prop'] = (b'ro.vendor=2\n', 0o600)

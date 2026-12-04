@@ -26,6 +26,8 @@ or starts Steam. Other programs (Proton, GE-Proton...) are never listed or
 removed.
 """
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -35,6 +37,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import uuid
 
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
@@ -212,14 +215,32 @@ def read_env(path):
 
 
 def vdf_value(text, key):
-    match = re.search(r'"%s"\s*"((?:[^"\\]|\\.)*)"' % re.escape(key), text)
-    return json.loads('"' + match.group(1) + '"') if match else None
+    from lepton_steam import text_vdf
+    try:
+        data, _ = text_vdf(text)
+    except ValueError:
+        return None
+    found = []
+    def visit(data):
+        for name, value in data.items():
+            if name.casefold() == key.casefold() and isinstance(value, str):
+                found.append(value)
+            elif isinstance(value, dict):
+                visit(value)
+    visit(data)
+    return found[0] if len(found) == 1 else None
 
 
 def vdf_tool_id(text):
     """The tool ID a compatibilitytool.vdf (or standalone .vdf) declares."""
-    match = re.search(r'"compat_tools"\s*\{\s*"((?:[^"\\]|\\.)*)"\s*\{', text)
-    return json.loads('"' + match.group(1) + '"') if match else None
+    from lepton_steam import text_vdf
+    try:
+        data, _ = text_vdf(text)
+        data = {k.casefold(): v for k, v in data.items()}['compatibilitytools']
+        tools = {k.casefold(): v for k, v in data.items()}['compat_tools']
+        return next(iter(tools)) if isinstance(tools, dict) and len(tools) == 1 else None
+    except (ValueError, KeyError, AttributeError):
+        return None
 
 
 def bundle_metadata(directory):
@@ -271,10 +292,86 @@ def safe_dir(path):
 
 
 def default_tool():
+    if (CONFIG / '.default-transaction.json').exists():
+        with default_lock():
+            pass
     try:
         return read_env(CONFIG / "default.env").get("LEPTON_X86_TOOL_ID")
-    except OSError:
+    except (OSError, ValueError):
         return None
+
+
+def validation(entry):
+    """Reasons an installation cannot be selected. No capability guessing."""
+    problems = []
+    root = Path(entry['dir'])
+    if entry['kind'] != 'install' or entry['conflict']:
+        problems.append('unregistered or conflicting tool ID')
+    for path in ('compat_tool/lepton', 'compat_tool/tools/leptron',
+                 'compat_tool/tools/lepton-add-game', 'compat_tool/images/rootfs/system/build.prop',
+                 'compat_tool/images/rootfs/vendor/build.prop', 'compat_tool/images/rootfs/system/framework/services.jar',
+                 'compat_tool/sysbake/system/packages.xml'):
+        if not (root / path).is_file():
+            problems.append('missing ' + path)
+    if not entry.get('vdf') or not Path(entry['vdf']).is_file():
+        problems.append('missing Steam registration')
+    else:
+        vdf = Path(entry['vdf'])
+        if vdf.is_symlink():
+            problems.append('registration is a symbolic link')
+        text = vdf.read_text()
+        if vdf_tool_id(text) != entry['id']:
+            problems.append('registration does not declare this tool ID')
+        install_path = vdf_value(text, 'install_path')
+        registered = vdf.parent if install_path == '.' else Path(install_path).parent if install_path else None
+        if registered is None or registered.resolve() != root.resolve():
+            problems.append('registration points to a different installation')
+        meta = bundle_metadata(root)
+        if meta and meta.get('tool_id') != entry['id']:
+            problems.append('bundle tool ID disagrees with registration')
+        root = steam_root(required=False)
+        if root is not None:
+            tools = compat_tools_dir(root)
+            registrations = list(tools.glob('*.vdf')) + list(tools.glob('*/' + REGISTRATION))
+            count = 0
+            for candidate in registrations:
+                with contextlib.suppress(OSError):
+                    count += vdf_tool_id(candidate.read_text()) == entry['id']
+            if count != 1:
+                problems.append('duplicate or unavailable tool registration')
+    return problems
+
+
+def valid_installs():
+    return [entry for entry in discover() if not validation(entry)]
+
+
+def select_tool(requested=None, gui=False, capability=None):
+    """Explicit choice even for one installation. Cancellation writes nothing."""
+    entries = valid_installs()
+    if capability:
+        entries = [e for e in entries if e.get('capabilities', {}).get(capability) is True]
+    if requested:
+        return lookup(entries, requested)
+    if not entries:
+        fail('No valid compatibility tools found; repair or install a tool first')
+    entries.sort(key=lambda e: (not e['default'], e['id']))
+    if gui:
+        picked = choose(dialog_tool(), 'Select the compatibility tool for this Steam shortcut. '
+                        'The default is suggested; confirm your choice.',
+                        [(e['id'], describe(e), i == 0) for i, e in enumerate(entries)],
+                        'Compatibility tool', radio=True)
+        return lookup(entries, picked[0]) if picked else None
+    if not sys.stdin.isatty():
+        fail('Explicit compatibility tool selection required: use --tool-id TOOL_ID (see leptron tools list)')
+    for i, entry in enumerate(entries, 1):
+        print(f'{i}. {describe(entry)}', file=sys.stderr)
+    choice = input('Select tool number (Enter cancels): ').strip()
+    if not choice:
+        return None
+    if not choice.isdigit() or not 1 <= int(choice) <= len(entries):
+        fail('Invalid compatibility tool selection; nothing was changed')
+    return entries[int(choice) - 1]
 
 
 def shortcut_count(tool, root):
@@ -292,6 +389,9 @@ def shortcut_count(tool, root):
 def discover():
     """Every Lepton install, backup and unregistered Lepton directory, once each.
     Two installs registering one tool ID are both listed with conflict=true."""
+    if (CONFIG / '.default-transaction.json').exists():
+        with default_lock():
+            pass
     root = steam_root(required=False)
     tools = compat_tools_dir(root) if root is not None else None
     entries = []
@@ -317,6 +417,8 @@ def discover():
         entry = dict(id=key, dir=str(directory), name=name or key, kind=kind,
                      layout=layout_of(directory, tools), vdf=vdf, env=env,
                      bundle=meta.get("bundle_id") or "", conflict=False)
+        entry['capabilities'] = {key: meta.get(key) if isinstance(meta.get(key), bool) else None
+                                 for key in ('gapps', 'ndk', 'widevine')}
         if kind == "install":
             for other in entries:
                 if other["kind"] == "install" and other["id"] == key:
@@ -422,16 +524,77 @@ def in_use(directory):
 
 
 def remove_tree(directory):
+    removal_guard(Path(directory))
     # Android data can contain mode-000 directories and, after container use,
     # files owned by the user's subordinate IDs; podman unshare handles both.
     if shutil.which("podman"):
         result = subprocess.run(["podman", "unshare", "sh", "-c",
-                                 'chmod -R u+rwX -- "$1" && rm -rf -- "$1"', "sh", directory],
+                                 'chmod -R u+rwX -- "$1" && rm -rf --one-file-system -- "$1"', "sh", directory],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         if result.returncode == 0 and not Path(directory).exists():
             return
     subprocess.run(["chmod", "-R", "u+rwX", "--", directory], stderr=subprocess.DEVNULL)
     shutil.rmtree(directory)
+
+
+def removal_guard(path):
+    if path.is_symlink() or path.parent.resolve() != path.parent:
+        fail('Refusing linked installation path: ' + str(path))
+    try:
+        table = Path('/proc/self/mountinfo').read_text()
+        if shutil.which('podman'):
+            result = subprocess.run(['podman', 'unshare', 'cat', '/proc/self/mountinfo'],
+                                    capture_output=True, text=True, timeout=60)
+            if result.returncode:
+                fail('Cannot inspect Podman mounts; installation retained')
+            table += '\n' + result.stdout
+        points = [re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4])
+                  for line in table.splitlines() if line.strip()]
+    except (OSError, IndexError):
+        fail('Cannot read mount table; nothing was removed')
+    if any(point == str(path) or point.startswith(str(path) + '/') for point in points):
+        fail('Installation contains a mount; stop Lepton first: ' + str(path))
+    for parent, dirs, files in os.walk(path, followlinks=False):
+        if '.lepton-library.json' in files or '.lepton-library.json' in dirs:
+            fail('Android Library inside installation; retained: ' + str(path))
+
+
+_installation_lock_depth = 0
+
+
+@contextlib.contextmanager
+def installation_lock():
+    global _installation_lock_depth
+    if _installation_lock_depth:
+        yield
+        return
+    # Same per-user lock as lepton_open_lock and android_profiles.launcher_lock.
+    candidates = [Path(os.environ['XDG_RUNTIME_DIR'])] if os.environ.get('XDG_RUNTIME_DIR') else []
+    candidates.append(HOME / '.lepton-runtime')
+    private_runtime = HOME / '.lepton-runtime'
+    if not any(p.is_dir() and not p.is_symlink() and p.stat().st_uid == os.getuid()
+               and not p.stat().st_mode & 0o077 for p in candidates):
+        private_runtime.mkdir(mode=0o700, exist_ok=True)
+        if private_runtime.is_symlink() or not private_runtime.is_dir() or \
+                private_runtime.stat().st_uid != os.getuid() or private_runtime.stat().st_mode & 0o077:
+            fail('No private launcher lock directory; nothing was changed')
+    with contextlib.ExitStack() as stack:
+        for directory in candidates:
+            if directory.is_dir() and not directory.is_symlink():
+                info = directory.stat()
+                if info.st_uid == os.getuid() and not info.st_mode & 0o077:
+                    fd = os.open(directory / 'lepton.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                    stream = stack.enter_context(os.fdopen(fd, 'a'))
+                    try:
+                        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        fail('A Lepton game is starting; try cleanup after it stops')
+                    break
+        _installation_lock_depth += 1
+        try:
+            yield
+        finally:
+            _installation_lock_depth -= 1
 
 
 def default_links():
@@ -466,43 +629,168 @@ def remove_obsolete_commands():
     return removed
 
 
-def set_default(entry):
-    """Point default.env and the default links at this install (or nothing)."""
-    default = CONFIG / "default.env"
-    remove_obsolete_commands()
-    if entry is None:
-        default.unlink(missing_ok=True)
-        for link, _ in default_links():
-            if link.is_symlink():
-                link.unlink()
-        for directory in (DATA / "applications", HOME / "Desktop"):
-            for name in DESKTOP_ENTRIES:
-                (directory / name).unlink(missing_ok=True)
+@contextlib.contextmanager
+def default_lock():
+    CONFIG.mkdir(parents=True, exist_ok=True)
+    fd = os.open(CONFIG / '.default.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'a') as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        recover_default()
+        yield
+
+
+def replace_link(path, target):
+    path = Path(path)
+    if target is None:
+        path.unlink(missing_ok=True)
+        if path.parent.exists():
+            sync_directory(path.parent)
         return
-    if entry.get("env"):
-        default.unlink(missing_ok=True)
-        default.symlink_to(Path(entry["env"]).name)
-    for link, relative in default_links():
-        target = Path(entry["dir"]) / relative
-        if link.is_symlink() or link.exists():
-            link.unlink()
-        if target.exists():
-            link.parent.mkdir(parents=True, exist_ok=True)
-            link.symlink_to(target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name('.' + path.name + '.' + uuid.uuid4().hex)
+    try:
+        temp.symlink_to(target)
+        temp.replace(path)
+        sync_directory(path.parent)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
-def remove(keys, execute):
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def recover_default():
+    """Roll back a killed default update before another managed operation."""
+    journal = CONFIG / '.default-transaction.json'
+    if not journal.exists():
+        return
+    original = json.loads(journal.read_text())
+    allowed = {str(CONFIG / 'default.env')} | {str(link) for link, _ in default_links()}
+    if not isinstance(original, dict) or not set(original) <= allowed:
+        fail('Invalid default recovery journal; inspect ' + str(journal))
+    for name, target in original.items():
+        if isinstance(target, dict) and set(target) == {'file', 'mode'} and name == str(CONFIG / 'default.env'):
+            path = Path(name)
+            temp = path.with_name('.default.restore-' + uuid.uuid4().hex)
+            temp.write_text(target['file'])
+            temp.chmod(target['mode'])
+            with temp.open('rb') as stream:
+                os.fsync(stream.fileno())
+            temp.replace(path)
+            sync_directory(path.parent)
+            continue
+        if target is not None and not isinstance(target, str):
+            fail('Invalid default recovery target')
+        replace_link(Path(name), target)
+    journal.unlink()
+    sync_directory(CONFIG)
+
+
+def set_default(entry):
+    """Validated, locked update with rollback and recovery after interruption.
+
+    default.env remains the same per-tool symlink older managers understand.
+    No Steam configuration or profile files are touched.
+    """
+    with installation_lock(), default_lock():
+        if entry is not None:
+            entry = lookup(discover(), entry['dir'])
+            problems = validation(entry)
+            if problems:
+                fail('Cannot select ' + entry['id'] + ': ' + '; '.join(problems))
+            if not entry.get('env'):
+                env = CONFIG / (entry['id'] + '.env')
+                temp = env.with_name('.' + env.name + '.' + uuid.uuid4().hex)
+                text = ('LEPTON_X86_TOOL_ID=' + shlex.quote(entry['id']) + '\n'
+                                'LEPTON_X86_INSTALL_DIR=' + shlex.quote(entry['dir']) + '\n'
+                                'LEPTON_X86_TOOL_NAME=' + shlex.quote(entry['name']) + '\n')
+                with temp.open('x') as stream:
+                    stream.write(text)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                temp.replace(env)
+                sync_directory(CONFIG)
+                entry['env'] = str(env)
+        updates = {CONFIG / 'default.env': Path(entry['env']).name if entry else None}
+        for link, relative in default_links():
+            target = Path(entry['dir']) / relative if entry else None
+            updates[link] = str(target) if target and target.exists() else None
+        original = {}
+        for link in updates:
+            if link.exists() and not link.is_symlink():
+                if link == CONFIG / 'default.env' and link.is_file():
+                    original[str(link)] = dict(file=link.read_text(), mode=stat.S_IMODE(link.stat().st_mode))
+                    continue
+                fail('Refusing to replace a non-symlink command or setting: ' + str(link))
+            original[str(link)] = os.readlink(link) if link.is_symlink() else None
+        journal = CONFIG / '.default-transaction.json'
+        with journal.open('x') as stream:
+            json.dump(original, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        sync_directory(CONFIG)
+        try:
+            for link, target in updates.items():
+                replace_link(link, target)
+        except BaseException:
+            recover_default()
+            raise
+        journal.unlink()
+        sync_directory(CONFIG)
+        if entry is None:
+            for directory in (DATA / 'applications', HOME / 'Desktop'):
+                for name in DESKTOP_ENTRIES:
+                    icon = directory / name
+                    if icon.is_symlink():
+                        continue
+                    with contextlib.suppress(OSError, ValueError):
+                        commands = [shlex.split(line[5:]) for line in icon.read_text().splitlines()
+                                    if line.startswith('Exec=')]
+                        if len(commands) == 1 and commands[0] and commands[0][0] in {
+                                str(PRIVATE_BIN / command) for command in LINKS}:
+                            icon.unlink()
+
+
+def removal_snapshot(entries):
+    result = {}
+    for entry in entries:
+        paths = [entry['dir']] + [entry[key] for key in ('vdf', 'env') if entry.get(key)]
+        records = []
+        for name in paths:
+            path = Path(name)
+            info = path.lstat()
+            records.append((name, info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns, info.st_size))
+        result[entry['dir']] = (entry['id'], entry['profiles'], records)
+    return result
+
+
+def remove(keys, execute, expected=None):
+    with installation_lock():
+        return remove_locked(keys, execute, expected)
+
+
+def remove_locked(keys, execute, expected=None):
     installs = discover()
     selected = []
     for key in keys:
         entry = lookup(installs, key)
         if entry not in selected:
             selected.append(entry)
+    snapshot = removal_snapshot(selected)
+    if expected is not None and snapshot != expected:
+        fail('Installations changed since the removal plan was shown; nothing was removed')
     for entry in selected:
         if not safe_dir(Path(entry["dir"])):
             fail("Refusing to remove a directory outside your home: " + entry["dir"])
         if in_use(entry["dir"]):
             fail(entry["name"] + " is running (a game or test uses it); stop it first. Nothing was removed.")
+        if execute:
+            removal_guard(Path(entry['dir']))
     messages = []
     for entry in selected:
         note = ""
@@ -514,6 +802,8 @@ def remove(keys, execute):
         if not execute:
             continue
         directory = Path(entry["dir"])
+        if removal_snapshot([entry])[entry['dir']] != snapshot[entry['dir']]:
+            fail('Installation changed immediately before removal; retained: ' + entry['dir'])
         registration = directory / REGISTRATION
         if entry["layout"] == STEAM_COMPAT and registration.is_file():
             # Unregister first, so a removal that stops half way never leaves
@@ -535,7 +825,7 @@ def remove(keys, execute):
         if entry.get("env"):
             Path(entry["env"]).unlink(missing_ok=True)
     if execute:
-        remaining = [e for e in discover() if e["kind"] == "install"]
+        remaining = valid_installs()
         current = default_tool()
         removed_default = any(e["default"] for e in selected)
         links_broken = any(link.is_symlink() and not link.exists() for link, _ in default_links())
@@ -595,6 +885,11 @@ def choose(ui, prompt, rows, header, radio=False):
 
 def describe(entry):
     parts = [entry["name"]]
+    if entry.get('bundle'):
+        parts.append(entry['bundle'])
+    if 'capabilities' in entry:
+        parts.append(', '.join(key + ': ' + ('unknown' if value is None else 'yes' if value else 'no')
+                               for key, value in entry['capabilities'].items()))
     if entry["default"]:
         parts.append("[default]")
     if entry["conflict"]:
@@ -616,18 +911,20 @@ def gui_remove(exclude, prompt, quiet_if_empty):
         if not quiet_if_empty:
             dialog(ui, "info", "No other Lepton installs or backups were found.")
         return 0
+    snapshot = removal_snapshot(candidates)
     # Directories are unique even when two installs share a tool ID.
     picked = choose(ui, prompt, [(e["dir"], describe(e), False) for e in candidates],
                     "Select bundle to remove")
     if not picked:
         return 0
+    picked = [lookup(candidates, key)['dir'] for key in picked]
     names = "\n".join("  - " + lookup(candidates, p)["name"] for p in picked)
     if not dialog(ui, "question", "Remove these permanently?\n\n" + names +
                   "\n\nSteam does not need to be closed. Shortcuts that use a removed tool "
                   "will need another compatibility tool.", ["--ok-label=Remove"] if ui == "zenity" else []):
         return 0
     try:
-        dialog(ui, "info", "\n".join(remove(picked, True)))
+        dialog(ui, "info", "\n".join(remove(picked, True, {p: snapshot[p] for p in picked})))
     except (ValueError, OSError) as exc:
         dialog(ui, "error", str(exc))
         return 1
@@ -678,7 +975,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--list", action="store_true", help="List installs and backups")
+    action.add_argument('--default', action='store_true', help='Show the configured default tool')
+    action.add_argument('--set-default', metavar='TOOL_ID', help='Select the default; keeps Steam assignments')
+    action.add_argument('--ensure-default', action='store_true', help='Installer: retain a valid default or select --new-id')
+    action.add_argument('--gui-default', action='store_true', help='View tools and select the default in a window')
+    action.add_argument('--choose-tool', action='store_true', help='Confirm a tool for a new Steam shortcut')
+    parser.add_argument('--dialog', action='store_true', help='With --choose-tool: use a window')
+    parser.add_argument('--capability', choices=('gapps', 'ndk', 'widevine'))
     action.add_argument("--remove", nargs="+", metavar="ID", help="Tool ID, directory or backup name")
+    action.add_argument("--gui-manage", action="store_true", help="View tools, change default or remove installs")
     action.add_argument("--gui", action="store_true", help="Choose installs to remove in a window")
     action.add_argument("--print-dir", metavar="ID", help="Print the directory of an install")
     action.add_argument("--print-layout", metavar="ID", help="Print an install's layout (legacy or steam-compat)")
@@ -701,6 +1006,41 @@ def main():
     parser.add_argument("--new-name", help="With --gui-choose-target / --gui-choose-layout")
     parser.add_argument("--new-dir", help="With --gui-choose-layout: the install directory name")
     args = parser.parse_args()
+    if args.gui_manage:
+        ui = dialog_tool()
+        picked = choose(ui, "Manage compatibility tools (Steam assignments stay as selected per game)",
+                        [("default", "View tools / select default", True),
+                         ("remove", "Remove installations", False)], "Action", radio=True)
+        if not picked:
+            return 0
+        if picked == ["remove"]:
+            return gui_remove(set(), args.prompt, False)
+        entry = select_tool(gui=True)
+        if entry is not None:
+            set_default(entry)
+        return 0
+    if args.default:
+        current = default_tool()
+        entries = [e for e in valid_installs() if e['id'] == current]
+        print(current if entries else 'No valid default' + (': ' + current if current else ''))
+        return 0 if entries else 3
+    if args.set_default or args.ensure_default:
+        entries = valid_installs()
+        key = args.set_default or (default_tool() if any(e['id'] == default_tool() for e in entries) else args.new_id)
+        if not key:
+            fail('No default tool ID supplied')
+        set_default(lookup(entries, key))
+        print('Default compatibility tool: ' + key)
+        return 0
+    if args.choose_tool or args.gui_default:
+        entry = select_tool(gui=args.dialog or args.gui_default, capability=args.capability)
+        if entry is None:
+            return 1 if args.choose_tool else 0
+        if args.gui_default:
+            set_default(entry)
+        else:
+            print(entry['id'])
+        return 0
     if args.list:
         installs = discover()
         if args.json:

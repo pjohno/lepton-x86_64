@@ -555,3 +555,10 @@ Bug reports and patches are welcome. Please include your hardware and OS, the
 Leptron version, the game, how you launched it, and the relevant part of
 `~/.steam/steam/logs/lepton-*.log`. Don't upload game files, Android images,
 Steam binaries, credentials or personal data.
+
+## v0.4.x maintenance
+
+See [tool and profile management](MAINTENANCE.md) for default selection, explicit
+per-game tool choice, stale shortcuts and safe container cleanup. v0.n.0 changes
+the Android platform; v0.n.m preserves that platform and its corresponding
+profiles while updating host tools. beta.N stabilises the release.

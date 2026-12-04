@@ -63,7 +63,7 @@ class InstallProfiles(unittest.TestCase):
         self.env.pop('LEPTON_INSTALL_PROFILE', None)
         self.payload = self.work / 'payload'
         for name in ('lepton-install-bundle', 'lepton-host-check',
-                     'lepton-manage-installs', 'lepton-register-tool',
+                     'lepton-manage-installs', 'lepton_steam.py', 'lepton-register-tool',
                      'lepton-direct-wayland', 'lepton-display-common.sh'):
             target = self.payload / 'compat_tool/tools' / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -73,6 +73,10 @@ class InstallProfiles(unittest.TestCase):
         write(self.payload / 'compat_tool/lepton', '#!/bin/sh\nexit 0\n', True)
         (self.payload / 'compat_tool/liblepton').mkdir()
         write(self.payload / 'compat_tool/sysbake/system/packages.xml', 'fixture\n')
+        for name in ('compat_tool/images/rootfs/system/build.prop', 'compat_tool/images/rootfs/vendor/build.prop',
+                     'compat_tool/images/rootfs/system/framework/services.jar', 'compat_tool/tools/leptron',
+                     'compat_tool/tools/lepton-add-game'):
+            write(self.payload / name, 'fixture\n')
         write(self.payload / 'compat_tool/images/rootfs/sentinel', 'unchanged\n')
         # Even an archived local profile must be discarded on SteamOS.
         write(self.payload / 'compat_tool/install-profile', 'local-desktop\n')

@@ -610,3 +610,14 @@ Each has a focused test:
 | Streamed install when Android can't read the Steam APK path (`test-steamlaunch-install-route.sh`) | Valve's `pm install` shortcut fails for APKs under a hidden `/mnt` library | No; legacy route |
 | Vulkan layers remounted after a failed legacy install (`system/bin/cmd`) | The wrapper unmounts every app's layers before installing; a failed install left them unmounted | No; legacy route |
 | Shared APKM unpacking (`android-library-runtime unpack`) | One implementation of the ABI split choice, used by legacy APKM launches and the library's split selection | Shared code |
+
+## Maintenance releases and recovery
+
+All v0.4.x tools preserve profiles for the same image variant. Adding a Steam
+shortcut requires an explicit tool choice; scripts use `--tool-id TOOL_ID`.
+Changing the default does not reassign existing shortcuts. After external
+profile/shortcut deletion, reuse the library APK and recreate its shortcut;
+reimport is unnecessary. Reconnect unavailable drives before cleanup.
+Reset preserves library APKs/OBBs and unrelated shared data; removing a shortcut
+preserves its profile. See [management](../MAINTENANCE.md) for audit, repair,
+profile cleanup and the separate stopped-container workflow.

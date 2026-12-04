@@ -215,8 +215,10 @@ def launcher_lock(wait=15):
     directory = next((path for path in candidates if is_real_dir(path) and os.stat(path).st_uid == os.getuid()
                       and not os.stat(path).st_mode & 0o077), None)
     if directory is None:
-        yield  # no launcher can take its lock either
-        return
+        directory = Path.home() / '.lepton-runtime'
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if not is_real_dir(directory) or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
+            raise Refused('No private launcher lock directory; nothing was changed')
     path = directory / "lepton.lock"
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise Refused(f"Unexpected Lepton lock at {path}; nothing was changed")
@@ -411,11 +413,47 @@ class Environment:
 # Profiles -----------------------------------------------------------------
 
 def read_small(path, limit=4096):
-    if path.is_symlink() or not path.is_file():
-        return None
-    with contextlib.suppress(OSError, UnicodeError):
-        with path.open("rb") as stream:
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        # Refuse linked parents in ordinary reads as well as namespace reads.
+        absolute = path.absolute()
+        parent_fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in absolute.parts[1:-1]:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+                os.close(parent_fd)
+                parent_fd = next_fd
+            fd = os.open(absolute.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+        finally:
+            os.close(parent_fd)
+        with os.fdopen(fd, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
             return stream.read(limit).decode().strip()
+    except PermissionError:
+        # Android can own even the metadata via subordinate UIDs. Read in
+        # Podman's user namespace; never chmod the live profile to inspect it.
+        # Walk each component without following links, including the parents.
+        if podman_available() and path.is_absolute():
+            reader = '''import os, stat, sys
+p = sys.argv[1].split('/')[1:]
+fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+for part in p[:-1]:
+    new = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+    os.close(fd)
+    fd = new
+file = os.open(p[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+if not stat.S_ISREG(os.fstat(file).st_mode):
+    raise SystemExit(1)
+sys.stdout.buffer.write(os.read(file, int(sys.argv[2])))
+'''
+            with contextlib.suppress(OSError, UnicodeError, subprocess.TimeoutExpired):
+                result = run_podman('unshare', 'python3', '-I', '-c', reader, str(path), str(limit))
+                if result.returncode == 0:
+                    return result.stdout.strip()
+    except (OSError, UnicodeError):
+        pass
     return None
 
 
@@ -502,9 +540,12 @@ def identify(directory):
         else:
             problems.append("baked/ has no Lepton runtime fingerprint and not the layout of an earlier Lepton "
                             "release")
-        if (directory / "baked" / RECEIPT).exists():
+        receipt_data = read_small(directory / "baked" / RECEIPT, 1 << 20)
+        if receipt_data is not None:
             try:
-                managed = lib.read_json(directory / "baked" / RECEIPT)
+                managed = json.loads(receipt_data)
+                if not isinstance(managed, dict):
+                    raise ValueError('not an object')
                 if not isinstance(managed.get("package"), str) or not lib.PACKAGE.fullmatch(managed["package"]):
                     raise ValueError("no package")
             except (OSError, ValueError):
