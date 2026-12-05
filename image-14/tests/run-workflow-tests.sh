@@ -17,6 +17,7 @@ python3 -B "$repo/tests/test-compat-maintenance.py" -v
 python3 -B "$repo/tests/test-maintenance-packaging.py" -v
 python3 -B "$repo/tests/test-maintenance-safety.py" -v
 python3 -B "$repo/tests/test-usability-maintenance.py" -v
+python3 -B "$repo/tests/test-cli-version.py" -v
 for test_name in test-build-pipeline-cli test-deploy-compat-rootfs-source test-deploy-packaging test-installer-adb test-install-local test-release-install test-publish-release test-inject-ndk-translation-odm test-workspace-and-inputs test-image-provenance; do
     bash "$repo/image-14/tests/$test_name.sh"
 done

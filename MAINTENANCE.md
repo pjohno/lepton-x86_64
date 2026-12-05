@@ -76,6 +76,23 @@ profiles. Existing assignments survive game updates and new tool installs.
 Default env/command links retain the older formats and use locks, fsynced
 recovery journals and atomic individual replacements.
 
+## Executing tool version
+
+`leptron --version` and `leptron version` report the invoked management tool,
+including through a symbolic link or from a renamed installation. They read its
+own `BUNDLE.json`, independently of the selected default and other installations.
+Custom bundles retain their bundle identifier and source version. Explicit
+version metadata takes precedence; missing legacy metadata reports `unknown`.
+
+`leptron version --verbose` also shows architecture, image variant, Android
+version/API, tool ID and the resolved installation path. Architecture and Android
+fields use metadata when available, then the installed platform's read-only build
+properties. Version reporting needs no Steam, Podman or running Android.
+
+`leptron tools list` presents each installation in a separated block, identifies
+the default management tool, and retains status/resource counts and warnings.
+`leptron tools list --json` retains its existing schema.
+
 ## Application list
 
 `leptron list` shows aligned **App Name | Name | Version | Steam Shortcut |

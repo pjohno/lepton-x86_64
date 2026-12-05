@@ -26,6 +26,7 @@ Cleaning up (each shows what it would do with --dry-run, and asks first):
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -37,6 +38,89 @@ import zipfile
 import android_library as lib
 
 DEFAULT_LIBRARY = Path.home() / "Android_Library"
+
+
+def metadata_text(value):
+    return ''.join(c if c.isprintable() else ' ' for c in value).strip() if isinstance(value, str) else ''
+
+
+def executing_tool_info():
+    """Read this script's installation, independent of defaults and host services."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        metadata = json.loads((root / 'BUNDLE.json').read_text())
+        if not isinstance(metadata, dict):
+            metadata = {}
+    except (OSError, ValueError):
+        metadata = {}
+    text = lambda key: metadata_text(metadata.get(key))
+    # Custom bundles may have arbitrary IDs; retain that ID while reporting
+    # their authoritative source version rather than interpreting their name.
+    bundle = text('bundle_id')
+    bundle_release = bundle if re.fullmatch(r'v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?', bundle) else ''
+    release = text('version') or bundle_release or text('source_bundle_id') or bundle or 'unknown'
+    properties = {}
+    for relative in ('system/build.prop', 'vendor/build.prop'):
+        try:
+            for line in (root / 'compat_tool/images/rootfs' / relative).read_text().splitlines():
+                if '=' in line and not line.lstrip().startswith('#'):
+                    key, value = line.split('=', 1)
+                    properties.setdefault(key.strip(), metadata_text(value))
+        except (OSError, UnicodeError):
+            pass
+    architecture = text('architecture') or text('arch') or next((properties[k].split(',')[0] for k in
+        ('ro.product.cpu.abi', 'ro.product.cpu.abilist', 'ro.system.product.cpu.abilist', 'ro.vendor.product.cpu.abilist')
+        if properties.get(k)), 'unknown')
+    components = [('gapps', 'GApps'), ('ndk', 'ARM translation (NDK)'), ('widevine', 'Widevine')]
+    enabled = [label for key, label in components if metadata.get(key) is True]
+    declared = text('image_variant') or text('variant')
+    variant = declared or (' + '.join(enabled) if enabled else
+        'Base' if metadata.get('gapps') is False and metadata.get('ndk') is False and metadata.get('widevine', False) is False
+        and metadata.get('customized') is not True and metadata.get('origin') in (None, '', 'official', 'base') else 'unknown')
+    if declared and enabled:
+        variant += ' (' + ', '.join(enabled) + ')'
+    android = text('android_version') or properties.get('ro.build.version.release') or properties.get('ro.system.build.version.release') or 'unknown'
+    api = metadata.get('android_api', metadata.get('api_level'))
+    api = str(api) if type(api) is int else metadata_text(api)
+    api = api or properties.get('ro.build.version.sdk') or properties.get('ro.system.build.version.sdk') or 'unknown'
+    return dict(version=release, bundle=bundle, architecture=architecture, variant=variant,
+                android=android, api=api, tool_id=text('tool_id') or 'unknown', location=str(root))
+
+
+def report_tool_version(verbose=False):
+    info = executing_tool_info()
+    suffix = ' (bundle: ' + info['bundle'] + ')' if info['bundle'] and info['bundle'] != info['version'] else ''
+    if not verbose:
+        print('Leptron ' + info['version'] + suffix)
+        return
+    fields = [('Version', info['version'] + suffix), ('Architecture', info['architecture']),
+              ('Image Variant', info['variant']), ('Android', info['android']), ('API Level', info['api']),
+              ('Tool ID', info['tool_id']), ('Location', info['location'])]
+    for label, value in fields:
+        print(f'{label:<13}: {value}')
+
+
+def tool_blocks(entries):
+    if not entries:
+        return 'No Lepton installs found.'
+    blocks = []
+    for entry in entries:
+        caps = entry.get('capabilities', {})
+        variant = entry.get('variant', 'unknown') + '; ' + ', '.join(
+            label + ': ' + ('unknown' if caps.get(key) is None else 'yes' if caps[key] else 'no')
+            for key, label in (('gapps', 'GApps'), ('ndk', 'ARM64 translation'), ('widevine', 'Widevine')))
+        fields = [('Name', entry['id'] + (' [default management tool]' if entry['default'] else '')),
+                  ('Full Name', entry['name']), ('Variant', variant), ('Location', entry['dir']),
+                  ('Status', entry['kind'] + '; ' + entry['layout']),
+                  ('Version', entry.get('version') or entry.get('bundle') or 'unknown'),
+                  ('Resources', str(entry['shortcuts']) + ' Steam shortcut(s); ' + str(entry['profiles']) + ' saved app profile(s)')]
+        warnings = list(entry.get('problems', []))
+        if entry['conflict']:
+            warnings.append('DUPLICATE TOOL ID')
+        if warnings:
+            fields.append(('Warnings', '; '.join(warnings)))
+        blocks.append('\n'.join(f'{label:<9}: {metadata_text(str(value))}' for label, value in fields))
+    return ('\n\n' + '-' * 72 + '\n\n').join(blocks)
 
 
 def version(config):
@@ -716,7 +800,10 @@ def remove_from_steam_command(args, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    parser.add_argument('--version', dest='show_version', action='store_true', help='Show the executing management tool version')
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+    version_parser = commands.add_parser('version', help='Show the executing tool version from its bundle metadata')
+    version_parser.add_argument('--verbose', action='store_true', help='Include architecture, image variant, Android/API, tool ID and resolved installation path')
     tools = commands.add_parser("tools", help="Installed compatibility tools and default selection")
     actions = tools.add_subparsers(dest="action", required=True)
     actions.add_parser("list").add_argument("--json", action="store_true")
@@ -874,6 +961,11 @@ def main():
         plan_options(action)
     args = parser.parse_args()
     cmd = args.command
+    if args.show_version or cmd == 'version':
+        report_tool_version(getattr(args, 'verbose', False))
+        return 0
+    if cmd is None:
+        parser.error('the following arguments are required: COMMAND')
     if cmd == "containers":
         import lepton_stale_resources as resources
         if args.action == 'list':
@@ -901,9 +993,7 @@ def main():
             if args.json:
                 print(json.dumps(entries, indent=2))
             else:
-                for entry in entries:
-                    print(entry['id'] + ': ' + manager.describe(entry) +
-                          (' [unavailable: ' + '; '.join(entry['problems']) + ']' if entry['problems'] else ''))
+                print(tool_blocks(entries))
             return 0
         if args.action == "default":
             key = manager.default_tool()

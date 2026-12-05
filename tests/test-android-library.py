@@ -1331,7 +1331,7 @@ with open(os.environ["RECORD"], "a") as log:
     log.write(json.dumps(dict(tool=os.environ.get("TOOL") or os.path.basename(sys.argv[0]), argv=sys.argv[1:],
                               apply_only=os.environ.get("LEPTON_LIBRARY_APPLY_ONLY"))) + "\n")
 '''
-COMMANDS = {"tools", "shortcuts", "containers", "init", "status", "inspect", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
+COMMANDS = {"version", "tools", "shortcuts", "containers", "init", "status", "inspect", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
             "discard", "recover", "restore-apk", "reinstall", "uninstall", "config", "profiles", "library",
             "remove-from-steam"}
 

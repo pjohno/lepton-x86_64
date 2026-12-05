@@ -622,3 +622,15 @@ reimport is unnecessary. Reconnect unavailable drives before cleanup.
 Reset preserves library APKs/OBBs and unrelated shared data; removing a shortcut
 preserves its profile. See [management](../MAINTENANCE.md) for audit, repair,
 profile cleanup and the separate stopped-container workflow.
+
+## Management tool identity
+
+`leptron --version` or `leptron version` reports the executing tool from its own
+bundle metadata. `leptron version --verbose` also displays architecture, image
+variant, Android version/API, tool ID and the resolved installation path. This
+works without Steam, Podman or Android running; missing legacy fields are
+reported as unknown, with read-only platform-property fallbacks where available.
+
+`leptron tools list` displays separated installation blocks, including the default
+management tool, status and warnings. `tools list --json` preserves the existing
+machine-readable format.

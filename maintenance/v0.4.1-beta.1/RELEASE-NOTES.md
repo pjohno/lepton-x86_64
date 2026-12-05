@@ -38,3 +38,9 @@ variants. Runtime selection happens at launch, preserving per-installation accou
 profiles; cancellation changes nothing. Legacy installer entries are conservatively
 migrated, and the shared utilities remain until the last eligible installation is removed.
 Steam game assignments and existing Google Play shortcuts are untouched.
+
+CLI usability: `leptron --version`, `leptron version` and `version --verbose`
+report the executing installation from bundle metadata, with read-only platform
+property fallbacks for legacy architecture/Android details. Human `tools list`
+uses aligned installation blocks with the management default and warnings; JSON
+output is unchanged.
