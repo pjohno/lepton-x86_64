@@ -3,7 +3,25 @@
 # Local regression suite: synthetic stages, no Android build/boot or network.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+# Keep launcher locks and runtime sockets away from the developer's session.
+workflow_runtime="$(mktemp -d /tmp/lepton-workflow-runtime.XXXXXXXX)"
+trap 'rm -rf -- "$workflow_runtime"' EXIT
+export XDG_RUNTIME_DIR="$workflow_runtime"
+# Fail closed for host Podman commands; fixture tests supply their own mocks.
+mkdir "$workflow_runtime/bin"
+printf '#!/bin/sh\n[ "$1" = unshare ] || exit 1\nshift\n[ "$1" = cat ] || exit 1\nexec "$@"\n' > "$workflow_runtime/bin/podman"
+chmod +x "$workflow_runtime/bin/podman"
+export PATH="$workflow_runtime/bin:$PATH"
 bash "$repo/tests/test-shell-assertions.sh"
+python3 -B "$repo/tests/test-compat-maintenance.py" -v
+python3 -B "$repo/tests/test-maintenance-packaging.py" -v
+python3 -B "$repo/tests/test-maintenance-safety.py" -v
+python3 -B "$repo/tests/test-usability-maintenance.py" -v
+python3 -B "$repo/tests/test-cli-version.py" -v
+python3 -B "$repo/tests/test-python-compatibility.py" -v
+python3 -B "$repo/tests/test-test-runner.py" -v
+python3 -B "$repo/tests/test-android-upload.py" -v
+python3 -B "$repo/tests/test-progress-subprocess.py" -v
 for test_name in test-build-pipeline-cli test-deploy-compat-rootfs-source test-deploy-packaging test-installer-adb test-install-local test-release-install test-publish-release test-inject-ndk-translation-odm test-workspace-and-inputs test-image-provenance; do
     bash "$repo/image-14/tests/$test_name.sh"
 done
@@ -38,7 +56,11 @@ bash "$repo/tests/test-steamlaunch-install-route.sh"
 bash "$repo/tests/test-keep-app-data.sh"
 bash "$repo/tests/test-shared-folders.sh"
 python3 -B "$repo/tests/test-android-library.py" -v
+python3 -B "$repo/tests/test-install-existing.py" -v
 python3 -B "$repo/tests/test-profile-management.py" -v
+python3 -B "$repo/tests/test-retained-data.py" -v
+python3 -B "$repo/tests/test-game-management.py" -v
+python3 -B "$repo/tests/test-leptron-completion.py" -v
 python3 -B "$repo/tests/test-manage-games-gui.py" -v
 bash "$repo/tests/test-library-launch.sh"
 bash "$repo/tests/test-launch-reset.sh"

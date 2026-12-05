@@ -1,0 +1,75 @@
+name: Python compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+  release:
+    types: [created, prereleased, published]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Audit and test with the selected interpreter
+        env:
+          SELECTED_PYTHON: ${{ steps.python.outputs.python-path }}
+          EXPECTED_PYTHON: ${{ matrix.python }}
+        run: '"$SELECTED_PYTHON" -B tests/run-python-compatibility.py --expected-version "$EXPECTED_PYTHON" --timings "$RUNNER_TEMP/python-timings-$EXPECTED_PYTHON.json"'
+
+      - name: Record timing report in the job log
+        if: always()
+        env:
+          EXPECTED_PYTHON: ${{ matrix.python }}
+        run: |
+          timing_file="$RUNNER_TEMP/python-timings-$EXPECTED_PYTHON.json"
+          if [ -f "$timing_file" ]; then cat "$timing_file"; fi
+
+  shell-completion:
+    name: Bash, Zsh and Fish completion
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.9'
+      - name: Install test shells once
+        run: sudo apt-get update && sudo apt-get install -y zsh fish libglib2.0-bin
+      - name: Exercise actual shell argument completion
+        env:
+          LEPTON_REQUIRE_SHELL_TESTS: '1'
+          LEPTON_REQUIRE_DESKTOP_TESTS: '1'
+        run: |
+          python -B tests/test-leptron-completion.py -v
+          python -B tests/test-game-management.py -v
+
+  python-compatibility:
+    name: Python compatibility gate
+    if: always()
+    needs: [python, shell-completion]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every Python version to pass
+        env:
+          MATRIX_RESULT: ${{ needs.python.result }}
+        run: test "$MATRIX_RESULT" = success && test "${{ needs.shell-completion.result }}" = success

@@ -165,8 +165,10 @@ a game without Steam, use `leptron run` (option 2). Without a terminal:
 
 Then play it from Gaming Mode like any other game. The first launch installs
 the game into Android and takes longer. Choosing a newer version of the game
-in Install Game later stages it as an update; the same file again offers to
-add it for another Steam account.
+in Install Game asks to update it, then finishes without changing launchers.
+The same file reports already installed. Use Manage Games to add launchers or
+another Steam account explicitly. For CLI automation, use `leptron update FILE`
+or `leptron install FILE --update`.
 
 **Saves.** A game's Android data is kept between launches, in Steam's
 compatdata folder for that shortcut. When you press **Stop** in Steam, Lepton
@@ -470,17 +472,50 @@ installable bundle in five commands, on an x86_64 Linux computer with about
 bash image-14/tests/run-workflow-tests.sh
 ```
 
+**Fast development checks.** Use the host interpreter and select the relevant
+existing tests; no interpreter installation is performed:
+
+```bash
+python3 -B tests/run-python-compatibility.py --suite upload --jobs 2 --timings /tmp/lepton-tests.json
+python3 -B tests/run-python-compatibility.py --suite retention
+```
+
+Use `--test FILE --case CLASS.METHOD` for one regression. Focused runs are clearly
+labelled and do not satisfy release gates. The full default matrix, independent
+host workflow and verified packaged-runtime tests remain mandatory. See
+[test performance and development/release workflows](maintenance/v0.4.1-beta.1/PYTHON-TEST-PERFORMANCE.md)
+for measured times, profiling and safe parallelism.
+
 **Python compatibility.** Everything the bundle ships (`compat_tool/`, its
 inline `python3` snippets and `tests/runtime/{unpack-apkm,read-gsf-id}.py`) runs
 on the host's own Python and must work on **Python 3.9**. Don't use newer APIs
 such as `hashlib.file_digest` or `tomllib` (3.11), `match` statements,
 `zip(strict=)` or `X | Y` annotations evaluated at run time (3.10). Fedora's
-Python is newer, so also run the affected tests under 3.9, for example:
+Python may be newer, so run the dedicated compatibility suite with the interpreter
+you want to test:
 
 ```bash
-podman run --rm -v "$PWD:/src:ro,Z" -w /src -e PYTHONDONTWRITEBYTECODE=1 \
-    docker.io/library/python:3.9-slim python3 tests/test-android-library.py
+python3.9 -B tests/run-python-compatibility.py --expected-version 3.9
 ```
+
+Repeat for every supported minor version. This lightweight suite uses existing
+host tests and real subprocess upload/session fixtures; it needs no Android
+image, GPU, Steam, Podman or third-party Python packages. Standard Linux shell
+utilities and Git are used by the existing fixtures. Temporary ACL/socket tests
+need an ordinary Linux filesystem outside restrictive sandboxes. The runner
+prints the interpreter, checks its minor version, and routes Python children and
+shell shebangs through that same executable, with a guard against silent fallback.
+
+`.github/workflows/python-compatibility.yml` tests Python **3.9–3.15**, with
+matrix fail-fast disabled, on pull requests, main pushes, version tags, manual
+release validation and release events. Every version must pass the aggregate
+**Python compatibility gate** before approving a release. A release event alone
+is not a pre-publication gate: run the workflow manually or on the candidate tag
+first. Configure that aggregate check as required in repository/release policy.
+The full workflow suite above remains independent and is still required.
+
+See [the installation failure and compatibility audit](maintenance/v0.4.1-beta.1/PYTHON-COMPATIBILITY.md)
+for the v0.4.0 subprocess defect, reproduction, recovery tests and secondary logs.
 
 To check a built image, boot it and run an APK with `tests/runtime/run-apk.sh`
 ([tests/runtime/README.md](tests/runtime/README.md)). Don't run
@@ -555,3 +590,16 @@ Bug reports and patches are welcome. Please include your hardware and OS, the
 Leptron version, the game, how you launched it, and the relevant part of
 `~/.steam/steam/logs/lepton-*.log`. Don't upload game files, Android images,
 Steam binaries, credentials or personal data.
+
+## v0.4.x maintenance
+
+See [tool and profile management](MAINTENANCE.md) for default selection, explicit
+per-game tool choice, stale shortcuts and safe container cleanup. v0.n.0 changes
+the Android platform; v0.n.m preserves that platform and its corresponding
+profiles while updating host tools. beta.N stabilises the release.
+
+**Game management and shell completion (v0.4.1).** Manage Games separates launchers
+from Steam/standalone app data, supports application-menu launchers and explicit
+reset/uninstall choices, and exposes protected retained-data recovery. Bash, Zsh
+and Fish definitions install per-user; dynamic package completion uses the configured
+Android Library. See [commands, recovery and shell setup](compat_tool/android-library.md#game-management-and-app-data-v041).

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
+# LEPTRON_LIBRARY_CLI_SOURCE=1
 """Manage sideloaded Android apps and the common Container Storage folder.
 
 Routine use:
@@ -26,6 +27,7 @@ Cleaning up (each shows what it would do with --dry-run, and asks first):
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -34,9 +36,93 @@ import time
 import uuid
 import zipfile
 
+sys.dont_write_bytecode = True  # completion and read-only commands never create import caches
 import android_library as lib
 
 DEFAULT_LIBRARY = Path.home() / "Android_Library"
+
+
+def metadata_text(value):
+    return ''.join(c if c.isprintable() else ' ' for c in value).strip() if isinstance(value, str) else ''
+
+
+def executing_tool_info():
+    """Read this script's installation, independent of defaults and host services."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        metadata = json.loads((root / 'BUNDLE.json').read_text())
+        if not isinstance(metadata, dict):
+            metadata = {}
+    except (OSError, ValueError):
+        metadata = {}
+    text = lambda key: metadata_text(metadata.get(key))
+    # Custom bundles may have arbitrary IDs; retain that ID while reporting
+    # their authoritative source version rather than interpreting their name.
+    bundle = text('bundle_id')
+    bundle_release = bundle if re.fullmatch(r'v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?', bundle) else ''
+    release = text('version') or bundle_release or text('source_bundle_id') or bundle or 'unknown'
+    properties = {}
+    for relative in ('system/build.prop', 'vendor/build.prop'):
+        try:
+            for line in (root / 'compat_tool/images/rootfs' / relative).read_text().splitlines():
+                if '=' in line and not line.lstrip().startswith('#'):
+                    key, value = line.split('=', 1)
+                    properties.setdefault(key.strip(), metadata_text(value))
+        except (OSError, UnicodeError):
+            pass
+    architecture = text('architecture') or text('arch') or next((properties[k].split(',')[0] for k in
+        ('ro.product.cpu.abi', 'ro.product.cpu.abilist', 'ro.system.product.cpu.abilist', 'ro.vendor.product.cpu.abilist')
+        if properties.get(k)), 'unknown')
+    components = [('gapps', 'GApps'), ('ndk', 'ARM translation (NDK)'), ('widevine', 'Widevine')]
+    enabled = [label for key, label in components if metadata.get(key) is True]
+    declared = text('image_variant') or text('variant')
+    variant = declared or (' + '.join(enabled) if enabled else
+        'Base' if metadata.get('gapps') is False and metadata.get('ndk') is False and metadata.get('widevine', False) is False
+        and metadata.get('customized') is not True and metadata.get('origin') in (None, '', 'official', 'base') else 'unknown')
+    if declared and enabled:
+        variant += ' (' + ', '.join(enabled) + ')'
+    android = text('android_version') or properties.get('ro.build.version.release') or properties.get('ro.system.build.version.release') or 'unknown'
+    api = metadata.get('android_api', metadata.get('api_level'))
+    api = str(api) if type(api) is int else metadata_text(api)
+    api = api or properties.get('ro.build.version.sdk') or properties.get('ro.system.build.version.sdk') or 'unknown'
+    return dict(version=release, bundle=bundle, architecture=architecture, variant=variant,
+                android=android, api=api, tool_id=text('tool_id') or 'unknown', location=str(root))
+
+
+def report_tool_version(verbose=False):
+    info = executing_tool_info()
+    suffix = ' (bundle: ' + info['bundle'] + ')' if info['bundle'] and info['bundle'] != info['version'] else ''
+    if not verbose:
+        print('Leptron ' + info['version'] + suffix)
+        return
+    fields = [('Version', info['version'] + suffix), ('Architecture', info['architecture']),
+              ('Image Variant', info['variant']), ('Android', info['android']), ('API Level', info['api']),
+              ('Tool ID', info['tool_id']), ('Location', info['location'])]
+    for label, value in fields:
+        print(f'{label:<13}: {value}')
+
+
+def tool_blocks(entries):
+    if not entries:
+        return 'No Lepton installs found.'
+    blocks = []
+    for entry in entries:
+        caps = entry.get('capabilities', {})
+        variant = entry.get('variant', 'unknown') + '; ' + ', '.join(
+            label + ': ' + ('unknown' if caps.get(key) is None else 'yes' if caps[key] else 'no')
+            for key, label in (('gapps', 'GApps'), ('ndk', 'ARM64 translation'), ('widevine', 'Widevine')))
+        fields = [('Name', entry['id'] + (' [default management tool]' if entry['default'] else '')),
+                  ('Full Name', entry['name']), ('Variant', variant), ('Location', entry['dir']),
+                  ('Status', entry['kind'] + '; ' + entry['layout']),
+                  ('Version', entry.get('version') or entry.get('bundle') or 'unknown'),
+                  ('Resources', str(entry['shortcuts']) + ' Steam shortcut(s); ' + str(entry['profiles']) + ' saved app profile(s)')]
+        warnings = list(entry.get('problems', []))
+        if entry['conflict']:
+            warnings.append('DUPLICATE TOOL ID')
+        if warnings:
+            fields.append(('Warnings', '; '.join(warnings)))
+        blocks.append('\n'.join(f'{label:<9}: {metadata_text(str(value))}' for label, value in fields))
+    return ('\n\n' + '-' * 72 + '\n\n').join(blocks)
 
 
 def version(config):
@@ -160,23 +246,23 @@ def print_info(report):
                   f"{report['package']}, then update with a correctly signed newer APK.")
         else:
             print(f"  Staged update:  {line}, {'checked by apksigner, ' if candidate['host_verified'] else ''}"
-                  "installed by Android on each profile's next launch or apply")
+                  "installed by Android on each Steam/standalone launch or apply")
     if report["previous"]:
         previous = report["previous"]
         print(f"  Previous APK:   {previous['version_name'] or '-'} ({previous['version_code']}), "
               "kept for leptron restore-apk")
     print(f"  Shared folders: {report['saved_sharing'] or 'Lepton defaults'} (saved for this app)")
-    print("  Container Storage is shared with every profile while the library is available.")
+    print("  Container Storage is shared across games while the library is available.")
     if not report["profiles"]:
-        print("  Profiles:       none yet. Run leptron run or add-to-steam.")
+        print("  App data:       none yet. Launch the game to create it.")
     for profile in report["profiles"]:
         shortcut = profile["shortcut"]
         if shortcut:
             label = f"Steam shortcut \"{shortcut['name']}\" (AppID {shortcut['appid']}, Steam user {shortcut['user']})"
         else:
-            label = f"{'Standalone' if profile.get('kind') == 'standalone' else 'Steam'} profile"
+            label = f"{'Standalone' if profile.get('kind') == 'standalone' else 'Steam'} app data"
         installed = profile.get("installed_version")
-        print(f"  Profile:        {label}")
+        print(f"  App data:       {label}")
         print(f"                  {profile.get('profile')}")
         print(f"                  last verified install: {installed if installed is not None else 'none'}; "
               f"{profile['status']} (checked {when(profile.get('time'))})")
@@ -231,7 +317,7 @@ RELATIONS = {
 }
 
 
-def inspect_report(path):
+def inspect_report(path, launchers=True):
     """What FILE is and how it relates to the library. Changes nothing."""
     source = path.expanduser().absolute()
     lib.regular(source)
@@ -242,13 +328,14 @@ def inspect_report(path):
     report = {key: incoming[key] for key in ("package", "name", "version_name", "version_code", "format", "abis")}
     report.update(file=str(source), library=None, relation="new", refusal=None, library_apk=None,
                   library_name=None, library_version=None, staged_version=None, staged_rejected=False,
-                  steam_shortcuts=[])
+                  steam_shortcuts=[], update_token=None)
     root = lib.library()  # None when not configured; raises when unavailable
     if root is None:
         return report
     report["library"] = str(root)
     directory = root / incoming["package"]
     if not lib.exists(directory):
+        report["update_token"]=lib.import_token(root,incoming)
         return report
     with lib.lock(root, False):
         _, config, apk = lib.load_app(root, incoming["package"], verify=True)
@@ -257,7 +344,8 @@ def inspect_report(path):
         report.update(relation=kind, refusal=lib.refusal(kind, config, incoming) if kind in lib.REFUSALS else None,
                       library_apk=str(apk), library_name=config["name"],
                       library_version=dict(version_name=config["version_name"], version_code=config["version_code"]),
-                      steam_shortcuts=list(lib.steam_shortcuts(apk)))
+                      steam_shortcuts=list(lib.steam_shortcuts(apk)) if launchers else [],
+                      update_token=lib.import_token(root,incoming,config,candidate))
         if candidate:
             report.update(staged_version=dict(version_name=candidate["config"]["version_name"],
                                               version_code=candidate["config"]["version_code"]),
@@ -394,6 +482,14 @@ def apps_report(root):
             entry["error"] = str(exc)
         apps.append(entry)
     return apps
+
+
+def application_table(root):
+    import lepton_games as games
+    data=games.inventory(root)
+    for warning in data['warnings']:print(warning,file=sys.stderr)
+    print('\n\n'.join(games.describe(app) for app in data['apps']))
+    return 0
 
 
 def standalone_data_root(root, package):
@@ -607,9 +703,14 @@ def uninstall_command(args, root):
         if lepton_steam.steam_running():
             plan.refuse("Exit Steam before removing library apps. Steam may have unsaved shortcuts.")
         profiles.app_actions(plan, env, profiles.discover(env)[0], root, lib.marker_id(root), args.package,
-                             args.remove_profiles or purge, args.remove_shortcuts or purge,
+                             args.remove_profiles or purge, args.remove_shortcuts or args.remove_launchers or purge,
                              args.remove_artwork or purge)
-        plan.notes.append("Container Storage is kept.")
+        import lepton_menu
+        entry=lepton_menu.lookup(lib.marker_id(root),args.package)
+        if entry:
+            if args.remove_launchers or purge:lepton_menu.remove_actions(plan,entry)
+            elif lepton_menu.owned(entry):plan.refuse('An application-menu launcher exists. Use --remove-launchers or remove-from-menu first.')
+        plan.notes.append('Container Storage and unrelated files are kept. App data is '+('deleted where ownership is verified.' if args.remove_profiles or purge else 'retained and protected from ordinary orphan cleanup. Recover with leptron retained.'))
         return plan
 
     if not args.dry_run and not args.yes and not sys.stdin.isatty() and not args.json:
@@ -627,6 +728,10 @@ def remove_from_steam_command(args, root):
 
     def make_plan(env):
         plan = profiles.Plan("remove-from-steam", args.package)
+        import lepton_retention
+        belong, _ = profiles.managed_profiles_of(profiles.discover(env)[0], lib.marker_id(root), args.package)
+        for profile in belong:
+            if profile['launch']=='steam':lepton_retention.retain_action(plan,profile)
         if not profiles.shortcut_actions(plan, env, profiles.library_apk(root, args.package), args.remove_artwork):
             plan.notes.append(f"No Steam shortcut points to {args.package}.")
         plan.notes.append("The app and its Android profiles are kept; leptron add-to-steam adds it again.")
@@ -637,9 +742,157 @@ def remove_from_steam_command(args, root):
     return run_plan(args, make_plan)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+def retained_command(args):
+    import lepton_retention as retention
+    if args.action in ('list','info'):
+        data=retention.report()
+        if args.action=='info':data=next((r for r in data['app_data'] if r['id']==args.id),None)
+        if data is None:raise ValueError('No retained app data with that ID')
+        if args.json:print(json.dumps(data,indent=2))
+        else:
+            for r in data['app_data'] if args.action=='list' else [data]:
+                print(r['id']+'  '+r['package']+'  '+r['launch']+' app data — '+r['state'])
+                print('  Location: '+r['path']+'\n  Required runtime: '+str(r['fingerprint']))
+                print('  Compatible tools: '+(', '.join(t['id'] for t in retention.compatible_tools(r)) or 'none installed; data preserved'))
+        return 0
+    return run_plan(args,lambda env:retention.plan_operation(env,args.id,args.action,
+        getattr(args,'tool_id',None),getattr(args,'appid',None),getattr(args,'steam_user',None),getattr(args,'steam_library',None)),library_root=Path(retention.get(args.id)['library']['path']) if args.action=='recover' else None)
+
+
+def install_proposal(args):
+    report=inspect_report(args.file,launchers=False)
+    if args.expect is not None and args.expect!=report['update_token']:
+        raise ValueError('The APK or library changed since inspection. Inspect and confirm again; nothing was changed.')
+    kind=report['relation']
+    if kind in {'installed','staged'} and args.obb:
+        if not args.allow_update:raise ValueError('The APK is already in the library. Use leptron update FILE --obb FILE to update its assets explicitly. Nothing was changed.')
+        return 'update',report['update_token']
+    if kind in {'installed','staged'}:
+        state='already installed in the Android Library' if kind=='installed' else 'already prepared for update'
+        print(report['package']+' '+str(report['version_name'] or report['version_code'])+' is '+state+'.')
+        print('Existing launchers and app data were kept.')
+        return None
+    if kind in lib.REFUSALS:
+        raise ValueError(str(report['refusal'])+'. Existing application, launchers and app data are unchanged.')
+    if kind=='newer':
+        current=report['library_version']
+        print(report['package']+': existing '+version(current)+', proposed '+version(report))
+        if not args.allow_update and not args.dry_run:
+            if not sys.stdin.isatty():
+                raise ValueError('Explicit update intent required: use leptron update FILE or leptron install FILE --update. Nothing was changed.')
+            try:answer=input('Update this application, keeping its launchers and app data? [y/N] ')
+            except EOFError:answer=''
+            if answer.strip().lower() not in {'y','yes'}:raise ValueError('Cancelled; nothing was changed.')
+    return ('update' if kind=='newer' else 'import'),report['update_token']
+
+
+def reset_command(args,root):
+    lib.load_app(root,args.package)
+    import android_profiles as profiles
+    def selected(env):
+        belong,_=profiles.managed_profiles_of(profiles.discover(env)[0],lib.marker_id(root),args.package)
+        if args.profile:return [p for p in belong if p['id'] in args.profile]
+        if args.steam:return [p for p in belong if p['launch']=='steam']
+        if args.standalone:return [p for p in belong if p['launch']=='standalone']
+        return belong
+    chosen=selected(profiles.Environment(sizes=False,tools=False))
+    explicit=args.all or args.steam or args.standalone or args.profile
+    if len(chosen)>1 and not explicit:
+        if not sys.stdin.isatty():raise ValueError('Multiple app-data folders exist. Select --steam, --standalone, --all or --profile ID; nothing changed.')
+        print('Steam and standalone launches keep separate app data.')
+        for i,p in enumerate(chosen,1):print(str(i)+': '+p['launch']+' app data — '+p['id']+' — '+p['path'])
+        answer=input('Choose one number, or all (Enter cancels): ').strip()
+        if answer=='all':args.all=True
+        elif answer.isdigit() and 1<=int(answer)<=len(chosen):args.profile=[chosen[int(answer)-1]['id']]
+        else:raise ValueError('Cancelled; nothing changed.')
+    def plan(env):
+        found=selected(env)
+        if not found:raise ValueError('No matching app data. Nothing changed.')
+        if args.profile and set(args.profile)!={p['id'] for p in found}:raise ValueError('A selected app-data folder is not owned by this game')
+        result=profiles.profile_plan(env,found,[p['id'] for p in found],'reset')
+        result.notes.append('Removes saved progress, settings, sign-ins and installed Android app data. Library files, launchers, runtime fingerprint and unrelated shared files are kept. Steam and standalone app data remain separate.')
+        return result
+    return run_plan(args,plan,library_root=root)
+
+
+def menu_command(args):
+    import android_profiles as profiles
+    import lepton_menu as menu
+    configured=lib.configured()
+    if configured is None:raise ValueError('No Android Library configured')
+    root,settings=configured
+    if args.command=='add-to-menu':
+        lib.check_available(root,settings)
+        with profiles.launcher_lock():print(menu.add(root,args.package,args.tool_id,args.dry_run))
+        return 0
+    def plan(env):
+        result=profiles.Plan('remove-from-menu',args.package)
+        record=menu.lookup(settings['id'],args.package)
+        if record:menu.remove_actions(result,record)
+        else:result.notes.append('No managed application-menu entry. Game files and app data are kept.')
+        return result
+    return run_plan(args,plan)
+
+
+CATEGORIES={
+ 'Game management':('install','list','info','run','update','apply','reset','uninstall','reinstall','discard','recover','restore-apk'),
+ 'Steam integration':('add-to-steam','remove-from-steam','shortcuts'),
+ 'Application menu integration':('add-to-menu','remove-from-menu'),
+ 'App data and advanced Android profile management':('retained','profiles'),
+ 'Library and storage management':('init','status','forget','library','containers'),
+ 'Compatibility tool management':('tools',),
+ 'Configuration and diagnostics':('config','inspect','version')}
+class HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    def _format_action(self,action):
+        if isinstance(action,argparse._SubParsersAction) and action.dest=='command':
+            available={a.dest:a for a in action._get_subactions()}
+            return ''.join('  '+label+':\n'+''.join('    '+name.ljust(20)+(available[name].help or '')+'\n' for name in names if name in available)+'\n' for label,names in CATEGORIES.items())
+        return super()._format_action(action)
+
+
+def make_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=HelpFormatter)
+    parser.add_argument('--version', dest='show_version', action='store_true', help='Show the executing management tool version')
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+    version_parser = commands.add_parser('version', help='Show the executing tool version from its bundle metadata')
+    version_parser.add_argument('--verbose', action='store_true', help='Include architecture, image variant, Android/API, tool ID and resolved installation path')
+    retained=commands.add_parser('retained',help='View, recover or deliberately delete retained app data')
+    retained_actions=retained.add_subparsers(dest='action',required=True)
+    for name in ('list','info','recover','remove'):
+        action=retained_actions.add_parser(name)
+        if name!='list':action.add_argument('id')
+        if name in ('list','info'):action.add_argument('--json',action='store_true')
+        else:plan_options(action)
+        if name=='recover':
+            action.add_argument('--tool-id',required=True)
+            action.add_argument('--appid',type=int)
+            action.add_argument('--steam-user')
+            action.add_argument('--steam-library',type=Path)
+    tools = commands.add_parser("tools", help="Installed compatibility tools and default selection")
+    actions = tools.add_subparsers(dest="action", required=True)
+    actions.add_parser("list").add_argument("--json", action="store_true")
+    actions.add_parser("audit")
+    actions.add_parser("default")
+    actions.add_parser("auto-default", help="Refresh the newest valid base management tool (custom fallback if none remains)")
+    actions.add_parser("set-default").add_argument("tool_id")
+    actions.add_parser("choose").add_argument("--dialog", action="store_true")
+    containers = commands.add_parser("containers", help="Inspect and remove stopped Lepton containers only")
+    actions = containers.add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    clean = actions.add_parser("clean")
+    clean.add_argument("--dry-run", action="store_true")
+    clean.add_argument("--yes", action="store_true")
+    shortcuts = commands.add_parser("shortcuts", help="Repair unavailable tools on existing Lepton shortcuts")
+    actions = shortcuts.add_subparsers(dest="action", required=True)
+    actions.add_parser("list")
+    for action in ("set-tool", "remove"):
+        repair = actions.add_parser(action)
+        repair.add_argument("appid", type=int)
+        repair.add_argument("--userdata", help="Steam account ID")
+        if action == "set-tool":
+            repair.add_argument("--tool-id", required=True)
+        repair.add_argument("--dry-run", action="store_true")
+        repair.add_argument("--yes", action="store_true")
     init = commands.add_parser("init", help=f"Choose the library location (default {DEFAULT_LIBRARY})")
     init.add_argument("--path", type=Path)
     init.add_argument("--dry-run", action="store_true")
@@ -657,31 +910,37 @@ def main():
                                   "the library; changes nothing")
     inspect.add_argument("file", type=Path)
     inspect.add_argument("--json", action="store_true")
-    commands.add_parser("list", help="List apps and check their library files").add_argument(
-        "--json", action="store_true", help="Print the apps as JSON")
+    inspect.add_argument("--no-launchers",action="store_true",help="Inspect application/version only; do not query Steam")
+    listing = commands.add_parser("list", help="Games, launchers, Steam/standalone app data and storage usage")
+    listing.add_argument("--details-json",action="store_true",help="Additive game-resource report for management front ends")
+    formats = listing.add_mutually_exclusive_group()
+    formats.add_argument("--json", action="store_true", help="Print the existing JSON interface")
+    formats.add_argument("--tsv", action="store_true", help="Legacy package, label, version and APK tab-separated output")
     commands.add_parser("forget", help="Stop using the configured library; no files are deleted")
     for name in ("install", "update"):
-        action = commands.add_parser(name, help="Copy an APK or APKM into the library" if name == "install" else
-                                     "Stage a newer APK; Android installs it on each profile's next launch")
+        action = commands.add_parser(name, help="Install a new APK/APKM or ask to update its existing package" if name == "install" else
+                                     "Prepare an application update; preserve launchers and app data")
         action.add_argument("file", type=Path)
         action.add_argument("--obb", type=Path, action="append", default=[], help="Add a versioned OBB (repeatable)")
         action.add_argument("--dry-run", action="store_true")
+        action.add_argument("--expect",help="Require the update_token returned by inspect --json")
         if name == "update":
             action.add_argument("--replace-same-version", action="store_true")
         else:
+            action.add_argument("--update",dest="allow_update",action="store_true",help="Explicitly allow an existing package to be updated; preserve launchers and app data")
             action.add_argument("--yes", action="store_true",
                                 help="On first use, set up the default library even if that directory "
                                      "already holds other files (they are kept)")
     for name, description in {
-        "info": "Show versions, staged updates, profiles, Steam shortcuts and shared folders",
-        "run": "Launch in a standalone profile",
-        "apply": "Install a staged update in the standalone profile without opening the app",
+        "info": "Show versions, launchers, Steam/standalone app data and storage",
+        "run": "Launch with separate standalone app data",
+        "apply": "Apply a staged update to standalone app data without opening the game",
         "add-to-steam": "Create a Steam shortcut pointing to the stable library APK",
         "discard": "Drop a staged update; installed apps are not changed",
         "recover": "Finish an interrupted library file transaction",
         "restore-apk": "Make the previous library APK active again (installed apps are not downgraded)",
         "reinstall": "Reinstall the current APK in each profile on its next launch, keeping data",
-        "uninstall": "Remove library files; with options also its profiles, Steam shortcuts and artwork",
+        "uninstall": "Uninstall library files; --remove-launchers removes launchers; --purge also deletes app data",
         "config": "Inspect and edit per-app shared folders",
     }.items():
         action = commands.add_parser(name, help=description)
@@ -696,16 +955,19 @@ def main():
             action.add_argument("--yes", action="store_true", help="Go ahead without asking")
             action.add_argument("--json", action="store_true", help="Print the plan (or result) as JSON")
             action.add_argument("--expect", metavar="DIGEST", help=argparse.SUPPRESS)
+            action.add_argument("--remove-launchers",action="store_true",help="Remove Steam and application-menu launchers, retaining app data unless --purge or --remove-profiles")
             action.add_argument("--remove-profiles", action="store_true",
-                                help="Also delete the app's Android profiles (saves, sign-ins)")
+                                help="Also delete the app's identified Steam and standalone app data")
             action.add_argument("--remove-shortcuts", action="store_true",
                                 help="Also remove Steam shortcuts to the app (Steam must be closed)")
             action.add_argument("--remove-artwork", action="store_true",
                                 help="With --remove-shortcuts: also delete those shortcuts' Steam artwork")
             action.add_argument("--purge", action="store_true",
-                                help="All of the above: reclaim all storage the app uses")
+                                help="Delete app data, library files, managed launchers and artwork; unrelated files and Container Storage are kept")
         if name in {"run", "apply"}:
             action.add_argument("--tool")
+            action.add_argument("--library-path",type=Path,help=argparse.SUPPRESS)
+            action.add_argument("--library-id",help=argparse.SUPPRESS)
             action.add_argument("--data-root", type=Path,
                                 help="Folder holding the app's profile folder (default: the library's "
                                      "compatdata, or an earlier profile of this library in "
@@ -724,6 +986,15 @@ def main():
             add.add_argument("--path", type=Path, required=True)
             add.add_argument("--read-only", action="store_true")
             actions.add_parser("share-remove").add_argument("name")
+    reset=commands.add_parser('reset',help='Reset selected game app data; keep library files and launchers')
+    reset.add_argument('package');choice=reset.add_mutually_exclusive_group()
+    for flag in ('steam','standalone','all'):choice.add_argument('--'+flag,action='store_true')
+    choice.add_argument('--profile',action='append',help='One specific app-data ID (repeatable)')
+    plan_options(reset)
+    menu=commands.add_parser('add-to-menu',help='Add an existing library game to the application menu; no APK copy')
+    menu.add_argument('package');menu.add_argument('--tool-id');menu.add_argument('--dry-run',action='store_true')
+    menu=commands.add_parser('remove-from-menu',help='Remove its application-menu entry; keep game and app data')
+    menu.add_argument('package');plan_options(menu)
     action = commands.add_parser("remove-from-steam", help="Remove the app's Steam shortcuts (Steam must be "
                                  "closed); the app and its profiles are kept")
     action.add_argument("package")
@@ -768,8 +1039,75 @@ def main():
                             help="Also delete Container Storage, which may hold your own files (kept by default)")
         action.add_argument("--keep-shortcuts", action="store_true", help="Keep the apps' Steam shortcuts")
         plan_options(action)
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv=None):
+    argv=list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0]=='__complete':
+        import leptron_completion
+        return leptron_completion.main(make_parser,argv[1:])
+    parser=make_parser()
+    args = parser.parse_args(argv)
     cmd = args.command
+    if args.show_version or cmd == 'version':
+        report_tool_version(getattr(args, 'verbose', False))
+        return 0
+    if cmd is None:
+        parser.error('the following arguments are required: COMMAND')
+    if cmd in {"add-to-menu","remove-from-menu"}:
+        return menu_command(args)
+    if cmd == "retained":
+        return retained_command(args)
+    if cmd == "containers":
+        import lepton_stale_resources as resources
+        if args.action == 'list':
+            print(json.dumps(resources.inventory(), indent=2))
+            return 0
+        return resources.clean(args.dry_run, args.yes)
+    if cmd == "shortcuts":
+        import lepton_tool_health as health
+        if args.action == "list":
+            print(json.dumps(health.audit(), indent=2))
+            return 0
+        return health.change_shortcut(args.appid, getattr(args, 'tool_id', None), args.userdata,
+                                      args.dry_run, args.yes, args.action == 'remove')
+    if cmd == "tools":
+        if args.action == "audit":
+            import lepton_tool_health as health
+            print(json.dumps(health.audit(), indent=2))
+            return 0
+        import lepton_steam
+        manager = lepton_steam.manage_module()
+        if args.action == "list":
+            entries = manager.discover()
+            for entry in entries:
+                entry['problems'] = manager.validation(entry)
+            if args.json:
+                print(json.dumps(entries, indent=2))
+            else:
+                print(tool_blocks(entries))
+            return 0
+        if args.action == "default":
+            key = manager.default_tool()
+            entries = [e for e in manager.valid_installs() if e['id'] == key]
+            if not entries:
+                raise ValueError('No valid default' + (': ' + key if key else ''))
+            print(key)
+            return 0
+        if args.action == "auto-default":
+            manager.reconcile_default(automatic=True)
+            print('Management tool: ' + (manager.default_tool() or 'none'))
+            return 0
+        if args.action == "choose":
+            entry = manager.select_tool(gui=args.dialog, force=True)
+            if entry is None:
+                return 1
+            print(entry['id'])
+            return 0
+        manager.select_management(args.tool_id)
+        print('Management tool: ' + args.tool_id)
+        return 0
     if cmd == "profiles":
         return profiles_command(args)
     if cmd == "library":
@@ -781,7 +1119,7 @@ def main():
             return 0
         return print_status(lib.configured())
     if cmd == "inspect":
-        report = inspect_report(args.file)
+        report = inspect_report(args.file,launchers=not args.no_launchers)
         print(json.dumps(report, indent=4)) if args.json else print_inspect(report)
         return 0
     if cmd == "forget":
@@ -808,19 +1146,29 @@ def main():
         return 0
     if cmd == "install":
         root = library_for_import(dry_run, args.yes)
+    elif cmd in {'run','apply'} and args.library_path is not None:
+        root=args.library_path
+        lib.check_available(root,{'id':args.library_id})
     else:
         root = lib.library()
         if root is None:
             raise ValueError("No Android Library is configured. Install an APK, or run leptron init.")
     if cmd in {"install", "update"}:
+        mode='update';expected=getattr(args,'expect',None)
+        if cmd=='install':
+            proposal=install_proposal(args)
+            if proposal is None:return 0
+            mode,expected=proposal
         directory, config, apk, staged = lib.import_app(
-            root, args.file, mode="update" if cmd == "update" else "import",
+            root, args.file, mode=mode,expected=expected,
             replace=getattr(args, "replace_same_version", False), obbs=args.obb, dry_run=dry_run)
         package = config["package"]
         if staged:
-            print(f"{'Would stage' if dry_run else 'Staged'} {package} {version(config)}. The library keeps "
+            print(f"{'Would prepare update for' if dry_run else 'Update prepared for'} {package} {version(config)}. The library keeps "
                   f"the current APK until Android accepts the update.")
-            print(f"Android installs it when a profile next launches, or now with leptron apply {package}.")
+            print(f"Android installs it when app data next launches, or now with leptron apply {package}.")
+        elif mode=="update":
+            print(f"{package} {version(config)} is already installed; launchers and app data were kept.")
         else:
             print(f"{'Would store' if dry_run else 'Library APK'} {apk} ({version(config)})")
             if config["name"] == package:
@@ -828,6 +1176,8 @@ def main():
                       "you pass --name.")
             print(f"Next: leptron add-to-steam {package}, or leptron run {package}")
         return 0
+    if cmd == "reset":
+        return reset_command(args,root)
     if cmd == "uninstall":
         return uninstall_command(args, root)
     if cmd == "remove-from-steam":
@@ -835,9 +1185,14 @@ def main():
     exclusive = (cmd in {"recover", "reinstall", "restore-apk", "config", "discard"} and not dry_run
                  and getattr(args, "action", "") != "show")
     with lib.lock(root, exclusive):
+        if cmd == 'list' and args.details_json:
+            import lepton_games
+            print(json.dumps(lepton_games.inventory(root),indent=2));return 0
         if cmd == "list" and args.json:
             print(json.dumps({"schema_version": 1, "library": str(root), "apps": apps_report(root)}, indent=4))
             return 0
+        if cmd == "list" and not args.tsv:
+            return application_table(root)
         if cmd == "list":
             failed = False
             for directory in lib.app_entries(root):
@@ -866,6 +1221,9 @@ def main():
             if args.json:
                 print(json.dumps(report, indent=4))
             else:
+                import lepton_games
+                current=next(a for a in lepton_games.inventory(root)["apps"] if a["package"]==args.package)
+                print(lepton_games.describe(current)+"\n")
                 print_info(report)
         elif cmd == "discard":
             candidate = lib.load_candidate(directory, config)
@@ -899,7 +1257,15 @@ def main():
                 args.data_root, note = standalone_data_root(root, args.package)
                 if note:
                     print(note, file=sys.stderr)
+            if cmd in {'run','apply'}:
+                import lepton_retention
+                retained=lepton_retention.find(Path(args.data_root)/args.package)
+                if retained and retained.get('recovery_state')!='active':
+                    raise ValueError('Standalone app data is deliberately retained. Recover it first with leptron retained recover '+retained['id']+' --tool-id ID. Required runtime fingerprint: '+str(retained['fingerprint']))
             tool = lib.TOOLS / ("lepton-play" if cmd in {"apply", "run"} else "lepton-add-game")
+            if cmd in {'run','apply'} and args.tool:
+                runtime_helper=Path(args.tool).expanduser()/'compat_tool/tools/lepton-play'
+                if runtime_helper.is_file():tool=runtime_helper
             interpreter = sys.executable if cmd == "add-to-steam" else "bash"
             argv = [interpreter, str(tool), str(apk)]
             for option in ("tool", "data_root", "tool_id", "userdata", "name", "shared_folders"):

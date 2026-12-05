@@ -25,6 +25,12 @@ printf 'test-radv\n' > "$stage/compat_tool/images/rootfs/vendor/lib64/hw/vulkan.
 printf '#!/bin/sh\n' > "$stage/compat_tool/images/rootfs_overlay/system/bin/binderfs-ensure"
 chmod +x "$stage/compat_tool/images/rootfs_overlay/system/bin/binderfs-ensure"
 printf '<packages/>\n' > "$stage/compat_tool/sysbake/system/packages.xml"
+# Complete platform metadata is required before selecting a default tool.
+for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
+    mkdir -p "$stage/compat_tool/$(dirname "$fixture_file")"
+    [[ -f "$stage/compat_tool/$fixture_file" ]] || printf 'fixture\n' > "$stage/compat_tool/$fixture_file"
+done
+
 # A host-local marker in a reused stage must not leak into a Deck bundle.
 printf '%s\n' local-desktop > "$stage/compat_tool/install-profile"
 printf '# file: sysbake/system/packages.xml\nuser.fake=0x31\n' > "$stage/compat_tool/sysbake.xattrs"
@@ -82,7 +88,7 @@ grep -qx local-desktop "$dest/compat_tool/install-profile"
 [[ -x "$dest/compat_tool/tools/lepton-direct-wayland" ]]
 ! tar -tzf "$out/lepton-x86_64-local.tar.gz" | grep -q '/install-profile$'
 grep -Fq "\"$dest/compat_tool\"" "$home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_local.vdf"
-grep -Fqx "Exec=\"$home/.local/share/lepton-commands/lepton-add-game-gui\"" "$home/.local/share/applications/lepton-x86_64-add-game.desktop"
+grep -Fqx "Exec=\"$home/.local/share/lepton-commands/lepton-desktop-launch\" \"$home/.local/share/lepton-commands/lepton-add-game-gui\"" "$home/.local/share/applications/lepton-x86_64-add-game.desktop"
 # The existing bundle is reused; installing again needs --replace.
 if local_install --execute; then fail 'overwrote an existing install'; fi
 grep -q 'Using existing bundle' "$work/out" && grep -q -- '--replace' "$work/out"

@@ -93,3 +93,9 @@ ok XDG_CURRENT_DESKTOP=
 # Several problems are all reported, not just the first.
 refused '2 requirement(s) missing' LEPTON_HOST_FILESYSTEMS="$work/no-binder" HOME="$work/empty-home"
 echo 'PASS: host check: complete Deck, each missing requirement, dialogs, Flatpak/missing Steam, non-AMD warning, desktops'
+
+# The documented minimum stays 3.9; older interpreters receive an actionable error.
+stub old-python python3
+printf '#!/bin/sh\nexit 1\n' > "$work/old-python/python3"
+if host PATH="$work/old-python:$work/all:$work/base"; then fail 'old Python accepted'; fi
+grep -q 'Python 3.9 or newer is required' "$work/out"

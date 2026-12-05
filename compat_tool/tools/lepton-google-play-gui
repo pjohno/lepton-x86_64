@@ -181,6 +181,8 @@ if [[ "$APPID" != - ]]; then
 fi
 
 # Validate before asking the user to close Steam (a dry run reads only).
+tool_id="$(python3 "$TOOLS/lepton-manage-installs" --choose-tool --dialog --capability gapps)" || exit 0
+USER_ARGS+=(--tool-id "$tool_id")
 check="$(add_game --dry-run 2>&1)" || fail_box "Cannot add Google Play to Steam:
 
 $check"

@@ -49,7 +49,11 @@ if [[ "$INSTALL_PROFILE" == steamos ]]; then
     have gamescope && pass 'Gamescope' || need 'Gamescope is not installed (package "gamescope")'
 fi
 have setfattr && pass 'setfattr (extended attributes)' || need 'setfattr is not installed (package "attr")'
-have python3 && pass 'Python 3' || need 'Python 3 is not installed (python3)'
+if have python3; then
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' && pass 'Python 3.9 or newer' || need 'Python 3.9 or newer is required'
+else
+    need 'Python 3.9 or newer is not installed (python3)'
+fi
 if have zenity || have kdialog; then
     pass 'Dialogs (zenity or kdialog)'
 else

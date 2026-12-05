@@ -36,7 +36,7 @@ import urllib.request
 
 # Raise when this file changes, so installers only ever replace the installed
 # copy (~/.local/share/lepton-release-manager) with the same or a newer one.
-MANAGER_VERSION = 4
+MANAGER_VERSION = 9
 
 REPO = "pjohno/lepton-x86_64"
 API = "https://api.github.com/repos/%s/releases?per_page=100" % REPO
@@ -694,6 +694,7 @@ class _Progress:
             self.proc = subprocess.Popen(["zenity", "--progress", "--title=" + TITLE, "--text=" + self.text,
                                           "--percentage=0", "--auto-close", "--width=520"],
                                          stdin=subprocess.PIPE, text=True, stderr=subprocess.DEVNULL)
+            os.set_blocking(self.proc.stdin.fileno(), False)
         elif self.ui.tool == "kdialog":
             subprocess.run(["kdialog", "--title", TITLE, "--passivepopup", self.text + " ...", "10"],
                            stderr=subprocess.DEVNULL)
@@ -711,17 +712,25 @@ class _Progress:
                 self.proc.stdin.write("%d\n# %s: %.0f of %.0f MiB\n" % (
                     min(percent, 99), self.text, done / 1048576, total / 1048576))
                 self.proc.stdin.flush()
-            except BrokenPipeError:
+            except (BrokenPipeError, BlockingIOError):
                 raise Cancelled() from None
 
     def __exit__(self, *exc):
         if self.proc:
             try:
                 self.proc.stdin.write("100\n")
-                self.proc.stdin.close()
-            except (BrokenPipeError, OSError):
+            except OSError:
                 pass
-            self.proc.wait()
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+            self.proc.stdin = None
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
         return False
 
 

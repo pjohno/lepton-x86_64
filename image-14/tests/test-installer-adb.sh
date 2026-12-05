@@ -30,8 +30,14 @@ make_bundle() {
         "$payload/tools/bin" "$out"
     printf '#!/bin/sh\n' > "$payload/compat_tool/lepton"; chmod 755 "$payload/compat_tool/lepton"
     printf '<packages/>\n' > "$payload/compat_tool/sysbake/system/packages.xml"
+# Complete platform metadata is required before selecting a default tool.
+for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
+    mkdir -p "$payload/compat_tool/$(dirname "$fixture_file")"
+    [[ -f "$payload/compat_tool/$fixture_file" ]] || printf 'fixture\n' > "$payload/compat_tool/$fixture_file"
+done
+
     printf '#!/bin/sh\n' > "$payload/tools/bin/inotifywait"
-    cp "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
+    cp "$repo/compat_tool/tools/lepton-desktop-launch" "$repo/compat_tool/tools/lepton_steam.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
         "$payload/compat_tool/tools/"
     printf '{"format_version": 2, "bundle_id": "%s", "tool_id": "lepton_x86_64_%s", "display_name": "Lepton %s",
  "install_directory": "lepton_x86_64_%s", "gapps": false, "ndk": false}\n' "$id" "$id" "$id" "$id" > "$payload/BUNDLE.json"

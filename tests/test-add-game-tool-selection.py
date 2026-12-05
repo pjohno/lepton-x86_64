@@ -5,6 +5,8 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
+import os
 import shlex
 from pathlib import Path
 import sys
@@ -20,13 +22,19 @@ class ToolSelectionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        (self.root / "home").mkdir()
         loader = importlib.machinery.SourceFileLoader('lepton_add_game_test', str(SCRIPT))
         self.module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         # Never read this computer's own Lepton installs (~/.config/lepton-x86_64).
-        with patch.dict('os.environ', {'HOME': str(self.root / 'home'),
+        with patch.dict('os.environ', {'HOME': str(self.root / 'home'), 'XDG_RUNTIME_DIR': str(self.root / 'runtime'),
                                        'XDG_CONFIG_HOME': str(self.root / 'home/.config')}):
             loader.exec_module(self.module)
         self.module.STEAM = self.root / 'Steam'
+        environment = patch.dict(os.environ, {'HOME': str(self.root / 'home'), 'XDG_RUNTIME_DIR': str(self.root / 'runtime'),
+            'XDG_CONFIG_HOME': str(self.root / 'home/.config'),
+            'XDG_DATA_HOME': str(self.root / 'home/.local/share'), 'LEPTON_STEAM_ROOT': str(self.module.STEAM)})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.module.INSTALL = self.root / 'standard'
         self.alt = self.root / 'ndk'
         for location, tool in [(self.module.INSTALL, self.module.TOOL), (self.alt, 'lepton_ndk_x86_64_dev')]:
@@ -35,7 +43,15 @@ class ToolSelectionTests(unittest.TestCase):
             bridge.touch()
             registration = self.module.STEAM / 'compatibilitytools.d' / (tool + '.vdf')
             registration.parent.mkdir(parents=True, exist_ok=True)
-            registration.write_text('"install_path" "' + str(location / 'compat_tool') + '"\n')
+            registration.write_text('"compatibilitytools" { "compat_tools" { "%s" { "install_path" "%s" } } }' % (tool, location / 'compat_tool'))
+            (location / 'BUNDLE.json').write_text(json.dumps(dict(tool_id=tool, gapps=False)))
+            for name in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/tools/leptron',
+                         'compat_tool/tools/lepton-add-game', 'compat_tool/images/rootfs/system/build.prop',
+                         'compat_tool/images/rootfs/vendor/build.prop', 'compat_tool/images/rootfs/system/framework/services.jar',
+                         'compat_tool/sysbake/system/packages.xml'):
+                path = location / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
         self.user = self.module.STEAM / 'userdata/123/config'
         self.user.mkdir(parents=True)
         self.config = self.module.STEAM / 'config/config.vdf'
@@ -53,6 +69,25 @@ class ToolSelectionTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()):
             self.module.main()
 
+    def test_mapping_comments_and_quoted_braces_preserve_unrelated_bytes(self):
+        original = '// "CompatToolMapping" { ignored }\n"CompatToolMapping" // { comment brace\n{ "111" { "name" "keep } { \\\"quoted\\\"" } }'
+        self.config.write_text(original)
+        planned, snapshot = self.module.mapped_config(self.config, 3000000001, [])
+        self.assertEqual(snapshot, original.encode())
+        self.assertIn(b'// "CompatToolMapping" { ignored }', planned)
+        self.assertIn(b'"111" { "name" "keep } { \\\"quoted\\\"" }', planned)
+        self.assertIn(b'"3000000001"', planned)
+
+    def test_config_change_after_plan_is_refused(self):
+        planned = self.module.mapped_config(self.config, 3000000001, [])
+        changed = b'"CompatToolMapping" { "111" { "name" "user-setting" } }'
+        self.config.write_bytes(changed)
+        shortcuts = self.user / 'shortcuts.vdf'
+        with patch.object(self.module, 'steam_running', return_value=False), self.assertRaisesRegex(ValueError, 'Steam config changed'):
+            self.module.write_steam_files(shortcuts, b'', b'new shortcut', self.config, planned)
+        self.assertEqual(self.config.read_bytes(), changed)
+        self.assertFalse(shortcuts.exists())
+
     def test_default_dry_run_does_not_write(self):
         original = self.config.read_bytes()
         self.run_main('--dry-run')
@@ -68,7 +103,7 @@ class ToolSelectionTests(unittest.TestCase):
 
     def test_alternate_tool_requires_explicit_install(self):
         with self.assertRaisesRegex(ValueError, '--install-dir is required'):
-            self.run_main('--tool-id', 'lepton_ndk_x86_64_dev')
+            self.run_main('--tool-id', 'lepton_unavailable')
 
     def test_registration_mismatch_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'does not match'):
@@ -377,7 +412,7 @@ class ToolSelectionTests(unittest.TestCase):
         self.run_main('--userdata', str(second))
         after = self.snapshot()
         changed = {key for key in after if before.get(key) != after[key]}
-        self.assertEqual(changed, {'userdata/456/config/shortcuts.vdf', 'config/config.vdf'})
+        self.assertEqual(changed, {'userdata/456/config/shortcuts.vdf', 'config/config.vdf', 'config/config.vdf.leptron-backup'})
         entries, _, _ = self.module.read_binary((second / 'config/shortcuts.vdf').read_bytes())
         self.assertEqual(entries['0']['appid'], self.appid())
         self.assertIn('"%d"' % self.appid(), self.config.read_text())
@@ -449,14 +484,14 @@ class ToolSelectionTests(unittest.TestCase):
     def test_a_library_apk_needs_no_flag(self):
         import android_library
         self.unmanaged = ()
-        with patch.dict('os.environ', {'HOME': str(self.root / 'home'),
+        with patch.dict('os.environ', {'HOME': str(self.root / 'home'), 'XDG_RUNTIME_DIR': str(self.root / 'runtime'),
                                        'XDG_CONFIG_HOME': str(self.root / 'home/.config')}):
             root = android_library.initialize(self.root / 'Library')
             app = root / 'org.example.game'
             app.mkdir()
             self.apk = app / 'org.example.game.apk'
             self.apk.touch()
-            self.run_main('--name', 'Library Game')
+            self.run_main('--name', 'Library Game', '--tool-id', self.module.TOOL)
             # A file elsewhere in the library folder is not a library app.
             self.apk = root / 'loose.apk'
             self.apk.touch()

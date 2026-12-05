@@ -22,9 +22,21 @@ compat_tool.tar.zst
 # Local build environment (machine-specific)
 /.build-env
 
+# Local bundles (machine-specific)
+/bundles/
+
+# Some release logs and readmes (machine-specific)
+/release/
+
 # Local Android application test files (never distribute APKs in this repository).
 /apks/
 
 # Python test/import caches
 __pycache__/
 *.pyc
+
+# Historical source-worktree transfer archives stay local.
+/release/*/handoff-worktree.tar.gz*
+
+# Local development handovers
+HANDOFF-*.txt

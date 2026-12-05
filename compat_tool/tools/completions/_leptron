@@ -1,0 +1,15 @@
+#compdef leptron
+# LEPTRON_COMPLETION=1
+_leptron() {
+    local -a suggestions
+    suggestions=("${(@f)$(command leptron __complete "${(@Q)words[@]:1:$((CURRENT-1))}" 2>/dev/null)}")
+    local item
+    local -a directories values
+    for item in "${suggestions[@]}"; do
+        if [[ $item == */ ]]; then directories+=("$item"); else values+=("$item"); fi
+    done
+    (( ${#directories} )) && compadd -S '' -a directories
+    (( ${#values} )) && compadd -a values
+    return 0
+}
+_leptron "$@"

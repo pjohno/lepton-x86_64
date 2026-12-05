@@ -93,6 +93,12 @@ def provenance_lines(data):
 
 def compare(old_path, new_path):
     old, new = L.ArchiveScan(old_path), L.ArchiveScan(new_path)
+    overlay_prefix = 'compat_tool/images/rootfs_overlay/'
+    overlays = [{k[len(overlay_prefix):]: v for k, v in scan.other.items() if k.startswith(overlay_prefix)}
+                for scan in (old, new)]
+    overlay = compare_trees(*overlays)
+    if not any(overlays):
+        overlay['identical'] = True  # old archives without a separate overlay
     meta = {}
     for side, scan in (('old', old), ('new', new)):
         try:
@@ -149,6 +155,7 @@ def compare(old_path, new_path):
         old=dict(archive=str(old_path), sha256=old.sha256, bundle=meta['old']),
         new=dict(archive=str(new_path), sha256=new.sha256, bundle=meta['new']),
         android_rootfs=compare_trees(old.rootfs, new.rootfs),
+        image_overlay=overlay,
         sysbake=dict(compare_trees(old.sysbake, new.sysbake), registered_packages=packages),
         sysbake_xattrs=compare_xattrs(old.files.get(L.XATTRS), new.files.get(L.XATTRS)),
         fingerprint=fingerprint,
@@ -158,11 +165,12 @@ def compare(old_path, new_path):
                       image_provenance=('absent' if image['old'] is None and image['new'] is None else
                                         'identical' if image['old'] == image['new'] else 'different')),
         other_files=others)
-    runtime = all(report[key]['identical'] for key in ('android_rootfs', 'sysbake', 'sysbake_xattrs', 'fingerprint'))
+    runtime = all(report[key]['identical'] for key in ('android_rootfs', 'image_overlay', 'sysbake', 'sysbake_xattrs', 'fingerprint'))
     outside = (not others['identical'] or bool(bundle_changes) or
                report['metadata']['provenance']['old'] != report['metadata']['provenance']['new'])
     report['summary'] = dict(
         android_rootfs_identical=report['android_rootfs']['identical'],
+        image_overlay_identical=overlay['identical'],
         sysbake_identical=report['sysbake']['identical'],
         sysbake_xattrs_identical=report['sysbake_xattrs']['identical'],
         fingerprint_inputs_identical=fingerprint['identical'],
@@ -212,6 +220,7 @@ def human(report, limit):
         out.append(f"       bundle {bundle.get('bundle_id', '?')}, tool {bundle.get('tool_id', '?')}")
     out.append('')
     out += tree_text('Android rootfs', report['android_rootfs'], limit)
+    out += tree_text('Image overlay', report['image_overlay'], limit)
     out += tree_text('Sysbake', report['sysbake'], limit)
     reg = report['sysbake']['registered_packages']
     if reg['old_count'] is not None and reg['new_count'] is not None:

@@ -466,7 +466,7 @@ class LibraryTests(LibraryCase):
         self.install(self.apk("game.apk"))
         self.mounted(card)
         before = self.snapshot(card)
-        self.assertIn(package, self.cli("list").stdout)
+        self.assertIn(package, self.cli("list", "--tsv").stdout)
         self.assertIn("(available)", self.cli("status").stdout)
         self.assertEqual(json.loads(self.cli("init", "--path", str(card), "--json").stdout)["state"], "library")
         self.assertIn("Stopped using", self.cli("forget").stdout)
@@ -484,7 +484,7 @@ class LibraryTests(LibraryCase):
         (self.root / "my.settings/config.json").write_text('{"theme": "dark"}')
         (self.root / "org.elsewhere.app").symlink_to(self.home)
         (self.root / "Steam.Games").mkdir()
-        listed = self.cli("list")
+        listed = self.cli("list", "--tsv")
         self.assertEqual([line.split("\t")[0] for line in listed.stdout.splitlines()], [package])
         self.assertEqual(listed.stderr, "")
         status = self.cli("status")
@@ -508,7 +508,7 @@ class LibraryTests(LibraryCase):
         for name, make in damaged.items():
             (self.root / name).mkdir()
             make(self.root / name)
-        listed = self.cli("list", check=False)
+        listed = self.cli("list", "--tsv", check=False)
         self.assertEqual(listed.returncode, 1)
         self.assertEqual([line.split("\t")[0] for line in listed.stdout.splitlines()], [package])
         errors = {line.split("\t")[0] for line in listed.stderr.splitlines() if "\tERROR " in line}
@@ -707,9 +707,17 @@ class LibraryTests(LibraryCase):
         steam, install = self.home / "Steam", self.home / "tool"
         (install / "compat_tool/tools").mkdir(parents=True)
         (install / "compat_tool/tools/lepton-gamescope-bridge").touch()
+        (install / 'BUNDLE.json').write_text(json.dumps(dict(tool_id='lepton_test', gapps=False)))
+        for name in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/tools/leptron',
+                     'compat_tool/tools/lepton-add-game', 'compat_tool/images/rootfs/system/build.prop',
+                     'compat_tool/images/rootfs/vendor/build.prop', 'compat_tool/images/rootfs/system/framework/services.jar',
+                     'compat_tool/sysbake/system/packages.xml'):
+            path = install / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
         (steam / "compatibilitytools.d").mkdir(parents=True)
         (steam / "compatibilitytools.d/lepton_test.vdf").write_text(
-            f'"compatibilitytools"\n{{\n "install_path" "{install}/compat_tool"\n}}\n')
+            f'"compatibilitytools" {{ "compat_tools" {{ "lepton_test" {{ "install_path" "{install}/compat_tool" }} }} }}')
         (steam / "config").mkdir()
         (steam / "config/config.vdf").write_text('"CompatToolMapping"\n{\n}\n')
         (steam / "config/loginusers.vdf").write_text(
@@ -726,25 +734,25 @@ class LibraryTests(LibraryCase):
 
         before = snapshot()
         with patch.dict(os.environ, {"LEPTON_STEAM_ROOT": str(steam)}):
-            refused = self.cli("add-to-steam", package, check=False)
+            refused = self.cli("add-to-steam", package, "--tool-id", "lepton_test", check=False)
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("Found 2 Steam accounts; choose the one to add the shortcut to with --userdata",
                           refused.stderr)
             self.assertIn(f"--userdata {first}   Steam account ID 123", refused.stderr)
             self.assertIn(f"--userdata {second}   Player Two (account ID 456)", refused.stderr)
-            gone = self.cli("add-to-steam", package, "--userdata", str(steam / "userdata/999"), check=False)
+            gone = self.cli("add-to-steam", package, "--tool-id", "lepton_test", "--userdata", str(steam / "userdata/999"), check=False)
             self.assertNotEqual(gone.returncode, 0)
             self.assertIn("is not one of this Steam's accounts", gone.stderr)
-            checked = self.cli("add-to-steam", package, "--userdata", str(second), "--dry-run")
+            checked = self.cli("add-to-steam", package, "--tool-id", "lepton_test", "--userdata", str(second), "--dry-run")
             self.assertIn("PASS", checked.stdout)
             self.assertEqual(snapshot(), before)
             import lepton_steam
             if lepton_steam.steam_running():
                 self.skipTest("Steam is running on this computer; the change itself is covered by "
                               "test-add-game-tool-selection.py")
-            self.cli("add-to-steam", package, "--userdata", str(second))
+            self.cli("add-to-steam", package, "--tool-id", "lepton_test", "--userdata", str(second))
         changed = {key for key, value in snapshot().items() if before.get(key) != value}
-        self.assertEqual(changed, {"userdata/456/config/shortcuts.vdf", "config/config.vdf"})
+        self.assertEqual(changed, {"userdata/456/config/shortcuts.vdf", "config/config.vdf", "config/config.vdf.leptron-backup"})
         shortcut = lib.load_app(self.root, package)[2]
         entries = list(lepton_steam.read_binary((second / "config/shortcuts.vdf").read_bytes())[0].values())
         self.assertEqual([(e["AppName"], e["Exe"]) for e in entries], [(package, f'"{shortcut}"')])
@@ -1026,7 +1034,7 @@ class ChecksumTests(LibraryCase):
                     self.install(source)
                 self.assertEqual(self.library_files(), before)
                 self.assertEqual(lib.app_entries(self.root), [])
-        self.assertNotIn(package, self.cli("list").stdout)
+        self.assertNotIn(package, self.cli("list", "--tsv").stdout)
         # The command line reports a bad file without a traceback and adds nothing.
         result = self.cli("install", str(damaged), check=False)
         self.assertNotEqual(result.returncode, 0)
@@ -1323,9 +1331,9 @@ with open(os.environ["RECORD"], "a") as log:
     log.write(json.dumps(dict(tool=os.environ.get("TOOL") or os.path.basename(sys.argv[0]), argv=sys.argv[1:],
                               apply_only=os.environ.get("LEPTON_LIBRARY_APPLY_ONLY"))) + "\n")
 '''
-COMMANDS = {"init", "status", "inspect", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
+COMMANDS = {"version", "tools", "shortcuts", "containers", "init", "status", "inspect", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
             "discard", "recover", "restore-apk", "reinstall", "uninstall", "config", "profiles", "library",
-            "remove-from-steam"}
+            "remove-from-steam", "retained", "reset", "add-to-menu", "remove-from-menu"}
 
 
 class CommandTests(LibraryCase):
@@ -1337,7 +1345,7 @@ class CommandTests(LibraryCase):
         self.addCleanup(install.cleanup)
         self.tools = Path(install.name) / "compat_tool/tools"
         self.tools.mkdir(parents=True)
-        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_steam.py", "lepton-manage-installs"):
+        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs"):
             (self.tools / name).write_bytes((tools / name).read_bytes())
             (self.tools / name).chmod(0o755)
         # lepton-play runs under bash and lepton-add-game under Python; both record their arguments.

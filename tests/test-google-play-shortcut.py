@@ -38,7 +38,7 @@ class GooglePlayShortcutTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.home = self.root / 'home'
-        self.env = patch.dict(os.environ, {'HOME': str(self.home),
+        self.env = patch.dict(os.environ, {'HOME': str(self.home), 'XDG_RUNTIME_DIR': str(self.root / 'runtime'),
                                            'XDG_CONFIG_HOME': str(self.home / '.config'),
                                            'XDG_DATA_HOME': str(self.root / 'elsewhere')})
         self.env.start()
@@ -70,10 +70,22 @@ class GooglePlayShortcutTests(unittest.TestCase):
             (location / GMS).touch()
         registration = self.root / 'Steam/compatibilitytools.d' / (tool + '.vdf')
         registration.parent.mkdir(parents=True, exist_ok=True)
-        registration.write_text('"install_path" "' + str(location / 'compat_tool') + '"\n')
+        registration.write_text('"compatibilitytools" { "compat_tools" { "%s" { "install_path" "%s" } } }' % (tool, location / 'compat_tool'))
+        import json
+        (location / 'BUNDLE.json').write_text(json.dumps(dict(tool_id=tool, gapps=gapps)))
+        for name in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/tools/leptron',
+                     'compat_tool/tools/lepton-add-game', 'compat_tool/images/rootfs/system/build.prop',
+                     'compat_tool/images/rootfs/vendor/build.prop', 'compat_tool/images/rootfs/system/framework/services.jar',
+                     'compat_tool/sysbake/system/packages.xml'):
+            path = location / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
 
     def run_tool(self, *args):
         out = io.StringIO()
+        # Existing writer tests supply an explicit noninteractive selection.
+        if '--tool-id' not in args:
+            args = (*args, '--tool-id', self.module.TOOL)
         with patch.object(sys, 'argv', [str(SCRIPT), *args]), \
              patch.object(self.module, 'steam_running', return_value=self.steam_running), \
              patch.object(self.module, 'manage_module', side_effect=self.real_manage()), \
@@ -131,7 +143,7 @@ class GooglePlayShortcutTests(unittest.TestCase):
 
     def test_non_gapps_tool_is_rejected_without_changes(self):
         before = self.snapshot()
-        with self.assertRaisesRegex(ValueError, 'no Google services'):
+        with self.assertRaisesRegex(ValueError, 'No Lepton install'):
             self.run_tool('--google-play', '--tool-id', 'lepton_plain_x86_64', '--install-dir', str(self.plain))
         self.assertEqual(self.snapshot(), before)
         self.assertFalse(self.target.exists())
@@ -154,11 +166,14 @@ class GooglePlayShortcutTests(unittest.TestCase):
     def test_self_contained_layout_needs_no_launch_options(self):
         tool = 'lepton_sc_x86_64'
         location = self.steam / 'compatibilitytools.d/lepton-sc'
-        (location / 'compat_tool/tools').mkdir(parents=True)
+        self.legacy_tool(location, tool, gapps=True)
+        (location / 'toolmanifest.vdf').touch()
+        (location / 'lepton-x86_64-entry').touch()
+        (self.steam / 'compatibilitytools.d' / (tool + '.vdf')).unlink()
         (location / 'compat_tool/tools/lepton-gamescope-bridge').touch()
         (location / 'compat_tool/lepton-x86_64-entry').touch()
         (location / 'compat_tool/toolmanifest.vdf').write_text('"commandline" "/compat_tool/lepton-x86_64-entry %verb% --"\n')
-        (location / GMS).parent.mkdir(parents=True)
+        (location / GMS).parent.mkdir(parents=True, exist_ok=True)
         (location / GMS).touch()
         (location / 'compatibilitytool.vdf').write_text(
             '"compatibilitytools"\n{\n "compat_tools"\n {\n  "%s"\n  {\n   "install_path" "."\n  }\n }\n}\n' % tool)

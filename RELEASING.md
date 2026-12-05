@@ -369,3 +369,81 @@ everything else. **Leptron: Manage Installs** never removes it.
 | `The existing draft targets …` | Delete the draft on GitHub (or fix its target) and run `--execute` again |
 | `differs … --replace-draft-assets` | A file of the draft is incomplete or different; run `--execute --replace-draft-assets` |
 | `already published` | Published releases are final; release a new version |
+
+## Maintenance release policy
+
+`v0.n.0` changes the Android platform, rootfs or sysbake. `v0.n.m` updates host
+compatibility tools while preserving profiles for the corresponding image
+variant. `v0.n.m-beta.N` stabilises that release; the unsuffixed version follows
+successful testing. There is no requirement to publish stable v0.4.0 first.
+Never make different image variants appear compatible by changing fingerprint
+validation. Test each variant independently and test both directions with data.
+
+## Bundle-to-bundle maintenance packaging
+
+For v0.4.x, the dedicated entry point below can consume an original verified
+published bundle without a complete build stage or AOSP checkout. Do not use
+an extracted bundle as a build stage: the ordinary stage packager normalises
+ownership, filters SELinux xattr records and expects stage assets. Maintenance
+packaging instead streams the archive and retains every unchanged tar entry's
+content and metadata, including numeric owners, permission bits, symlink and
+hardlink targets and PAX records. Android is never extracted or executed.
+`sysbake.xattrs` is copied verbatim, without filtering or regeneration.
+
+Required inputs are the original published archive, its previously verified
+platform baseline JSON, and this host source checkout. Compiled host helpers
+already present in the published bundle are retained. Stage-only ADB, image
+build inputs, a sysbake workspace and the AOSP tree are unnecessary. A missing
+input or differing baseline is an error; never regenerate Android to resolve it.
+
+From a reviewed source commit, run preflight (default is read-only):
+
+```bash
+python3 image-14/scripts/internal/package-maintenance-bundle.py \
+  --source bundles/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  --baseline maintenance/v0.4.1-beta.1/platform-before.json \
+  --bundle-id v0.4.1-beta.1 \
+  --output bundles/candidates/lepton-x86_64-v0.4.1-beta.1.tar.gz
+```
+
+After source tests pass, repeat with `--execute`. Use a fresh candidate output
+directory. The command never overwrites an archive, installer or checksum.
+It creates a private temporary candidate on the output filesystem; unchanged
+Android payloads never share writable filesystem hardlinks with the original.
+The original archive is read-only input and its SHA256 is checked again after
+packaging. Output publication uses exclusive links from the private temporary
+files; these links never reference the source archive.
+
+The explicit `HOST_FILES` allowlist replaces only the changed host management
+files. Host management documentation, `BUNDLE.json`, installation instructions
+and `tools/MAINTENANCE-PROVENANCE.json` are updated. The original bundle
+provenance is retained as `tools/BASE-BUNDLE-PROVENANCE.txt`, while the normal
+`tools/BUNDLE-PROVENANCE.txt` records the maintenance source commit. Other host files and compiled
+helpers remain from the original release. Future patches must review and test
+changes to this allowlist. Provenance records the checkout commit and individual
+replacement file hashes; the original image/build provenance remains intact.
+
+Before publication, packaging compares the source archive with the recorded
+rootfs, overlay, sysbake, xattr digests and runtime fingerprint. It then compares
+the candidate platform trees, raw xattrs, fingerprint and unchanged tar metadata
+with the source, and rechecks the source archive hash. It generates a versioned
+installer from the current template and a SHA256 manifest covering both files.
+Verify the manifest and archive independently:
+
+```bash
+(cd bundles/candidates && sha256sum -c lepton-x86_64-v0.4.1-beta.1.tar.gz.sha256)
+gzip -t bundles/candidates/lepton-x86_64-v0.4.1-beta.1.tar.gz
+python3 compat_tool/tools/lepton-compare-bundles \
+  bundles/lepton-x86_64-v0.4.0-beta.1.tar.gz \
+  bundles/candidates/lepton-x86_64-v0.4.1-beta.1.tar.gz --json -
+```
+
+Gzip headers and new tar entries use fixed timestamps, making output repeatable
+for identical source archive, replacement files and checkout commit. Existing
+archive timestamps remain unchanged. Candidate artifacts are unsigned local
+outputs; packaging does not publish, push, deploy or boot Android. Run the full
+host workflow suite and the release-specific manual acceptance checklist. A
+matching fingerprint establishes platform identity; it does not replace actual
+bidirectional Android profile testing. Custom GApps/NDK/Widevine variants require
+their own verified archive and independent baseline; only standard v0.4.0-beta.1
+was available for this candidate.

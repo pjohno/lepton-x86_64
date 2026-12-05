@@ -38,9 +38,15 @@ class Home(unittest.TestCase):
         self.steam.mkdir(parents=True)
         env = {k: v for k, v in os.environ.items() if not k.startswith(('XDG_', 'LEPTON_'))}
         env['HOME'] = str(self.home)
+        env['XDG_RUNTIME_DIR'] = str(self.home / 'runtime')
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        import shutil
+        real_which = shutil.which
+        podman_mock = mock.patch.object(shutil, 'which', side_effect=lambda name: None if name == 'podman' else real_which(name))
+        podman_mock.start()
+        self.addCleanup(podman_mock.stop)
 
     def manage(self):
         return load('lepton-manage-installs')
@@ -54,6 +60,12 @@ class Home(unittest.TestCase):
         """A Lepton install directory (not registered)."""
         (directory / 'compat_tool/liblepton').mkdir(parents=True)
         (directory / 'compat_tool/sysbake/system').mkdir(parents=True)
+        for asset in ('compat_tool/images/rootfs/system/build.prop', 'compat_tool/images/rootfs/vendor/build.prop',
+                     'compat_tool/images/rootfs/system/framework/services.jar', 'compat_tool/tools/leptron',
+                     'compat_tool/tools/lepton-add-game'):
+            target = directory / asset
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('fixture')
         for path in ('compat_tool/lepton', 'compat_tool/sysbake/system/packages.xml'):
             (directory / path).write_text('#!/bin/sh\n')
         (directory / 'compat_tool/lepton-x86_64-entry').write_text('#!/bin/sh\n')

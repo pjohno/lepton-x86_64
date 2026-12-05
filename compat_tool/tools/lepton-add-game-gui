@@ -205,7 +205,7 @@ You can move to another folder later with leptron forget and leptron init." \
 fi
 
 # ---- 4. What the file is, compared with the library ----
-report="$(leptron inspect "$apk" --json)" || fail_box "This file cannot be installed:
+report="$(leptron inspect "$apk" --json --no-launchers)" || fail_box "This file cannot be installed:
 
 $report
 
@@ -213,12 +213,12 @@ Nothing was changed."
 package="$(field "$report" package)"
 relation="$(field "$report" relation)"
 version="$(field "$report" version_name) ($(field "$report" version_code))"
-CHANGED=''  # what this run changed in the library, for the cancel message
+CHANGED=''  # only a genuinely new import reaches the launcher workflow
 
 case "$relation" in
 new)
     # ---- 5. Install it with leptron's managed installation ----
-    out="$(leptron install "$apk")" || fail_box "Installing into the Android Library failed:
+    out="$(leptron install "$apk" --expect "$(field "$report" update_token)")" || fail_box "Installing into the Android Library failed:
 
 $out
 
@@ -228,13 +228,13 @@ Your file was not changed."
     ;;
 installed | staged)
     name="$(field "$report" library_name)"
-    note=''
-    [[ "$relation" == staged ]] && note="
-
-Its update to version $version is already staged; Android installs it when the game next starts."
-    confirm "\"$name\" ($package) is already in your Android Library, from this same file.$note
-
-Add it to Steam? Nothing is installed again." 'Add to Steam' || exit 0
+    if [[ "$relation" == staged ]]; then
+        show info "The update for \"$name\" ($package), version $version, is already prepared. It takes effect when the game next starts."
+    else
+        show info "\"$name\" ($package), version $version, is already installed in your Android Library."
+    fi
+    show info 'Existing launchers and app data were kept. To add a launcher, use Leptron: Manage Games.'
+    exit 0
     ;;
 newer)
     name="$(field "$report" library_name)"
@@ -243,13 +243,14 @@ version = json.loads(sys.argv[1])["library_version"]
 print("%s (%s)" % (version["version_name"] or "-", version["version_code"]))' "$report")"
     confirm "\"$name\" ($package) is in your Android Library as version $library_version. This file is version $version.
 
-Stage the update? Android installs it the next time the game starts, and keeps the game's data. Until Android accepts it, the library keeps the current version." 'Stage update' || exit 0
-    out="$(leptron update "$apk")" || fail_box "The update could not be staged:
+Update the application? Android installs it the next time the game starts, and keeps the game's data. Until Android accepts it, the library keeps the current version." 'Update application' || exit 0
+    out="$(leptron update "$apk" --expect "$(field "$report" update_token)")" || fail_box "The update could not be prepared:
 
 $out
 
 The library and the game were not changed."
-    CHANGED=staged
+    show info "The update for \"$name\" ($package), version $version, is prepared. It takes effect when the game next starts. Existing Steam shortcuts, application-menu entries and all app data were kept."
+    exit 0
     ;;
 *)
     case "$relation" in
@@ -271,12 +272,17 @@ not_in_steam() {
 
 }\"$name\" is in your Android Library, but it was not added to Steam.
 
-To add it later, open Leptron: Install Game and choose the same file again, or in a terminal run:
+To add it later, open Leptron: Manage Games, or in a terminal run:
 leptron add-to-steam $package" ;;
-        staged) show info "The update for \"$name\" is staged in your Android Library. Android installs it the next time the game starts." ;;
     esac
     exit 0
 }
+
+# Only new imports reach this point. Refresh actual shortcuts rather than
+# relying on the pre-import inspection (e.g. a library game restored at its path).
+report="$(leptron info "$package" --json)" || fail_box "The game is in the Android Library, but its launchers could not be inspected:
+$report
+Use Leptron: Manage Games to review them."
 
 # ---- 6. The name in Steam ----
 [[ -n "$name" && "$name" != "$package" ]] || { name="$(basename -- "$apk")"; name="${name%.*}"; }
@@ -296,11 +302,11 @@ existing="$(python3 -c 'import json, sys
 print(next((s["name"] for s in json.loads(sys.argv[1])["steam_shortcuts"] if s["user"] == sys.argv[2]), ""))' \
     "$report" "$account_id")"
 if [[ -n "$existing" ]]; then
-    [[ "$CHANGED" == staged ]] && extra=' Its update is staged; Android installs it the next time you start the game from Steam.' || extra=''
-    show info "\"$existing\" is already in Steam for $STEAM_ACCOUNT. No second shortcut was added.$extra"
+    show info "\"$existing\" is already in Steam for $STEAM_ACCOUNT. No second shortcut was added."
     exit 0
 fi
-steam_args=(add-to-steam "$package" --name "$name" --userdata "$STEAM_USERDATA")
+tool_id="$(python3 "$TOOLS/lepton-manage-installs" --choose-tool --dialog)" || not_in_steam
+steam_args=(add-to-steam "$package" --name "$name" --userdata "$STEAM_USERDATA" --tool-id "$tool_id")
 
 # Check before asking the user to close Steam (a dry run works while Steam runs).
 check="$(leptron "${steam_args[@]}" --dry-run)" || fail_box "\"$name\" cannot be added to Steam:
