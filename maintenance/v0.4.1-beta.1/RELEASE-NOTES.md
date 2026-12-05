@@ -30,7 +30,7 @@ Acceptance improvements: management automatically follows the newest valid base
 version, with custom-only fallback. Game runtime selection is separate and
 metadata-driven. Base-only games default to the newest base; mixed variants
 prompt. Desktop dispatch adapts legacy manager arguments and shows failures.
-`leptron list` has aligned resource-status columns; JSON remains unchanged and
+`leptron list` has sorted game/resource/storage blocks; JSON remains unchanged and
 legacy TSV is available with `--tsv`.
 
 Google desktop and menu utilities now share four entries across all installed GApps
@@ -50,3 +50,21 @@ subprocess I/O on Python 3.9+, fixing the published v0.4.0 close/communicate def
 Session cleanup/recovery and updater progress process handling are hardened.
 Dedicated Python 3.9–3.15 CI reuses host tests and exercises real upload processes,
 including failure, timeout and interruption. See [compatibility investigation](PYTHON-COMPATIBILITY.md).
+
+Game management now presents game-level actions, separate Steam/standalone app data,
+application-menu launchers, explicit reset selection and one uninstall dialogue.
+Persistent retention records protect deliberately kept data from orphan cleanup,
+including without an installed runtime. Explicit, fingerprint-validated recovery
+supports changed Steam AppIDs with no overwrite/merge and journaled atomic moves.
+Last-compatible-tool warnings evaluate the entire remaining installation set.
+Legacy CLI destructive defaults are preserved; `--remove-launchers` is explicit.
+Human list output uses sorted game/storage blocks; JSON/TSV remain compatible.
+
+Bash, Zsh and Fish share a read-only dynamic completion backend derived from CLI
+parser definitions. Owned per-user completion files update with installation;
+no startup configuration is edited and no Python dependencies are added.
+
+Additional safety: recovery refuses target AppIDs shared with an unrelated game
+or an unrecorded account. Recorded data nested inside a tool directory blocks tool
+removal/replacement/cleanup. Application-menu runtime fallback prompts when several
+customised compatible runtimes remain; cancelling changes no data or launcher state.

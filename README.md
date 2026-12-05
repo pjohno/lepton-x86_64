@@ -470,6 +470,20 @@ installable bundle in five commands, on an x86_64 Linux computer with about
 bash image-14/tests/run-workflow-tests.sh
 ```
 
+**Fast development checks.** Use the host interpreter and select the relevant
+existing tests; no interpreter installation is performed:
+
+```bash
+python3 -B tests/run-python-compatibility.py --suite upload --jobs 2 --timings /tmp/lepton-tests.json
+python3 -B tests/run-python-compatibility.py --suite retention
+```
+
+Use `--test FILE --case CLASS.METHOD` for one regression. Focused runs are clearly
+labelled and do not satisfy release gates. The full default matrix, independent
+host workflow and verified packaged-runtime tests remain mandatory. See
+[test performance and development/release workflows](maintenance/v0.4.1-beta.1/PYTHON-TEST-PERFORMANCE.md)
+for measured times, profiling and safe parallelism.
+
 **Python compatibility.** Everything the bundle ships (`compat_tool/`, its
 inline `python3` snippets and `tests/runtime/{unpack-apkm,read-gsf-id}.py`) runs
 on the host's own Python and must work on **Python 3.9**. Don't use newer APIs
@@ -581,3 +595,9 @@ See [tool and profile management](MAINTENANCE.md) for default selection, explici
 per-game tool choice, stale shortcuts and safe container cleanup. v0.n.0 changes
 the Android platform; v0.n.m preserves that platform and its corresponding
 profiles while updating host tools. beta.N stabilises the release.
+
+**Game management and shell completion (v0.4.1).** Manage Games separates launchers
+from Steam/standalone app data, supports application-menu launchers and explicit
+reset/uninstall choices, and exposes protected retained-data recovery. Bash, Zsh
+and Fish definitions install per-user; dynamic package completion uses the configured
+Android Library. See [commands, recovery and shell setup](compat_tool/android-library.md#game-management-and-app-data-v041).

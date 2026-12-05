@@ -127,3 +127,16 @@ These secondary messages are not evidence that the Python upload fix needs an
 Android rebuild. Banner/shutdown cosmetic changes are deferred; xattr hardening
 remains an explicit separate safety follow-up. Real-device reinstallation/update,
 account preservation and full-log review remain required before beta approval.
+
+For focused host development commands, optional isolated parallelism and measured
+per-suite/per-version performance, see [test performance](PYTHON-TEST-PERFORMANCE.md).
+The default compatibility selection remains the complete release matrix workload.
+
+The compatibility selection also includes retention/recovery, game-level management,
+application-menu launchers, Manage Games GUI and the shared completion backend.
+Bash/Zsh/Fish tests exercise actual argument completion, including a Zsh pseudo-terminal
+Tab-key test; desktop tests execute generated entries through gio. The dedicated CI
+shell job installs test shells once, requires these checks and feeds the aggregate
+compatibility gate. For local release validation, put installed Zsh/Fish on PATH and
+set `LEPTON_REQUIRE_SHELL_TESTS=1 LEPTON_REQUIRE_DESKTOP_TESTS=1` so missing shells/gio
+are failures. No shell or interpreter is downloaded by the test runner itself.

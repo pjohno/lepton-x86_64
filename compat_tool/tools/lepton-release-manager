@@ -36,7 +36,7 @@ import urllib.request
 
 # Raise when this file changes, so installers only ever replace the installed
 # copy (~/.local/share/lepton-release-manager) with the same or a newer one.
-MANAGER_VERSION = 8
+MANAGER_VERSION = 9
 
 REPO = "pjohno/lepton-x86_64"
 API = "https://api.github.com/repos/%s/releases?per_page=100" % REPO

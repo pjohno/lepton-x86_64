@@ -30,3 +30,17 @@ GitHub CLI is unauthenticated here. The public Actions page exposed no run
 results, so current upstream run conclusions and some issue bodies/comments
 could not be verified. No GitHub write action was attempted. These limitations
 do not prevent local source testing or candidate packaging.
+
+## Follow-up review — 2026-12-05
+
+The public listing still exposes the same six issues. Individual #15/#43 pages
+were unavailable to the public reader, so new comments and resolution status
+could not be independently confirmed. No GitHub write was attempted.
+
+The new Manage Games flow explicitly selects a Steam account when needed (#43).
+Completion preserves add-to-Steam eligibility when another account may still need
+a shortcut. Existing shared-folder controls/tests remain (#37). Menu launchers
+use standalone app data without Steam, but do not claim a general UMU installer
+or non-Steam installation model (#22). Reset delegates to the canonical profile
+planner and preserves strict runtime identity; cross-image migration remains
+excluded (#15). TV/VR remain outside this host maintenance release (#41/#42).

@@ -942,3 +942,12 @@ Manage Installs refreshes these links and safely handles older manager versions.
 New games use the latest base automatically in base-only environments; mixed
 runtime variants show a chooser. Scripts can explicitly use `--tool-id`.
 Existing Steam assignments stay unchanged. See [management](MAINTENANCE.md).
+
+### Game management and completion
+
+Use **Leptron: Manage Games** for Steam/application-menu launchers, selected app-data
+reset and uninstall with or without app data. Retained data has a separate recovery
+page; removing a launcher keeps its app data. CLI completion supports Bash, Zsh and
+Fish and is installed in user directories without editing shell startup files.
+Bash needs bash-completion (or manual sourcing); Zsh may need the installed directory
+added to `fpath` before `compinit`. See the [game-management and completion guide](compat_tool/android-library.md#game-management-and-app-data-v041).

@@ -52,6 +52,8 @@ class CompatibilityAudit(unittest.TestCase):
         workflow=(ROOT/'.github/workflows/python-compatibility.yml').read_text()
         matrix=ast.literal_eval(re.search(r"python: (\[[^\n]+\])",workflow)[1])
         self.assertEqual(matrix,['3.'+str(i) for i in range(9,16)])
+        self.assertNotIn('--suite',workflow)
+        self.assertNotIn('--test ',workflow)
         for required in ('fail-fast: false','pull_request:', 'branches: [main]', 'workflow_dispatch:',
                          'release:', 'steps.python.outputs.python-path', '--expected-version',
                          'if: always()', 'needs.python.result'):

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Production Android upload/session/recovery code against real child processes."""
 import contextlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import hashlib
 import importlib.machinery
@@ -101,14 +102,25 @@ class UploadTests(unittest.TestCase):
         self.mode('ok');self.recover();self.assertEqual(self.finish([source],2),'installed');self.assert_data()
 
     def test_timeouts_cover_blocked_input_output_and_inherited_pipes(self):
-        source=self.source(size=3*runtime.CHUNK)
-        for mode in ('stall-input','stall-output','child-holds-pipes'):
-            with self.subTest(mode=mode):
-                self.mode(mode);start=time.monotonic()
-                with self.assertRaises(subprocess.TimeoutExpired):self.finish([source],1)
-                self.assertLess(time.monotonic()-start,5)
-                self.assertEqual(self.read()['sessions'],{})
-                self.mode('ok');self.recover();self.assert_data()
+        # Each scenario owns its PM file, receipt, data directory and process
+        # group. Parallelise only these independent peers; retain every real
+        # two-second deadline, assertion and cleanup/recovery operation.
+        def scenario(mode):
+            case=UploadTests()
+            case.setUp()
+            try:
+                source=case.source(size=3*runtime.CHUNK)
+                case.mode(mode);start=time.monotonic()
+                with case.assertRaises(subprocess.TimeoutExpired):case.finish([source],1)
+                case.assertLess(time.monotonic()-start,5)
+                case.assertEqual(case.read()['sessions'],{})
+                case.mode('ok');case.recover();case.assert_data()
+            finally:
+                if not case.doCleanups():raise AssertionError('Timeout scenario fixture cleanup failed')
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures={pool.submit(scenario,mode):mode for mode in ('stall-input','stall-output','child-holds-pipes')}
+            for future in as_completed(futures):
+                with self.subTest(mode=futures[future]):future.result()
 
     def test_source_interrupt_digest_and_size_failure_preserve_old_data(self):
         self.finish([self.source(size=321)],1);old=self.read()['app']

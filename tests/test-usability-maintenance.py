@@ -389,7 +389,17 @@ class ListingTests(unittest.TestCase):
     def rows(self):
         result=self.cli('list',check=False)
         self.assertEqual(result.returncode,0,result.stderr)
-        return [[value.strip() for value in line.split('|')] for line in result.stdout.splitlines()]
+        rows=[['Game','Package','Version','Steam shortcut','Steam app data','Standalone app data']]
+        for block in result.stdout.strip().split('\n\n'):
+            lines=block.splitlines()
+            self.assertTrue(any(line.startswith('  Application menu entry:') for line in lines))
+            self.assertTrue(any(line.startswith('  Total storage:') for line in lines))
+            package=next(line.split(': ',1)[1] for line in lines if line.startswith('  Package:'))
+            version=next(line.split(': ',1)[1] for line in lines if line.startswith('  Version:'))
+            steam=next(line.split(': ',1)[1] for line in lines if line.startswith('  Steam shortcut:'))
+            present=lambda label:any(line.startswith('  '+label) and ': Not found' not in line for line in lines)
+            rows.append([lines[0],package,version,'Y' if steam=='Yes' else 'N','Y' if present('Steam app data') else 'N','Y' if present('Standalone app data') else 'N'])
+        return rows
 
     def test_columns_sorting_live_resources_orphans_and_external_deletions(self):
         add=F.load(TOOLS/'lepton-add-game')
@@ -402,7 +412,7 @@ class ListingTests(unittest.TestCase):
         self.profile(standalone,'org.example.zebra')
         before={str(p):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         rows=self.rows()
-        self.assertEqual(rows[0],['App Name','Name','Version','Steam Shortcut','Steam Compat','Library Data'])
+        self.assertEqual(rows[0],['Game','Package','Version','Steam shortcut','Steam app data','Standalone app data'])
         self.assertEqual([r[1] for r in rows[1:]],['org.example.zebra','org.example.alpha'])
         self.assertEqual(rows[2][3:],['Y','Y','N']);self.assertEqual(rows[1][3:],['N','N','Y'])
         self.assertEqual(before,{str(p):p.read_bytes() for p in self.root.rglob('*') if p.is_file()})

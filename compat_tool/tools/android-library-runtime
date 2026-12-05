@@ -7,6 +7,7 @@ Messages for the user go to stderr. Values for the launcher go to stdout.
 import argparse
 import contextlib
 import hashlib
+import json
 from pathlib import Path, PurePosixPath
 import os
 import re
@@ -522,7 +523,13 @@ def main():
         baked = args.baked.resolve()
         path = baked / "lepton-managed.json"
         if args.mode == "new":
-            lib.atomic_json(path, dict(schema_version=1, package=args.package, installed=None, pending=None))
+            try:
+                metadata=json.loads((Path(__file__).resolve().parents[2]/'BUNDLE.json').read_text())
+                if not isinstance(metadata,dict):metadata={}
+            except (OSError,ValueError):metadata={}
+            lib.atomic_json(path, dict(schema_version=1, package=args.package, installed=None, pending=None,
+                                      original_tool_id=metadata.get('tool_id'),
+                                      original_tool_version=metadata.get('bundle_id')))
         elif not path.is_file() or lib.read_json(path)["package"] != args.package:
             raise ValueError("This profile was created by an unmanaged launch of the APK. Its data is kept; "
                              "launch the original APK file to use it, or use a new profile for the library app.")

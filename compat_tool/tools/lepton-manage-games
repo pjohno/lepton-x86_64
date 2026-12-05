@@ -187,6 +187,10 @@ def summary(plan, intro):
     for action in plan["actions"]:
         if action["type"] == "shortcut":
             lines.append(f"Will remove the Steam shortcut \"{action['name']}\" (Steam account ID {action['user']})")
+        elif action["type"] == "menu-remove":
+            lines.append("Will remove the application-menu entry: "+action["path"])
+        elif action["type"] == "recover-retained":
+            lines.append("Will recover app data: "+action["path"]+" → "+action["destination"])
         elif action["type"] == "forget":
             lines.append(f"Will stop using the Android Library at {action['path']}")
         elif action["type"] == "container":
@@ -389,7 +393,7 @@ def profiles_page():
         if choice is None:
             return
         if choice == "clean":
-            confirm_and_run(["profiles", "clean"], "Remove profiles whose Steam shortcut was deleted or whose "
+            confirm_and_run(["profiles", "clean"], "Remove unretained orphaned profiles whose Steam shortcut was deleted or whose "
                             "app is no longer in the library. Shared Google Play, Steam games, profiles of a "
                             "disconnected library and folders that are not Lepton's for certain are kept.")
             continue
@@ -409,80 +413,112 @@ def game_status(app):
     return state
 
 
-def game_menu(app, game_profiles):
-    package = app["package"]
-    name = app["name"]
+def runtime_choice():
+    status,output,error=leptron('tools','choose','--dialog')
+    if status:
+        if error:show('error',error)
+        return None
+    return output.strip()
+
+
+def game_rows(app):
+    rows=[('details','View game details')]
+    if app['steam_shortcuts']:rows.append(('remove-shortcut','Remove from Steam'))
+    if not app['steam_shortcuts'] or set(app.get('steam_accounts',[]))-{str(s['user']) for s in app['steam_shortcuts']}:rows.append(('add-steam','Add to Steam'))
+    if app['menu'] is True:rows.append(('remove-menu','Remove from application menu'))
+    elif app['menu'] is False:rows.append(('add-menu','Add to application menu'))
+    if app['app_data']:rows.append(('reset','Reset game data'))
+    return rows+[('uninstall','Uninstall game'),('advanced','Advanced profile management')]
+
+
+def app_data_label(p):
+    label='Steam app data' if p['launch']=='steam' else 'Standalone app data'
+    if p['launch']=='steam':label+=' — AppID '+str(p['steam_appid'])+' — accounts '+(', '.join(sorted({str(v['user']) for v in p['shortcuts']})) or 'not attached')
+    return label+' — '+p['app_data_state']+' — '+human(p['size'])+' — '+p['id']
+
+
+def game_menu(app,game_profiles=None):
+    package=app['package'];name=app['name']
     while True:
-        rows = [("details", "View details"),
-                ("reset", "Reset game data"),
-                ("remove-profile", "Remove an installed profile"),
-                ("remove-shortcut", "Remove its Steam shortcut"),
-                ("uninstall", "Uninstall the game (keep saves)"),
-                ("purge", "Completely remove the game and all its data")]
-        choice = choose(f"{name} ({package}) — {app['version_name'] or '-'} — {game_status(app)}", rows)
-        if choice is None:
-            return
-        if choice == "details":
-            status, output, error = leptron("info", package)
-            show("info", output if status == 0 else error)
-        elif choice in ("reset", "remove-profile"):
-            if not game_profiles:
-                show("info", f"{name} has no Android profile yet.")
-                continue
-            picked = game_profiles[0]["id"] if len(game_profiles) == 1 else choose(
-                f"Which profile of {name}?", [(profile["id"], profile_label(profile)) for profile in game_profiles])
-            profile = next((item for item in game_profiles if item["id"] == picked), None)
-            if profile is None:
-                continue
-            mode = "reset" if choice == "reset" else "remove"
-            intro = (f"Reset {name} in {profile['path']}: delete its Android data (saves, sign-ins). It is "
-                     "installed again on its next launch." if mode == "reset" else
-                     f"Delete this profile of {name} ({profile['path']}). The game stays in the library.")
-            if confirm_and_run(["profiles", mode, profile["id"]], intro):
-                return
-        elif choice == "remove-shortcut":
-            if confirm_and_run(["remove-from-steam", package], f"Remove {name}'s Steam shortcut. The game and "
-                               "its saves are kept; Leptron: Install Game can add it to Steam again.", "Remove"):
-                return
-        elif choice == "uninstall":
-            if confirm_and_run(["uninstall", package, "--remove-shortcuts"],
-                               f"Uninstall {name}: delete its library files (APK, OBB files, staged and previous "
-                               "versions) and its Steam shortcuts. Its Android profiles (saves) are kept; "
-                               "\"Find and clean orphaned profiles\" removes them later.", "Uninstall"):
-                return
-        elif choice == "purge":
-            if confirm_and_run(["uninstall", package, "--purge"],
-                               f"Completely remove {name}: its library files, every Android profile of it "
-                               "(saves, sign-ins), its Steam shortcuts and their artwork.", "Remove everything"):
-                return
+        current=next((a for a in report('list','--details-json')['apps'] if a['package']==package),None)
+        if current is None:return
+        choice=choose(name+' ('+package+') — '+current['version'],game_rows(current))
+        if choice is None:return
+        if choice=='details':
+            import lepton_games
+            show('info',lepton_games.describe(current)+'\n\nSteam and standalone launches maintain separate app data.')
+        elif choice=='advanced':
+            picked=choose('Advanced Android profile management',[(p['id'],profile_label(p)) for p in current['app_data']])
+            if picked:profile_menu(next(p for p in current['app_data'] if p['id']==picked))
+        elif choice=='reset':
+            data=current['app_data']
+            picked=data[0]['id'] if len(data)==1 else choose('Which app data should be reset? Steam and standalone launches have separate saved progress, settings and sign-ins.',[(p['id'],app_data_label(p)) for p in data]+[('all','Reset all app data')])
+            if not picked:continue
+            args=['reset',package]+(['--all'] if picked=='all' else ['--profile',picked])
+            if confirm_and_run(args,'Reset '+name+': remove locally saved progress, settings, sign-ins and installed Android app data. Library APKs, launchers, unrelated shared files and the runtime fingerprint are kept.','Reset app data'):return
+        elif choice in ('add-steam','add-menu'):
+            tool=runtime_choice()
+            if not tool:continue
+            args=['add-to-steam' if choice=='add-steam' else 'add-to-menu',package,'--tool-id',tool]
+            if choice=='add-steam':
+                import lepton_steam
+                steam=lepton_steam.steam_root(required=False)
+                users=lepton_steam.steam_users(steam) if steam else []
+                account=str(users[0][0]) if len(users)==1 else choose('Add to Steam for which account?',[(str(path),lepton_steam.describe_user(path,label)) for path,label in users])
+                if not account:continue
+                args+=['--userdata',account]
+            status,output,error=leptron(*args)
+            show('error' if status else 'info',error or output)
+            if not status:return
+        elif choice in ('remove-shortcut','remove-menu'):
+            command='remove-from-steam' if choice=='remove-shortcut' else 'remove-from-menu'
+            if confirm_and_run([command,package],'Remove '+name+' from '+('Steam' if choice=='remove-shortcut' else 'the application menu')+'. Library files and all app data are kept.','Remove launcher'):return
+        elif choice=='uninstall':
+            mode=choose('Uninstall '+name+'. Choose what happens to saved progress, settings and sign-ins.',[('keep','Uninstall and keep app data'),('delete','Uninstall and delete app data')])
+            if not mode:continue
+            args=['uninstall',package,'--remove-launchers']+(['--purge'] if mode=='delete' else [])
+            intro=('Completely remove '+name+': library files, managed launchers, artwork and identified app data. Unrelated files and common Container Storage are kept.' if mode=='delete' else 'Uninstall '+name+': remove library files and managed launchers. App data and original runtime identity are retained, protected from orphan cleanup, and can be recovered from Retained app data after reinstalling the game. Container Storage is kept.')
+            if confirm_and_run(args,intro,'Uninstall and '+('delete app data' if mode=='delete' else 'keep app data')):return
 
 
 def games_page():
     while True:
-        status = report("status", "--json")
-        if not status["configured"]:
-            show("info", "There is no Android Library yet. Install a game with Leptron: Install Game.")
-            return
-        if not status["available"]:
-            show("error", status["reason"])
-            return
-        apps = report("list", "--json")["apps"]
-        found = report("profiles", "list", "--json")["profiles"]
-        if not apps:
-            show("info", "The Android Library has no games.")
-            return
-        rows = []
-        for app in apps:
-            mine = [profile for profile in found if profile["type"] == "library" and profile["package"] == app["package"]]
-            used = app["size"] + sum(profile["size"] or 0 for profile in mine)
-            rows.append((app["package"], f"{app['name']} ({app['package']}) — {app['version_name'] or '-'} — "
-                                         f"{game_status(app)} — {human(used)}"))
-        choice = choose("Games in the Android Library", rows)
-        if choice is None:
-            return
-        app = next(item for item in apps if item["package"] == choice)
-        game_menu(app, [profile for profile in found if profile["type"] == "library"
-                        and profile["package"] == choice])
+        status=report('status','--json')
+        if not status['configured']:
+            show('info','There is no Android Library yet. Install a game with Leptron: Install Game.');return
+        if not status['available']:show('error',status['reason']);return
+        apps=report('list','--details-json')['apps']
+        if not apps:show('info','The Android Library has no games.');return
+        picked=choose('Games in the Android Library',[(a['package'],a['name']+' ('+a['package']+') — '+a['version']+' — '+human(a['total_bytes'])) for a in apps])
+        if not picked:return
+        game_menu(next(a for a in apps if a['package']==picked))
+
+
+def retained_page():
+    while True:
+        records=report('retained','list','--json')['app_data']
+        if not records:show('info','No retained app data.');return
+        picked=choose('Retained app data (protected from ordinary orphan cleanup)',[(r['id'],r['name']+' — '+r['launch']+' app data — '+r['state']) for r in records])
+        if not picked:return
+        r=next(v for v in records if v['id']==picked)
+        action=choose(r['name']+' — required runtime fingerprint: '+str(r['fingerprint']),[('info','View app data details'),('recover','Recover retained app data'),('remove','Delete retained app data permanently')])
+        if action=='info':show('info',json.dumps(r,indent=2))
+        elif action=='remove':confirm_and_run(['retained','remove',r['id']],'Permanently delete this selected app data, including saved progress, settings and sign-ins. Other app data and common Container Storage are kept.','Delete app data')
+        elif action=='recover':
+            tools=r['compatible_tools']
+            tool=tools[0]['id'] if len(tools)==1 else choose('Choose a runtime with exactly the required fingerprint',[(t['id'],t.get('full_name',t['id'])) for t in tools])
+            if not tool:show('info','No runtime selected. Data is preserved. Required runtime: '+str(r['fingerprint']));continue
+            args=['retained','recover',r['id'],'--tool-id',tool]
+            if r['launch']=='steam':
+                targets=r.get('recovery_targets',[])
+                target=choose('Choose the reinstalled game Steam shortcut. Its Compatibility settings must use '+tool+'. Existing destination app data is never overwritten.',[(str(i),str(t['appid'])+' — account '+str(t['user'])+' — '+t['name']) for i,t in enumerate(targets)])
+                if target is None:continue
+                t=targets[int(target)];args+=['--appid',str(t['appid']),'--steam-user',str(t['user'])]
+                locations=r.get('steam_libraries',[])
+                location=locations[0] if len(locations)==1 else choose('Steam library containing the target app data folder',[(p,p) for p in locations])
+                if not location:continue
+                args+=['--steam-library',location]
+            confirm_and_run(args,'Recover this selected app data using the identical Android runtime fingerprint. No existing data is overwritten, merged or reset.','Recover app data')
 
 
 def choose_location(status):
@@ -564,10 +600,10 @@ def library_page():
 def main():
     global UI
     UI = dialog_tool()
-    pages = {"games": games_page, "profiles": profiles_page, "library": library_page}
+    pages = {"games": games_page, "profiles": profiles_page, "library": library_page,"retained":retained_page}
     while True:
         choice = choose("What would you like to manage?",
-                        [("games", "Installed games"), ("profiles", "Android profiles (game data and saves)"),
+                        [("games", "Installed games"), ("retained","Retained app data"), ("profiles", "Android profiles (game data and saves)"),
                          ("library", "Android Library location and storage")], ok="Open")
         if choice is None:
             return 0

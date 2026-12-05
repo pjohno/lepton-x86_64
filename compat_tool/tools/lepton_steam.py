@@ -114,7 +114,9 @@ def proc_root():
 
 def manage_module():
     """lepton-manage-installs next to this file: Steam directory and installs."""
-    loader = importlib.machinery.SourceFileLoader("lepton_manage_installs", str(TOOLS / "lepton-manage-installs"))
+    resolver=TOOLS / "lepton-google-resolver"
+    source=resolver if resolver.is_file() else TOOLS / "lepton-manage-installs"
+    loader = importlib.machinery.SourceFileLoader("lepton_manage_installs", str(source))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module

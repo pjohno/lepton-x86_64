@@ -634,3 +634,149 @@ reported as unknown, with read-only platform-property fallbacks where available.
 `leptron tools list` displays separated installation blocks, including the default
 management tool, status and warnings. `tools list --json` preserves the existing
 machine-readable format.
+
+## Game management and app data (v0.4.1)
+
+**Android Library** stores APKs, OBBs, updates and application metadata. The
+**Steam Library** and Linux **application menu** hold launchers. Creating either
+launcher reuses the library files; it does not copy the APK or create app data.
+**Steam app data** and **standalone app data** store installed Android application
+state, saved progress, settings and sign-ins. They remain separate.
+
+`Leptron: Manage Games → Installed games → Game` offers View game details,
+Add to/Remove from Steam, Add to/Remove from application menu, Reset game data,
+Uninstall game, and Advanced profile management. Launcher actions reflect current
+resources. Reset appears when app data exists. Multiple Steam data folders are
+identified by AppID/account individually. Retained app data has its own top-level
+page even when its game is uninstalled or no compatible runtime is installed.
+
+```bash
+leptron install game.apk
+leptron list                         # game blocks, launchers, app data and sizes
+leptron info org.example.game
+leptron add-to-steam org.example.game --tool-id TOOL_ID
+leptron add-to-menu org.example.game --tool-id TOOL_ID
+leptron remove-from-steam org.example.game --dry-run
+leptron remove-from-menu org.example.game --yes
+leptron reset org.example.game --standalone --dry-run
+leptron reset org.example.game --steam
+leptron reset org.example.game --profile PROFILE_ID
+leptron reset org.example.game --all
+leptron uninstall org.example.game --remove-launchers
+leptron uninstall org.example.game --purge
+```
+
+Reset delegates to the existing Android-profile planner. It removes installed app
+data, progress, settings and accounts, retaining library files, launchers, runtime
+fingerprints and unrelated shared Documents/Downloads. With multiple data folders,
+an interactive reset asks which one; noninteractive reset needs explicit selection.
+`--steam` selects every applicable Steam data folder; use `--profile ID` for one.
+All destructive actions retain `--dry-run`, confirmation, locking, running/mount
+checks and confirmation digests. The advanced `profiles` commands remain supported.
+
+The GUI uninstall dialogue offers **Uninstall and keep app data** or **Uninstall
+and delete app data**, showing affected paths and estimated recoverable space.
+Existing CLI uninstall defaults remain unchanged: launcher removal is explicit.
+`--remove-launchers` removes Steam and owned menu launchers while retaining data;
+`--purge` deletes positively identified app data and owned launchers/artwork too.
+Common Container Storage and unrelated files are kept. Removing a launcher alone
+never deletes saved data. Existing JSON and TSV list interfaces remain unchanged;
+`list --details-json` supplies the additive resource report used by the GUI.
+Storage is measured without following symlinks; unavailable/incomplete usage is a
+lower bound. Disconnected storage is not reported as empty.
+
+### Retention and recovery
+
+Retention intent lives outside the library app and tool directories, under
+`$XDG_DATA_HOME/lepton-retained-data` (normally `~/.local/share/`). Records include
+library identity, package, data path/device/inode, Steam/standalone category,
+original tool ID/version when known, fingerprint and Steam account/AppID metadata.
+They survive uninstall, launcher removal and tool replacement. Ordinary orphan
+cleanup preserves these records and their data even with no compatible runtime.
+A damaged registry disables automatic data cleanup rather than guessing intent.
+
+```bash
+leptron retained list
+leptron retained info RECORD_ID --json
+# Reinstall the library APK before recovering app data:
+leptron retained recover RECORD_ID --tool-id MATCHING_TOOL --dry-run
+# Steam: create the new shortcut, choose its compatible tool in Steam, then exit Steam:
+leptron retained recover RECORD_ID --tool-id MATCHING_TOOL --appid NEW_APPID --steam-user ACCOUNT_ID
+# Optionally specify --steam-library /path/to/SteamLibrary.
+leptron retained remove RECORD_ID --dry-run
+leptron retained remove RECORD_ID --yes
+```
+
+The fingerprint is authoritative: another tool version is accepted only with the
+identical existing Android/sysbake fingerprint. Unknown, missing or mismatched
+identities refuse recovery and preserve data; they are never invented or rewritten.
+Reinstall the original runtime if no compatible tool remains. Tool removal warns
+when the complete remaining installation set has no matching runtime for active or
+retained data.
+
+Steam recovery can atomically move data to an explicitly selected changed AppID;
+it never overwrites or merges existing destination data. The selected account must
+match recorded ownership and its shortcut must target the reinstalled library APK.
+The target shortcut's Steam compatibility assignment must already name the selected
+matching runtime. Recovery never changes existing Steam assignments. Interrupted
+moves keep a durable journal and can be retried. Cross-account and cross-filesystem
+moves are conservatively refused; original data remains protected. Standalone
+recovery preserves recognised older standalone locations. Launching deliberately
+retained standalone data asks for explicit recovery first. Deliberately deleting
+retained data works without an installed APK or matching runtime, subject to the
+same identity, mount and in-use checks. Unavailable or changed data is preserved.
+
+### Application menu
+
+Managed `.desktop` files go under `$XDG_DATA_HOME/applications`, normally
+`~/.local/share/applications`; no physical desktop icon is created. Launchers use
+the game's label and available library/Steam artwork, with a generic Games icon
+when artwork is unavailable. Only small artwork assets are copied. A stable host
+dispatcher invokes `leptron run` against the original library identity and selected
+tool, including when general management selects an older installation. Switching
+the configured library never launches the same package from another library.
+The usual runtime fingerprint guard still applies. If the selected tool is removed, the launcher can use the newest remaining tool
+only with its recorded exact runtime fingerprint. Missing compatible tools or
+libraries produce visible errors. Re-add the menu launcher with a compatible tool to change runtime.
+Owned receipts and exact desktop-content hashes prevent replacement or deletion
+of unrelated or externally edited entries. Paths and Exec arguments use desktop
+quoting and percent escaping, without shell evaluation.
+
+### Bash, Zsh and Fish completion
+
+The installer updates owned user-level definitions automatically. Completion reads
+the current library on every request; games appear/disappear without restarting the
+shell. Commands, nested commands and flags come from the actual CLI parser.
+Packages, installed tool IDs, app-data/profile identifiers and APK/APKM paths are
+dynamic. Steam/menu eligibility is filtered when cheaply established; ambiguous
+cases fall back to valid library packages. Completion performs no APK hashing,
+recursive size measurement, container queries, management operations or lock/journal
+recovery. A short deadline returns silently when discovery is unavailable. No extra
+Python packages are required. Existing low-level `lepton` completion is untouched.
+
+- Bash: `$XDG_DATA_HOME/bash-completion/completions/leptron` is auto-loaded by
+  bash-completion. Without bash-completion, source that file in your shell.
+- Fish: `$XDG_CONFIG_HOME/fish/completions/leptron.fish` loads automatically.
+- Zsh: the definition is installed under `$XDG_DATA_HOME/zsh/site-functions`.
+  If that directory is not already in `fpath`, add it **before** your existing
+  `compinit` invocation:
+
+  ```zsh
+  fpath=("${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions" $fpath)
+  autoload -Uz compinit
+  compinit
+  ```
+
+The installer does not edit shell startup files or overwrite user-owned completion
+definitions. PATH must include `~/.local/bin` for shell command-name completion;
+`lep<Tab> add-to-s<Tab> org.and<Tab>` then completes the installed library package.
+New commands/completion require the v0.4.1 management CLI; deliberately selecting a
+legacy management CLI retains that older CLI's capabilities.
+
+Recovery also checks every shortcut sharing the target AppID. It refuses a
+collision with another game or an account outside the recorded owners. If
+retained app data was placed inside a tool installation using `--data-root`,
+removal, replacement and clean-slate cleanup refuse to delete that installation.
+Keep it until the data has been explicitly dealt with; a surviving registry alone
+would not protect data inside a removed directory. Unidentified data remains
+unavailable for automatic recovery and protected from ordinary cleanup.

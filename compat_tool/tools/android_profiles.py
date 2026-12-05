@@ -693,7 +693,18 @@ def describe(directory, location, steam_library, env, index, owners):
         "mounted_only": mounted_only,
         "interrupted": found["trash"],
     }
+    import lepton_retention
+    try:
+        retained=lepton_retention.find(profile['path'])
+        profile['retained']=bool(retained)
+        profile['app_data_state']=retained.get('recovery_state','retained') if retained else 'active'
+    except (OSError,ValueError):
+        profile['retained']=False
+        profile['app_data_state']='unavailable'
     profile["orphaned"] = orphan_reason(profile, env)
+    if profile['orphaned']:profile['app_data_state']='orphaned'
+    if not profile['identified'] or profile['blockers'] or (profile.get('library') and not profile['library']['available']):profile['app_data_state']='unavailable'
+
     profile["status"] = status_of(profile)
     return profile
 
@@ -701,6 +712,12 @@ def describe(directory, location, steam_library, env, index, owners):
 def orphan_reason(profile, env):
     """Why PROFILE is positively an orphan, or None. A missing drive, an
     unreadable shortcut file or a shared Google Play profile never makes one."""
+    # An unreadable registry must never turn deliberately retained data into
+    # an automatic cleanup candidate.
+    import lepton_retention
+    try:
+        if lepton_retention.find(profile['path']):return None
+    except (OSError,ValueError):return None
     if not profile["identified"] or profile["in_use"] != "no" or profile["shared"] or profile["interrupted"]:
         return None
     if profile["type"] == "steam-game":
@@ -757,6 +774,10 @@ def assign_ids(profiles):
 
 def discover(env):
     """(profiles, stale receipts): every Lepton (and ambiguous) profile."""
+    import lepton_retention
+    try:lepton_retention.read_all()
+    except (OSError,ValueError) as exc:
+        env.warnings.append('Retained app-data registry unavailable; automatic orphan cleanup preserves data: '+str(exc))
     index, owners, stale = receipt_index(env)
     profiles, seen = [], set()
     for directory, location, steam_library in candidates(env, index):
@@ -908,6 +929,8 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
                 plan.delete(shaders, root, "shader cache")
             elif os.path.lexists(shaders):
                 plan.keep(shaders, "not a real folder (a symbolic link is never followed)")
+    import lepton_retention
+    lepton_retention.forget_action(plan,path)
     for receipt in profile["receipts"]:
         plan.add("receipt", path=receipt)
     if profile["shortcuts"] and mode == "remove":
@@ -1060,7 +1083,9 @@ def app_actions(plan, env, profiles, root, library_id, package, remove_profiles,
             plan.keep(profile["path"], f"a {package} profile whose library cannot be told; remove it with "
                       f"leptron profiles remove {profile['id']}")
     else:
+        import lepton_retention
         for profile in belong:
+            lepton_retention.retain_action(plan, profile)
             plan.keep(profile["path"], "Android profile (add --remove-profiles to delete it)")
     owned, others = app_owned(directory, package)
     for entry in owned:
@@ -1092,6 +1117,9 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
         packages.add(package)
         app_actions(plan, env, profiles, root, library_id, package, True, not keep_shortcuts, not keep_shortcuts,
                     keep_shortcuts)
+        import lepton_menu
+        entry=lepton_menu.lookup(library_id,package)
+        if entry:lepton_menu.remove_actions(plan,entry)
     # Profiles of apps uninstalled before (uninstall keeps them). Left here,
     # they would outlive the library: once it is forgotten they count as
     # "library not connected" and clean never takes them.
@@ -1226,7 +1254,22 @@ def empty_trash(trash):
 
 def perform(action, messages):
     kind = action["type"]
-    if kind == "rmdir":
+    if kind == "menu-remove":
+        import lepton_menu
+        lepton_menu.remove(action)
+        messages.append("Removed application-menu launcher; app data is kept")
+    elif kind == "forget-retention":
+        import lepton_retention
+        lepton_retention.forget(action)
+    elif kind == "recover-retained":
+        import lepton_retention
+        lepton_retention.recover(action)
+        messages.append("Recovered app data: " + action["destination"])
+    elif kind == "retain":
+        import lepton_retention
+        lepton_retention.apply(action)
+        messages.append("Retained app data: " + action["path"])
+    elif kind == "rmdir":
         path = Path(action["path"])
         if is_real_dir(path):
             try:
@@ -1280,7 +1323,7 @@ def perform(action, messages):
 
 # The marker goes after every library file (an interrupted removal leaves a
 # library that is found again) and before the folders that may then be empty.
-ORDER = {"shortcut": 0, "artwork": 1, "container": 2, "delete": 3, "receipt": 4, "marker": 5, "rmdir": 6,
+ORDER = {"menu-remove": 0, "forget-retention": 5, "recover-retained": -1, "retain": -1, "shortcut": 0, "artwork": 1, "container": 2, "delete": 3, "receipt": 4, "marker": 5, "rmdir": 6,
          "forget": 7}
 
 

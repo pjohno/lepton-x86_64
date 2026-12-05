@@ -19,6 +19,7 @@ python3 -B "$repo/tests/test-maintenance-safety.py" -v
 python3 -B "$repo/tests/test-usability-maintenance.py" -v
 python3 -B "$repo/tests/test-cli-version.py" -v
 python3 -B "$repo/tests/test-python-compatibility.py" -v
+python3 -B "$repo/tests/test-test-runner.py" -v
 python3 -B "$repo/tests/test-android-upload.py" -v
 python3 -B "$repo/tests/test-progress-subprocess.py" -v
 for test_name in test-build-pipeline-cli test-deploy-compat-rootfs-source test-deploy-packaging test-installer-adb test-install-local test-release-install test-publish-release test-inject-ndk-translation-odm test-workspace-and-inputs test-image-provenance; do
@@ -56,6 +57,9 @@ bash "$repo/tests/test-keep-app-data.sh"
 bash "$repo/tests/test-shared-folders.sh"
 python3 -B "$repo/tests/test-android-library.py" -v
 python3 -B "$repo/tests/test-profile-management.py" -v
+python3 -B "$repo/tests/test-retained-data.py" -v
+python3 -B "$repo/tests/test-game-management.py" -v
+python3 -B "$repo/tests/test-leptron-completion.py" -v
 python3 -B "$repo/tests/test-manage-games-gui.py" -v
 bash "$repo/tests/test-library-launch.sh"
 bash "$repo/tests/test-launch-reset.sh"

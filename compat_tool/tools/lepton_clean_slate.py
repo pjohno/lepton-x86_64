@@ -53,6 +53,8 @@ def guard(path, expected):
         raise profiles.Refused('Cleanup target changed; review again: ' + str(path))
     profiles.check_path(path, path.parent)
     if path.is_dir() and not path.is_symlink():
+        import lepton_retention
+        lepton_retention.guard_tool(path)
         # A library marker anywhere in a tool tree is an explicit retention guard.
         for parent, dirs, files in os.walk(path, followlinks=False):
             if '.lepton-library.json' in files or '.lepton-library.json' in dirs:

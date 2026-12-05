@@ -746,7 +746,7 @@ if [[ -f "$manager_src" ]]; then
     fi
     if [[ "$new_version" =~ ^[0-9]+$ ]] && (( new_version >= old_version )); then
         mkdir -p -- "$manager_home"
-        for file in lepton-release-manager lepton-manage-installs lepton_steam.py lepton-desktop-launch; do
+        for file in lepton-release-manager lepton-manage-installs lepton_steam.py lepton-desktop-launch android_library.py android_profiles.py lepton_retention.py lepton_menu.py lepton_games.py leptron_completion.py leptron; do
             install -m 755 "$DEST/compat_tool/tools/$file" "$manager_home/.$file.new"
             mv -f -- "$manager_home/.$file.new" "$manager_home/$file"
         done
@@ -767,6 +767,11 @@ DESKTOP
     else
         info "Kept the newer Leptron: Tool Update (version $old_version) in $manager_home"
     fi
+fi
+# Completion definitions are also retained with the stable updater helpers.
+if [[ -d "$DEST/compat_tool/tools/completions" && -d "$DATA_HOME/lepton-release-manager" ]]; then
+    mkdir -p -- "$DATA_HOME/lepton-release-manager/completions"
+    cp -- "$DEST/compat_tool/tools/completions/"* "$DATA_HOME/lepton-release-manager/completions/"
 fi
 # Refresh shared Google entries after artwork and stable helpers are installed.
 python3 "$DEST/compat_tool/tools/lepton-manage-installs" --ensure-default --new-id "$TOOL_ID" ||

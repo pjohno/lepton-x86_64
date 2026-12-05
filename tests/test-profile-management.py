@@ -694,11 +694,12 @@ class ProfileOperationTests(ProfileCase):
         self.world()
         self.leptron("uninstall", PACKAGE, "--remove-shortcuts", "--yes")
         found, _ = self.listing()
-        self.assertEqual(found[f"standalone-{PACKAGE}"]["orphaned"], "its app is no longer in the Android Library")
-        self.assertEqual(found[f"steam-{self.appid}"]["orphaned"], "its Steam shortcut was deleted")
+        self.assertIsNone(found[f"standalone-{PACKAGE}"]["orphaned"])
+        self.assertTrue(found[f"standalone-{PACKAGE}"]["retained"])
+        self.assertIsNone(found[f"steam-{self.appid}"]["orphaned"])
         self.leptron("profiles", "clean", "--yes")
-        self.assertFalse(self.standalone.exists())
-        self.assertFalse(self.managed.exists())
+        self.assertTrue(self.standalone.exists())
+        self.assertTrue(self.managed.exists())
 
     def test_unavailable_library_or_drive_is_no_evidence(self):
         self.world()
@@ -821,7 +822,8 @@ class UninstallTests(ProfileCase):
         self.assertTrue((grid / f"{self.appid}p.png").exists())  # only with --remove-artwork
         self.assertTrue(apk.is_file() and (self.managed / "baked").is_dir())
         found, _ = self.listing()
-        self.assertEqual(found[f"steam-{self.appid}"]["status"], "orphaned")
+        self.assertEqual(found[f"steam-{self.appid}"]["app_data_state"], "retained")
+        self.assertIsNone(found[f"steam-{self.appid}"]["orphaned"])
         status = json.loads(self.leptron("status", "--json").stdout)
         self.assertGreater(status["apps_size"], 0)
         self.assertEqual(status["storage_size"], profiles.disk_usage(self.root / lib.STORAGE)[0])
@@ -1028,9 +1030,11 @@ class LibraryProfileTests(ProfileCase):
         self.assertTrue(mine.is_dir())
         found, _ = self.listing()
         profile = next(item for item in found.values() if item["path"] == str(mine))
-        self.assertEqual(profile["orphaned"], "its app is no longer in the Android Library")
+        self.assertIsNone(profile["orphaned"])
+        self.assertTrue(profile["retained"])
         self.leptron("profiles", "clean", "--yes")
-        self.assertEqual(os.listdir(mine), ["notes.txt"])  # only Lepton's folders went
+        self.assertTrue((mine/"baked").is_dir())
+        self.assertTrue((mine/"notes.txt").is_file())  # only Lepton's folders went
         self.assertTrue((self.root / lib.PROFILES).is_dir())
 
     def test_purge_reset_and_remove_take_library_profiles_but_not_others(self):

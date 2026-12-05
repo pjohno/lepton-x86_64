@@ -60,18 +60,42 @@ class ManageGamesTests(ManageGamesCase):
         self.world()
         self.gui([{"kind": "list", "match": "What would you like", "output": "games"},
                   {"kind": "list", "match": "Games in the Android Library", "output": PACKAGE},
-                  {"kind": "list", "match": f"({PACKAGE})", "output": "purge"}])
+                  {"kind": "list", "match": f"({PACKAGE})", "output": "uninstall"},
+                  {"kind":"list","match":"Choose what happens","output":"delete"}])
         confirmation = next(text for text in self.texts("question") if "Completely remove" in text)
         self.assertIn("Will delete", confirmation)
         self.assertIn(str(self.managed), confirmation)
         self.assertIn("Will remove the Steam shortcut \"Renamed in Steam\"", confirmation)
         self.assertIn("This cannot be undone.", confirmation)
-        self.assertIn("--ok-label=Remove everything", confirmation)
+        self.assertIn("--ok-label=Uninstall and delete app data", confirmation)
         self.assertTrue(any("Done." in text and "start Steam again" in text for text in self.texts("info")))
         self.assertFalse((self.root / PACKAGE).exists())
         self.assertFalse(self.managed.exists() or self.standalone.exists())
         self.assertEqual(lepton_steam.all_shortcuts(self.steam)[0], [])
         self.assertTrue(self.google.exists() and self.legacy.exists() and self.proton.exists())
+
+    def test_dynamic_main_game_options_and_keep_data_uninstall(self):
+        self.world()
+        self.gui([{'kind':'list','match':'What would you like','output':'games'},
+                  {'kind':'list','match':'Games in the Android Library','output':PACKAGE},
+                  {'kind':'list','match':'('+PACKAGE+')','output':'uninstall'},
+                  {'kind':'list','match':'Choose what happens','output':'keep'}])
+        menu=next(t for t in self.texts('list') if 'View game details' in t)
+        for label in ('Remove from Steam','Add to application menu','Reset game data','Advanced profile management'):self.assertIn(label,menu)
+        self.assertIn('Add to Steam',menu)  # a second Steam account has no shortcut yet
+        self.assertNotIn('Remove an installed profile',menu)
+        self.assertTrue(self.managed.exists());self.assertTrue(self.standalone.exists())
+        self.assertFalse((self.root/PACKAGE).exists())
+        self.leptron('profiles','clean','--yes');self.assertTrue(self.managed.exists());self.assertTrue(self.standalone.exists())
+
+    def test_retained_data_page_can_explicitly_delete_uninstalled_app_data(self):
+        import lepton_retention
+        self.world();self.leptron('uninstall',PACKAGE,'--remove-shortcuts','--yes')
+        record=next(r for r in lepton_retention.read_all() if r['launch']=='standalone')
+        self.gui([{'kind':'list','match':'What would you like','output':'retained'},
+                  {'kind':'list','match':'Retained app data','output':record['id']},
+                  {'kind':'list','match':'required runtime fingerprint','output':'remove'}])
+        self.assertFalse(self.standalone.exists());self.assertTrue(self.managed.exists())
 
     def test_cancelling_the_confirmation_changes_nothing(self):
         self.world()
@@ -79,7 +103,7 @@ class ManageGamesTests(ManageGamesCase):
         self.gui([{"kind": "list", "match": "What would you like", "output": "games"},
                   {"kind": "list", "match": "Games in the Android Library", "output": PACKAGE},
                   {"kind": "list", "match": f"({PACKAGE})", "output": "reset"},
-                  {"kind": "list", "match": "Which profile", "output": f"steam-{self.appid}"},
+                  {"kind": "list", "match": "Which app data", "output": f"steam-{self.appid}"},
                   {"kind": "question", "match": "Will delete", "rc": 1}])
         self.assertEqual((profile_tests.tree(self.home / "Android Library"), profile_tests.tree(self.compat)),
                          before)

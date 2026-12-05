@@ -43,6 +43,12 @@ def main():
         if command is None:
             return 0  # cancel without launching or changing anything
 
+    if command[0]=='--library-game':
+        if len(command)!=2:raise ValueError('Specify one game launcher ID')
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        import lepton_menu
+        command=lepton_menu.launch(command[1])
+        if command is None:return 0
     legacy_manager = False
     if Path(command[0]).name == 'lepton-manage-installs' and ('--gui-manage' in command[1:] or
             ('--gui' in command[1:] and not any(arg in command for arg in ('--exclude', '--prompt', '--quiet-if-empty')))):
