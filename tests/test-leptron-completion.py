@@ -109,8 +109,25 @@ class CompletionTests(F.ProfileCase):
             self.assertEqual(p.returncode,0,p.stderr);self.assertIn(wanted,p.stdout.splitlines())
 
     def test_zsh_actual_tab_keys_expand_command_and_package(self):
+        self.zsh_tab_keys()
+
+    def test_zsh_actual_tab_keys_ignore_insecure_completion_directories(self):
+        self.zsh_tab_keys(insecure=True)
+
+    def zsh_tab_keys(self,insecure=False):
         import pty,select,signal
         zsh=self.shell('zsh')
+        # The checkout's parent directories may be group-writable on CI.
+        # Test the actual shipped definition from an owned private directory,
+        # independently of the runner's checkout permissions.
+        definitions=self.home/'zsh-completions';definitions.mkdir(mode=0o700)
+        shutil.copyfile(TOOLS/'completions/_leptron',definitions/'_leptron')
+        paths=[definitions]
+        sentinel=self.home/'untrusted-completion-loaded'
+        if insecure:
+            untrusted=self.home/'insecure-completions';untrusted.mkdir();untrusted.chmod(0o777)
+            (untrusted/'_leptron').write_text('#compdef leptron\nprint untrusted > '+shlex.quote(str(sentinel))+'\n')
+            paths.insert(0,untrusted)
         pid,master=pty.fork()
         if pid==0:
             os.execve(zsh,[zsh,'-f','-i'],dict(os.environ,TERM='xterm'))
@@ -119,11 +136,22 @@ class CompletionTests(F.ProfileCase):
             nonlocal output
             until=time.monotonic()+10
             while marker not in output and time.monotonic()<until:
-                if select.select([master],[],[],.1)[0]:output+=os.read(master,65536)
+                if select.select([master],[],[],.1)[0]:
+                    try:chunk=os.read(master,65536)
+                    except OSError as error:
+                        import errno
+                        if error.errno==errno.EIO:break  # child exited; report its transcript
+                        raise
+                    if not chunk:break
+                    output+=chunk
             self.assertIn(marker,output,output.decode(errors='replace'))
         try:
-            definition=shlex.quote(str(TOOLS/'completions'))
-            code="fpath=("+definition+" $fpath); autoload -Uz compinit; compinit -D; _capture() { print -r -- CAPTURE:$BUFFER; BUFFER=''; zle accept-line; }; zle -N _capture; bindkey '^X' _capture; print SHELL_READY"
+            definition=' '.join(shlex.quote(str(path)) for path in paths)
+            # Readiness must follow successful registration and ZLE startup.
+            # Split the marker so terminal echo cannot satisfy read_until.
+            # -i skips insecure ambient paths; it never trusts their contents
+            # (-u would). The private production definition must be registered.
+            code="fpath=("+definition+" $fpath); autoload -Uz compinit; compinit -D -i && [[ ${_comps[leptron]-} == _leptron ]] || exit 1; _capture() { print -r -- CAPTURE:$BUFFER; BUFFER=''; zle accept-line; }; zle -N _capture; bindkey '^X' _capture; zle-line-init() { print -r -- SHELL_''READY; }; zle -N zle-line-init"
             os.write(master,(code+'\n').encode());read_until(b'SHELL_READY\r\n')
             output=b''
             os.write(master,b'leptron add-to-s\torg.and\t\x18')
@@ -136,6 +164,7 @@ class CompletionTests(F.ProfileCase):
             output=b''
             os.write(master,('leptron install '+str(self.home)+'/A\\ fo\tinside.apkm\x18').encode())
             read_until(('CAPTURE:leptron install '+str(self.home)+'/A\\ folder/inside.apkm').encode())
+            self.assertFalse(sentinel.exists(),'Zsh loaded an insecure completion definition')
         finally:
             try:os.kill(pid,signal.SIGKILL)
             except ProcessLookupError:pass
