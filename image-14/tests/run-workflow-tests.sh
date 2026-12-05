@@ -56,6 +56,7 @@ bash "$repo/tests/test-steamlaunch-install-route.sh"
 bash "$repo/tests/test-keep-app-data.sh"
 bash "$repo/tests/test-shared-folders.sh"
 python3 -B "$repo/tests/test-android-library.py" -v
+python3 -B "$repo/tests/test-install-existing.py" -v
 python3 -B "$repo/tests/test-profile-management.py" -v
 python3 -B "$repo/tests/test-retained-data.py" -v
 python3 -B "$repo/tests/test-game-management.py" -v

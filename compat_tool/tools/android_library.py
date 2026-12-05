@@ -926,7 +926,20 @@ def refuse_replacement(old, incoming, candidate, replace, mode, files):
     return None
 
 
-def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, verbose=True):
+def import_token(root, incoming, old=None, candidate=None):
+    """Bind an inspected proposal to exact APK bytes and current library state."""
+    current=candidate['config'] if candidate else {}
+    old=old or {}
+    values=[str(root),marker_id(root),incoming['package'],incoming['format'],incoming['sha256'],old,current]
+    return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
+
+
+def check_import_token(expected, root, incoming, old=None, candidate=None):
+    if expected is not None and expected!=import_token(root,incoming,old,candidate):
+        raise ValueError('The APK or library changed since inspection. Inspect and confirm again; nothing was changed.')
+
+
+def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, verbose=True, expected=None):
     """Import a new app as the active APK, or stage an update for an existing
     one. Returns (directory, metadata, path, staged)."""
     source = source.expanduser().absolute()
@@ -934,7 +947,8 @@ def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ver
     suffix = source.suffix.lower()
     if suffix not in FORMATS:
         raise ValueError("Expected an APK or APKM file")
-    with lock(root, not dry_run), tempfile.TemporaryDirectory(
+    root_lock=contextlib.nullcontext() if dry_run and not os.path.lexists(root) else lock(root,not dry_run)
+    with root_lock, tempfile.TemporaryDirectory(
             prefix=".import-", dir=None if dry_run else root) as scratch:
         stage = Path(scratch)
         candidate_file = stage / ("candidate" + suffix)
@@ -947,13 +961,17 @@ def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ver
         staged = stage / apk.name
         candidate_file.rename(staged)
         if not exists(directory):
+            check_import_token(expected,root,incoming)
             if mode == "update":
                 raise ValueError(f"{package} is not in the library; run leptron install FILE")
             return new_app(root, stage, directory, apk, incoming, files, dry_run)
         if exists(directory / JOURNAL):
+            if expected is not None or dry_run:
+                raise Interrupted(f"Interrupted library update for {package}. Run leptron recover {package} first.")
             commit_update(directory)
         _, old, active = load_app(root, package, verify=True)
         current = load_candidate(directory, old, verify=False)
+        check_import_token(expected,root,incoming,old,current)
         if verbose:
             print(f"{package}: library {old['version_name']} ({old['version_code']}), "
                   f"incoming {incoming['version_name']} ({incoming['version_code']})")

@@ -780,3 +780,40 @@ removal, replacement and clean-slate cleanup refuse to delete that installation.
 Keep it until the data has been explicitly dealt with; a surviving registry alone
 would not protect data inside a removed directory. Unidentified data remains
 unavailable for automatic recovery and protected from ordinary cleanup.
+
+### Installing an application that is already in the library
+
+`leptron install FILE` reads the actual APK/APKM package and version metadata.
+There is one library entry per Android package, regardless of download filename.
+For an existing package, an identical file reports already installed; an identical
+pending update reports already prepared. Different contents with the same version,
+downgrades and APK/APKM format switches are refused. Explicit advanced
+`update --replace-same-version` remains available with its existing safety checks.
+
+A newer version displays the current and proposed versions and asks whether to
+update in an interactive terminal. In automation, use either:
+
+```bash
+leptron update new-game.apk
+leptron install new-game.apk --update
+```
+
+`install --yes` only authorises first-use library initialisation as before; it does
+not approve updates. `--dry-run` previews without confirmation or file changes.
+Inspection confirmations bind the exact APK bytes and current library/update state;
+if either changes while confirmation is open, review again. `inspect --json` exposes
+an additive `update_token`; `install/update --expect TOKEN` can bind an operation to
+that inspection. `inspect --no-launchers` does not query Steam.
+
+Install Game offers the same update confirmation, then finishes. Existing and
+already-prepared applications never enter its new-install launcher selection flow.
+Updates preserve Steam AppIDs, targets, compatibility selections, launch options,
+artwork, menu launchers and both types of app data. Removed launchers stay removed;
+a game with no launchers stays that way. Add launchers explicitly through Manage
+Games, `add-to-steam` or `add-to-menu`. Repeating those commands for an existing
+user/entry keeps its configuration; a conflicting explicit runtime choice is
+refused rather than duplicating or changing the entry.
+
+Updates still use the existing internal prepared/previous APK transaction. The
+stable library target is replaced only after Android accepts the update, including
+its signing checks; existing runtime fingerprint validation is unchanged.

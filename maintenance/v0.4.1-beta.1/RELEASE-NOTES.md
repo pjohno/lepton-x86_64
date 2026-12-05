@@ -68,3 +68,12 @@ Additional safety: recovery refuses target AppIDs shared with an unrelated game
 or an unrecorded account. Recorded data nested inside a tool directory blocks tool
 removal/replacement/cleanup. Application-menu runtime fallback prompts when several
 customised compatible runtimes remain; cancelling changes no data or launcher state.
+
+Existing-package installation now distinguishes new applications, identical files,
+conflicts and upgrades using APK/APKM metadata. Interactive upgrades ask first;
+automation requires `update` or `install --update`. Inspection tokens prevent a
+changed file/library from being updated under stale confirmation. The GUI finishes
+after an update instead of falling through to Steam shortcut creation. Updates
+preserve all launch configuration and app data, including intentionally absent
+launchers. Managed launcher addition is idempotent per account/entry and does not
+silently change an explicit existing runtime selection.

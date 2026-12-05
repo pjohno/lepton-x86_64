@@ -64,7 +64,10 @@ def add(root,package,tool_id=None,dry_run=False):
     _,config,_=lib.load_app(root,package,verify=True)
     identity=key(lib.marker_id(root),package)
     previous=lookup(lib.marker_id(root),package)
-    if previous and owned(previous):return 'Already in the application menu.'
+    if previous and owned(previous):
+        if tool_id is not None and tool_id!=previous['tool_id']:
+            raise ValueError('Already in the application menu with '+previous['tool_id']+'. Its launch configuration was preserved; remove and re-add the menu entry to change its runtime explicitly.')
+        return 'Already in the application menu; existing launch configuration was kept.'
     path=filename(identity)
     if os.path.lexists(path):raise ValueError('Refusing to overwrite an unrelated application-menu entry: '+str(path))
     tool=lepton_steam.manage_module().select_tool(tool_id)

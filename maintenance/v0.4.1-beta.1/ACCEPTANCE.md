@@ -74,3 +74,9 @@ JSON/TSV contracts after deleting shortcuts/profiles externally.
   spaces. Add/remove games and launchers without restarting the shell; disconnect
   the library and verify silent read-only queries. Check user-owned completions and
   existing low-level lepton completion remain untouched.
+
+- Supply renamed APK/APKM files for existing packages. Check identical files,
+  newer-version confirmation/cancellation, same-version conflicts and downgrades.
+  Update games with Steam, menu, both and no launchers; verify no launcher workflow
+  follows an update and no removed launcher is recreated. Repeat explicit launcher
+  addition and check existing AppIDs, mappings, options, artwork and app data remain.

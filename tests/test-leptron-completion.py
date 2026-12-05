@@ -63,6 +63,7 @@ class CompletionTests(F.ProfileCase):
         self.assertIn(str(self.home/'APK folder')+'/',rows);self.assertNotIn(str(self.home/'notes.txt'),rows)
         self.assertEqual(self.query('config','org.andstatus.game2048','share-'),['share-add','share-remove'])
         self.assertEqual(self.query('profiles','reset','--dr'),['--dry-run'])
+        self.assertEqual(self.query('install','--up'),['--update'])
 
     def test_unavailable_library_silent_fast_and_read_only(self):
         before=F.tree(self.home)

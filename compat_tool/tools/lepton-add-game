@@ -432,6 +432,36 @@ def select_user(requested):
          % (len(users), account_choices(users)))
 
 
+def existing_library_shortcut(args):
+    """A managed Add operation is a no-op for an already-linked account/game.
+
+    This precedes runtime choice: a newer management default must never remap
+    an existing shortcut, nor require a choice just to report that it exists.
+    """
+    global STEAM
+    if args.google_play or args.runtime_profile or args.unmanaged or args.print_appid:return False
+    if STEAM is None:STEAM=manage_module().steam_root()
+    selected=select_user(args.userdata)
+    args.userdata=selected  # bind the account even if the user list changes
+    shortcuts=selected/'config/shortcuts.vdf'
+    entries,_,_=read_binary(shortcuts.read_bytes() if shortcuts.exists() else b'')
+    apk=args.apk.expanduser().resolve(strict=True)
+    if not apk.is_file() or apk.suffix.lower() not in {'.apk','.apkm'}:fail('Expected an existing .apk or .apkm file')
+    matches=[entry for entry in entries.values() if isinstance(entry,dict) and
+             isinstance(entry.get('Exe'),str) and os.path.realpath(entry['Exe'].strip(chr(34)))==str(apk)]
+    if not matches:return False
+    if args.tool_id:
+        from lepton_steam import compatibility_assignments
+        assignments,_=compatibility_assignments(STEAM)
+        mappings={entry['appid']:entry['tool'] for entry in assignments}
+        if any(mappings.get(entry.get('appid'))!=args.tool_id for entry in matches):
+            fail('Already in Steam for this account; its existing compatibility selection is preserved. '
+                 'Change it explicitly in Steam Compatibility settings; no duplicate was created.')
+    print('Already in Steam for account '+selected.name+': '+', '.join(str(e.get('AppName',apk)) for e in matches)+'.')
+    print('Existing AppIDs, shortcut targets, compatibility selections, launch options and artwork were kept.')
+    return True
+
+
 def legacy_launch_options(hotplug):
     return (
         "APP_WANTS_FLATSCREEN=true "
@@ -742,6 +772,9 @@ def main():
         fail("Steam shortcuts for sideloaded apps point to the Android Library. Install the file with "
              "Leptron: Install Game, or run: leptron install %s, then leptron add-to-steam PACKAGE. "
              "Nothing was changed." % shlex.quote(str(args.apk)))
+
+    if existing_library_shortcut(args):
+        return
 
     if args.tool_id is None and not (args.runtime_profile or args.unmanaged or args.print_appid or args.artwork_only):
         selected = manage_module().select_tool(capability='gapps' if args.google_play else None)

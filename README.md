@@ -165,8 +165,10 @@ a game without Steam, use `leptron run` (option 2). Without a terminal:
 
 Then play it from Gaming Mode like any other game. The first launch installs
 the game into Android and takes longer. Choosing a newer version of the game
-in Install Game later stages it as an update; the same file again offers to
-add it for another Steam account.
+in Install Game asks to update it, then finishes without changing launchers.
+The same file reports already installed. Use Manage Games to add launchers or
+another Steam account explicitly. For CLI automation, use `leptron update FILE`
+or `leptron install FILE --update`.
 
 **Saves.** A game's Android data is kept between launches, in Steam's
 compatdata folder for that shortcut. When you press **Stop** in Steam, Lepton

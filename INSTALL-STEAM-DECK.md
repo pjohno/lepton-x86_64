@@ -360,14 +360,18 @@ Lepton never closes or starts Steam itself. If Steam is still running at step 6,
 Steam's shortcuts are not changed; close Steam and try again. If no Steam
 account is found, start Steam once and sign in, exit it, and try again.
 Cancelling at steps 4 to 6 leaves the game in the library without a Steam
-shortcut; choose the same file again later to add it.
+shortcut; use Leptron: Manage Games to add it later.
 
-**Choosing a file that is already in the library.** The same file offers to
-add the game to Steam without copying it again; it is never added twice for
-the same Steam account, but you can add it for another account. A **newer
-version** offers to stage an update (below). An **older version** is refused,
-because Android never downgrades an installed app, and so is a file with the
-same version but different contents. Nothing is changed in those cases.
+**Choosing a file that is already in the library.** An identical file reports
+already installed; it never opens launcher creation. A **newer version** displays
+the existing/proposed versions and asks to update. After confirmation the workflow
+finishes, retaining all launchers, Steam AppIDs, tool selections, launch options,
+artwork and Steam/standalone app data. Removed launchers stay removed. Android
+applies the prepared update when the game next launches. An **older version**,
+unsupported format change, or same-version file with different contents is refused.
+Use Manage Games to add a Steam/application-menu launcher or another account
+explicitly. CLI automation must use `leptron update FILE` or
+`leptron install FILE --update`; `install --yes` does not approve an update.
 
 **Adding back a game whose shortcut you deleted.** Steam can take a while to
 save a deleted shortcut; until it does, Lepton still sees it and won't add

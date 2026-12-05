@@ -317,7 +317,7 @@ RELATIONS = {
 }
 
 
-def inspect_report(path):
+def inspect_report(path, launchers=True):
     """What FILE is and how it relates to the library. Changes nothing."""
     source = path.expanduser().absolute()
     lib.regular(source)
@@ -328,13 +328,14 @@ def inspect_report(path):
     report = {key: incoming[key] for key in ("package", "name", "version_name", "version_code", "format", "abis")}
     report.update(file=str(source), library=None, relation="new", refusal=None, library_apk=None,
                   library_name=None, library_version=None, staged_version=None, staged_rejected=False,
-                  steam_shortcuts=[])
+                  steam_shortcuts=[], update_token=None)
     root = lib.library()  # None when not configured; raises when unavailable
     if root is None:
         return report
     report["library"] = str(root)
     directory = root / incoming["package"]
     if not lib.exists(directory):
+        report["update_token"]=lib.import_token(root,incoming)
         return report
     with lib.lock(root, False):
         _, config, apk = lib.load_app(root, incoming["package"], verify=True)
@@ -343,7 +344,8 @@ def inspect_report(path):
         report.update(relation=kind, refusal=lib.refusal(kind, config, incoming) if kind in lib.REFUSALS else None,
                       library_apk=str(apk), library_name=config["name"],
                       library_version=dict(version_name=config["version_name"], version_code=config["version_code"]),
-                      steam_shortcuts=list(lib.steam_shortcuts(apk)))
+                      steam_shortcuts=list(lib.steam_shortcuts(apk)) if launchers else [],
+                      update_token=lib.import_token(root,incoming,config,candidate))
         if candidate:
             report.update(staged_version=dict(version_name=candidate["config"]["version_name"],
                                               version_code=candidate["config"]["version_code"]),
@@ -757,6 +759,33 @@ def retained_command(args):
         getattr(args,'tool_id',None),getattr(args,'appid',None),getattr(args,'steam_user',None),getattr(args,'steam_library',None)),library_root=Path(retention.get(args.id)['library']['path']) if args.action=='recover' else None)
 
 
+def install_proposal(args):
+    report=inspect_report(args.file,launchers=False)
+    if args.expect is not None and args.expect!=report['update_token']:
+        raise ValueError('The APK or library changed since inspection. Inspect and confirm again; nothing was changed.')
+    kind=report['relation']
+    if kind in {'installed','staged'} and args.obb:
+        if not args.allow_update:raise ValueError('The APK is already in the library. Use leptron update FILE --obb FILE to update its assets explicitly. Nothing was changed.')
+        return 'update',report['update_token']
+    if kind in {'installed','staged'}:
+        state='already installed in the Android Library' if kind=='installed' else 'already prepared for update'
+        print(report['package']+' '+str(report['version_name'] or report['version_code'])+' is '+state+'.')
+        print('Existing launchers and app data were kept.')
+        return None
+    if kind in lib.REFUSALS:
+        raise ValueError(str(report['refusal'])+'. Existing application, launchers and app data are unchanged.')
+    if kind=='newer':
+        current=report['library_version']
+        print(report['package']+': existing '+version(current)+', proposed '+version(report))
+        if not args.allow_update and not args.dry_run:
+            if not sys.stdin.isatty():
+                raise ValueError('Explicit update intent required: use leptron update FILE or leptron install FILE --update. Nothing was changed.')
+            try:answer=input('Update this application, keeping its launchers and app data? [y/N] ')
+            except EOFError:answer=''
+            if answer.strip().lower() not in {'y','yes'}:raise ValueError('Cancelled; nothing was changed.')
+    return ('update' if kind=='newer' else 'import'),report['update_token']
+
+
 def reset_command(args,root):
     lib.load_app(root,args.package)
     import android_profiles as profiles
@@ -881,6 +910,7 @@ def make_parser():
                                   "the library; changes nothing")
     inspect.add_argument("file", type=Path)
     inspect.add_argument("--json", action="store_true")
+    inspect.add_argument("--no-launchers",action="store_true",help="Inspect application/version only; do not query Steam")
     listing = commands.add_parser("list", help="Games, launchers, Steam/standalone app data and storage usage")
     listing.add_argument("--details-json",action="store_true",help="Additive game-resource report for management front ends")
     formats = listing.add_mutually_exclusive_group()
@@ -888,14 +918,16 @@ def make_parser():
     formats.add_argument("--tsv", action="store_true", help="Legacy package, label, version and APK tab-separated output")
     commands.add_parser("forget", help="Stop using the configured library; no files are deleted")
     for name in ("install", "update"):
-        action = commands.add_parser(name, help="Copy an APK or APKM into the library" if name == "install" else
-                                     "Stage a newer APK; Android installs it on each profile's next launch")
+        action = commands.add_parser(name, help="Install a new APK/APKM or ask to update its existing package" if name == "install" else
+                                     "Prepare an application update; preserve launchers and app data")
         action.add_argument("file", type=Path)
         action.add_argument("--obb", type=Path, action="append", default=[], help="Add a versioned OBB (repeatable)")
         action.add_argument("--dry-run", action="store_true")
+        action.add_argument("--expect",help="Require the update_token returned by inspect --json")
         if name == "update":
             action.add_argument("--replace-same-version", action="store_true")
         else:
+            action.add_argument("--update",dest="allow_update",action="store_true",help="Explicitly allow an existing package to be updated; preserve launchers and app data")
             action.add_argument("--yes", action="store_true",
                                 help="On first use, set up the default library even if that directory "
                                      "already holds other files (they are kept)")
@@ -1087,7 +1119,7 @@ def main(argv=None):
             return 0
         return print_status(lib.configured())
     if cmd == "inspect":
-        report = inspect_report(args.file)
+        report = inspect_report(args.file,launchers=not args.no_launchers)
         print(json.dumps(report, indent=4)) if args.json else print_inspect(report)
         return 0
     if cmd == "forget":
@@ -1122,14 +1154,21 @@ def main(argv=None):
         if root is None:
             raise ValueError("No Android Library is configured. Install an APK, or run leptron init.")
     if cmd in {"install", "update"}:
+        mode='update';expected=getattr(args,'expect',None)
+        if cmd=='install':
+            proposal=install_proposal(args)
+            if proposal is None:return 0
+            mode,expected=proposal
         directory, config, apk, staged = lib.import_app(
-            root, args.file, mode="update" if cmd == "update" else "import",
+            root, args.file, mode=mode,expected=expected,
             replace=getattr(args, "replace_same_version", False), obbs=args.obb, dry_run=dry_run)
         package = config["package"]
         if staged:
-            print(f"{'Would stage' if dry_run else 'Staged'} {package} {version(config)}. The library keeps "
+            print(f"{'Would prepare update for' if dry_run else 'Update prepared for'} {package} {version(config)}. The library keeps "
                   f"the current APK until Android accepts the update.")
             print(f"Android installs it when app data next launches, or now with leptron apply {package}.")
+        elif mode=="update":
+            print(f"{package} {version(config)} is already installed; launchers and app data were kept.")
         else:
             print(f"{'Would store' if dry_run else 'Library APK'} {apk} ({version(config)})")
             if config["name"] == package:
