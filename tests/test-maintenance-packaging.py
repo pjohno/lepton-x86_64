@@ -105,6 +105,10 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(meta['install_directory'], meta['tool_id'])
         self.assertEqual(meta['bundle_id'], 'v0.4.1-beta.1')
         with tarfile.open(self.output) as archive:
+            for name in P.HOST_FILES:
+                member=next(m for m in archive if m.name.lstrip('./')=='compat_tool/tools/'+name)
+                self.assertEqual(archive.extractfile(member).read(),(REPO/'compat_tool/tools'/name).read_bytes())
+        with tarfile.open(self.output) as archive:
             instructions = archive.extractfile('./STEAM-DECK-INSTALL.txt').read().decode()
         self.assertIn(meta['display_name'], instructions)
         self.assertNotIn('bundle: compat_tool/android-library.md', instructions)

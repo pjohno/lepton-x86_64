@@ -46,3 +46,8 @@ JSON/TSV contracts after deleting shortcuts/profiles externally.
   explicit older selection, cancellation, replacement with account state retained, last-
   GApps removal, conservative legacy migration and unchanged Steam/Google Play
   assignments.
+
+- Require every Python compatibility matrix version (3.9–3.15) and the independent
+  full host workflow to pass before release. Re-test a fresh APK, APKM/split upload
+  and data-preserving update on Intel/Python 3.10 and Deck/Python 3.14. Retain complete
+  logs for the separate version-banner, xattr and shutdown messages.

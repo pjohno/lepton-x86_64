@@ -10,6 +10,8 @@ import hashlib
 from pathlib import Path, PurePosixPath
 import os
 import re
+import selectors
+import signal
 import shutil
 import subprocess
 import sys
@@ -106,8 +108,29 @@ class Android:
             raise ValueError("Invalid pending package-manager session")
         # A committed session may have disappeared by the time we recover.
         result = self.run("/system/bin/cmd_real", "package", "install-abandon", session, timeout=5)
-        if result.returncode and "session" not in (result.stdout + result.stderr).lower():
-            raise ValueError("Could not abandon the interrupted installation session")
+        detail = (result.stdout + result.stderr).strip()
+        missing = re.search(r'(?i)\b(?:unknown|invalid) session(?: id)?[: ]+' + re.escape(session) + r'\b', detail)
+        if result.returncode and not missing and re.search(r'Caller has no access to session ' + re.escape(session) + r'\b', detail):
+            # Android 14 uses the same SecurityException for missing sessions
+            # and ownership denial. Only a complete live inventory can tell
+            # these apart; never discard the journal on the message alone.
+            inventory = self.run('/system/bin/dumpsys', 'package', 'installs', timeout=5)
+            lines = inventory.stdout.splitlines()
+            headers = [line.strip() for line in lines]
+            complete = (inventory.returncode == 0 and not inventory.stderr.strip()
+                        and headers.count('Active install sessions:') == 1
+                        and headers.count('Finalized install sessions:') == 1
+                        and headers.count('Historical install sessions:') == 1
+                        and headers.index('Active install sessions:') < headers.index('Finalized install sessions:') < headers.index('Historical install sessions:'))
+            if complete:
+                current = lines[headers.index('Active install sessions:') + 1:headers.index('Historical install sessions:')]
+                records = [line.strip() for line in current
+                           if line.strip().startswith(('Active ', 'Orphaned ', 'Finalized ', 'Session'))
+                           and not line.strip().endswith('install sessions:')]
+                matches = [re.fullmatch(r'(?:(?:Active|Orphaned|Finalized)(?: Child)? )?Session (\d+):', line) for line in records]
+                missing = all(matches) and session not in [match[1] for match in matches]
+        if result.returncode and not missing:
+            raise ValueError("Could not abandon the interrupted installation session: " + detail)
 
     def upload(self, session, source):
         """Stream one APK into the session, checking its digest on the way."""
@@ -115,24 +138,82 @@ class Android:
         process = subprocess.Popen(
             self.argv("/system/bin/cmd_real", "package", "install-write", "-S", str(size), session, name, "-",
                       stdin=True), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=podman_environment())
+            env=podman_environment(), start_new_session=True)
+        # Multiplex all three pipes. A blocking write followed by communicate()
+        # can deadlock on diagnostics, and its timeout does not cover uploads.
+        # Never call communicate() with an already-closed stdin (older Python
+        # attempts to flush it). Keep both APK buffering and diagnostics bounded.
         hasher = hashlib.sha256()
+        output, errors = bytearray(), bytearray()
+        deadline = time.monotonic() + self.timeout
+        written = 0
+        broken = False
         try:
-            with opener() as stream:
-                while chunk := stream.read(CHUNK):
-                    hasher.update(chunk)
-                    process.stdin.write(chunk)
-            process.stdin.close()
-            output, errors = process.communicate(timeout=self.timeout)
+            with selectors.DefaultSelector() as selector, opener() as stream:
+                for pipe, event in ((process.stdin, selectors.EVENT_WRITE),
+                                    (process.stdout, selectors.EVENT_READ), (process.stderr, selectors.EVENT_READ)):
+                    os.set_blocking(pipe.fileno(), False)
+                    selector.register(pipe, event)
+                pending = memoryview(b'')
+                while selector.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(process.args, self.timeout, bytes(output), bytes(errors))
+                    for key, _ in selector.select(remaining):
+                        pipe = key.fileobj
+                        if pipe is process.stdin:
+                            if not pending:
+                                chunk = stream.read(CHUNK)
+                                if chunk:
+                                    hasher.update(chunk)
+                                    pending = memoryview(chunk)
+                                else:
+                                    selector.unregister(pipe)
+                                    pipe.close()
+                                    process.stdin = None
+                                    continue
+                            try:
+                                count = os.write(pipe.fileno(), pending)
+                                written += count
+                                pending = pending[count:]
+                            except BlockingIOError:
+                                continue
+                            except BrokenPipeError:
+                                broken = True
+                                selector.unregister(pipe)
+                                pipe.close()
+                                process.stdin = None
+                        else:
+                            try:
+                                chunk = os.read(pipe.fileno(), 65536)
+                            except BlockingIOError:
+                                continue
+                            if not chunk:
+                                selector.unregister(pipe)
+                                pipe.close()
+                            else:
+                                target = output if pipe is process.stdout else errors
+                                target.extend(chunk)
+                                del target[:-65536]
+                process.wait(timeout=max(0, deadline - time.monotonic()))
         except BaseException:
-            process.kill()
+            # Reap the local podman exec process before abandoning the Android
+            # session in install(). A hard-killed host is recovered by the receipt.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
             process.wait()
             raise
+        finally:
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
         text = output.decode(errors="replace").strip()
-        if process.returncode or not text.startswith("Success"):
-            raise ValueError(f"Package upload failed: {text or errors.decode(errors='replace').strip()}")
-        if hasher.hexdigest() != digest:
-            raise ValueError(f"{name} changed while it was being installed")
+        diagnostic = errors.decode(errors="replace").strip()
+        if process.returncode or broken or not (text.splitlines() and text.splitlines()[-1].startswith("Success")):
+            raise ValueError(f"Package upload failed (exit {process.returncode}): {text[-4000:] or diagnostic[-4000:] or 'pipe closed before upload completed'}" +
+                             ("\n" + diagnostic[-4000:] if text and diagnostic else ""))
+        if written != size or hasher.hexdigest() != digest:
+            raise ValueError(f"{name} changed while it was being installed (size or SHA256 differs)")
 
     def install(self, sources, on_created):
         # -g grants requested runtime permissions, as Lepton's unmanaged
@@ -158,8 +239,8 @@ class Android:
             if not committed:
                 try:
                     self.abandon(session)
-                except (ValueError, subprocess.TimeoutExpired):
-                    pass
+                except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                    print("Android Library: session " + session + " cleanup deferred; retry with the preserved profile: " + str(exc), file=sys.stderr)
 
     def obb(self, package, *, check=False):
         self.checked("/system/bin/sh", "-c", '''

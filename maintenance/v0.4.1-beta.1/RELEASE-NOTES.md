@@ -44,3 +44,9 @@ report the executing installation from bundle metadata, with read-only platform
 property fallbacks for legacy architecture/Android details. Human `tools list`
 uses aligned installation blocks with the management default and warnings; JSON
 output is unchanged.
+
+Release blocker fix: Android Library uploads now stream through bounded duplex
+subprocess I/O on Python 3.9+, fixing the published v0.4.0 close/communicate defect.
+Session cleanup/recovery and updater progress process handling are hardened.
+Dedicated Python 3.9–3.15 CI reuses host tests and exercises real upload processes,
+including failure, timeout and interruption. See [compatibility investigation](PYTHON-COMPATIBILITY.md).

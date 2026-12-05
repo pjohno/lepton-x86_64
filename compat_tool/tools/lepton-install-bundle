@@ -189,6 +189,7 @@ fi
 for program in tar gzip sha256sum python3 realpath mktemp timeout; do
     command -v "$program" >/dev/null || fail "Missing required program: $program"
 done
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || fail 'Python 3.9 or newer is required'
 if [[ -n "$ADB_ZIP" ]]; then
     [[ -f "$ADB_ZIP" ]] || fail "ADB ZIP not found: $ADB_ZIP"
     ADB_ZIP="$(realpath -e -- "$ADB_ZIP")"

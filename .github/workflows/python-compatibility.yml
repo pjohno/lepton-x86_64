@@ -1,0 +1,47 @@
+name: Python compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+  release:
+    types: [created, prereleased, published]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Audit and test with the selected interpreter
+        env:
+          SELECTED_PYTHON: ${{ steps.python.outputs.python-path }}
+          EXPECTED_PYTHON: ${{ matrix.python }}
+        run: '"$SELECTED_PYTHON" -B tests/run-python-compatibility.py --expected-version "$EXPECTED_PYTHON"'
+
+  python-compatibility:
+    name: Python compatibility gate
+    if: always()
+    needs: python
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every Python version to pass
+        env:
+          MATRIX_RESULT: ${{ needs.python.result }}
+        run: test "$MATRIX_RESULT" = success

@@ -475,12 +475,31 @@ inline `python3` snippets and `tests/runtime/{unpack-apkm,read-gsf-id}.py`) runs
 on the host's own Python and must work on **Python 3.9**. Don't use newer APIs
 such as `hashlib.file_digest` or `tomllib` (3.11), `match` statements,
 `zip(strict=)` or `X | Y` annotations evaluated at run time (3.10). Fedora's
-Python is newer, so also run the affected tests under 3.9, for example:
+Python may be newer, so run the dedicated compatibility suite with the interpreter
+you want to test:
 
 ```bash
-podman run --rm -v "$PWD:/src:ro,Z" -w /src -e PYTHONDONTWRITEBYTECODE=1 \
-    docker.io/library/python:3.9-slim python3 tests/test-android-library.py
+python3.9 -B tests/run-python-compatibility.py --expected-version 3.9
 ```
+
+Repeat for every supported minor version. This lightweight suite uses existing
+host tests and real subprocess upload/session fixtures; it needs no Android
+image, GPU, Steam, Podman or third-party Python packages. Standard Linux shell
+utilities and Git are used by the existing fixtures. Temporary ACL/socket tests
+need an ordinary Linux filesystem outside restrictive sandboxes. The runner
+prints the interpreter, checks its minor version, and routes Python children and
+shell shebangs through that same executable, with a guard against silent fallback.
+
+`.github/workflows/python-compatibility.yml` tests Python **3.9–3.15**, with
+matrix fail-fast disabled, on pull requests, main pushes, version tags, manual
+release validation and release events. Every version must pass the aggregate
+**Python compatibility gate** before approving a release. A release event alone
+is not a pre-publication gate: run the workflow manually or on the candidate tag
+first. Configure that aggregate check as required in repository/release policy.
+The full workflow suite above remains independent and is still required.
+
+See [the installation failure and compatibility audit](maintenance/v0.4.1-beta.1/PYTHON-COMPATIBILITY.md)
+for the v0.4.0 subprocess defect, reproduction, recovery tests and secondary logs.
 
 To check a built image, boot it and run an APK with `tests/runtime/run-apk.sh`
 ([tests/runtime/README.md](tests/runtime/README.md)). Don't run
