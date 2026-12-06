@@ -1,6 +1,7 @@
 # v0.4.2 validation
 
-Validation date: 2026-12-06. See `regression-results.json` for interpreter versions
+Validation date: 2026-12-06. The original v0.4.2-beta.1 candidate is superseded
+by the APK resource case-sensitivity correction; see [the blocker report](APK-CASE-REGRESSION.md). See `regression-results.json` for interpreter versions
 and command outcomes, `real-xapk-results.json` for the supplied archive fixtures,
 and `DEVELOPMENT.md` for scope, decisions, unresolved issues and manual acceptance.
 

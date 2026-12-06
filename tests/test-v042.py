@@ -36,6 +36,154 @@ import leptron_completion
 CLI = load('v042_cli', ROOT / 'compat_tool/tools/leptron')
 
 
+class ArchiveCaseTests(L.LibraryCase):
+    def resource_apk(self, name, **kwargs):
+        path = self.apk(name, **kwargs)
+        with zipfile.ZipFile(path, 'a') as archive:
+            archive.writestr('res/3Q.xml', 'upper resource')
+            archive.writestr('res/3q.xml', 'lower resource')
+            # Case-distinct ancestors are also legitimate in APKs.
+            archive.writestr('assets/A', 'file')
+            archive.writestr('assets/a/data', 'different directory')
+        return path
+
+    def envelope(self, suffix, apk, split=None):
+        path = self.home / ('envelope' + suffix)
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.write(apk, 'base.apk')
+            if split:
+                archive.write(split, 'split_config.x86_64.apk')
+        return path
+
+    def test_case_distinct_signed_apk_is_inspected_and_copied_without_rewriting(self):
+        os.environ['LEPTON_APKSIGNER'] = str(self.signer)
+        source = self.resource_apk('resources.apk')
+        original = source.read_bytes()
+        report = json.loads(self.cli('inspect', str(source), '--json').stdout)
+        self.assertTrue(report['package'] == L.package)
+        _, config, installed, _ = self.install(source)
+        self.assertEqual(config['signers'], ['a' * 64])
+        self.assertEqual(installed.read_bytes(), original)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(config['sha256'], lib.sha256(source))
+        with zipfile.ZipFile(installed) as archive:
+            self.assertEqual(archive.read('res/3Q.xml'), b'upper resource')
+            self.assertEqual(archive.read('res/3q.xml'), b'lower resource')
+
+    def test_apkm_and_xapk_keep_case_distinct_base_and_split_apks_byte_identical(self):
+        os.environ['LEPTON_APKSIGNER'] = str(self.signer)
+        for suffix in ('.apkm', '.xapk'):
+            with self.subTest(suffix=suffix):
+                package = 'org.example.case' + suffix[1:]
+                base = self.resource_apk('source.apk', pkg=package)
+                split = self.resource_apk('split.apk', pkg=package, split='config.x86_64', abis=['x86_64'])
+                source = self.envelope(suffix, base, split)
+                original = source.read_bytes()
+                report = json.loads(self.cli('inspect', str(source), '--json').stdout)
+                self.assertEqual(report['package'], package)
+                _, config, installed, _ = self.install(source)
+                self.assertEqual(config['signers'], ['a' * 64])
+                with zipfile.ZipFile(installed) as archive:
+                    self.assertEqual(archive.read('base.apk'), base.read_bytes())
+                    self.assertEqual(archive.read('split_config.x86_64.apk'), split.read_bytes())
+                self.assertEqual(source.read_bytes(), original)
+
+    def test_exact_duplicates_traversal_links_and_file_conflicts_are_still_refused(self):
+        cases = [('duplicate', 'res/3Q.xml', 'exact duplicate'),
+                 ('traversal', 'res/../outside.xml', 'traversal'),
+                 ('symlink', 'res/link.xml', 'symbolic link'),
+                 ('file-conflict', 'res/file/data.xml', 'file/directory conflict')]
+        for kind, name, reason in cases:
+            for suffix in ('.apk', '.apkm', '.xapk'):
+                with self.subTest(kind=kind, suffix=suffix):
+                    apk = self.resource_apk('invalid.apk')
+                    with zipfile.ZipFile(apk, 'a') as archive:
+                        if kind == 'duplicate':
+                            with self.assertWarns(UserWarning):
+                                archive.writestr(name, 'duplicate')
+                        elif kind == 'symlink':
+                            entry = zipfile.ZipInfo(name)
+                            entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+                            archive.writestr(entry, '/outside')
+                        else:
+                            if kind == 'file-conflict':
+                                archive.writestr('res/file', 'not a directory')
+                            archive.writestr(name, 'unsafe')
+                    source = apk if suffix == '.apk' else self.envelope(suffix, apk)
+                    with self.assertRaises(ValueError) as error:
+                        self.install(source)
+                    message = str(error.exception)
+                    self.assertIn(name, message)
+                    self.assertIn(reason, message)
+                    self.assertIn(source.name, message)
+        self.assertFalse(lib.app_entries(self.root))
+
+    def test_outer_case_collisions_and_case_folded_parent_conflicts_stay_refused(self):
+        apk = self.resource_apk('valid.apk')
+        for suffix in ('.apkm', '.xapk'):
+            for parent_conflict in (False, True):
+                with self.subTest(suffix=suffix, parent_conflict=parent_conflict):
+                    source = self.envelope(suffix, apk)
+                    with zipfile.ZipFile(source, 'a') as archive:
+                        if parent_conflict:
+                            archive.writestr('Assets', 'file')
+                            archive.writestr('assets/data', 'nested')
+                        else:
+                            archive.write(apk, 'BASE.apk')
+                    with self.assertRaises(ValueError) as error:
+                        self.install(source)
+                    message = str(error.exception)
+                    self.assertIn(source.name, message)
+                    self.assertIn('case-insensitive extraction', message)
+                    for name in (('Assets', 'assets/data') if parent_conflict else ('base.apk', 'BASE.apk')):
+                        self.assertIn(name, message)
+
+    def test_exact_duplicate_outer_names_are_reported_separately_from_case_collisions(self):
+        apk = self.resource_apk('valid.apk')
+        for suffix in ('.apkm', '.xapk'):
+            source = self.envelope(suffix, apk)
+            with zipfile.ZipFile(source, 'a') as archive, self.assertWarns(UserWarning):
+                archive.write(apk, 'base.apk')
+            with self.assertRaisesRegex(ValueError, 'exact duplicate archive entry:.*base.apk'):
+                self.install(source)
+
+    def test_resource_limits_apply_to_apk_internals_and_outer_envelopes(self):
+        source = self.home / 'limits.zip'
+        with zipfile.ZipFile(source, 'w') as archive:
+            archive.writestr('res/3Q.xml', '1234')
+            archive.writestr('res/3q.xml', '5678')
+        cases = [('MAX_ARCHIVE_ENTRIES', 1, 'member limit'),
+                 ('MAX_ARCHIVE_BYTES', 7, 'total decompression limit'),
+                 ('MAX_ARCHIVE_ENTRY', 3, 'res/3Q.xml.*entry decompression limit')]
+        for validator in (lib.archive_entries, lib.extraction_entries):
+            for constant, limit, reason in cases:
+                with self.subTest(validator=validator.__name__, constant=constant), zipfile.ZipFile(source) as archive, patch.object(lib, constant, limit):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        validator(archive, 'limits fixture')
+        with zipfile.ZipFile(source, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('res/compressed.xml', '0' * 2000000)
+        for validator in (lib.archive_entries, lib.extraction_entries):
+            with zipfile.ZipFile(source) as archive:
+                with self.assertRaisesRegex(ValueError, 'res/compressed.xml.*compression ratio limit'):
+                    validator(archive)
+
+    def test_signature_checks_are_not_bypassed_by_case_distinct_resources(self):
+        os.environ['LEPTON_APKSIGNER'] = str(self.signer)
+        apk = self.resource_apk('invalid-signature.apk', key=None)
+        for suffix in ('.apk', '.apkm', '.xapk'):
+            with self.subTest(suffix=suffix):
+                source = apk if suffix == '.apk' else self.envelope(suffix, apk)
+                with self.assertRaisesRegex(ValueError, 'apksigner did not verify'):
+                    self.install(source)
+        base = self.resource_apk('base-source.apk', key='a')
+        split = self.resource_apk('split-source.apk', key='b', split='config.x86_64')
+        for suffix in ('.apkm', '.xapk'):
+            source = self.envelope(suffix, base, split)
+            with self.assertRaisesRegex(ValueError, '[Ss]igners differ'):
+                self.install(source)
+        self.assertFalse(lib.app_entries(self.root))
+
+
 class ListingTests(F.F.ProfileCase):
     def test_compact_verbose_short_and_legacy_interfaces(self):
         self.world()

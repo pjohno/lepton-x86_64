@@ -31,5 +31,7 @@
   "platform_comparison": "release/v0.4.2/evidence/platform-comparison.json",
   "publication": "not published",
   "installation": "not installed",
-  "manual_acceptance": "pending"
+  "manual_acceptance": "pending",
+  "status": "superseded: APK resource case-collision regression; do not release",
+  "superseded_by": "v0.4.2-beta.2"
 }

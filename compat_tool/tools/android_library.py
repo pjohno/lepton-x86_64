@@ -494,28 +494,86 @@ def command(args):
     return result.stdout
 
 
-def archive_entries(archive):
-    entries = archive.infolist()
-    if len(entries) > MAX_ARCHIVE_ENTRIES or sum(e.file_size for e in entries) > MAX_ARCHIVE_BYTES:
-        raise ValueError('Archive exceeds decompression limits')
-    if any(e.file_size > MAX_ARCHIVE_ENTRY or e.file_size > max(1, e.compress_size) * 1000 for e in entries):
-        raise ValueError('Archive entry exceeds decompression limits')
-    names = {entry.filename for entry in entries}
-    canonical = {name.rstrip('/').casefold() for name in names}
-    if len(canonical) != len(names):
-        raise ValueError('Archive contains conflicting entries')
-    files = {e.filename.casefold() for e in entries if not e.is_dir()}
-    if any('/'.join(name.split('/')[:i]).casefold() in files for name in names for i in range(1, len(name.split('/')))):
-        raise ValueError('Archive contains conflicting file and directory entries')
-    if len(entries) != len(names):
-        raise ValueError("Archive contains duplicate entries")
+def archive_conflicts(entries, label, *, case_sensitive):
+    """Check ZIP paths in the namespace used by their consumer.
+
+    Android resolves APK resources case-sensitively. Import envelopes use the
+    stricter portable extraction namespace; that policy must never reach the
+    signed APKs stored inside them.
+    """
+    paths = {}
     for entry in entries:
-        name = entry.filename.rstrip("/")
-        if (not name or PurePosixPath(name).is_absolute() or
-                any(part in {"", ".", ".."} for part in name.split("/")) or
-                "\\" in name or any(ord(char) < 32 for char in name) or
-                (stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR)) or entry.flag_bits & 1):
-            raise ValueError(f"Unsafe archive entry: {entry.filename!r}")
+        name = entry.filename.rstrip('/')
+        key = name if case_sensitive else name.casefold()
+        if key in paths:
+            previous = paths[key]
+            if previous.is_dir() != entry.is_dir():
+                reason = 'conflicting file/directory paths'
+            else:
+                reason = 'conflicting normalized paths' if case_sensitive else 'case-insensitive extraction collision'
+            raise ValueError(f"{label}: {reason}: {previous.filename!r} and {entry.filename!r}")
+        paths[key] = entry
+    for key, entry in paths.items():
+        parts = key.split('/')
+        for index in range(1, len(parts)):
+            parent = paths.get('/'.join(parts[:index]))
+            if parent is not None and not parent.is_dir():
+                qualifier = 'case-sensitive' if case_sensitive else 'case-insensitive extraction'
+                raise ValueError(f"{label}: {qualifier} file/directory conflict: "
+                                 f"{parent.filename!r} is a file but {entry.filename!r} needs it as a directory")
+
+
+def archive_entries(archive, label=None):
+    """Validate case-sensitive ZIP/APK contents without rewriting any bytes."""
+    label = label or str(archive.filename or 'archive')
+    entries = archive.infolist()
+    if len(entries) > MAX_ARCHIVE_ENTRIES:
+        raise ValueError(f"{label}: archive member limit exceeded at {entries[MAX_ARCHIVE_ENTRIES].filename!r} ({len(entries)} > {MAX_ARCHIVE_ENTRIES})")
+    total = sum(e.file_size for e in entries)
+    if total > MAX_ARCHIVE_BYTES:
+        subtotal = 0
+        for entry in entries:
+            subtotal += entry.file_size
+            if subtotal > MAX_ARCHIVE_BYTES:
+                raise ValueError(f"{label}: total decompression limit exceeded at {entry.filename!r} ({total} > {MAX_ARCHIVE_BYTES} bytes)")
+    names = set()
+    for entry in entries:
+        name = entry.filename.rstrip('/')
+        if entry.filename in names:
+            raise ValueError(f"{label}: exact duplicate archive entry: {entry.filename!r}")
+        names.add(entry.filename)
+        reason = None
+        if not name:
+            reason = 'empty path'
+        elif PurePosixPath(name).is_absolute():
+            reason = 'absolute path'
+        elif any(part in {'', '.', '..'} for part in name.split('/')):
+            reason = 'unsafe or traversal path component'
+        elif '\\' in name:
+            reason = 'backslash in path'
+        elif any(ord(char) < 32 or ord(char) == 127 for char in entry.orig_filename):
+            reason = 'control character in path'
+        elif stat.S_ISLNK(entry.external_attr >> 16):
+            reason = 'symbolic link'
+        elif stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR):
+            reason = 'unsupported archive entry type'
+        elif entry.flag_bits & 1:
+            reason = 'encrypted entry'
+        elif entry.file_size > MAX_ARCHIVE_ENTRY:
+            reason = f'entry decompression limit exceeded ({entry.file_size} > {MAX_ARCHIVE_ENTRY} bytes)'
+        elif entry.file_size > max(1, entry.compress_size) * 1000:
+            reason = f'compression ratio limit exceeded ({entry.file_size} expanded / {entry.compress_size} compressed bytes; maximum 1000)'
+        if reason:
+            raise ValueError(f"{label}: Unsafe archive entry {entry.filename!r}: {reason}")
+    archive_conflicts(entries, label, case_sensitive=True)
+    return names
+
+
+def extraction_entries(archive, label=None):
+    """Validate an outer APKM/XAPK envelope for portable, unambiguous extraction."""
+    label = label or str(archive.filename or 'archive')
+    names = archive_entries(archive, label)
+    archive_conflicts(archive.infolist(), label, case_sensitive=False)
     return names
 
 
@@ -607,7 +665,7 @@ def open_archive(path, label):
 def apk_metadata(path, label=None):
     label = label or path.name
     with open_archive(path, label) as archive:
-        names = archive_entries(archive)
+        names = archive_entries(archive, label)
         if "AndroidManifest.xml" not in names:
             raise ValueError(f"{label} has no AndroidManifest.xml")
         try:
@@ -647,7 +705,7 @@ def inspect(path, suffix, label=None):
         entries = {"base.apk": apk_metadata(path, label)}
     else:
         with open_archive(path, label) as archive, tempfile.TemporaryDirectory() as tmp:
-            apks = sorted(name for name in archive_entries(archive) if name.lower().endswith(".apk"))
+            apks = sorted(name for name in extraction_entries(archive, label) if name.lower().endswith(".apk"))
             if "base.apk" not in apks or any(not re.fullmatch(r"[A-Za-z0-9_.-]+\.apk", name) for name in apks):
                 raise ValueError("APKM requires base.apk and flat split APK filenames")
             entries = {}
@@ -698,7 +756,7 @@ def normalized_import(source):
     regular(source)
     with tempfile.TemporaryDirectory(prefix='leptron-xapk-') as scratch, open_archive(source, source.name) as archive:
         work = Path(scratch)
-        names = archive_entries(archive)
+        names = extraction_entries(archive, source.name)
         apk_names = sorted(n for n in names if n.lower().endswith('.apk'))
         if not apk_names:
             raise ValueError('XAPK contains no APKs')
@@ -707,7 +765,7 @@ def normalized_import(source):
             target = work / ('part-' + str(i) + '.apk')
             with archive.open(name) as src, target.open('xb') as out:
                 shutil.copyfileobj(src, out, 1 << 20)
-            metadata = apk_metadata(target, name)
+            metadata = apk_metadata(target, f'{name} in {source.name}')
             apks.append((target, metadata))
             if not metadata['split']:
                 bases.append((target, metadata))

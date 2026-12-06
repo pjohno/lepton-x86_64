@@ -1,0 +1,102 @@
+{
+  "release_blocker": "APK resource case folding",
+  "status": "source regression corrected; rebuilt candidate verification follows",
+  "original_rejection": {
+    "function": "archive_entries",
+    "condition": "len({name.rstrip('/').casefold() for name in names}) != len(names)",
+    "reason": "Archive contains conflicting entries",
+    "case_distinct_groups": 48,
+    "all_collision_entries_under": "res/",
+    "first_pair": [
+      "res/3Q.xml",
+      "res/3q.xml"
+    ]
+  },
+  "published_v041": {
+    "version": "v0.4.1-beta.1",
+    "archive": "/mnt/025a620c-1a4d-4e70-acf1-c342593547f8/lepton-workspace/bundles/final-v0.4.1-beta.1-46573a9/lepton-x86_64-v0.4.1-beta.1.tar.gz",
+    "archive_sha256": "f98082ebccecefa9099c505141c715109aeb42d47391af990247544601a5420a",
+    "inspect": "passed",
+    "import_": "passed",
+    "package": "com.foobnix.pro.pdf.reader",
+    "version_code": 7587,
+    "host_signature_verified": true,
+    "signers": [
+      "ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d"
+    ],
+    "input_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+    "library_apk_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+    "original_preserved": true,
+    "imported_apk_byte_identical": true,
+    "imported_signature_check": "Signer #1 certificate SHA-256 digest: ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d\nVerified for Android API 34: v1=false, v2=false, v3=true",
+    "android_execution": "not performed"
+  },
+  "obsolete_v042_beta1": {
+    "version": "v0.4.2-beta.1",
+    "inspect": "rejected (regression reproduced)",
+    "reason": "Archive contains conflicting entries",
+    "archive": "bundles/candidates/v0.4.2-beta.1/lepton-x86_64-v0.4.2-beta.1.tar.gz",
+    "status": "superseded; not approved for release"
+  },
+  "focused_library_suite": {
+    "tests": 59,
+    "result": "passed",
+    "log": "release/v0.4.2/apk-case-fix/library-final.log"
+  },
+  "new_archive_tests": {
+    "tests": 7,
+    "result": "passed",
+    "suite": "tests/test-v042.py ArchiveCaseTests"
+  },
+  "python_matrix": [
+    {
+      "version": "3.13",
+      "returncode": 0,
+      "seconds": 30.52
+    },
+    {
+      "version": "3.11",
+      "returncode": 0,
+      "seconds": 30.68
+    },
+    {
+      "version": "3.12",
+      "returncode": 0,
+      "seconds": 32.87
+    },
+    {
+      "version": "3.10",
+      "returncode": 0,
+      "seconds": 31.01
+    },
+    {
+      "version": "3.14",
+      "returncode": 0,
+      "seconds": 41.03
+    },
+    {
+      "version": "3.15",
+      "returncode": 0,
+      "seconds": 41.77
+    },
+    {
+      "version": "3.9",
+      "returncode": 0,
+      "seconds": 32.94
+    }
+  ],
+  "matrix_suites": [
+    "test-v042.py",
+    "test-android-library.py",
+    "runtime/test-apkm.py",
+    "test-python-compatibility.py"
+  ],
+  "signature_tool": {
+    "library": "Google apksig",
+    "version": "8.7.3",
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.7.3/apksig-8.7.3.jar",
+    "android_api": 34,
+    "installation": "temporary /tmp verification helper only"
+  },
+  "corrected_candidate": "v0.4.2-beta.2 (pending packaging)"
+}

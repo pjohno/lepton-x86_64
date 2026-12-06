@@ -51,7 +51,9 @@ symlink, profile and diagnostic regressions remain required.
   version and verified signers; split names normalize to existing APKM ABI
   conventions. Archive members are bounded (10,000 entries, 8 GiB total,
   4 GiB per member, compression ratio at most 1,000). Traversal, links, encrypted
-  entries, case collisions and file/directory conflicts are refused.
+  entries and file/directory conflicts are refused. Case-insensitive collision
+  checks apply only to outer APKM/XAPK envelopes; APK internals retain Android
+  case-sensitive resource naming (see APK-CASE-REGRESSION.md).
 - APK/APKM stable-target transitions remain constrained by the existing library
   policy. A single-APK XAPK can update an existing APK; a single-APK update to
   an existing APKM is wrapped as APKM. Adding splits to an existing APK is

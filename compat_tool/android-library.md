@@ -856,3 +856,14 @@ See [the maintenance guide](../MAINTENANCE.md) for compact/verbose/short lists,
 shared standalone tool assignments and safe container commands, and
 [the v0.4.2 development scope](../maintenance/v0.4.2/DEVELOPMENT.md) for acceptance
 criteria and remaining platform follow-ups.
+
+
+### Case-sensitive APK resources
+
+APK entry names are case-sensitive: resources such as `res/3Q.xml` and
+`res/3q.xml` are distinct and valid, including in APKs inside APKM/XAPK files.
+Import copies signed APK bytes unchanged. Only the outer APKM/XAPK envelope is
+checked for case-insensitive extraction collisions. Exact duplicates, unsafe
+paths, links, file/directory conflicts and resource limits remain enforced at
+both levels; signature verification is unchanged. Rejections report the archive,
+entry names and specific reason. See the [regression report](../maintenance/v0.4.2/APK-CASE-REGRESSION.md).
