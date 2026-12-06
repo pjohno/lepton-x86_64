@@ -161,7 +161,7 @@ function remove_baked_workdirs()
     local DIR BASE
     BASE="$(get_baked_app_data_dir "$@")"
     [[ ! -L "$BASE" ]] || return 0
-    if podman container exists "lepton-${LEPTON_CONTEXT}"; then
+    if timeout --foreground --kill-after=1s 3s podman container exists "lepton-${LEPTON_CONTEXT}" </dev/null; then
         println "Retaining overlay workdirs: container still exists"
         return 0
     else
@@ -173,7 +173,7 @@ function remove_baked_workdirs()
             println "WARNING: overlay still mounted; workdirs retained" >&2
             return 0
         fi
-        podman unshare rm -rf --one-file-system -- "$DIR" || println "WARNING: could not remove scratch directory $DIR" >&2
+        timeout --foreground --kill-after=1s 8s podman unshare rm -rf --one-file-system -- "$DIR" </dev/null || println "WARNING: could not remove scratch directory $DIR" >&2
     done
 }
 
@@ -351,11 +351,11 @@ function remove_prefix_dir()
         return 0
     fi
     # A stopped container can still retain mounts. Fail closed on Podman errors.
-    podman container exists "lepton-${LEPTON_CONTEXT}" >/dev/null 2>&1 || EXISTS_STATUS=$?
+    timeout --foreground --kill-after=1s 3s podman container exists "lepton-${LEPTON_CONTEXT}" </dev/null >/dev/null 2>&1 || EXISTS_STATUS=$?
     case "$EXISTS_STATUS" in
         1) ;;
         0)
-            if ! LABEL="$(podman inspect -f '{{ index .Config.Labels "PREFIX" }}' "lepton-${LEPTON_CONTEXT}" 2>/dev/null)" ||
+            if ! LABEL="$(timeout --foreground --kill-after=1s 3s podman inspect -f '{{ index .Config.Labels "PREFIX" }}' "lepton-${LEPTON_CONTEXT}" </dev/null 2>/dev/null)" ||
                [[ "$LABEL" != /* ]] ||
                ! LABEL="$(realpath -m -- "$LABEL")" || [[ "$LABEL" == "$DIR" ]]; then
                 println "Temporary prefix retained (container lepton-${LEPTON_CONTEXT} may use it): $DIR" >&2
@@ -995,7 +995,17 @@ function is_ancestor_of()
 
 function container_running()
 {
-    [[ "$(podman container inspect -f '{{.State.Running}}' "lepton-${1}" 2>/dev/null || true)" == "true" ]]
+    local STATE STATUS=0
+    STATE="$(timeout --foreground --kill-after=1s 3s podman container inspect -f '{{.State.Running}}' "lepton-${1}" </dev/null 2>/dev/null)" || STATUS=$?
+    case "$STATUS:$STATE" in
+        0:true) return 0 ;;
+        0:false) return 1 ;;
+    esac
+    local EXISTS=0
+    timeout --foreground --kill-after=1s 3s podman container exists "lepton-${1}" </dev/null >/dev/null 2>&1 || EXISTS=$?
+    [[ "$EXISTS" != 1 ]] || return 1
+    println "WARNING: Podman state unavailable for lepton-${1}; shutdown incomplete, profile retained" >&2
+    return 2
 }
 
 # x86_64 port: CHANGE TO VALVE'S STOP SEQUENCE (check when merging Valve's
@@ -1015,42 +1025,68 @@ function graceful_stop_container()
     local SHUTDOWN_WAIT="${LEPTON_STOP_SHUTDOWN_WAIT:-5}"
     [[ "${SAVE_WAIT}" =~ ^[0-9]+$ ]] || SAVE_WAIT=3
     [[ "${SHUTDOWN_WAIT}" =~ ^[0-9]+$ ]] || SHUTDOWN_WAIT=5
+    # Bound user-supplied waits as well as every Podman client.
+    [[ ${#SAVE_WAIT} -lt 3 ]] || SAVE_WAIT=10
+    [[ ${#SHUTDOWN_WAIT} -lt 3 ]] || SHUTDOWN_WAIT=10
+    SAVE_WAIT=$((10#$SAVE_WAIT)); SHUTDOWN_WAIT=$((10#$SHUTDOWN_WAIT))
+    (( SAVE_WAIT <= 10 )) || SAVE_WAIT=10
+    (( SHUTDOWN_WAIT <= 10 )) || SHUTDOWN_WAIT=10
 
     if [[ "${CONTEXT}" == sysbake ]]; then
         return 0
-    elif ! container_running "${CONTEXT}"; then
+    fi
+    local RUNNING=0
+    container_running "${CONTEXT}" || RUNNING=$?
+    if (( RUNNING == 2 )); then return 1; fi
+    if (( RUNNING == 1 )); then
         println "Stopping ${CONTEXT}: container already stopped"
         return 0
     fi
 
     if (( SAVE_WAIT > 0 )); then
         println "Stopping ${CONTEXT}: sending HOME so the game can save (${SAVE_WAIT}s)..."
-        timeout 5 podman exec "lepton-${CONTEXT}" /system/bin/input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+        # No interactive stdin: timeout's background process group used to
+        # stop podman with SIGTTIN while it held the container lock.
+        timeout --foreground --kill-after=1s 5s podman exec "lepton-${CONTEXT}" /system/bin/input keyevent KEYCODE_HOME </dev/null >/dev/null 2>&1 || true
         sleep "${SAVE_WAIT}"
     fi
 
-    STOP_OUTPUT+="$(timeout 5 podman exec -i "lepton-${CONTEXT}" /system/bin/reboot -p 2>&1 || true)"
+    STOP_OUTPUT+="$(timeout --foreground --kill-after=1s 5s podman exec "lepton-${CONTEXT}" /system/bin/reboot -p </dev/null 2>&1 || true)"
     local end=$((SECONDS + SHUTDOWN_WAIT))
-    while (( SECONDS < end )) && container_running "${CONTEXT}"; do
+    while true; do
+        RUNNING=0
+        container_running "${CONTEXT}" || RUNNING=$?
+        (( RUNNING != 2 )) || return 1
+        if (( RUNNING == 1 )); then
+            println "Stopping ${CONTEXT}: Android powered off cleanly"
+            return 0
+        fi
+        if (( SECONDS >= end )); then
+            println "Stopping ${CONTEXT}: Android did not power off within ${SHUTDOWN_WAIT}s, forcing stop"
+            return 0
+        fi
         sleep 0.5
     done
-    if container_running "${CONTEXT}"; then
-        println "Stopping ${CONTEXT}: Android did not power off within ${SHUTDOWN_WAIT}s, forcing stop"
-    else
-        println "Stopping ${CONTEXT}: Android powered off cleanly"
-    fi
 }
 
 function kill_container()
 {
     local CONTEXT="${1:-${LEPTON_CONTEXT}}"
 
-    local LEPTON_PID=$(podman inspect -f '{{ index .Config.Labels "lepton_pid" }}' "lepton-${CONTEXT}" 2>/dev/null || true)
+    local LEPTON_PID=$(timeout --foreground --kill-after=1s 3s podman inspect -f '{{ index .Config.Labels "lepton_pid" }}' "lepton-${CONTEXT}" </dev/null 2>/dev/null || true)
 
     STOP_OUTPUT=""
-    graceful_stop_container "${CONTEXT}"
-    STOP_OUTPUT+="$(podman exec -i "lepton-${CONTEXT}" /system/bin/reboot -p 2>&1 || true)"
-    STOP_OUTPUT+="$(podman stop -t 0 "lepton-${CONTEXT}" 2>&1 || true)"
+    graceful_stop_container "${CONTEXT}" || return 1
+    if [[ "${CONTEXT}" == sysbake ]]; then
+        STOP_OUTPUT+="$(timeout --foreground --kill-after=1s 5s podman exec "lepton-${CONTEXT}" /system/bin/reboot -p </dev/null 2>&1 || true)"
+    fi
+    local STOP_STATUS=0 STOP_RESULT
+    STOP_RESULT="$(timeout --foreground --kill-after=1s 8s podman stop --ignore -t 0 "lepton-${CONTEXT}" </dev/null 2>&1)" || STOP_STATUS=$?
+    STOP_OUTPUT+="$STOP_RESULT"
+    if (( STOP_STATUS != 0 )); then
+        println "WARNING: Podman stop failed (status ${STOP_STATUS}); container state unknown, profile retained. See compat_tool/container-recovery.md" >&2
+        return 1
+    fi
 
     # Can't wait for ourselves:
     if ! is_ancestor_of "${LEPTON_PID}" "$$"; then
@@ -1065,7 +1101,7 @@ function kill_container()
         lock_lepton
     fi
 
-    systemctl --user stop "lepton-${CONTEXT}.slice" 2>/dev/null || true
+    timeout --foreground --kill-after=1s 3s systemctl --user stop "lepton-${CONTEXT}.slice" 2>/dev/null || true
 }
 
 function kill_all()
@@ -1088,7 +1124,7 @@ function dump_logcat()
     # All five captures run concurrently, bounded to 2s plus a 1s kill grace.
     for BUFFER_NAME in main system kernel crash radio; do
         (
-            if ! timeout --kill-after=1 2 podman exec -i "lepton-${LEPTON_CONTEXT}" \
+            if ! timeout --foreground --kill-after=1 2 podman exec "lepton-${LEPTON_CONTEXT}" \
                 /system/bin/logcat -b "$BUFFER_NAME" -d \
                 > "$OUTPUT_DIR/logcat-${BUFFER_NAME}.log" \
                 2> "$OUTPUT_DIR/logcat-${BUFFER_NAME}.stderr"; then
@@ -1198,17 +1234,17 @@ function cleanup_container()
     local CONTEXT="${1:-${LEPTON_CONTEXT}}"
 
     local EXISTS_STATUS=0 REMOVE_OUTPUT
-    podman container exists "lepton-${CONTEXT}" || EXISTS_STATUS=$?
+    timeout --foreground --kill-after=1s 3s podman container exists "lepton-${CONTEXT}" </dev/null || EXISTS_STATUS=$?
     case "$EXISTS_STATUS" in
         0) ;;
         1) println "Container already absent: lepton-${CONTEXT}"; return 0 ;;
         *) println "WARNING: cannot inspect lepton-${CONTEXT}; container and profile retained" >&2; return 0 ;;
     esac
-    kill_container "${CONTEXT}"
+    kill_container "${CONTEXT}" || return 0
 
     # Removing the stopped container releases its overlay mounts. Android's
     # Settings provider state belongs to the profile and must remain intact.
-    if REMOVE_OUTPUT="$(podman rm "lepton-${CONTEXT}" 2>&1)"; then
+    if REMOVE_OUTPUT="$(timeout --foreground --kill-after=1s 8s podman rm "lepton-${CONTEXT}" </dev/null 2>&1)"; then
         println "Stopped container removed: lepton-${CONTEXT}; profile retained"
     else
         println "WARNING: stopped container retained: lepton-${CONTEXT}: ${REMOVE_OUTPUT}" >&2
@@ -1325,7 +1361,9 @@ function determine_app()
 function remove_context()
 {
     local CONTEXT="${1:-${LEPTON_CONTEXT}}"
-    podman rm -fi "lepton-${CONTEXT}" || true
+    # Cleanup already stops first. Never force removal or unmount a profile
+    # after an uncertain shutdown; a stopped container can be cleaned later.
+    timeout --foreground --kill-after=1s 8s podman rm --ignore "lepton-${CONTEXT}" </dev/null || true
 }
 
 function print_apk_info()

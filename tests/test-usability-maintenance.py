@@ -387,18 +387,18 @@ class ListingTests(unittest.TestCase):
             library=dict(id=lib.marker_id(self.root),path=str(self.root)))))
 
     def rows(self):
-        result=self.cli('list',check=False)
+        result=self.cli('list','--verbose',check=False)
         self.assertEqual(result.returncode,0,result.stderr)
         rows=[['Game','Package','Version','Steam shortcut','Steam app data','Standalone app data']]
-        for block in result.stdout.strip().split('\n\n'):
+        for block in result.stdout.strip().split('\n\n---\n\n'):
             lines=block.splitlines()
-            self.assertTrue(any(line.startswith('  Application menu entry:') for line in lines))
-            self.assertTrue(any(line.startswith('  Total storage:') for line in lines))
+            self.assertTrue(any(line.startswith('    Application menu entry:') for line in lines))
+            self.assertTrue(any(line.startswith('    Total storage:') for line in lines))
             package=next(line.split(': ',1)[1] for line in lines if line.startswith('  Package:'))
             version=next(line.split(': ',1)[1] for line in lines if line.startswith('  Version:'))
-            steam=next(line.split(': ',1)[1] for line in lines if line.startswith('  Steam shortcut:'))
-            present=lambda label:any(line.startswith('  '+label) and ': Not found' not in line for line in lines)
-            rows.append([lines[0],package,version,'Y' if steam=='Yes' else 'N','Y' if present('Steam app data') else 'N','Y' if present('Standalone app data') else 'N'])
+            steam=next(line.split(': ',1)[1] for line in lines if line.startswith('    Shortcut:'))
+            present=lambda section: any(line.startswith('    App data') and ': Not found' not in line for line in block.split('  '+section+':\n',1)[1].split('\n\n',1)[0].splitlines())
+            rows.append([lines[0],package,version,'Y' if steam=='Yes' else 'N','Y' if present('Steam') else 'N','Y' if present('Standalone') else 'N'])
         return rows
 
     def test_columns_sorting_live_resources_orphans_and_external_deletions(self):

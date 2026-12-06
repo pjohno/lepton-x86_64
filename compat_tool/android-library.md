@@ -747,7 +747,7 @@ quoting and percent escaping, without shell evaluation.
 The installer updates owned user-level definitions automatically. Completion reads
 the current library on every request; games appear/disappear without restarting the
 shell. Commands, nested commands and flags come from the actual CLI parser.
-Packages, installed tool IDs, app-data/profile identifiers and APK/APKM paths are
+Packages, installed tool IDs, app-data/profile identifiers and APK/APKM/XAPK paths are
 dynamic. Steam/menu eligibility is filtered when cheaply established; ambiguous
 cases fall back to valid library packages. Completion performs no APK hashing,
 recursive size measurement, container queries, management operations or lock/journal
@@ -755,7 +755,11 @@ recovery. A short deadline returns silently when discovery is unavailable. No ex
 Python packages are required. Existing low-level `lepton` completion is untouched.
 
 - Bash: `$XDG_DATA_HOME/bash-completion/completions/leptron` is auto-loaded by
-  bash-completion. Without bash-completion, source that file in your shell.
+  bash-completion. The default path is
+  `~/.local/share/bash-completion/completions/leptron`. Without bash-completion,
+  run `source "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/leptron"`
+  in Bash after installation. Completion handles both `--tool-id VALUE` and
+  `--tool-id=VALUE`, quoted filenames and directory continuation.
 - Fish: `$XDG_CONFIG_HOME/fish/completions/leptron.fish` loads automatically.
 - Zsh: the definition is installed under `$XDG_DATA_HOME/zsh/site-functions`.
   If that directory is not already in `fpath`, add it **before** your existing
@@ -764,14 +768,24 @@ Python packages are required. Existing low-level `lepton` completion is untouche
   ```zsh
   fpath=("${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions" $fpath)
   autoload -Uz compinit
-  compinit
+  compinit -i
   ```
 
+`compinit -i` skips insecure completion directories instead of loading their
+contents. Correct ownership and permissions on the intended directory and its
+parents if the definition is skipped; do not use `compinit -u` to trust insecure
+paths. Interactive Zsh Tab-key tests cover commands, packages, filenames with
+spaces and continued directory paths, including an insecure-directory fixture.
+
 The installer does not edit shell startup files or overwrite user-owned completion
-definitions. PATH must include `~/.local/bin` for shell command-name completion;
+definitions. Open a new shell or reload the shell's completion setup after
+updating; changes to the library itself appear on the next completion request.
+PATH must include `~/.local/bin` for shell command-name completion;
 `lep<Tab> add-to-s<Tab> org.and<Tab>` then completes the installed library package.
-New commands/completion require the v0.4.1 management CLI; deliberately selecting a
-legacy management CLI retains that older CLI's capabilities.
+Completion follows the parser of the management CLI currently resolved by
+`leptron`. General management follows the newest valid base installation;
+per-application tool assignments select game runtimes independently. Older
+management installations provide only the commands they implement.
 
 Recovery also checks every shortcut sharing the target AppID. It refuses a
 collision with another game or an account outside the recorded owners. If
@@ -817,3 +831,66 @@ refused rather than duplicating or changing the entry.
 Updates still use the existing internal prepared/previous APK transaction. The
 stable library target is replaced only after Android accepts the update, including
 its signing checks; existing runtime fingerprint validation is unchanged.
+
+
+## XAPK imports and origin metadata (v0.4.2)
+
+`leptron install`, `update` and `inspect` accept `.xapk` as well as `.apk` and
+`.apkm`. The desktop Install Game chooser and Bash/Zsh/Fish completion accept
+XAPK filenames. Each XAPK is converted into the existing single APK or APKM
+library representation; OBBs use the existing package-named asset handling.
+Archive manifest.json is advisory: Android APK manifests and certificate checks
+supply package identity, versions, splits and signers. Android still makes the
+final installation/signature decision. Importing does not establish ABI/runtime
+compatibility; existing runtime architecture checks remain in force. XAPKs with
+only unsupported 32-bit native ABIs are refused before import. ARM64 still
+requires a selected runtime with suitable translation support.
+
+Common flat APKPure layouts and nested APK paths are accepted. OBBs may appear
+at the root, `Android/obb/PACKAGE/`, or `obb/PACKAGE/`, with valid main/patch
+filenames. Multiple base apps, mismatched split identities, malformed ZIPs,
+links, traversal, encrypted entries, conflicting paths and excessive expansion
+are refused. Limits are 10,000 members, 8 GiB total expansion, 4 GiB per member
+and a maximum compression ratio of 1,000. Originals are never moved or changed.
+Bundletool `.apks` archives are not yet supported.
+
+Updates retain package identity, launcher targets, app data, user configuration
+and origin provenance. Existing APKM targets stay APKM when an XAPK update has
+only a base APK. An existing single APK cannot acquire splits through an update:
+the existing stable-target policy refuses that format change. Exporting a new
+launcher or automatically resetting data is not used to work around it.
+
+Legacy entries without `origin` display `manual`; new manual imports record
+`origin: {"type": "manual"}`. Future repository origins can add repository URL/ID,
+package version, signing identity and verified-index provenance to that object.
+Manual updates cannot replace a repository-managed application. No repository
+networking, F-Droid trust keys or automated repository updates are included.
+
+See [the maintenance guide](../MAINTENANCE.md) for compact/verbose/short lists,
+shared standalone tool assignments and safe container commands. v0.4.2 changes
+host tools while retaining the v0.4.x Android platform and runtime fingerprint
+inputs. Release checks cover Python 3.9–3.15, real-process uploads, archive
+ownership/modes/links/xattrs, profile preservation and real container lifecycle
+behaviour; see [release validation](../RELEASING.md#bundle-to-bundle-maintenance-packaging).
+Manual container shutdown and abandoned stopped-container cleanup have also
+passed Steam Deck testing. [Container recovery](container-recovery.md) documents
+the shutdown fix and the scope of validation.
+
+
+### Case-sensitive APK resources
+
+APK entry names are case-sensitive: resources such as `res/3Q.xml` and
+`res/3q.xml` are distinct and valid, including in APKs inside APKM/XAPK files.
+Import copies signed APK bytes unchanged. Only the outer APKM/XAPK envelope is
+checked for case-insensitive extraction collisions. Exact duplicates, unsafe
+paths, links, file/directory conflicts and resource limits remain enforced at
+both levels; signature verification is unchanged. Rejections report the archive,
+entry names and specific reason.
+
+The superseded v0.4.2-beta.1 validator incorrectly applied case-insensitive
+collision checks inside signed APKs, rejecting valid case-distinct resources.
+The correction was included in the beta.2 candidate and is retained in beta.3. A signed PDF reader
+and APKM/XAPK wrappers containing the same APK passed inspection/import with
+byte-identical APK payloads and the same signing certificate. The tracked
+[archive regression tests](../tests/test-v042.py) cover this distinction and
+retain traversal, duplicate-name and conflicting-path rejection.

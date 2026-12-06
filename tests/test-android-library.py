@@ -1345,7 +1345,7 @@ class CommandTests(LibraryCase):
         self.addCleanup(install.cleanup)
         self.tools = Path(install.name) / "compat_tool/tools"
         self.tools.mkdir(parents=True)
-        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs"):
+        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs"):
             (self.tools / name).write_bytes((tools / name).read_bytes())
             (self.tools / name).chmod(0o755)
         # lepton-play runs under bash and lepton-add-game under Python; both record their arguments.
@@ -1355,6 +1355,8 @@ class CommandTests(LibraryCase):
         os.environ["RECORD"] = str(self.record)
 
     def leptron(self, *args, check=True):
+        if args and args[0] in ('run','apply'):
+            args = (*args, '--tool', str(self.tools.parents[1]))
         return subprocess.run([str(self.tools / "leptron"), *args], text=True, capture_output=True,
                               stdin=subprocess.DEVNULL, check=check)
 
@@ -1388,9 +1390,9 @@ class CommandTests(LibraryCase):
         # leptron run and apply keep the standalone profile in the library.
         data = str(self.root / lib.PROFILES)
         self.assertEqual((run["tool"], run["argv"], run["apply_only"]),
-                         ("lepton-play", [apk, "--data-root", data, "--shared-folders", "none"], None))
+                         ("lepton-play", [apk, "--tool", str(self.tools.parents[1]), "--data-root", data, "--shared-folders", "none"], None))
         self.assertEqual((apply["tool"], apply["argv"], apply["apply_only"]),
-                         ("lepton-play", [apk, "--data-root", data], "true"))
+                         ("lepton-play", [apk, "--tool", str(self.tools.parents[1]), "--data-root", data], "true"))
         self.assertEqual((steam["tool"], steam["apply_only"]), ("lepton-add-game", None))
         self.assertEqual(steam["argv"], [apk, "--userdata", str(self.home / "userdata"), "--name", package])
 

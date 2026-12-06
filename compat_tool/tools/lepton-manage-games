@@ -422,7 +422,8 @@ def runtime_choice():
 
 
 def game_rows(app):
-    rows=[('details','View game details')]
+    rows=[('details','View game details'), ('run','Run standalone'), ('standalone-tool','Change standalone compatibility tool'), ('standalone-clear','Use global standalone default')]
+    if app['steam_shortcuts']:rows.append(('steam-tool','Change Steam compatibility tool'))
     if app['steam_shortcuts']:rows.append(('remove-shortcut','Remove from Steam'))
     if not app['steam_shortcuts'] or set(app.get('steam_accounts',[]))-{str(s['user']) for s in app['steam_shortcuts']}:rows.append(('add-steam','Add to Steam'))
     if app['menu'] is True:rows.append(('remove-menu','Remove from application menu'))
@@ -447,6 +448,27 @@ def game_menu(app,game_profiles=None):
         if choice=='details':
             import lepton_games
             show('info',lepton_games.describe(current)+'\n\nSteam and standalone launches maintain separate app data.')
+        elif choice == 'run':
+            status,output,error=leptron('run',package)
+            if status:show('error',error or output)
+        elif choice in ('standalone-tool','standalone-clear'):
+            tool=runtime_choice() if choice=='standalone-tool' else None
+            if choice=='standalone-tool' and not tool:continue
+            args=['config',package,'tool','set',tool] if tool else ['config',package,'tool','clear']
+            status,output,error=leptron(*args)
+            show('error' if status else 'info',error or output)
+        elif choice == 'steam-tool':
+            shortcuts=current['steam_shortcuts']
+            picked=choose('Select Steam shortcut and account',[(str(i),s['name']+' — AppID '+str(s['appid'])+' — account '+str(s['user'])+' — '+str(s.get('tool_id') or 'unassigned')) for i,s in enumerate(shortcuts)])
+            if picked is None:continue
+            shortcut=shortcuts[int(picked)];tool=runtime_choice()
+            if not tool:continue
+            args=['shortcuts','set-tool',str(shortcut['appid']),'--userdata',str(shortcut['user']),'--tool-id',tool]
+            status,output,error=leptron(*args,'--dry-run')
+            if status:show('error',error or output);continue
+            if ask('Change the Steam runtime? Existing app data is preserved. A different Android fingerprint will refuse it.\n\n'+output,'Change tool'):
+                status,output,error=leptron(*args,'--yes')
+                show('error' if status else 'info',error or output)
         elif choice=='advanced':
             picked=choose('Advanced Android profile management',[(p['id'],profile_label(p)) for p in current['app_data']])
             if picked:profile_menu(next(p for p in current['app_data'] if p['id']==picked))
@@ -597,13 +619,52 @@ def library_page():
             choose_location(status)
 
 
+def standalone_default_page():
+    status,current,error=leptron('tools','standalone-default')
+    if status:show('error',error);return
+    picked=choose('Standalone default: '+current.strip(), [('set','Choose default compatibility tool'), ('clear','Use automatic runtime selection')])
+    if not picked:return
+    tool=runtime_choice() if picked=='set' else 'clear'
+    if tool:
+        status,output,error=leptron('tools','standalone-default',tool)
+        show('error' if status else 'info',error or output)
+
+
+def containers_page():
+    while True:
+        rows=report('containers','list')
+        options=[(r['id'],str(r.get('application') or r.get('package') or r['name'])+' — '+str(r['state'])+' — '+str(r.get('tool_id') or 'unknown tool')+' — '+r['data']) for r in rows]
+        options += [('clean','Clean stopped game containers'), ('stop-all','Stop all running games')]
+        picked=choose('Running games and containers (persistent app data is kept)',options)
+        if picked is None:return
+        if picked=='clean':
+            status,output,error=leptron('containers','clean','--dry-run')
+            args=['containers','clean']
+        elif picked=='stop-all':
+            status,output,error=leptron('containers','stop','--all','--dry-run')
+            args=['containers','stop','--all']
+        else:
+            details=report('containers','info',picked)
+            action=choose(json.dumps(details,indent=2),[('stop','Gracefully stop game'),('logs','View container logs')])
+            if action=='logs':
+                status,output,error=leptron('containers','logs',picked)
+                show('error' if status else 'info',error or output);continue
+            if action!='stop':continue
+            args=['containers','stop',picked]
+            status,output,error=leptron(*args,'--dry-run')
+        if status:show('error',error or output);continue
+        if ask(output+'\n\nPersistent app data, library files and launchers are kept.','Apply'):
+            status,output,error=leptron(*args,'--yes')
+            show('error' if status else 'info',error or output)
+
+
 def main():
     global UI
     UI = dialog_tool()
-    pages = {"games": games_page, "profiles": profiles_page, "library": library_page,"retained":retained_page}
+    pages = {"games": games_page, "profiles": profiles_page, "library": library_page,"retained":retained_page,"containers":containers_page,"standalone-default":standalone_default_page}
     while True:
         choice = choose("What would you like to manage?",
-                        [("games", "Installed games"), ("retained","Retained app data"), ("profiles", "Android profiles (game data and saves)"),
+                        [("games", "Installed games"), ("containers", "Running games and containers"), ("standalone-default", "Default standalone compatibility tool"), ("retained","Retained app data"), ("profiles", "Android profiles (game data and saves)"),
                          ("library", "Android Library location and storage")], ok="Open")
         if choice is None:
             return 0

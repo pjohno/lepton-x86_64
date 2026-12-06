@@ -135,12 +135,16 @@ def candidates(make_parser,words):
     elif dest in ('tool_id','tool'):
         import lepton_steam
         values=[t['id'] for t in lepton_steam.manage_module().valid_installs(read_only=True)]
+        if command=='tools' and 'standalone-default' in tokens:values.append('clear')
     elif dest=='profile':values=profile_ids(next((t for t in tokens[1:] if lib.PACKAGE.fullmatch(t)),None) if command=='reset' else None)
+    elif dest=='id' and command=='containers':
+        import lepton_stale_resources
+        values=[r['id'] for r in lepton_stale_resources.inventory()]
     elif dest=='id' and command=='retained':
         import lepton_retention
         values=[r['id'] for r in lepton_retention.read_all()]
     elif dest in ('file','obb','path','data_root','steam_library','userdata','library_path'):
-        values=files(prefix,('.apk','.apkm') if dest=='file' and command in ('install','update','inspect') else ('.obb',) if dest=='obb' else None)
+        values=files(prefix,lib.IMPORT_FORMATS if dest=='file' and command in ('install','update','inspect') else ('.obb',) if dest=='obb' else None)
     elif dest=='appid':
         import lepton_steam
         steam=lepton_steam.steam_root(required=False)

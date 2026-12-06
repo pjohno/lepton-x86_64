@@ -28,6 +28,9 @@ compat_tool.tar.zst
 # Some release logs and readmes (machine-specific)
 /release/
 
+# code information
+/maintenance/
+
 # Local Android application test files (never distribute APKs in this repository).
 /apks/
 

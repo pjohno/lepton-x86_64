@@ -17,6 +17,7 @@ leptron shortcuts list
 leptron shortcuts set-tool APPID --tool-id TOOL_ID --userdata ACCOUNT --dry-run
 leptron shortcuts remove APPID --userdata ACCOUNT --dry-run
 leptron containers list
+leptron containers stop CONTAINER_ID
 leptron containers clean --dry-run
 ```
 
@@ -95,14 +96,75 @@ the default management tool, and retains status/resource counts and warnings.
 
 ## Application list
 
-`leptron list` shows aligned **App Name | Name | Version | Steam Shortcut |
-Steam Compat | Library Data** columns, sorted by label and package. Statuses
-refer to resources found on disk, not stale receipt counts. Orphaned managed
-compatdata remains visible after its shortcut/tool is deleted. Externally deleted
-profiles no longer count as data. Unavailable Steam libraries are reported and
-never treated as evidence authorising deletion. Listing creates no app data.
-`list --json` retains the existing schema; `list --tsv` provides the legacy
-package/label/version/APK tab-separated output for scripts.
+`leptron list` shows an aligned Name, Application ID, Version, Origin and
+Installation Location table. `--verbose`/`-v` retains expanded game, launcher,
+app data and storage details and adds compatibility tool assignments.
+`--short`/`-s` prints only package IDs; it needs no Podman or Steam inspection.
+`--columns=application` is equivalent. Select other columns with, for example,
+`--columns=name,application,version` (also `origin` and `installation`).
+Columns use Unicode display widths and shrink to a terminal; redirected output
+contains no generated colour or terminal controls. `list --json`, `--details-json`
+and legacy four-column `--tsv` remain available.
+
+Installation Location describes configured launchers: **Steam** requires an
+existing shortcut targeting the library APK; **Standalone** requires an owned,
+unchanged application-menu desktop entry; both yield **Steam|Standalone**.
+Neither yields **None**. Retained app data and historical receipts do not create
+launcher presence. A `None` entry is still available through direct `leptron run`;
+verbose output identifies direct standalone execution without a menu launcher.
+Unavailable Steam libraries/accounts and changed menu files are reported as
+warnings/details; they never authorise deletion. Listing creates no app data.
+
+```bash
+leptron config com.example.game tool show
+leptron config com.example.game tool set TOOL_ID
+leptron config com.example.game tool clear
+leptron tools standalone-default             # show standalone execution default
+leptron tools standalone-default TOOL_ID     # set, independent of management
+leptron tools standalone-default clear
+leptron run com.example.game --tool-id TOOL_ID
+```
+
+`run`, `apply`, application-menu launchers and Manage Games standalone launches
+share the per-app assignment. An explicit `--tool-id` (or legacy `--tool ID|DIR`)
+wins for one launch; then the saved app assignment, then the standalone global
+default, then safe automatic selection. Overrides never save the choice. A
+missing explicitly selected tool or changed saved runtime identity is an error.
+Changing the global default does not change explicit app choices or Steam tools.
+
+Existing menu receipts supply their selected runtime until an assignment is
+explicitly changed or cleared. This lazy migration writes nothing during reads
+and does not recreate desktop entries. Repeating `add-to-menu --tool-id ID` also
+changes the shared standalone assignment. Neither operation resets, deletes,
+migrates or rewrites Android app data. Runtime fingerprints establish profile
+compatibility; release numbers never do. Older tools retain their original CLI
+feature sets; run the current manager to use these selection controls.
+
+Manage Games exposes both tool assignments, Steam shortcut/account selection,
+standalone/global selection, and a separate **Running games and containers**
+page. Steam mappings are shared by AppID across local accounts, so identical
+AppIDs share the mapping even when shown as separate shortcuts.
+
+```bash
+leptron containers list
+leptron containers stop CONTAINER_ID
+leptron containers info ID
+leptron containers stop ID --dry-run
+leptron containers stop ID                 # confirms before graceful shutdown
+leptron containers stop --all --yes
+leptron containers clean --dry-run
+leptron containers shell ID
+leptron containers logs ID
+```
+
+Inventory spans the user's Podman store across installed tools. Tool/package,
+launch type and profile paths are reported when identifiable; missing tools
+remain unknown. Ambiguous ownership is read-only. Stop sends HOME, allows the
+existing save wait, requests Android shutdown, then uses the established stop
+fallback. Cleanup accepts only stopped, positively identified game containers,
+rechecks them under the launch lock and uses non-forced removal. Build, sysbake,
+debug and unrelated containers, app data, library files, launchers and shared
+storage are outside its deletion scope. Shell/log diagnostics do not clean up.
 
 Audit reports stale registrations and unavailable assignments. Historical
 assignments can belong to Steam store games and remain read-only. Shortcut
@@ -143,3 +205,16 @@ removal. Exit Steam and Lepton first. Downloads, settings, logs, support folders
 and ambiguous files are retained for manual review. The script does not remove
 stopped containers; use `leptron containers clean` separately. Remote operation
 transfers the same helpers to a temporary directory; it needs no working install.
+
+Manual container shutdown uses bounded, noninteractive Podman clients and keeps
+persistent profiles. The original launching tool owns its cleanup, even when
+the managing CLI comes from a newer version. See [container shutdown recovery](compat_tool/container-recovery.md)
+for diagnosing and recovering a stalled pre-fix shutdown without resetting storage.
+
+
+The v0.4.2-beta.3 local test bundle includes the shutdown fix and has passed
+packaged regression and real-Podman checks without changing Android artifacts
+or runtime fingerprint inputs. Manual container shutdown and cleanup of
+abandoned stopped containers have also been successfully tested on Steam Deck.
+Use `leptron containers clean --dry-run` to review cleanup before confirming;
+this removes eligible stopped containers while retaining persistent app data.

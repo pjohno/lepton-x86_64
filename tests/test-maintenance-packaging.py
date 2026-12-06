@@ -61,7 +61,7 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), second.read_bytes())
         with tarfile.open(self.source) as old, tarfile.open(self.output) as new:
             for entry in old:
-                if entry.name == './BUNDLE.json':
+                if L.safe_name(entry.name) in P.replacements(L.ArchiveScan(self.source), 'v0.4.1-beta.1'):
                     continue
                 after = new.getmember(entry.name)
                 self.assertEqual(entry.get_info(), after.get_info())
@@ -109,6 +109,9 @@ class PackagingTests(unittest.TestCase):
                 member=next(m for m in archive if m.name.lstrip('./')=='compat_tool/tools/'+name)
                 self.assertEqual(archive.extractfile(member).read(),(REPO/'compat_tool/tools'/name).read_bytes())
         with tarfile.open(self.output) as archive:
+            for name in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/container-recovery.md'):
+                member = next(m for m in archive if m.name.lstrip('./') == name)
+                self.assertEqual(archive.extractfile(member).read(), (REPO/name).read_bytes())
             instructions = archive.extractfile('./STEAM-DECK-INSTALL.txt').read().decode()
         self.assertIn(meta['display_name'], instructions)
         self.assertNotIn('bundle: compat_tool/android-library.md', instructions)

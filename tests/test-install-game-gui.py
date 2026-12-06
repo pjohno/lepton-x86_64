@@ -98,7 +98,7 @@ class InstallGameTests(unittest.TestCase):
         self.tools = self.install_root / "compat_tool/tools"
         self.tools.mkdir(parents=True)
         for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_steam.py", "lepton-manage-installs",
-                     "lepton-steam-account.sh", "lepton-add-game-gui", "lepton_menu.py", "lepton_games.py",
+                     "lepton-steam-account.sh", "lepton-add-game-gui", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py",
                      "lepton_retention.py", "leptron_completion.py", "lepton-desktop-launch"):
             shutil.copy2(TOOLS / name, self.tools / name)
         shutil.copy2(TOOLS / "lepton-add-game", self.tools / "lepton-add-game.real")
@@ -225,6 +225,21 @@ class InstallGameTests(unittest.TestCase):
         self.assertEqual(self.gui(rules, ui), 0, self.text("error"))
 
     # ------------------------------------------------------------ tests
+    def test_xapk_install_update_and_cancel_preserve_launcher_identity(self):
+        download=self.apkm('game.xapk')
+        original=download.read_bytes();self.install_new(download)
+        self.assertEqual(download.read_bytes(),original)
+        shortcut=self.shortcuts(self.users[0]);self.menu_launcher()
+        import lepton_menu
+        record=lepton_menu.records()[0];desktop=lepton_menu.filename(record['id']);before=desktop.read_bytes()
+        update=self.apkm('update.xapk',2)
+        self.assertEqual(self.gui([{'kind':'file','output':str(update)},question('Update application',1)]),0)
+        self.assertIsNone(lib.load_candidate(self.library/PACKAGE,lib.load_app(self.library,PACKAGE)[1]))
+        self.assertEqual(self.gui([{'kind':'file','output':str(update)},question('Update application')]),0,self.text('error'))
+        self.assertEqual(self.shortcuts(self.users[0]),shortcut)
+        self.assertEqual(desktop.read_bytes(),before)
+        self.assertEqual(lib.load_candidate(self.library/PACKAGE,lib.load_app(self.library,PACKAGE)[1])['config']['version_code'],2)
+
     def test_first_install_creates_the_default_library_and_a_library_shortcut(self):
         download = self.apk("Example Game.apk")
         original = download.read_bytes()

@@ -435,7 +435,7 @@ def select_tool(requested=None, gui=False, capability=None, force=False):
     entries.sort(key=lambda e: (e is recommended, e.get('variant') == 'base',
                                   semantic_version(e.get('version') or e.get('bundle')), e['id']), reverse=True)
     if gui:
-        picked = choose(dialog_tool(), 'Select the compatibility tool for this Steam shortcut. '
+        picked = choose(dialog_tool(), 'Select the compatibility tool. '
                         'The newest base is suggested where available; confirm your choice.',
                         [(e['id'], describe(e), i == 0) for i, e in enumerate(entries)],
                         'Compatibility tool', radio=True)
@@ -878,7 +878,7 @@ def refresh_desktop_dispatcher(entry):
     for source, name, marker in ((Path(__file__).resolve(), 'lepton-google-resolver', b'LEPTON_GOOGLE_RESOLVER=1'),
                                  (Path(__file__).resolve().with_name('lepton_steam.py'), 'lepton_steam.py', b'Steam shortcut discovery shared by lepton-add-game'),
                                  (Path(__file__).resolve().with_name('leptron'),'leptron-library-cli',b'LEPTRON_LIBRARY_CLI_SOURCE=1'),
-                                 *[(Path(__file__).resolve().with_name(n),n,b'SPDX-License-Identifier: MIT') for n in ('android_library.py','android_profiles.py','lepton_retention.py','lepton_menu.py','lepton_games.py','leptron_completion.py')]):
+                                 *[(Path(__file__).resolve().with_name(n),n,b'SPDX-License-Identifier: MIT') for n in ('android_library.py','android_profiles.py','lepton_retention.py','lepton_menu.py','lepton_standalone.py','lepton_games.py','leptron_completion.py')]):
         target = PRIVATE_BIN / name
         if not source.is_file():
             continue

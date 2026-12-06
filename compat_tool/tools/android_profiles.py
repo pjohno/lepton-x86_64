@@ -29,6 +29,8 @@ import re
 import shutil
 import stat
 import subprocess
+import signal
+import tempfile
 import time
 import uuid
 
@@ -107,11 +109,42 @@ def podman_available():
     return shutil.which(podman()) is not None
 
 
+def run_bounded(command, timeout, env=None):
+    """Noninteractive client, isolated from the terminal; bound the whole group.
+
+    Files avoid communicate()/pipe EOF hangs when a descendant outlives its
+    parent. Even an unkillable kernel task must not keep this caller waiting.
+    """
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
+                                 stderr=errors, env=env, start_new_session=True)
+        try:
+            child.wait(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            def send(sig):
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, sig)
+            send(signal.SIGTERM)
+            send(signal.SIGCONT)  # a stopped client cannot process TERM
+            try:
+                child.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
+            # Descendants may remain even if their parent exited on TERM.
+            send(signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=0.5)
+            raise
+        output.seek(0); errors.seek(0)
+        return subprocess.CompletedProcess(command, child.returncode,
+                                           output.read().decode(errors='replace'),
+                                           errors.read().decode(errors='replace'))
+
+
 def run_podman(*args, timeout=120):
     environment = {key: value for key, value in os.environ.items()
                    if key in PODMAN_SETTINGS or key.startswith(("CONTAINERS_", "CONTAINER_", "PODMAN_"))}
-    return subprocess.run([podman(), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                          timeout=timeout, env=environment)
+    return run_bounded([podman(), *args], timeout=timeout, env=environment)
 
 
 def lepton_containers():
@@ -203,7 +236,7 @@ def inside(path, parent):
 
 
 @contextlib.contextmanager
-def launcher_lock(wait=15):
+def launcher_lock(wait=15, filename="lepton.lock"):
     """The launcher's per-user lock (lepton's lepton_open_lock): no game
     starts while it is held, so nothing can begin using a profile between
     the checks and the deletion."""
@@ -219,7 +252,9 @@ def launcher_lock(wait=15):
         directory.mkdir(mode=0o700, exist_ok=True)
         if not is_real_dir(directory) or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
             raise Refused('No private launcher lock directory; nothing was changed')
-    path = directory / "lepton.lock"
+    if not re.fullmatch(r"lepton(?:-stop-[0-9a-f]{64})?\.lock", filename):
+        raise ValueError("Invalid launcher lock name")
+    path = directory / filename
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise Refused(f"Unexpected Lepton lock at {path}; nothing was changed")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -231,6 +266,8 @@ def launcher_lock(wait=15):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
+                    if filename != "lepton.lock":
+                        raise Refused("Shutdown is already in progress for this container; wait for it to finish before retrying. App data is kept.") from None
                     raise Refused("A Lepton game is starting. Wait until it runs (or quit it), then try "
                                   "again. Nothing was changed.") from None
                 time.sleep(0.2)

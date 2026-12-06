@@ -141,33 +141,14 @@ class GameTests(F.ProfileCase):
         self.assertTrue((self.root/'Container_Storage').exists() or (self.root/F.lib.STORAGE).exists())
         self.assertFalse(self.managed.exists());self.assertFalse(self.standalone.exists())
 
-    def test_menu_runtime_fallback_requires_exact_original_fingerprint(self):
+    def test_missing_menu_assignment_requires_explicit_selection(self):
         self.app();root=self.tool();self.leptron('add-to-menu',F.PACKAGE,'--tool-id','game_runtime')
-        newer=self.home/'Newer';shutil.copytree(root,newer)
-        metadata=json.loads((newer/'BUNDLE.json').read_text());metadata.update(tool_id='newer',bundle_id='v0.4.2')
-        (newer/'BUNDLE.json').write_text(json.dumps(metadata))
-        registrations=self.steam/'compatibilitytools.d'
-        (registrations/'newer.vdf').write_text('"compatibilitytools" { "compat_tools" { "newer" { "install_path" '+json.dumps(str(newer/'compat_tool'))+' } } }')
-        (registrations/'game_runtime.vdf').unlink();shutil.rmtree(root)
         record=menu.lookup(self.library_id,F.PACKAGE)
-        command=menu.launch(record['id'])
-        result=subprocess.run(command,capture_output=True,text=True)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn(str(newer),json.loads(self.runlog.read_text()))
-        variant=self.home/'Compatible-custom';shutil.copytree(newer,variant)
-        metadata.update(tool_id='custom_variant',ndk=True)
-        (variant/'BUNDLE.json').write_text(json.dumps(metadata))
-        variant_registration=registrations/'custom_variant.vdf'
-        variant_registration.write_text('"compatibilitytools" { "compat_tools" { "custom_variant" { "install_path" '+json.dumps(str(variant/'compat_tool'))+' } } }')
-        fakebin=self.home/'bin';fakebin.mkdir(exist_ok=True)
-        F.library_tests.script(fakebin/'zenity','#!/bin/sh\nexit 1\n')
-        os.environ['PATH']=str(fakebin)+os.pathsep+os.environ['PATH']
-        receipt=(menu.directory()/(record['id']+'.json')).read_bytes()
-        self.assertIsNone(menu.launch(record['id']))  # runtime-selection cancellation
-        self.assertEqual((menu.directory()/(record['id']+'.json')).read_bytes(),receipt)
-        variant_registration.unlink()
-        (newer/'compat_tool/sysbake/system/packages.xml').write_text('independent sysbake identity')
-        with self.assertRaisesRegex(ValueError,'unavailable'):menu.launch(record['id'])
+        (self.steam/'compatibilitytools.d/game_runtime.vdf').unlink()
+        result=subprocess.run(menu.launch(record['id']),capture_output=True,text=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('unavailable',result.stderr)
+        self.assertFalse(self.runlog.exists())
 
     def test_retained_data_inside_tool_blocks_removal_and_replacement(self):
         self.app();root=self.tool();path=self.profile(root/'custom-data'/F.PACKAGE,managed=True)
