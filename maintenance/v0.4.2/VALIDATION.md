@@ -99,3 +99,26 @@ subsequent documentation-only evidence commit does not change those artifacts.
 See `candidate-verification.json` for exact artifact paths and local log paths.
 The candidate is unsigned and local. Manual hardware acceptance and release
 approval remain outstanding.
+
+
+## APK resource correction and current candidate
+
+The earlier beta.1 acceptance evidence above is historical; beta.1 is superseded
+because its shared validator rejected case-distinct APK resources. Current
+candidate **v0.4.2-beta.2** contains the correction from source commit
+`abc479f4143945b9b64f829de3193edcffd0fe4f`. See
+[the blocker report](APK-CASE-REGRESSION.md) and `apk-case-regression-results.json`.
+
+The supplied signed PDF reader passes inspection/import with published v0.4.1
+and corrected v0.4.2-beta.2. Corrected APKM/XAPK wrappers containing that same
+APK also pass. All imported APK payloads are byte-identical to the original and
+verify with the same v3 signing certificate. The seven new archive tests cover
+inner case-distinct names, unchanged signed payloads and retained safety checks.
+Focused policy/library/APKM/compatibility suites pass on Python 3.9–3.15.
+
+Current archive SHA256:
+`82801a3b4bbff04cb6cd67a94cb45270fafa0ec47caa1d693d5cc72b455fc3b4`.
+Artifacts are in `bundles/candidates/v0.4.2-beta.2/`. Independent checks verify
+all 27 host replacements, 5,449 unchanged tar members, checksums, gzip integrity,
+unchanged platform/xattrs/fingerprint inputs and 11 packaged runtime regressions.
+No existing installation was modified. Hardware acceptance is still pending.

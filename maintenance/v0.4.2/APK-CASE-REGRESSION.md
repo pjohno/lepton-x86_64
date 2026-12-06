@@ -1,7 +1,7 @@
 # APK case-sensitive resource regression — release blocker
 
 The first local v0.4.2-beta.1 candidate is superseded and must not be approved
-for release. This correction prepares v0.4.2-beta.2; no published release or
+for release. The corrected v0.4.2-beta.2 candidate has passed verification; no published release or
 installed compatibility tool is modified.
 
 ## Exact rejection condition
@@ -71,8 +71,18 @@ bounds. The original verifies with APK Signature Scheme v3. Its certificate SHA2
 Published v0.4.1-beta.1 inspection and import pass in an isolated temporary home
 and library, using helpers extracted from the checksum-verified published archive.
 The imported APK matches the original SHA256 and independently verifies with the
-same signing certificate. Corrected candidate results and artifact checks are
-recorded in `apk-case-regression-results.json` after rebuilding the candidate.
+same signing certificate. The corrected v0.4.2-beta.2 candidate also passes plain APK, APKM and XAPK
+inspection/import using the same real signed PDF reader. The imported payloads
+match that original SHA256 and independently verify with the same v3 certificate.
+Results and artifact checks are recorded in `apk-case-regression-results.json`.
+
+The corrected archive SHA256 is
+`82801a3b4bbff04cb6cd67a94cb45270fafa0ec47caa1d693d5cc72b455fc3b4`.
+Its source commit is `abc479f4143945b9b64f829de3193edcffd0fe4f`. Archive/installer
+checksums, gzip integrity, all 27 host file replacements, 5,449 unchanged tar
+entries, unchanged platform/fingerprint inputs and 11 packaged runtime tests pass.
+The focused 25-case policy suite, 59 library tests, APKM runtime tests and Python
+compatibility audit pass on all seven Python versions from 3.9 through 3.15.
 
 No original download, launcher, user profile, Android platform, rootfs, sysbake,
 ownership metadata, xattrs or runtime fingerprint is changed. These are host import

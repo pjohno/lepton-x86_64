@@ -1,6 +1,6 @@
 {
   "release_blocker": "APK resource case folding",
-  "status": "source regression corrected; rebuilt candidate verification follows",
+  "status": "passed; release blocker corrected",
   "original_rejection": {
     "function": "archive_entries",
     "condition": "len({name.rstrip('/').casefold() for name in names}) != len(names)",
@@ -98,5 +98,97 @@
     "android_api": 34,
     "installation": "temporary /tmp verification helper only"
   },
-  "corrected_candidate": "v0.4.2-beta.2 (pending packaging)"
+  "corrected_candidate": {
+    "bundle_id": "v0.4.2-beta.2",
+    "source_commit": "abc479f4143945b9b64f829de3193edcffd0fe4f",
+    "source_sha256": "f98082ebccecefa9099c505141c715109aeb42d47391af990247544601a5420a",
+    "candidate_sha256": "82801a3b4bbff04cb6cd67a94cb45270fafa0ec47caa1d693d5cc72b455fc3b4",
+    "fingerprint": "b48be89fb9e2eb6dc309e01e454efd35aa173042ddde5724b71025b9aad5912a",
+    "output": "/home/paulwork/WORK/UniStore/Codes/lepton86-public/bundles/candidates/v0.4.2-beta.2/lepton-x86_64-v0.4.2-beta.2.tar.gz",
+    "installer": "/home/paulwork/WORK/UniStore/Codes/lepton86-public/bundles/candidates/v0.4.2-beta.2/lepton-x86_64-v0.4.2-beta.2.install.sh",
+    "checksum": "/home/paulwork/WORK/UniStore/Codes/lepton86-public/bundles/candidates/v0.4.2-beta.2/lepton-x86_64-v0.4.2-beta.2.tar.gz.sha256"
+  },
+  "corrected_pdf_checks": [
+    {
+      "version": "v0.4.2-beta.2",
+      "input_format": ".apk",
+      "archive": "bundles/candidates/v0.4.2-beta.2/lepton-x86_64-v0.4.2-beta.2.tar.gz",
+      "archive_sha256": "82801a3b4bbff04cb6cd67a94cb45270fafa0ec47caa1d693d5cc72b455fc3b4",
+      "inspect": "passed",
+      "import_": "passed",
+      "package": "com.foobnix.pro.pdf.reader",
+      "version_code": 7587,
+      "host_signature_verified": true,
+      "signers": [
+        "ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d"
+      ],
+      "input_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "library_apk_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "library_container_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "import_source_preserved": true,
+      "import_source_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "original_preserved": true,
+      "imported_apk_byte_identical": true,
+      "imported_signature_check": "Signer #1 certificate SHA-256 digest: ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d\nVerified for Android API 34: v1=false, v2=false, v3=true",
+      "android_execution": "not performed"
+    },
+    {
+      "version": "v0.4.2-beta.2",
+      "input_format": ".apkm",
+      "archive": "bundles/candidates/v0.4.2-beta.2/lepton-x86_64-v0.4.2-beta.2.tar.gz",
+      "archive_sha256": "82801a3b4bbff04cb6cd67a94cb45270fafa0ec47caa1d693d5cc72b455fc3b4",
+      "inspect": "passed",
+      "import_": "passed",
+      "package": "com.foobnix.pro.pdf.reader",
+      "version_code": 7587,
+      "host_signature_verified": true,
+      "signers": [
+        "ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d"
+      ],
+      "input_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "library_apk_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "library_container_sha256": "07f26a1387bb9040f79b8d6f2a3fea9208af2b572f691765f17a9260566f7403",
+      "import_source_preserved": true,
+      "import_source_sha256": "07f26a1387bb9040f79b8d6f2a3fea9208af2b572f691765f17a9260566f7403",
+      "original_preserved": true,
+      "imported_apk_byte_identical": true,
+      "imported_signature_check": "Signer #1 certificate SHA-256 digest: ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d\nVerified for Android API 34: v1=false, v2=false, v3=true",
+      "android_execution": "not performed"
+    },
+    {
+      "version": "v0.4.2-beta.2",
+      "input_format": ".xapk",
+      "archive": "bundles/candidates/v0.4.2-beta.2/lepton-x86_64-v0.4.2-beta.2.tar.gz",
+      "archive_sha256": "82801a3b4bbff04cb6cd67a94cb45270fafa0ec47caa1d693d5cc72b455fc3b4",
+      "inspect": "passed",
+      "import_": "passed",
+      "package": "com.foobnix.pro.pdf.reader",
+      "version_code": 7587,
+      "host_signature_verified": true,
+      "signers": [
+        "ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d"
+      ],
+      "input_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "library_apk_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "library_container_sha256": "441c9b4d55ce70b02e4d140606b985abd4bd1bbb4e23311bbe8edef2126dccaf",
+      "import_source_preserved": true,
+      "import_source_sha256": "07f26a1387bb9040f79b8d6f2a3fea9208af2b572f691765f17a9260566f7403",
+      "original_preserved": true,
+      "imported_apk_byte_identical": true,
+      "imported_signature_check": "Signer #1 certificate SHA-256 digest: ea0d90df4dde7b9a9e8eaebe2e8aa47ed13f4df9d77aa64bc99c7ed309d2a84d\nVerified for Android API 34: v1=false, v2=false, v3=true",
+      "android_execution": "not performed"
+    }
+  ],
+  "candidate_checks": {
+    "checksum_manifest": "passed (archive and installer)",
+    "gzip_integrity": "passed",
+    "unchanged_tar_entries": 5449,
+    "host_files_matched": 27,
+    "packaged_runtime_upload_tests": 11,
+    "platform": "rootfs, overlays, sysbake, raw xattrs and fingerprint inputs identical to v0.4.1",
+    "metadata": "unchanged numeric ownership, modes, link targets and PAX metadata verified"
+  },
+  "publication": "not published",
+  "installation": "not installed",
+  "manual_hardware_acceptance": "pending"
 }
