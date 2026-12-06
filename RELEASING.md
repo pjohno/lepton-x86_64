@@ -391,8 +391,23 @@ hardlink targets and PAX records. Android is never extracted or executed.
 `sysbake.xattrs` is copied verbatim, without filtering or regeneration.
 
 Required inputs are the original published archive, its previously verified
-platform baseline JSON, and this host source checkout. Compiled host helpers
-already present in the published bundle are retained. Stage-only ADB, image
+platform baseline JSON, and this host source checkout. Keep the baseline and
+detailed machine-specific records locally in ignored build/evidence directories;
+tracked instructions must not link to those private records. If a baseline must
+be established, verify a validated stage against the exact published archive:
+
+```bash
+python3 image-14/scripts/internal/verify-maintenance-platform.py \
+  /path/to/validated-stage /path/to/published-bundle.tar.gz \
+  > /tmp/lepton-platform-baseline.json
+```
+
+Use the JSON only when verification succeeds, and retain it with that archive's
+checksum. An extracted archive is not a validated stage. Without a stage, obtain
+the existing independently verified baseline for that exact archive rather than
+inventing or weakening its platform hashes.
+
+Compiled host helpers already present in the published bundle are retained. Stage-only ADB, image
 build inputs, a sysbake workspace and the AOSP tree are unnecessary. A missing
 input or differing baseline is an error; never regenerate Android to resolve it.
 
@@ -401,7 +416,7 @@ From a reviewed source commit, run preflight (default is read-only):
 ```bash
 python3 image-14/scripts/internal/package-maintenance-bundle.py \
   --source bundles/lepton-x86_64-v0.4.0-beta.1.tar.gz \
-  --baseline maintenance/v0.4.1-beta.1/platform-before.json \
+  --baseline /tmp/lepton-platform-baseline.json \
   --bundle-id v0.4.1-beta.1 \
   --output bundles/candidates/lepton-x86_64-v0.4.1-beta.1.tar.gz
 ```
@@ -414,8 +429,10 @@ The original archive is read-only input and its SHA256 is checked again after
 packaging. Output publication uses exclusive links from the private temporary
 files; these links never reference the source archive.
 
-The explicit `HOST_FILES` allowlist replaces only the changed host management
-files. Host management documentation, `BUNDLE.json`, installation instructions
+The explicit `HOST_FILES` allowlist replaces host management files; the packager
+also explicitly replaces `compat_tool/lepton` and
+`compat_tool/liblepton/liblepton.sh` so the launcher-side shutdown fix is included.
+Host management documentation, `BUNDLE.json`, installation instructions
 and `tools/MAINTENANCE-PROVENANCE.json` are updated. The original bundle
 provenance is retained as `tools/BASE-BUNDLE-PROVENANCE.txt`, while the normal
 `tools/BUNDLE-PROVENANCE.txt` records the maintenance source commit. Other host files and compiled
@@ -442,8 +459,23 @@ Gzip headers and new tar entries use fixed timestamps, making output repeatable
 for identical source archive, replacement files and checkout commit. Existing
 archive timestamps remain unchanged. Candidate artifacts are unsigned local
 outputs; packaging does not publish, push, deploy or boot Android. Run the full
-host workflow suite and the release-specific manual acceptance checklist. A
+host workflow suite and manual acceptance for the changed features on the target
+hardware. For shutdown changes, test Steam and standalone routes, older supported tools, concurrent stop
+requests, timeouts, disappearing containers, automatic cleanup and preservation
+of app data. Run the real Podman regressions as well as the ordinary host suite:
+
+```bash
+LEPTON_REAL_PODMAN=1 python3 -B tests/test-container-shutdown.py
+```
+
+Record the hardware and whether the actual Steam client UI or only its
+compatibility entrypoint was exercised. Detailed logs stay local; carry concise
+results and remaining limitations into tracked release documentation. A
 matching fingerprint establishes platform identity; it does not replace actual
 bidirectional Android profile testing. Custom GApps/NDK/Widevine variants require
-their own verified archive and independent baseline; only standard v0.4.0-beta.1
-was available for this candidate.
+their own verified archive and independent baseline. The local v0.4.2-beta.3
+candidate was rebuilt from the verified beta.2 archive with the same recorded
+Android platform hashes. Packaged regressions, real Podman tests and archive
+preservation checks passed. Manual shutdown and abandoned stopped-container
+cleanup have subsequently passed Steam Deck testing; see
+[shutdown validation](compat_tool/container-recovery.md#validation).

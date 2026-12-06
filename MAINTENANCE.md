@@ -210,3 +210,11 @@ Manual container shutdown uses bounded, noninteractive Podman clients and keeps
 persistent profiles. The original launching tool owns its cleanup, even when
 the managing CLI comes from a newer version. See [container shutdown recovery](compat_tool/container-recovery.md)
 for diagnosing and recovering a stalled pre-fix shutdown without resetting storage.
+
+
+The v0.4.2-beta.3 local test bundle includes the shutdown fix and has passed
+packaged regression and real-Podman checks without changing Android artifacts
+or runtime fingerprint inputs. Manual container shutdown and cleanup of
+abandoned stopped containers have also been successfully tested on Steam Deck.
+Use `leptron containers clean --dry-run` to review cleanup before confirming;
+this removes eligible stopped containers while retaining persistent app data.

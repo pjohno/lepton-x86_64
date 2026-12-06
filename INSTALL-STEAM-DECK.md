@@ -954,4 +954,6 @@ reset and uninstall with or without app data. Retained data has a separate recov
 page; removing a launcher keeps its app data. CLI completion supports Bash, Zsh and
 Fish and is installed in user directories without editing shell startup files.
 Bash needs bash-completion (or manual sourcing); Zsh may need the installed directory
-added to `fpath` before `compinit`. See the [game-management and completion guide](compat_tool/android-library.md#game-management-and-app-data-v041).
+added to `fpath` before `compinit -i`, which skips insecure completion directories.
+Completion includes APK/APKM/XAPK paths and follows the current management CLI;
+per-game runtime choices do not pin the management CLI. See the [game-management and completion guide](compat_tool/android-library.md#game-management-and-app-data-v041).

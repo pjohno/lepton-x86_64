@@ -100,8 +100,9 @@ creates an isolated rootless vfs store under `/tmp`, real containers with tiny
 Android-command fixtures, real exec/exit/cleanup operations and persistent-data
 checks. It never resets or removes the user's default store. Test evidence is
 left in the printed temporary directory. These fixtures validate Podman lifecycle
-behaviour; full Android/Steam GUI and AMD/Intel acceptance must also be recorded
-before release.
+behaviour. The full Android checks and subsequent Steam Deck results below are
+separate from these fixtures; they do not imply testing every GPU, game or Steam
+client UI flow.
 
 Local validation on 6 December 2026 used Podman 5.8.9 and Intel UHD Graphics 630.
 Full 2048 Android launches used disposable profiles, copies of host tools/sysbake,
@@ -119,6 +120,20 @@ container automatically, and left an immediately responsive empty Podman
 inventory. Profile fingerprints remained unchanged. Automatic exit tests used
 Android `am force-stop` to trigger the launcher's app-exit watcher. Steam-route
 tests invoked the normal compatibility entrypoint with Steam's environment;
-they did not automate the Steam client UI. AMD hardware was not retested.
+they did not automate the Steam client UI. Additional Steam Deck checks are
+recorded below.
 The original affected profile's receipt/fingerprint hashes, UID, GID and modes
-also matched before and after recovery. The bundle has not been rebuilt.
+also matched before and after recovery.
+
+The v0.4.2-beta.3 local test bundle has since been rebuilt with the shutdown fix
+and application-detail formatting changes. Its archive/installer checksums,
+packaged Python 3.9 regressions, and all 16 packaged real-Podman shutdown tests
+passed. Independent archive comparison confirmed unchanged Android rootfs,
+overlays, sysbake, raw xattrs and runtime fingerprint inputs. This records a local
+test candidate, not a published release.
+
+Subsequent manual Steam Deck testing successfully exercised both manual
+container shutdown and abandoned stopped-container cleanup. These are additional
+hardware results; they do not extend the earlier Intel entrypoint tests into a
+claim of automated Steam client UI coverage. Stopped-container cleanup retains
+persistent app data and remains separate from profile deletion.

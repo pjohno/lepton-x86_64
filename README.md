@@ -482,9 +482,12 @@ python3 -B tests/run-python-compatibility.py --suite retention
 
 Use `--test FILE --case CLASS.METHOD` for one regression. Focused runs are clearly
 labelled and do not satisfy release gates. The full default matrix, independent
-host workflow and verified packaged-runtime tests remain mandatory. See
-[test performance and development/release workflows](maintenance/v0.4.1-beta.1/PYTHON-TEST-PERFORMANCE.md)
-for measured times, profiling and safe parallelism.
+host workflow and verified packaged-runtime tests remain mandatory.
+`--timings` records suite and individual test durations, including fixture setup
+and cleanup, plus direct child-process counts. `--jobs` defaults to 1; start with
+2 workers for isolated suites, and keep packaging or Git-sensitive recovery
+checks separate from repository mutations. See [release validation](RELEASING.md#bundle-to-bundle-maintenance-packaging)
+for packaged-runtime and platform-preservation checks.
 
 **Python compatibility.** Everything the bundle ships (`compat_tool/`, its
 inline `python3` snippets and `tests/runtime/{unpack-apkm,read-gsf-id}.py`) runs
@@ -514,8 +517,12 @@ is not a pre-publication gate: run the workflow manually or on the candidate tag
 first. Configure that aggregate check as required in repository/release policy.
 The full workflow suite above remains independent and is still required.
 
-See [the installation failure and compatibility audit](maintenance/v0.4.1-beta.1/PYTHON-COMPATIBILITY.md)
-for the v0.4.0 subprocess defect, reproduction, recovery tests and secondary logs.
+The v0.4.0 installation failure came from closing a subprocess's stdin and then
+calling `communicate()`, which could flush the closed stream on older Python
+versions. The corrected upload uses bounded nonblocking pipe I/O and transaction
+journals so failed or interrupted uploads can recover without sweeping unrelated
+Android install sessions. The real-process coverage is in
+[the upload regression suite](tests/test-android-upload.py).
 
 To check a built image, boot it and run an APK with `tests/runtime/run-apk.sh`
 ([tests/runtime/README.md](tests/runtime/README.md)). Don't run
@@ -605,8 +612,17 @@ and Fish definitions install per-user; dynamic package completion uses the confi
 Android Library. See [commands, recovery and shell setup](compat_tool/android-library.md#game-management-and-app-data-v041).
 
 
-For v0.4.2 host development, see the [scope and acceptance checklist](maintenance/v0.4.2/DEVELOPMENT.md).
-The CLI adds compact `leptron list` (`-v` for expanded details, `-s` for package
+The v0.4.2 CLI adds compact `leptron list` (`-v` for expanded details, `-s` for package
 IDs), XAPK imports, shared standalone runtime assignments and central game
 container controls. See [maintenance commands](MAINTENANCE.md) for usage.
 The Android platform and runtime fingerprints stay on the v0.4.x baseline.
+
+The v0.4.2-beta.3 local test bundle has been rebuilt with the container shutdown
+fix and grouped application details. Packaged Python 3.9 regressions and real
+Podman shutdown tests passed; Android artifacts and runtime fingerprint inputs
+are unchanged. Manual container shutdown and abandoned stopped-container cleanup
+have also been successfully tested on Steam Deck. See
+[shutdown behaviour, recovery and validation](compat_tool/container-recovery.md).
+Detailed investigation logs and machine-specific validation records stay local
+in the ignored development tracker; release requirements are documented in
+[RELEASING.md](RELEASING.md).
