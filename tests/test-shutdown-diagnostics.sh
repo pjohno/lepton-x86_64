@@ -15,6 +15,7 @@ println() { printf '%s\n' "$*" >> "$TEST_DIR/teardown.log"; }
 strace_enabled() { return 1; }
 ndk_note_early_exit() { :; }
 uninherit_lepton_lock() { :; }
+lock_lepton() { touch "$TEST_DIR/teardown-lock"; }
 logcat_debug_dir() { echo "$TEST_DIR/logcat"; }
 dump_logcat() {
     # Synchronous capture here would deadlock before reaching kill_container.
@@ -22,7 +23,7 @@ dump_logcat() {
     touch "$TEST_DIR/capture-done"
 }
 stop_lepton_hotplug_watcher() { :; }
-kill_container() { touch "$TEST_DIR/stop-started"; }
+kill_container() { [[ -f "$TEST_DIR/teardown-lock" ]] || exit 1; touch "$TEST_DIR/stop-started"; }
 logcat_debug() { :; }
 cleanup_container() { touch "$TEST_DIR/cleanup-done"; }
 remove_prefix() { :; }
@@ -43,7 +44,7 @@ mkdir "$work/bin"
 cat > "$work/bin/podman" <<'PODMAN'
 #!/bin/bash
 printf '%s\n' "$*" >> "$TEST_DIR/capture-commands"
-[[ "$1 $2" == 'exec -i' && "$*" != *' -it '* ]] || exit 2
+[[ "$1" == exec && "$*" != *' -i '* && "$*" != *' -it '* ]] || exit 2
 if [[ "${CAPTURE_MODE:-success}" == hang ]]; then exec sleep 60; fi
 printf 'synthetic-logcat\n'
 PODMAN
@@ -68,6 +69,7 @@ IS_RUNNING=no dump_logcat "$work/stopped"
 # Absent containers are normal, errors from actual removal are actionable,
 # and neither path touches saved profile data.
 eval "$(sed -n '/^function cleanup_container()/,/^}/p' "$LIBLEPTON_SOURCE")"
+timeout() { while [[ "$1" == --* ]]; do shift; done; shift; "$@"; }
 podman() {
     case "$1 ${2:-}" in
         'container exists') return "${MOCK_EXISTS_STATUS:-1}" ;;

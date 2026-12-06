@@ -17,6 +17,7 @@ leptron shortcuts list
 leptron shortcuts set-tool APPID --tool-id TOOL_ID --userdata ACCOUNT --dry-run
 leptron shortcuts remove APPID --userdata ACCOUNT --dry-run
 leptron containers list
+leptron containers stop CONTAINER_ID
 leptron containers clean --dry-run
 ```
 
@@ -146,6 +147,7 @@ AppIDs share the mapping even when shown as separate shortcuts.
 
 ```bash
 leptron containers list
+leptron containers stop CONTAINER_ID
 leptron containers info ID
 leptron containers stop ID --dry-run
 leptron containers stop ID                 # confirms before graceful shutdown
@@ -203,3 +205,8 @@ removal. Exit Steam and Lepton first. Downloads, settings, logs, support folders
 and ambiguous files are retained for manual review. The script does not remove
 stopped containers; use `leptron containers clean` separately. Remote operation
 transfers the same helpers to a temporary directory; it needs no working install.
+
+Manual container shutdown uses bounded, noninteractive Podman clients and keeps
+persistent profiles. The original launching tool owns its cleanup, even when
+the managing CLI comes from a newer version. See [container shutdown recovery](compat_tool/container-recovery.md)
+for diagnosing and recovering a stalled pre-fix shutdown without resetting storage.

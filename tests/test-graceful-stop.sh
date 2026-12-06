@@ -18,7 +18,7 @@ unlock_lepton() { :; }
 lock_lepton() { :; }
 systemctl() { :; }
 sleep() { echo "sleep $1" >> "$log"; }
-timeout() { shift; "$@"; }
+timeout() { while [[ "$1" == --* ]]; do shift; done; shift; "$@"; }
 # Fake container: running until `reboot -p`, then it powers off unless
 # POWER_OFF=never (a hung Android).
 podman() {
@@ -29,7 +29,7 @@ podman() {
         "exec -i"|"exec lepton-"*)
             [[ -e "$work/running" ]] || return 125
             if [[ "$*" == *"reboot -p"* && "${POWER_OFF:-yes}" == yes ]]; then rm -f "$work/running"; fi ;;
-        "stop -t") rm -f "$work/running" ;;
+        "stop --ignore") rm -f "$work/running" ;;
     esac
 }
 reset() { : > "$log"; : > "$work/messages"; touch "$work/running"; }
@@ -40,22 +40,22 @@ grep -n . "$log" > "$work/order"
 home=$(grep -m1 'input keyevent KEYCODE_HOME' "$work/order" | cut -d: -f1)
 save=$(grep -m1 'sleep 3$' "$work/order" | cut -d: -f1)
 reboot=$(grep -m1 'reboot -p' "$work/order" | cut -d: -f1)
-stop=$(grep -m1 'stop -t 0' "$work/order" | cut -d: -f1)
+stop=$(grep -m1 'stop --ignore -t 0' "$work/order" | cut -d: -f1)
 (( home < save && save < reboot && reboot < stop ))
 grep -q 'Android powered off cleanly' "$work/messages"
 [[ ! -e "$work/running" ]]
 
-# Android hangs: the wait is bounded, then Valve's podman stop -t 0 runs.
+# Android hangs: the wait is bounded, then Valve's podman stop --ignore -t 0 runs.
 reset; SECONDS=0; POWER_OFF=never LEPTON_STOP_SHUTDOWN_WAIT=0 kill_container steamlaunch-123
 grep -q 'did not power off within 0s, forcing stop' "$work/messages"
-grep -q 'stop -t 0 lepton-steamlaunch-123' "$log"
+grep -q 'stop --ignore -t 0 lepton-steamlaunch-123' "$log"
 [[ ! -e "$work/running" ]]
 
 # Both waits 0: no HOME, no extra sleeps (Valve's behaviour).
 reset; LEPTON_STOP_SAVE_WAIT=0 LEPTON_STOP_SHUTDOWN_WAIT=0 kill_container steamlaunch-123
 ! grep -q KEYCODE_HOME "$log"
 ! grep -q '^sleep' "$log"
-grep -q 'stop -t 0' "$log"
+grep -q 'stop --ignore -t 0' "$log"
 
 # Bad values fall back to the defaults instead of failing.
 reset; LEPTON_STOP_SAVE_WAIT=abc kill_container steamlaunch-123
@@ -66,7 +66,7 @@ reset; kill_container sysbake
 ! grep -q KEYCODE_HOME "$log"
 reset; rm -f "$work/running"; kill_container steamlaunch-123
 ! grep -q KEYCODE_HOME "$log"
-grep -q 'stop -t 0' "$log"
+grep -q 'stop --ignore -t 0' "$log"
 
 # Steam's Stop path still goes through kill_container from teardown.
 grep -q 'kill_container "${LEPTON_CONTEXT}" --quiet' "$repo/compat_tool/lepton"

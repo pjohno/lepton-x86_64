@@ -2,15 +2,29 @@
 """Explicit cleanup of stopped, labelled Lepton containers; no profile deletion."""
 import json
 import os
+import hashlib
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import android_profiles as profiles
 
 
+def podman(*args, timeout=8):
+    try:
+        return profiles.run_podman(*args, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError('Podman did not respond within ' + str(timeout) +
+                         's during ' + str(args[0]) + '. The client process group was signalled to stop; '
+                         'container state is unknown. Persistent app data is kept. '
+                         'See ' + str(Path(__file__).resolve().parent.parent / 'container-recovery.md') + ' before retrying; do not reset Podman or delete profiles.') from None
+
+
 def inventory():
     if not profiles.podman_available():
         return []
-    response = profiles.run_podman('ps', '-a', '--filter', 'label=lepton=true', '--format', 'json')
+    response = podman('ps', '-a', '--filter', 'label=lepton=true', '--format', 'json')
     if response.returncode:
         raise ValueError('Podman could not list Lepton containers. No resources were changed: ' + response.stderr.strip())
     rows = json.loads(response.stdout or '[]') or []
@@ -43,7 +57,7 @@ def clean(dry_run=False, yes=False):
         if any(r not in current for r in rows):
             raise ValueError('Container inventory changed; review the cleanup again')
         for row in rows:
-            response = profiles.run_podman('container', 'inspect', row['id'])
+            response = podman('container', 'inspect', row['id'])
             if response.returncode:
                 raise ValueError('Cannot inspect ' + row['name'] + '; retained. Podman reports: ' + response.stderr.strip())
             inspected = json.loads(response.stdout)
@@ -61,7 +75,7 @@ def clean(dry_run=False, yes=False):
             locations = [row['data'], item.get('GraphDriver', {}).get('Data', {}).get('MergedDir', '')]
             if not ok or any(profiles.inside(point, location) for location in locations if location for point in points):
                 raise ValueError('Container/profile is mounted or mount status is unknown; retained')
-            removed = profiles.run_podman('rm', row['id'])
+            removed = podman('rm', row['id'])
             if removed.returncode:
                 raise ValueError('Podman could not remove ' + row['name'] + ': ' + removed.stderr.strip())
             print('Removed stopped container ' + row['name'] + '; persistent Android profile kept')
@@ -75,9 +89,11 @@ def eligible(name, data):
             isinstance(data, str) and data.startswith('/') and data != '/')
 
 
-def inspect_owned(row, running=False):
-    response = profiles.run_podman('container', 'inspect', row['id'])
+def inspect_owned(row, running=False, missing_ok=False):
+    response = podman('container', 'inspect', row['id'])
     if response.returncode:
+        if missing_ok and podman('container', 'exists', row['id']).returncode == 1:
+            return None
         raise ValueError('Cannot inspect container; retained: ' + response.stderr.strip())
     items = json.loads(response.stdout)
     if not isinstance(items, list) or len(items) != 1:
@@ -132,46 +148,98 @@ def info(identifier, row=None):
 
 
 def stop(identifier=None, all_=False, dry_run=False, yes=False):
-    rows = [r for r in inventory() if r['state'] == 'running' and eligible(r['name'], r['data'])]
+    rows = [r for r in inventory() if eligible(r['name'], r['data'])]
     if not all_:
         rows = [r for r in rows if identifier in (r['id'], r['name'])]
         if len(rows) != 1:
-            raise ValueError('Select one running game container, or use --all')
+            import re
+            if identifier and re.fullmatch(r'[0-9a-f]{64}', identifier) and podman('container', 'exists', identifier).returncode == 1:
+                print('Container already removed; persistent app data kept')
+                return 0
+            raise ValueError('Select one game container, or use --all')
+    rows = [r for r in rows if r['state'] == 'running']
     print(json.dumps(rows, indent=2))
     if dry_run or not rows:
         return 0
     if not yes and (not os.isatty(0) or input('Gracefully stop these games? [y/N] ').lower() not in ('y', 'yes')):
         raise ValueError('Cancelled; no containers stopped (noninteractive: use --yes)')
-    import subprocess
-    helper = Path(__file__).resolve().parent.parent / 'liblepton/liblepton.sh'
-    with profiles.launcher_lock():
-        for row in rows:
-            inspect_owned(row, running=True)
-            # Reuse the established HOME/save/reboot sequence. Avoid kill_container's
-            # historical PID signalling; the owning launcher observes container exit.
-            response = subprocess.run(['bash', '-c', '\n'.join([
-                'source "$1"',
-                'target_context="$2"; target_id="$3"',
-                # Bind the existing name-based helper to the inspected immutable ID.
-                'target_command() { local arg; local -a argv=(); for arg in "$@"; do',
-                '  if [[ "$arg" == "lepton-$target_context" ]]; then arg="$target_id"; fi',
-                '  argv+=("$arg"); done; command "${argv[@]}"; }',
-                'podman() { target_command podman "$@"; }',
-                'timeout() { target_command timeout "$@"; }',
-                'graceful_stop_container "$target_context"']),
-                'leptron', str(helper), row['name'][len('lepton-'):], row['id']],
-                                      env={**os.environ, 'TERM': 'dumb'}, timeout=45)
-            if response.returncode:
-                raise ValueError('Graceful shutdown helper failed; container retained')
-            inspect_owned(row)
-            response = profiles.run_podman('stop', '-t', '0', row['id'])
-            if response.returncode:
-                raise ValueError('Could not stop game container: ' + response.stderr.strip())
+    for row in rows:
+        # Serialize manual requests by immutable ID. Launch/teardown use the
+        # existing global lock; release it before waiting for the owner to exit.
+        name = 'lepton-stop-' + hashlib.sha256(row['id'].encode()).hexdigest() + '.lock'
+        with profiles.launcher_lock(wait=1, filename=name):
+            request_stop(row)
     return 0
 
 
+def stopped(row):
+    item = inspect_owned(row, missing_ok=True)
+    if item is None:
+        return True
+    running = item.get('State', {}).get('Running')
+    if type(running) is not bool:
+        raise ValueError('Container running state is unknown; container and profile retained')
+    return not running
+
+
+def stop_wait(name, default):
+    value = os.environ.get(name, str(default))
+    # A display/control command must stay bounded even with huge launch options.
+    if not value.isascii() or not value.isdigit():
+        return default
+    value = value.lstrip('0') or '0'
+    return 10 if len(value) > 2 else min(int(value), 10)
+
+
+def request_stop(row):
+    save_wait = stop_wait('LEPTON_STOP_SAVE_WAIT', 3)
+    shutdown_wait = stop_wait('LEPTON_STOP_SHUTDOWN_WAIT', 5)
+    with profiles.launcher_lock():
+        if stopped(row):
+            print(row['name'] + ': already stopped or removed; profile kept')
+            return
+        # Version-neutral Android commands: no library from another tool is
+        # sourced, and no host shell, interactive stdin or TTY is involved.
+        if save_wait:
+            print('Stopping ' + row['name'] + ': sending HOME so the game can save (' + str(save_wait) + 's)...', flush=True)
+            response = podman('exec', row['id'], '/system/bin/input', 'keyevent', 'KEYCODE_HOME', timeout=5)
+            if response.returncode and stopped(row):
+                return
+            if response.returncode:
+                print('Warning: HOME was not delivered; continuing Android shutdown', flush=True)
+    if save_wait:
+        # HOME can itself close a game. Let its owner take the global lock
+        # during the save interval, including older launchers with short waits.
+        time.sleep(save_wait)
+    with profiles.launcher_lock():
+        if stopped(row):
+            return
+        response = podman('exec', row['id'], '/system/bin/reboot', '-p', timeout=5)
+        if response.returncode:
+            print('Android power-off request ended; checking container state', flush=True)
+    # An old or current owning launcher can now finish its own cleanup. Manual
+    # stop never removes containers, prefixes, mounts, receipts or app data.
+    deadline = time.monotonic() + shutdown_wait
+    while True:
+        if stopped(row):
+            print(row['name'] + ': stopped; persistent app data kept')
+            return
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    with profiles.launcher_lock():
+        if stopped(row):
+            return
+        print(row['name'] + ': Android did not power off; requesting bounded Podman stop', flush=True)
+        response = podman('stop', '--ignore', '-t', '0', row['id'])
+        if response.returncode and not stopped(row):
+            raise ValueError('Could not stop game container; profile kept: ' + response.stderr.strip())
+    if not stopped(row):
+        raise ValueError('Container is still running after shutdown; profile kept. See ' +
+                         str(Path(__file__).resolve().parent.parent / 'container-recovery.md'))
+
+
 def diagnostics(identifier, shell=False):
-    import subprocess
     row = next((r for r in inventory() if identifier in (r['id'], r['name'])), None)
     if row is None:
         raise ValueError('Unknown game container')
@@ -179,7 +247,11 @@ def diagnostics(identifier, shell=False):
     if shell:
         return subprocess.call([profiles.podman(), 'exec', '-it', row['id'], '/system/bin/sh'])
     args = ['exec', row['id'], '/system/bin/logcat', '-d', '-v', 'threadtime'] if row['state'] == 'running' else ['logs', row['id']]
-    return subprocess.call([profiles.podman(), *args])
+    response = podman(*args)
+    print(response.stdout, end='')
+    if response.stderr:
+        print(response.stderr, end='', file=sys.stderr)
+    return response.returncode
 
 
 def listing():

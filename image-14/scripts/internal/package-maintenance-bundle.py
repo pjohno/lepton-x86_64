@@ -57,8 +57,10 @@ def replacements(scan, version):
     components = L.metadata_components(meta)
     name = L.default_display_name(version, components)
     files = {'compat_tool/tools/' + n: ((REPO / 'compat_tool/tools' / n).read_bytes(), 0o644 if n.endswith('.py') or n.startswith('completions/') else 0o755) for n in HOST_FILES}
-    for asset_name in ('MAINTENANCE.md', 'compat_tool/android-library.md'):
+    for asset_name in ('MAINTENANCE.md', 'compat_tool/android-library.md', 'compat_tool/container-recovery.md'):
         files[asset_name] = ((REPO / asset_name).read_bytes(), 0o644)
+    for host_script in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh'):
+        files[host_script] = ((REPO / host_script).read_bytes(), 0o755)
     files['BUNDLE.json'] = (L.bundle_metadata(version, tool, name, tool, components).encode(), 0o644)
     files['STEAM-DECK-INSTALL.txt'] = (L.install_text(name, version, f'lepton-x86_64-{version}.install.sh', tool, tool).encode(), 0o644)
     provenance = dict(source_archive_sha256=scan.sha256, bundle_id=version,

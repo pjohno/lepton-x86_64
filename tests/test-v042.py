@@ -196,7 +196,11 @@ class ListingTests(F.F.ProfileCase):
             self.assertEqual(result.stdout, F.F.PACKAGE + '\n')
             self.assertNotIn('\x1b', result.stdout)
         for option in ('--verbose', '-v'):
-            self.assertIn('Standalone tool', self.leptron('list', option).stdout)
+            output = self.leptron('list', option).stdout
+            for section in ('Steam', 'Standalone', 'Storage'):
+                self.assertIn('\n\n  ' + section + ':\n    ', output)
+            self.assertNotIn('automatic (automatic)', output)
+            self.assertIn('    Execution: Command line only (leptron run)', output)
         legacy = json.loads(self.leptron('list', '--json').stdout)
         self.assertEqual(legacy['schema_version'], 1)
         self.assertEqual(legacy['apps'][0]['package'], F.F.PACKAGE)
@@ -234,6 +238,33 @@ class ListingTests(F.F.ProfileCase):
         self.assertEqual(len(app['steam_shortcuts']), 2)
         self.assertTrue(all(s['tool_id']=='missing_tool' and not s['tool_available'] for s in app['steam_shortcuts']))
         self.assertIn('missing_tool', games.describe(app))
+
+    def test_detail_tool_sources_and_warnings(self):
+        for source, label in (('application', 'application assignment'), ('global default', 'global default')):
+            text = games.tool_text(dict(tool_id='chosen', source=source, error='Incompatible runtime'))
+            self.assertEqual(text, 'chosen (' + label + ') — Incompatible runtime')
+        manager = types.SimpleNamespace(
+            valid_installs=lambda **kwargs: [dict(id='effective', variant='base')],
+            management_install=lambda entries: entries[0])
+        with patch.object(games.lepton_steam, 'manage_module', return_value=manager):
+            self.assertEqual(games.tool_text({}), 'effective (selected automatically)')
+        manager.valid_installs = lambda **kwargs: []
+        with patch.object(games.lepton_steam, 'manage_module', return_value=manager):
+            self.assertEqual(games.tool_text({}), 'automatic')
+
+    def test_details_heading_accounts_and_info(self):
+        self.world()
+        app = games.inventory(self.root)['apps'][0]
+        app['name'] = ''
+        app['steam_shortcuts'] = [dict(appid=123, user=111, tool_id='first'),
+                                  dict(appid=456, user=222, tool_id='missing', tool_error='Missing tool')]
+        text = games.describe(app)
+        self.assertTrue(text.startswith(app['package'] + '\n'))
+        self.assertIn('    Shortcut 1:\n      Tool: first (application assignment)\n      AppID: 123\n      Account: 111', text)
+        self.assertIn('    Shortcut 2:\n      Tool: missing (application assignment) — Missing tool', text)
+        info = self.leptron('info', app['package']).stdout
+        for section in ('Steam', 'Standalone', 'Storage'):
+            self.assertIn('\n\n  ' + section + ':\n', info)
 
 
 class StandaloneTests(F.F.ProfileCase):
@@ -418,30 +449,11 @@ class ContainerTests(unittest.TestCase):
         self.assertFalse(report['tool_available'])
         self.assertEqual(report['tool_status'],'unavailable')
 
-    def test_stop_uses_graceful_helper_under_lock_and_exact_id(self):
+    def test_stop_requests_exact_id_without_sourcing_a_tool(self):
         row=dict(id='id',name='lepton-game',state='running',data='/data')
-        with patch.object(containers,'inventory',return_value=[row]),patch.object(containers,'inspect_owned') as inspect,patch.object(containers.profiles,'launcher_lock',contextlib.nullcontext),patch('subprocess.run',return_value=types.SimpleNamespace(returncode=0)) as helper,patch.object(containers.profiles,'run_podman',return_value=types.SimpleNamespace(returncode=0)) as podman,contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(containers,'inventory',return_value=[row]), patch.object(containers,'stopped',side_effect=[False,False,True]), patch.object(containers.profiles,'launcher_lock',return_value=contextlib.nullcontext()), patch.object(containers,'podman',return_value=types.SimpleNamespace(returncode=0)) as podman, patch.object(containers.time,'sleep'), contextlib.redirect_stdout(io.StringIO()):
             containers.stop('id',yes=True)
-            self.assertIn('graceful_stop_container',helper.call_args.args[0][2])
-            self.assertEqual(inspect.call_count,2)
-            podman.assert_called_once_with('stop','-t','0','id')
-
-    def test_graceful_helper_binds_timeout_and_direct_podman_to_same_id(self):
-        import tempfile
-        row=dict(id='exact-id',name='lepton-game',state='running',data='/data')
-        with patch.object(containers,'inventory',return_value=[row]),patch.object(containers,'inspect_owned'),patch.object(containers.profiles,'launcher_lock',contextlib.nullcontext),patch('subprocess.run',return_value=types.SimpleNamespace(returncode=0)) as helper,patch.object(containers.profiles,'run_podman',return_value=types.SimpleNamespace(returncode=0)),contextlib.redirect_stdout(io.StringIO()):
-            containers.stop('exact-id',yes=True)
-            invocation=helper.call_args.args[0]
-        with tempfile.TemporaryDirectory() as scratch:
-            work=Path(scratch)
-            L.script(work/'podman', '#!/bin/sh\nprintf "%s\n" "$*" >> "$TEST_PODMAN_TRACE"\n')
-            source=work/'liblepton.sh'
-            source.write_text('graceful_stop_container() { podman inspect "lepton-$1"; timeout 2 podman exec "lepton-$1" /system/bin/reboot -p; }\n')
-            invocation[4]=str(source)
-            trace=work/'trace'
-            result=subprocess.run(invocation,env={**os.environ,'PATH':str(work)+os.pathsep+os.environ['PATH'],'TEST_PODMAN_TRACE':str(trace)},capture_output=True,text=True)
-            self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual(trace.read_text().splitlines(),['inspect exact-id','exec exact-id /system/bin/reboot -p'])
+        self.assertEqual(podman.call_args_list, [unittest.mock.call('exec','id','/system/bin/input','keyevent','KEYCODE_HOME',timeout=5), unittest.mock.call('exec','id','/system/bin/reboot','-p',timeout=5)])
 
 
 if __name__=='__main__':unittest.main()

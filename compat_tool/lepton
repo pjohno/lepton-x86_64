@@ -329,6 +329,10 @@ case "${COMMAND}" in
             set +e
             set +o pipefail
 
+            # Signals can enter teardown while wait_for_container has released
+            # the lock. Serialize with manual stop and other launchers too.
+            lock_lepton
+
             if strace_enabled; then
                 println "Copying strace log to $(logcat_debug_dir)"
                 extract_strace "$(logcat_debug_dir)"

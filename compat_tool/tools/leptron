@@ -515,7 +515,7 @@ def application_table(root, args):
         return 0
     data=games.inventory(root)
     for warning in data['warnings']:print(warning,file=sys.stderr)
-    print('\n\n'.join(games.describe(app) for app in data['apps'])) if args.verbose else print(games.table(data['apps'], 'application' if args.short else args.columns, short=args.short))
+    print('\n\n---\n\n'.join(games.describe(app) for app in data['apps'])) if args.verbose else print(games.table(data['apps'], 'application' if args.short else args.columns, short=args.short))
     return 0
 
 

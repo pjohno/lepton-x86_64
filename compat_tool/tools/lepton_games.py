@@ -45,27 +45,66 @@ def inventory(root):
     apps.sort(key=lambda a:(a['name'].casefold(),a['package']))
     return dict(schema_version=1,library=str(root),apps=apps,warnings=env.warnings)
 
+def tool_text(tool):
+    source = tool.get('source', 'automatic')
+    tool_id = tool.get('tool_id')
+    error = tool.get('error')
+    if not tool_id and source == 'automatic':
+        # Mirror the noninteractive automatic choice using read-only discovery.
+        # Never prompt or repair registrations while displaying details.
+        manager = lepton_steam.manage_module()
+        try:
+            entries = manager.valid_installs(read_only=True)
+            if entries and (all(e.get('variant') == 'base' for e in entries) or
+                            (len(entries) == 1 and entries[0].get('variant') == 'custom' and
+                             all(type(v) is bool for v in entries[0]['capabilities'].values()))):
+                tool_id = manager.management_install(entries)['id']
+        except (ValueError, OSError) as exc:
+            error = error or str(exc)
+    labels = {'application': 'application assignment', 'global default': 'global default',
+              'automatic': 'selected automatically'}
+    text = str(tool_id) + ' (' + labels.get(source, source) + ')' if tool_id else 'automatic'
+    return text + (' — ' + error if error else '')
+
+
 def describe(app):
-    lines=[app['name'],'  Package: '+app['package'],'  Version: '+app['version'],
-           '  Steam shortcut: '+('Yes' if app['steam_shortcuts'] else 'No' if app['steam_complete'] else 'Unknown'),
-           '  Application menu entry: '+('Unknown' if app['menu'] is None else 'Yes' if app['menu'] else 'No')]
-    lines.append('  Origin: '+app.get('origin','manual'))
-    for shortcut in app['steam_shortcuts']:
-        lines.append('  Steam tool (AppID '+str(shortcut['appid'])+', account '+str(shortcut['user'])+'): '+str(shortcut.get('tool_id') or 'unassigned')+(' — '+shortcut['tool_error'] if shortcut.get('tool_error') else ''))
-    standalone = app.get('standalone_tool', {})
-    lines.append('  Standalone tool: '+str(standalone.get('tool_id') or 'automatic')+' ('+standalone.get('source','automatic')+')'+(' — '+standalone['error'] if standalone.get('error') else ''))
+    lines = [app.get('name') or app['package'],
+             '  Package: ' + app['package'], '  Version: ' + app['version'],
+             '  Origin: ' + app.get('origin', 'manual'), '', '  Steam:',
+             '    Shortcut: ' + ('Yes' if app['steam_shortcuts'] else 'No' if app['steam_complete'] else 'Unknown')]
+    multiple = len(app['steam_shortcuts']) > 1
+    for index, shortcut in enumerate(app['steam_shortcuts'], 1):
+        indent = '    '
+        if multiple:
+            lines.append('    Shortcut ' + str(index) + ':')
+            indent = '      '
+        lines += [indent + 'Tool: ' + str(shortcut.get('tool_id') or 'unassigned') +
+                  (' (application assignment)' if shortcut.get('tool_id') else '') +
+                  (' — ' + shortcut['tool_error'] if shortcut.get('tool_error') else ''),
+                  indent + 'AppID: ' + str(shortcut['appid']),
+                  indent + 'Account: ' + str(shortcut['user'])]
+
+    def app_data(kind):
+        found = [p for p in app['app_data'] if p['launch'] == kind]
+        if not found:
+            lines.append('    App data: Not found in available storage')
+        for profile in found:
+            who = (' (AppID ' + str(profile['steam_appid']) + ', accounts ' +
+                   (', '.join(sorted({str(s['user']) for s in profile['shortcuts']})) or 'not attached') + ')') if kind == 'steam' else ''
+            lines.append('    App data' + who + ': ' + profile['app_data_state'] + ' (' +
+                         ('at least ' if not profile['size_complete'] else '') + profiles.human(profile['size']) + ')')
+
+    app_data('steam')
+    lines += ['', '  Standalone:',
+              '    Application menu entry: ' + ('Unknown' if app['menu'] is None else 'Yes' if app['menu'] else 'No'),
+              '    Tool: ' + tool_text(app.get('standalone_tool', {}))]
     if app['menu'] is None:
-        lines.append('  Menu launcher status: unknown — '+str(app.get('menu_error') or 'could not inspect'))
+        lines.append('    Menu launcher status: unknown — ' + str(app.get('menu_error') or 'could not inspect'))
     if app['menu'] is False:
-        lines.append('  Standalone execution: direct leptron run only; no application-menu launcher')
-    for kind,label in (('steam','Steam app data'),('standalone','Standalone app data')):
-        found=[p for p in app['app_data'] if p['launch']==kind]
-        if not found:lines.append('  '+label+': Not found in available storage')
-        for p in found:
-            who=' (AppID '+str(p['steam_appid'])+', users '+(', '.join(sorted({str(s['user']) for s in p['shortcuts']})) or 'not attached')+')' if kind=='steam' else ''
-            lines.append('  '+label+who+': '+p['app_data_state']+' ('+('at least ' if not p['size_complete'] else '')+profiles.human(p['size'])+')')
-    lines+=['  Library files: '+profiles.human(app['library_bytes']),
-            '  Total storage: '+('at least ' if not app['size_complete'] else '')+profiles.human(app['total_bytes'])]
+        lines.append('    Execution: Command line only (leptron run)')
+    app_data('standalone')
+    lines += ['', '  Storage:', '    Library files: ' + profiles.human(app['library_bytes']),
+              '    Total storage: ' + ('at least ' if not app['size_complete'] else '') + profiles.human(app['total_bytes'])]
     return '\n'.join(display_text(line) for line in lines)
 
 
