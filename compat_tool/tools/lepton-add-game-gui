@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Leptron: Install Game. Touch-friendly installation of an APK or APKM into
+# Leptron: Install Game. Touch-friendly installation of an APK, APKM or XAPK into
 # the Android Library, and a Steam shortcut for it, for Steam Deck Desktop
 # Mode. It is a front end to leptron: every check and change is made by
 # leptron (status, init, inspect, install, update, add-to-steam), so apps
@@ -33,10 +33,10 @@ fi
 
 pick_apk() {
     if [[ "$UI" == zenity ]]; then
-        zenity --file-selection --title="$TITLE: choose an APK or APKM" --filename="$HOME/Downloads/" \
-            --file-filter='Android apps (*.apk *.apkm) | *.apk *.APK *.apkm *.APKM' 2>/dev/null
+        zenity --file-selection --title="$TITLE: choose an APK, APKM or XAPK" --filename="$HOME/Downloads/" \
+            --file-filter='Android apps (*.apk *.apkm *.xapk) | *.apk *.APK *.apkm *.APKM *.xapk *.XAPK' 2>/dev/null
     else
-        kdialog --title "$TITLE" --getopenfilename "$HOME/Downloads" '*.apk *.APK *.apkm *.APKM|Android apps (*.apk *.apkm)'
+        kdialog --title "$TITLE" --getopenfilename "$HOME/Downloads" '*.apk *.APK *.apkm *.APKM *.xapk *.XAPK|Android apps (*.apk *.apkm *.xapk)'
     fi
 }
 pick_folder() {  # pick_folder START

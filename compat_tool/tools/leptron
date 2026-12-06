@@ -4,7 +4,7 @@
 """Manage sideloaded Android apps and the common Container Storage folder.
 
 Routine use:
-  leptron install ~/Downloads/game.apk    copy an APK or APKM into the library
+  leptron install ~/Downloads/game.apk    copy an APK, APKM or XAPK into the library
   leptron inspect ~/Downloads/game.apk    show what it is and how it relates to the library
   leptron add-to-steam com.example.game   add a Steam shortcut for it
   leptron run com.example.game            or run it without Steam
@@ -134,6 +134,13 @@ def when(timestamp):
 
 
 def edit_config(args, root, directory, config):
+    if args.action == "tool":
+        import lepton_standalone as standalone
+        if args.tool_action != 'show':
+            standalone.set_app(root, config['package'], config, args.tool_id if args.tool_action == 'set' else None, args.dry_run)
+            config = lib.load_app(root, config['package'])[1] if not args.dry_run else config
+        print(json.dumps(standalone.report(root, config['package'], config), indent=2))
+        return
     if args.action == "show":
         print(json.dumps(config.get("shared_folders", {}), indent=4))
         return
@@ -195,6 +202,14 @@ def app_report(root, directory, config, apk):
         previous = lib.read_json(directory / lib.PREVIOUS / "config.json")
     receipts = lib.profile_receipts(directory)
     shortcuts = list(lib.steam_shortcuts(apk))
+    import lepton_steam
+    manager = lepton_steam.manage_module()
+    valid = {t['id'] for t in manager.valid_installs(read_only=True)}
+    steam = lepton_steam.steam_root(required=False)
+    mappings = lepton_steam.compatibility_assignments(steam)[0] if steam else []
+    for shortcut in shortcuts:
+        tool_id = next((m['tool'] for m in mappings if m['appid'] == shortcut['appid']), None)
+        shortcut.update(tool_id=tool_id, tool_available=tool_id in valid)
     saved = lib.sharing(config)
     profiles = []
     for receipt in receipts:
@@ -210,7 +225,10 @@ def app_report(root, directory, config, apk):
         shortcut = next((item for item in shortcuts if receipt.get("kind") == "steam" and
                          str(item["appid"]) == profile.name), None)
         profiles.append(dict(receipt, status=status, shortcut=shortcut))
+    import lepton_standalone
     return {
+        "origin": config.get('origin', {'type': 'manual'}),
+        "standalone_tool": lepton_standalone.report(root,config['package'],config),
         "package": config["package"], "name": config["name"], "apk": str(apk), "format": config["format"],
         "version_name": config["version_name"], "version_code": config["version_code"],
         "revision": config["revision"], "abis": config.get("abis", []), "min_sdk": config.get("min_sdk"),
@@ -322,9 +340,12 @@ def inspect_report(path, launchers=True):
     source = path.expanduser().absolute()
     lib.regular(source)
     suffix = source.suffix.lower()
-    if suffix not in lib.FORMATS:
-        raise ValueError("Expected an APK or APKM file")
-    incoming = lib.inspect(source, suffix, source.name)
+    if suffix not in lib.IMPORT_FORMATS:
+        raise ValueError("Expected an APK, APKM or XAPK file")
+    with lib.normalized_import(source) as (normalized, assets):
+        incoming = lib.inspect(normalized, normalized.suffix.lower(), source.name)
+        if suffix == '.xapk':
+            incoming['import_sha256'] = lib.sha256(source)
     report = {key: incoming[key] for key in ("package", "name", "version_name", "version_code", "format", "abis")}
     report.update(file=str(source), library=None, relation="new", refusal=None, library_apk=None,
                   library_name=None, library_version=None, staged_version=None, staged_rejected=False,
@@ -484,11 +505,17 @@ def apps_report(root):
     return apps
 
 
-def application_table(root):
+def application_table(root, args):
     import lepton_games as games
+    if args.short or args.columns == 'application':
+        entries = [lib.load_app(root, d.name)[1] for d in lib.app_entries(root)]
+        entries.sort(key=lambda c: (c['name'].casefold(), c['package']))
+        for config in entries:
+            print(config['package'])
+        return 0
     data=games.inventory(root)
     for warning in data['warnings']:print(warning,file=sys.stderr)
-    print('\n\n'.join(games.describe(app) for app in data['apps']))
+    print('\n\n'.join(games.describe(app) for app in data['apps'])) if args.verbose else print(games.table(data['apps'], 'application' if args.short else args.columns, short=args.short))
     return 0
 
 
@@ -875,10 +902,21 @@ def make_parser():
     actions.add_parser("default")
     actions.add_parser("auto-default", help="Refresh the newest valid base management tool (custom fallback if none remains)")
     actions.add_parser("set-default").add_argument("tool_id")
+    default = actions.add_parser('standalone-default', help='Show, set or clear the standalone execution default')
+    default.add_argument('tool_id', nargs='?', help='Installed tool ID, or clear')
+    default.add_argument('--dry-run', action='store_true')
     actions.add_parser("choose").add_argument("--dialog", action="store_true")
-    containers = commands.add_parser("containers", help="Inspect and remove stopped Lepton containers only")
+    containers = commands.add_parser("containers", help="Inspect, stop and safely clean game containers across tools")
     actions = containers.add_subparsers(dest="action", required=True)
     actions.add_parser("list")
+    for name in ('info', 'shell', 'logs'):
+        actions.add_parser(name).add_argument('id', help='Exact container ID or name')
+    stop = actions.add_parser('stop', help='Gracefully stop selected game containers; keep app data')
+    target = stop.add_mutually_exclusive_group(required=True)
+    target.add_argument('id', nargs='?')
+    target.add_argument('--all', action='store_true')
+    stop.add_argument('--dry-run', action='store_true')
+    stop.add_argument('--yes', action='store_true')
     clean = actions.add_parser("clean")
     clean.add_argument("--dry-run", action="store_true")
     clean.add_argument("--yes", action="store_true")
@@ -906,7 +944,7 @@ def make_parser():
     commands.add_parser("status", help="Show the library, Container Storage and apps").add_argument(
         "--json", action="store_true", help="Print only the library location, whether it is available and "
                                             "the disk space its apps and Container Storage use")
-    inspect = commands.add_parser("inspect", help="Show an APK or APKM file's identity and how it relates to "
+    inspect = commands.add_parser("inspect", help="Show an APK, APKM or XAPK file's identity and how it relates to "
                                   "the library; changes nothing")
     inspect.add_argument("file", type=Path)
     inspect.add_argument("--json", action="store_true")
@@ -914,11 +952,14 @@ def make_parser():
     listing = commands.add_parser("list", help="Games, launchers, Steam/standalone app data and storage usage")
     listing.add_argument("--details-json",action="store_true",help="Additive game-resource report for management front ends")
     formats = listing.add_mutually_exclusive_group()
+    formats.add_argument('--verbose', '-v', action='store_true', help='Expanded application, launcher, tool and app data details')
+    formats.add_argument('--short', '-s', action='store_true', help='Only package IDs, one per line')
+    formats.add_argument('--columns', help='Comma-separated name,application,version,origin,installation; application alone has no heading')
     formats.add_argument("--json", action="store_true", help="Print the existing JSON interface")
     formats.add_argument("--tsv", action="store_true", help="Legacy package, label, version and APK tab-separated output")
     commands.add_parser("forget", help="Stop using the configured library; no files are deleted")
     for name in ("install", "update"):
-        action = commands.add_parser(name, help="Install a new APK/APKM or ask to update its existing package" if name == "install" else
+        action = commands.add_parser(name, help="Install a new APK/APKM/XAPK or ask to update its existing package" if name == "install" else
                                      "Prepare an application update; preserve launchers and app data")
         action.add_argument("file", type=Path)
         action.add_argument("--obb", type=Path, action="append", default=[], help="Add a versioned OBB (repeatable)")
@@ -941,7 +982,7 @@ def make_parser():
         "restore-apk": "Make the previous library APK active again (installed apps are not downgraded)",
         "reinstall": "Reinstall the current APK in each profile on its next launch, keeping data",
         "uninstall": "Uninstall library files; --remove-launchers removes launchers; --purge also deletes app data",
-        "config": "Inspect and edit per-app shared folders",
+        "config": "Inspect and edit the standalone runtime and per-app shared folders",
     }.items():
         action = commands.add_parser(name, help=description)
         action.add_argument("package")
@@ -965,7 +1006,8 @@ def make_parser():
             action.add_argument("--purge", action="store_true",
                                 help="Delete app data, library files, managed launchers and artwork; unrelated files and Container Storage are kept")
         if name in {"run", "apply"}:
-            action.add_argument("--tool")
+            action.add_argument("--tool", help="Compatibility tool ID or installation directory (legacy alias)")
+            action.add_argument("--tool-id", help="Override the standalone runtime for this launch only")
             action.add_argument("--library-path",type=Path,help=argparse.SUPPRESS)
             action.add_argument("--library-id",help=argparse.SUPPRESS)
             action.add_argument("--data-root", type=Path,
@@ -979,6 +1021,11 @@ def make_parser():
             action.add_argument("--userdata", type=Path)
         if name == "config":
             actions = action.add_subparsers(dest="action", required=True)
+            tool = actions.add_parser('tool', help='View, set or clear the standalone runtime assignment')
+            tool_actions = tool.add_subparsers(dest='tool_action', required=True)
+            tool_actions.add_parser('show')
+            tool_actions.add_parser('set').add_argument('tool_id')
+            tool_actions.add_parser('clear')
             actions.add_parser("show")
             actions.add_parser("defaults").add_argument("names", nargs="*")
             add = actions.add_parser("share-add")
@@ -1062,8 +1109,14 @@ def main(argv=None):
     if cmd == "containers":
         import lepton_stale_resources as resources
         if args.action == 'list':
-            print(json.dumps(resources.inventory(), indent=2))
+            print(json.dumps(resources.listing(), indent=2))
             return 0
+        if args.action == 'info':
+            print(json.dumps(resources.info(args.id), indent=2)); return 0
+        if args.action == 'stop':
+            return resources.stop(args.id, args.all, args.dry_run, args.yes)
+        if args.action in ('shell', 'logs'):
+            return resources.diagnostics(args.id, shell=args.action == 'shell')
         return resources.clean(args.dry_run, args.yes)
     if cmd == "shortcuts":
         import lepton_tool_health as health
@@ -1079,6 +1132,12 @@ def main(argv=None):
             return 0
         import lepton_steam
         manager = lepton_steam.manage_module()
+        if args.action == 'standalone-default':
+            import lepton_standalone as standalone
+            if args.tool_id:
+                standalone.set_global(None if args.tool_id == 'clear' else args.tool_id, args.dry_run)
+            print(standalone.global_tool() or 'automatic')
+            return 0
         if args.action == "list":
             entries = manager.discover()
             for entry in entries:
@@ -1192,7 +1251,7 @@ def main(argv=None):
             print(json.dumps({"schema_version": 1, "library": str(root), "apps": apps_report(root)}, indent=4))
             return 0
         if cmd == "list" and not args.tsv:
-            return application_table(root)
+            return application_table(root, args)
         if cmd == "list":
             failed = False
             for directory in lib.app_entries(root):
@@ -1263,9 +1322,12 @@ def main(argv=None):
                 if retained and retained.get('recovery_state')!='active':
                     raise ValueError('Standalone app data is deliberately retained. Recover it first with leptron retained recover '+retained['id']+' --tool-id ID. Required runtime fingerprint: '+str(retained['fingerprint']))
             tool = lib.TOOLS / ("lepton-play" if cmd in {"apply", "run"} else "lepton-add-game")
-            if cmd in {'run','apply'} and args.tool:
-                runtime_helper=Path(args.tool).expanduser()/'compat_tool/tools/lepton-play'
-                if runtime_helper.is_file():tool=runtime_helper
+            if cmd in {'run','apply'}:
+                import lepton_standalone as standalone
+                entry, source = standalone.select(root, args.package, config, args.tool_id, args.tool)
+                tool = Path(entry['dir']) / 'compat_tool/tools/lepton-play'
+                args.tool = entry['dir']
+                args.tool_id = None  # old runtime helpers understand --tool DIR
             interpreter = sys.executable if cmd == "add-to-steam" else "bash"
             argv = [interpreter, str(tool), str(apk)]
             for option in ("tool", "data_root", "tool_id", "userdata", "name", "shared_folders"):
@@ -1288,5 +1350,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except lib.Interrupted as exc:
         sys.exit(f"leptron: {exc}")
-    except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
+    except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         sys.exit(f"leptron: {exc}")

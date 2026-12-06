@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""v0.4.2 host policy and untrusted XAPK regression coverage."""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import types
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'compat_tool/tools'))
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+F = load('v042_games', ROOT / 'tests/test-game-management.py')
+L = F.F.library_tests
+lib = L.lib
+import lepton_games as games
+import lepton_standalone as standalone
+import lepton_menu as menu
+import lepton_stale_resources as containers
+import leptron_completion
+CLI = load('v042_cli', ROOT / 'compat_tool/tools/leptron')
+
+
+class ListingTests(F.F.ProfileCase):
+    def test_compact_verbose_short_and_legacy_interfaces(self):
+        self.world()
+        compact = self.leptron('list').stdout
+        self.assertIn('Application ID', compact)
+        self.assertIn('Installation Location', compact)
+        self.assertNotIn('Total storage', compact)
+        for option in ('--short', '-s', '--columns=application'):
+            result = self.leptron('list', option)
+            self.assertEqual(result.stdout, F.F.PACKAGE + '\n')
+            self.assertNotIn('\x1b', result.stdout)
+        for option in ('--verbose', '-v'):
+            self.assertIn('Standalone tool', self.leptron('list', option).stdout)
+        legacy = json.loads(self.leptron('list', '--json').stdout)
+        self.assertEqual(legacy['schema_version'], 1)
+        self.assertEqual(legacy['apps'][0]['package'], F.F.PACKAGE)
+        self.assertEqual(len(self.leptron('list', '--tsv').stdout.strip().split('\t')), 4)
+        details = json.loads(self.leptron('list', '--details-json').stdout)['apps'][0]
+        self.assertEqual(details['installation'], 'Steam')
+        # Existing standalone data is never a menu launcher.
+        self.assertFalse(details['menu'])
+        self.assertEqual(details['origin'], 'manual')
+
+    def test_unicode_alignment_terminal_width_and_controls(self):
+        apps = [dict(name='遊戲 e\u0301', package='org.example.one', version='1', origin='manual', installation='None'),
+                dict(name='Hello\x1b\n', package='org.example.two', version='2', origin='manual', installation='Steam')]
+        with patch.object(sys.stdout, 'isatty', return_value=False):
+            result = games.table(apps)
+        lines = result.splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(games.width(lines[1][:lines[1].index('org.example')]),
+                         games.width(lines[2][:lines[2].index('org.example')]))
+        self.assertNotIn('\x1b', result)
+        with patch.object(sys.stdout, 'isatty', return_value=True), patch('shutil.get_terminal_size', return_value=os.terminal_size((40, 24))):
+            narrow = games.table(apps)
+        self.assertTrue(all(games.width(line) <= 40 for line in narrow.splitlines()))
+        with self.assertRaises(ValueError):
+            games.table(apps, 'application,bogus')
+
+    def test_multiple_accounts_and_missing_steam_tool(self):
+        self.world()
+        second = self.steam/'userdata/222/config';second.mkdir(parents=True)
+        apk = self.root/F.F.PACKAGE/(F.F.PACKAGE+'.apk')
+        self.shortcut(second, self.appid, 'Second account', apk)
+        config = self.steam/'config/config.vdf';config.parent.mkdir(exist_ok=True)
+        config.write_text('"CompatToolMapping" { "'+str(self.appid)+'" { "name" "missing_tool" } }')
+        app = games.inventory(self.root)['apps'][0]
+        self.assertEqual(len(app['steam_shortcuts']), 2)
+        self.assertTrue(all(s['tool_id']=='missing_tool' and not s['tool_available'] for s in app['steam_shortcuts']))
+        self.assertIn('missing_tool', games.describe(app))
+
+
+class StandaloneTests(F.F.ProfileCase):
+    tool = F.GameTests.tool
+
+    def second(self):
+        import shutil
+        root = self.home/'Other';shutil.copytree(self.runtime_root,root)
+        meta=json.loads((root/'BUNDLE.json').read_text());meta['tool_id']='other'
+        (root/'BUNDLE.json').write_text(json.dumps(meta))
+        (self.steam/'compatibilitytools.d/other.vdf').write_text('"compatibilitytools" { "compat_tools" { "other" { "install_path" '+json.dumps(str(root/'compat_tool'))+' } } }')
+        return root
+
+    def setUp(self):
+        super().setUp();self.app();self.runtime_root=self.tool();self.other=self.second()
+
+    def test_precedence_override_and_cli_apply_consistency(self):
+        standalone.set_global('other')
+        config=lib.load_app(self.root,F.F.PACKAGE)[1]
+        self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[0]['id'],'other')
+        self.leptron('config',F.F.PACKAGE,'tool','set','game_runtime')
+        config=lib.load_app(self.root,F.F.PACKAGE)[1]
+        self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[0]['id'],'game_runtime')
+        before=(self.root/F.F.PACKAGE/'config.json').read_bytes()
+        for cmd in ('run','apply'):
+            self.leptron(cmd,F.F.PACKAGE,'--tool-id','other')
+            self.assertIn(str(self.other),json.loads(self.runlog.read_text()))
+        self.assertEqual((self.root/F.F.PACKAGE/'config.json').read_bytes(),before)
+        self.leptron('run',F.F.PACKAGE)
+        self.assertIn(str(self.runtime_root),json.loads(self.runlog.read_text()))
+        self.leptron('config',F.F.PACKAGE,'tool','clear')
+        config=lib.load_app(self.root,F.F.PACKAGE)[1]
+        self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[0]['id'],'other')
+        standalone.set_global(None)
+        self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[1],'automatic')
+
+    def test_menu_change_and_legacy_migration_preserve_identity(self):
+        self.leptron('add-to-menu',F.F.PACKAGE,'--tool-id','game_runtime')
+        record=menu.lookup(self.library_id,F.F.PACKAGE);path=menu.filename(record['id']);before=path.read_bytes()
+        # Simulate an original v0.4.1 receipt with no new assignment metadata.
+        config=lib.load_app(self.root,F.F.PACKAGE)[1];config.pop('standalone_tool')
+        lib.atomic_json(self.root/F.F.PACKAGE/'config.json',config)
+        self.assertEqual(standalone.saved(self.root,F.F.PACKAGE,config)['tool_id'],'game_runtime')
+        self.leptron('config',F.F.PACKAGE,'tool','set','other')
+        subprocess.run(menu.launch(record['id']),check=True,capture_output=True)
+        self.assertIn(str(self.other),json.loads(self.runlog.read_text()))
+        self.assertEqual(path.read_bytes(),before)
+        self.leptron('add-to-menu',F.F.PACKAGE,'--tool-id','game_runtime')
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(len(menu.records()),1)
+
+    def test_missing_assignment_and_changed_fingerprint_fail_closed(self):
+        self.leptron('config',F.F.PACKAGE,'tool','set','other')
+        before=(self.root/F.F.PACKAGE/'config.json').read_bytes()
+        (self.other/'compat_tool/sysbake/system/packages.xml').write_text('changed')
+        result=self.leptron('run',F.F.PACKAGE,check=False)
+        self.assertNotEqual(result.returncode,0);self.assertIn('fingerprint changed',result.stderr)
+        (self.steam/'compatibilitytools.d/other.vdf').unlink()
+        result=self.leptron('run',F.F.PACKAGE,check=False)
+        self.assertNotEqual(result.returncode,0);self.assertIn('unavailable',result.stderr)
+        self.assertEqual((self.root/F.F.PACKAGE/'config.json').read_bytes(),before)
+        self.assertFalse((self.root/'compatdata').exists())
+
+
+class XapkTests(L.LibraryCase):
+    def xapk(self, name='game.xapk', version=1, split=True, obb=True):
+        path=self.home/name
+        with zipfile.ZipFile(path,'w') as archive:
+            archive.write(self.apk('source.apk',version),L.package+'.apk')
+            if split:archive.write(self.apk('split.apk',version,split='config.x86_64',abis=['x86_64']),'config.x86_64.apk')
+            if obb:archive.writestr('Android/obb/'+L.package+'/main.1.'+L.package+'.obb','assets')
+            archive.writestr('manifest.json','{"package_name":"untrusted.fake"}')
+        return path
+
+    def test_inspect_install_update_assets_and_origin(self):
+        source=self.xapk();original=source.read_bytes()
+        report=json.loads(self.cli('inspect',str(source),'--json').stdout)
+        directory,config,apk,_=self.install(source,expected=report['update_token'])
+        self.assertEqual(config['format'],'.apkm')
+        self.assertEqual(lib.origin_name(config),'manual')
+        self.assertEqual((directory/'obb'/('main.1.'+L.package+'.obb')).read_text(),'assets')
+        self.assertIn('split_config.x86_64.apk',config['apks'])
+        selected,abi=lib.selected_apkm_names(config['apks'])
+        self.assertEqual(abi,'x86_64')
+        config.update(standalone_tool={'tool_id':'keep'},origin={'type':'manual','signing_identity':'keep'})
+        lib.atomic_json(directory/'config.json',config)
+        update=self.xapk('update.xapk',2,split=False,obb=False)
+        self.install(update,mode='update');self.promote()
+        current=lib.load_app(self.root,L.package)[1]
+        self.assertEqual(current['format'],'.apkm')
+        self.assertEqual(current['standalone_tool'],{'tool_id':'keep'})
+        self.assertEqual(current['origin'],config['origin'])
+        self.assertEqual(source.read_bytes(),original)
+        self.assertEqual(lib.load_app(self.root,L.package)[2],apk)
+
+    def test_inspection_token_binds_the_complete_xapk_envelope(self):
+        source=self.xapk(obb=False)
+        proposal=json.loads(self.cli('inspect',str(source),'--json').stdout)
+        with zipfile.ZipFile(source,'a') as archive:archive.writestr('extra.txt','changed envelope')
+        with self.assertRaisesRegex(ValueError,'changed'):
+            self.install(source,expected=proposal['update_token'])
+        self.assertFalse(lib.app_entries(self.root))
+
+    def test_legacy_origin_and_repository_provenance(self):
+        self.install(self.apk('legacy.apk'))
+        directory,config,_=lib.load_app(self.root,L.package)
+        config.pop('origin',None);self.assertEqual(lib.origin_name(config),'manual')
+        config['origin']={'type':'fdroid','repository':'https://example.invalid/repo','signing_identity':'trusted'}
+        lib.atomic_json(directory/'config.json',config)
+        before=(directory/'config.json').read_bytes()
+        with self.assertRaisesRegex(ValueError,'repository-managed'):
+            self.install(self.apk('new.apk',2),mode='update')
+        self.assertEqual((directory/'config.json').read_bytes(),before)
+
+    def test_unsafe_archives_and_limits(self):
+        for entry in ('../evil.apk','/evil.apk','dir/../evil.apk','a\\b.apk'):
+            path=self.home/'unsafe.xapk'
+            with zipfile.ZipFile(path,'w') as archive:archive.writestr(entry,'bad')
+            with self.subTest(entry=entry),self.assertRaises(ValueError):self.install(path)
+        for kind in ('symlink','duplicate','conflict','bomb'):
+            path=self.home/(kind+'.xapk')
+            with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+                if kind=='symlink':
+                    entry=zipfile.ZipInfo('base.apk');entry.external_attr=(stat.S_IFLNK|0o777)<<16
+                    archive.writestr(entry,'/outside')
+                elif kind=='duplicate':
+                    archive.writestr('base.apk','one');archive.writestr('BASE.apk','two')
+                elif kind=='conflict':
+                    archive.writestr('file','one');archive.writestr('file/base.apk','two')
+                else:archive.writestr('huge','0'*2000000)
+            with self.subTest(kind=kind),self.assertRaises(ValueError):self.install(path)
+        self.assertFalse(lib.app_entries(self.root))
+
+    def test_unsupported_32bit_native_xapk_is_refused(self):
+        path=self.home/'arm32.xapk'
+        with zipfile.ZipFile(path,'w') as archive:
+            archive.write(self.apk('native.apk',abis=['armeabi-v7a']),'base.apk')
+        with self.assertRaisesRegex(ValueError,'unsupported native ABIs'):
+            self.install(path)
+        self.assertFalse(lib.app_entries(self.root))
+
+    def test_obb_identity_and_signature_version_consistency(self):
+        path=self.xapk(obb=False)
+        with zipfile.ZipFile(path,'a') as archive:archive.writestr('Android/obb/other.game/main.1.other.game.obb','bad')
+        with self.assertRaisesRegex(ValueError,'OBB'):self.install(path)
+        path=self.xapk('mixed.xapk',split=False,obb=False)
+        with zipfile.ZipFile(path,'a') as archive:archive.write(self.apk('wrong.apk',2,split='config.en'),'config.en.apk')
+        with self.assertRaisesRegex(ValueError,'differ'):self.install(path)
+
+    def test_completion_new_options_packages_and_xapk(self):
+        path=self.xapk();self.install(path)
+        self.assertIn('--tool-id',leptron_completion.candidates(CLI.make_parser,['run',L.package,'--tool']))
+        self.assertIn('tool',leptron_completion.candidates(CLI.make_parser,['config',L.package,'t']))
+        self.assertIn(str(path),leptron_completion.candidates(CLI.make_parser,['install',str(path)[:-1]]))
+        self.assertIn('stop',leptron_completion.candidates(CLI.make_parser,['containers','st']))
+
+
+class ContainerTests(unittest.TestCase):
+    def test_protected_contexts_and_no_profile_are_excluded(self):
+        for name,data in [('lepton-sysbake','/data'),('lepton-build','/data'),('other','/data'),('lepton-game','')]:
+            self.assertFalse(containers.eligible(name,data))
+        self.assertTrue(containers.eligible('lepton-game','/data'))
+
+    def test_reinspection_rejects_replacement_and_dry_run_never_stops(self):
+        row=dict(id='id',name='lepton-game',state='running',data='/data')
+        item=dict(Id='different',Name='lepton-game',Config=dict(Labels={'lepton':'true','STEAM_COMPAT_DATA_PATH':'/data'}),State=dict(Running=True))
+        with patch.object(containers,'inventory',return_value=[row]),patch.object(containers.profiles,'run_podman',return_value=types.SimpleNamespace(returncode=0,stdout=json.dumps([item]))) as run,contextlib.redirect_stdout(io.StringIO()):
+            containers.stop('id',dry_run=True)
+            run.assert_not_called()
+            with self.assertRaisesRegex(ValueError,'ownership'):
+                containers.inspect_owned(row,True)
+
+    def test_container_info_reports_stale_tool_without_using_it(self):
+        row=dict(id='id',name='lepton-game',state='exited',data='/profiles/game')
+        item=dict(Config=dict(CreateCommand=['podman','run','--rootfs','/tools/old/compat_tool/images/rootfs']))
+        manager=types.SimpleNamespace(discover=lambda **_: [dict(id='old',dir='/tools/old')],validation=lambda _: ['missing runtime'])
+        import lepton_steam
+        with patch.object(containers,'inspect_owned',return_value=item),patch.object(containers.profiles,'identify',return_value=dict(managed=dict(package='org.example.game'))),patch.object(lepton_steam,'manage_module',return_value=manager),patch.object(lib,'configured',return_value=None):
+            report=containers.info('id',row=row)
+        self.assertEqual(report['package'],'org.example.game')
+        self.assertEqual(report['tool_id'],'old')
+        self.assertFalse(report['tool_available'])
+        self.assertEqual(report['tool_status'],'unavailable')
+
+    def test_stop_uses_graceful_helper_under_lock_and_exact_id(self):
+        row=dict(id='id',name='lepton-game',state='running',data='/data')
+        with patch.object(containers,'inventory',return_value=[row]),patch.object(containers,'inspect_owned') as inspect,patch.object(containers.profiles,'launcher_lock',contextlib.nullcontext),patch('subprocess.run',return_value=types.SimpleNamespace(returncode=0)) as helper,patch.object(containers.profiles,'run_podman',return_value=types.SimpleNamespace(returncode=0)) as podman,contextlib.redirect_stdout(io.StringIO()):
+            containers.stop('id',yes=True)
+            self.assertIn('graceful_stop_container',helper.call_args.args[0][2])
+            self.assertEqual(inspect.call_count,2)
+            podman.assert_called_once_with('stop','-t','0','id')
+
+    def test_graceful_helper_binds_timeout_and_direct_podman_to_same_id(self):
+        import tempfile
+        row=dict(id='exact-id',name='lepton-game',state='running',data='/data')
+        with patch.object(containers,'inventory',return_value=[row]),patch.object(containers,'inspect_owned'),patch.object(containers.profiles,'launcher_lock',contextlib.nullcontext),patch('subprocess.run',return_value=types.SimpleNamespace(returncode=0)) as helper,patch.object(containers.profiles,'run_podman',return_value=types.SimpleNamespace(returncode=0)),contextlib.redirect_stdout(io.StringIO()):
+            containers.stop('exact-id',yes=True)
+            invocation=helper.call_args.args[0]
+        with tempfile.TemporaryDirectory() as scratch:
+            work=Path(scratch)
+            L.script(work/'podman', '#!/bin/sh\nprintf "%s\n" "$*" >> "$TEST_PODMAN_TRACE"\n')
+            source=work/'liblepton.sh'
+            source.write_text('graceful_stop_container() { podman inspect "lepton-$1"; timeout 2 podman exec "lepton-$1" /system/bin/reboot -p; }\n')
+            invocation[4]=str(source)
+            trace=work/'trace'
+            result=subprocess.run(invocation,env={**os.environ,'PATH':str(work)+os.pathsep+os.environ['PATH'],'TEST_PODMAN_TRACE':str(trace)},capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(trace.read_text().splitlines(),['inspect exact-id','exec exact-id /system/bin/reboot -p'])
+
+
+if __name__=='__main__':unittest.main()

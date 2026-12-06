@@ -387,7 +387,7 @@ class ListingTests(unittest.TestCase):
             library=dict(id=lib.marker_id(self.root),path=str(self.root)))))
 
     def rows(self):
-        result=self.cli('list',check=False)
+        result=self.cli('list','--verbose',check=False)
         self.assertEqual(result.returncode,0,result.stderr)
         rows=[['Game','Package','Version','Steam shortcut','Steam app data','Standalone app data']]
         for block in result.stdout.strip().split('\n\n'):

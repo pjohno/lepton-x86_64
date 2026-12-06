@@ -49,6 +49,10 @@ CANDIDATE = ".candidate"
 JOURNAL = ".update"
 PREVIOUS = ".previous"
 FORMATS = (".apk", ".apkm")
+IMPORT_FORMATS = FORMATS + (".xapk",)
+MAX_ARCHIVE_BYTES = 8 * 1024 ** 3
+MAX_ARCHIVE_ENTRY = 4 * 1024 ** 3
+MAX_ARCHIVE_ENTRIES = 10000
 DEFAULTS = ("Documents", "Downloads", "Videos", "Music", "Pictures")
 LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
 # Package metadata replaced by an update. Everything else in config.json (the
@@ -64,6 +68,13 @@ class Unavailable(ValueError):
 
 class Interrupted(ValueError):
     """A library file replacement was interrupted and must be finished first."""
+
+
+def origin_name(config):
+    origin = config.get('origin')
+    if isinstance(origin, dict):
+        return origin.get('type') or 'manual'
+    return origin if isinstance(origin, str) and origin else 'manual'
 
 
 def settings_path():
@@ -485,7 +496,17 @@ def command(args):
 
 def archive_entries(archive):
     entries = archive.infolist()
+    if len(entries) > MAX_ARCHIVE_ENTRIES or sum(e.file_size for e in entries) > MAX_ARCHIVE_BYTES:
+        raise ValueError('Archive exceeds decompression limits')
+    if any(e.file_size > MAX_ARCHIVE_ENTRY or e.file_size > max(1, e.compress_size) * 1000 for e in entries):
+        raise ValueError('Archive entry exceeds decompression limits')
     names = {entry.filename for entry in entries}
+    canonical = {name.rstrip('/').casefold() for name in names}
+    if len(canonical) != len(names):
+        raise ValueError('Archive contains conflicting entries')
+    files = {e.filename.casefold() for e in entries if not e.is_dir()}
+    if any('/'.join(name.split('/')[:i]).casefold() in files for name in names for i in range(1, len(name.split('/')))):
+        raise ValueError('Archive contains conflicting file and directory entries')
     if len(entries) != len(names):
         raise ValueError("Archive contains duplicate entries")
     for entry in entries:
@@ -493,7 +514,7 @@ def archive_entries(archive):
         if (not name or PurePosixPath(name).is_absolute() or
                 any(part in {"", ".", ".."} for part in name.split("/")) or
                 "\\" in name or any(ord(char) < 32 for char in name) or
-                stat.S_ISLNK(entry.external_attr >> 16) or entry.flag_bits & 1):
+                (stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR)) or entry.flag_bits & 1):
             raise ValueError(f"Unsafe archive entry: {entry.filename!r}")
     return names
 
@@ -662,6 +683,82 @@ def inspect(path, suffix, label=None):
                 apks={name: entry["sha256"] for name, entry in entries.items()},
                 splits={name: entry["split"] for name, entry in entries.items() if name != "base.apk"})
     return info
+
+
+@contextlib.contextmanager
+def normalized_import(source):
+    """Untrusted XAPK -> deterministic APK/APKM plus validated OBB paths.
+
+    Container manifests are advisory only. Identity/signatures come from APKs.
+    No paths from the archive are used as extraction destinations.
+    """
+    if source.suffix.lower() != '.xapk':
+        yield source, []
+        return
+    regular(source)
+    with tempfile.TemporaryDirectory(prefix='leptron-xapk-') as scratch, open_archive(source, source.name) as archive:
+        work = Path(scratch)
+        names = archive_entries(archive)
+        apk_names = sorted(n for n in names if n.lower().endswith('.apk'))
+        if not apk_names:
+            raise ValueError('XAPK contains no APKs')
+        apks = []; bases = []
+        for i, name in enumerate(apk_names):
+            target = work / ('part-' + str(i) + '.apk')
+            with archive.open(name) as src, target.open('xb') as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            metadata = apk_metadata(target, name)
+            apks.append((target, metadata))
+            if not metadata['split']:
+                bases.append((target, metadata))
+        if len(bases) != 1:
+            raise ValueError('XAPK requires exactly one base application')
+        base_path, base = bases[0]
+        abis = {abi for _, metadata in apks for abi in metadata['abis']}
+        if abis and not abis.intersection({'x86_64', 'arm64-v8a'}):
+            raise ValueError('XAPK provides only unsupported native ABIs: ' + ', '.join(sorted(abis)) +
+                             '. This 64-bit platform requires x86_64 or arm64-v8a (with compatible translation).')
+        canonical = {}; split_ids = set()
+        for target, metadata in apks:
+            if any(metadata[k] != base[k] for k in ('package', 'version_code', 'signers')):
+                raise ValueError('XAPK APK package, version or verified signers differ')
+            split = metadata['split']
+            if split and (not re.fullmatch(r'[A-Za-z0-9_.-]+', split) or split in split_ids):
+                raise ValueError('Unsafe or duplicate XAPK split identity')
+            split_ids.add(split)
+            canonical['split_' + split + '.apk' if split else 'base.apk'] = target
+        # Preserve existing APKM identity even when an update has only a base.
+        root = library()
+        existing = None
+        if root and exists(root / base['package']):
+            existing = load_app(root, base['package'])[1]['format']
+        if len(apks) == 1 and existing != '.apkm':
+            result = base_path
+        else:
+            result = work / 'normalized.apkm'
+            with zipfile.ZipFile(result, 'w', compression=zipfile.ZIP_STORED) as output:
+                for name, target in sorted(canonical.items()):
+                    info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+                    info.external_attr = (stat.S_IFREG | 0o644) << 16
+                    with output.open(info, 'w', force_zip64=True) as out, target.open('rb') as src:
+                        shutil.copyfileobj(src, out, 1 << 20)
+        obbs = []; seen = set()
+        for name in sorted(names):
+            if not name.lower().endswith('.obb'):
+                continue
+            basename = PurePosixPath(name).name
+            allowed = (basename, 'Android/obb/' + base['package'] + '/' + basename,
+                       'obb/' + base['package'] + '/' + basename)
+            if name not in allowed or basename in seen:
+                raise ValueError('Conflicting or unexpected XAPK OBB path: ' + name)
+            if not re.fullmatch(OBB_NAME.format(re.escape(base['package'])), basename):
+                raise ValueError('XAPK OBB belongs to a different application: ' + name)
+            seen.add(basename)
+            target = work / basename
+            with archive.open(name) as src, target.open('xb') as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            obbs.append(target)
+        yield result, obbs
 
 
 def check_metadata(config, package, what):
@@ -930,7 +1027,7 @@ def import_token(root, incoming, old=None, candidate=None):
     """Bind an inspected proposal to exact APK bytes and current library state."""
     current=candidate['config'] if candidate else {}
     old=old or {}
-    values=[str(root),marker_id(root),incoming['package'],incoming['format'],incoming['sha256'],old,current]
+    values=[str(root),marker_id(root),incoming['package'],incoming['format'],incoming['sha256'],incoming.get('import_sha256'),old,current]
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
 
 
@@ -939,7 +1036,15 @@ def check_import_token(expected, root, incoming, old=None, candidate=None):
         raise ValueError('The APK or library changed since inspection. Inspect and confirm again; nothing was changed.')
 
 
-def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, verbose=True, expected=None):
+def import_app(root, source, **options):
+    source = source.expanduser().absolute()
+    if source.suffix.lower() not in IMPORT_FORMATS:
+        raise ValueError('Expected an APK, APKM or XAPK file')
+    with normalized_import(source) as (normalized, assets):
+        return _import_app(root, normalized, **dict(options, obbs=list(options.get('obbs', ())) + assets, source_digest=sha256(source) if source.suffix.lower() == '.xapk' else None))
+
+
+def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, verbose=True, expected=None, source_digest=None):
     """Import a new app as the active APK, or stage an update for an existing
     one. Returns (directory, metadata, path, staged)."""
     source = source.expanduser().absolute()
@@ -954,6 +1059,8 @@ def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ver
         candidate_file = stage / ("candidate" + suffix)
         copy_file(source, candidate_file)
         incoming = inspect(candidate_file, suffix, source.name)
+        if source_digest:
+            incoming['import_sha256'] = source_digest
         package = incoming["package"]
         files = obb_files(obbs, package)
         directory = root / package
@@ -970,6 +1077,8 @@ def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ver
                 raise Interrupted(f"Interrupted library update for {package}. Run leptron recover {package} first.")
             commit_update(directory)
         _, old, active = load_app(root, package, verify=True)
+        if origin_name(old) != 'manual':
+            raise ValueError('This application is repository-managed; manual replacement would overwrite signing provenance')
         current = load_candidate(directory, old, verify=False)
         check_import_token(expected,root,incoming,old,current)
         if verbose:
@@ -1012,7 +1121,7 @@ def import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ver
 
 
 def new_app(root, stage, directory, apk, incoming, files, dry_run):
-    config = dict(incoming, schema_version=1, revision=uuid.uuid4().hex, shared_folders={"custom": []})
+    config = dict(incoming, origin={'type': 'manual'}, schema_version=1, revision=uuid.uuid4().hex, shared_folders={"custom": []})
     if dry_run:
         return directory, config, apk, False
     obb_dir = stage / "obb"

@@ -603,3 +603,10 @@ from Steam/standalone app data, supports application-menu launchers and explicit
 reset/uninstall choices, and exposes protected retained-data recovery. Bash, Zsh
 and Fish definitions install per-user; dynamic package completion uses the configured
 Android Library. See [commands, recovery and shell setup](compat_tool/android-library.md#game-management-and-app-data-v041).
+
+
+For v0.4.2 host development, see the [scope and acceptance checklist](maintenance/v0.4.2/DEVELOPMENT.md).
+The CLI adds compact `leptron list` (`-v` for expanded details, `-s` for package
+IDs), XAPK imports, shared standalone runtime assignments and central game
+container controls. See [maintenance commands](MAINTENANCE.md) for usage.
+The Android platform and runtime fingerprints stay on the v0.4.x baseline.

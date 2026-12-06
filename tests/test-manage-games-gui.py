@@ -56,6 +56,41 @@ class ManageGamesCase(profile_tests.ProfileCase):
 
 
 class ManageGamesTests(ManageGamesCase):
+    def test_standalone_assignment_and_global_default_controls(self):
+        game_tests=load('manage_runtime_fixture',REPO/'tests/test-game-management.py')
+        self.app();game_tests.GameTests.tool(self)
+        self.leptron('add-to-menu',PACKAGE,'--tool-id','game_runtime')
+        import lepton_menu
+        record=lepton_menu.lookup(self.library_id,PACKAGE)
+        desktop=lepton_menu.filename(record['id']);before=desktop.read_bytes()
+        self.gui([{'kind':'list','match':'What would you like','output':'games'},
+                  {'kind':'list','match':'Games in the Android Library','output':PACKAGE},
+                  {'kind':'list','match':'('+PACKAGE+')','output':'standalone-tool'},
+                  {'kind':'list','match':'compatibility tool','output':'game_runtime'}])
+        self.assertEqual(profile_tests.lib.load_app(self.root,PACKAGE)[1]['standalone_tool']['tool_id'],'game_runtime')
+        self.assertEqual(desktop.read_bytes(),before)
+        self.gui([{'kind':'list','match':'What would you like','output':'standalone-default'},
+                  {'kind':'list','match':'Standalone default','output':'set'},
+                  {'kind':'list','match':'compatibility tool','output':'game_runtime'}])
+        self.assertEqual(self.leptron('tools','standalone-default').stdout.strip(),'game_runtime')
+
+    def test_steam_assignment_control_keeps_profile_and_shortcut(self):
+        game_tests=load('manage_steam_runtime_fixture',REPO/'tests/test-game-management.py')
+        self.world();runtime=game_tests.GameTests.tool(self)
+        (runtime/'compat_tool/lepton-x86_64-entry').write_text('self-contained fixture')
+        config=self.steam/'config/config.vdf';config.parent.mkdir(exist_ok=True)
+        config.write_text('"CompatToolMapping" { "'+str(self.appid)+'" { "name" "lepton_old" } }')
+        before=profile_tests.tree(self.managed)
+        shortcut=lepton_steam.all_shortcuts(self.steam)[0]
+        self.gui([{'kind':'list','match':'What would you like','output':'games'},
+                  {'kind':'list','match':'Games in the Android Library','output':PACKAGE},
+                  {'kind':'list','match':'('+PACKAGE+')','output':'steam-tool'},
+                  {'kind':'list','match':'Select Steam shortcut','output':'0'},
+                  {'kind':'list','match':'compatibility tool','output':'game_runtime'}])
+        self.assertEqual(lepton_steam.compatibility_assignments(self.steam)[0][0]['tool'],'game_runtime')
+        self.assertEqual(profile_tests.tree(self.managed),before)
+        self.assertEqual(lepton_steam.all_shortcuts(self.steam)[0],shortcut)
+
     def test_complete_removal_shows_the_plan_then_does_exactly_that(self):
         self.world()
         self.gui([{"kind": "list", "match": "What would you like", "output": "games"},

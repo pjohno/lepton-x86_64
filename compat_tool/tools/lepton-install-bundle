@@ -746,7 +746,7 @@ if [[ -f "$manager_src" ]]; then
     fi
     if [[ "$new_version" =~ ^[0-9]+$ ]] && (( new_version >= old_version )); then
         mkdir -p -- "$manager_home"
-        for file in lepton-release-manager lepton-manage-installs lepton_steam.py lepton-desktop-launch android_library.py android_profiles.py lepton_retention.py lepton_menu.py lepton_games.py leptron_completion.py leptron; do
+        for file in lepton-release-manager lepton-manage-installs lepton_steam.py lepton-desktop-launch android_library.py android_profiles.py lepton_retention.py lepton_menu.py lepton_standalone.py lepton_games.py leptron_completion.py leptron; do
             install -m 755 "$DEST/compat_tool/tools/$file" "$manager_home/.$file.new"
             mv -f -- "$manager_home/.$file.new" "$manager_home/$file"
         done

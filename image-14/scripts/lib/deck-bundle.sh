@@ -319,7 +319,7 @@ install -m 755 "$repo/compat_tool/tools/lepton-play" \
 for tool in leptron android-library-runtime lepton-desktop-launch; do
     install -m 755 "$repo/compat_tool/tools/$tool" "$tmp/payload/compat_tool/tools/$tool"
 done
-for module in android_library.py android_profiles.py lepton_steam.py lepton_tool_health.py lepton_stale_resources.py lepton_retention.py lepton_menu.py lepton_games.py leptron_completion.py; do
+for module in android_library.py android_profiles.py lepton_steam.py lepton_tool_health.py lepton_stale_resources.py lepton_retention.py lepton_menu.py lepton_standalone.py lepton_games.py leptron_completion.py; do
     install -m 644 "$repo/compat_tool/tools/$module" "$tmp/payload/compat_tool/tools/$module"
 done
 install -d "$tmp/payload/compat_tool/tools/completions"
@@ -419,7 +419,7 @@ for script in "${runtime_scripts[@]}"; do
 done
 for tool in lepton-desktop-launch lepton-add-game lepton-release-manager lepton-manage-installs lepton-manage-games lepton-customize lepton_customize_inject.py \
             lepton_customize_package.py lepton_bundle_lib.py lepton-compare-bundles \
-            leptron android-library-runtime android_library.py android_profiles.py lepton_steam.py lepton_tool_health.py lepton_stale_resources.py lepton_retention.py lepton_menu.py lepton_games.py leptron_completion.py; do
+            leptron android-library-runtime android_library.py android_profiles.py lepton_steam.py lepton_tool_health.py lepton_stale_resources.py lepton_retention.py lepton_menu.py lepton_standalone.py lepton_games.py leptron_completion.py; do
     python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$tmp/payload/compat_tool/tools/$tool"
 done
 grep -Fq 'no-force-stop' "$tmp/payload/compat_tool/liblepton/google_games.sh"

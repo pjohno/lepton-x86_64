@@ -817,3 +817,42 @@ refused rather than duplicating or changing the entry.
 Updates still use the existing internal prepared/previous APK transaction. The
 stable library target is replaced only after Android accepts the update, including
 its signing checks; existing runtime fingerprint validation is unchanged.
+
+
+## XAPK imports and origin metadata (v0.4.2)
+
+`leptron install`, `update` and `inspect` accept `.xapk` as well as `.apk` and
+`.apkm`. The desktop Install Game chooser and Bash/Zsh/Fish completion accept
+XAPK filenames. Each XAPK is converted into the existing single APK or APKM
+library representation; OBBs use the existing package-named asset handling.
+Archive manifest.json is advisory: Android APK manifests and certificate checks
+supply package identity, versions, splits and signers. Android still makes the
+final installation/signature decision. Importing does not establish ABI/runtime
+compatibility; existing runtime architecture checks remain in force. XAPKs with
+only unsupported 32-bit native ABIs are refused before import. ARM64 still
+requires a selected runtime with suitable translation support.
+
+Common flat APKPure layouts and nested APK paths are accepted. OBBs may appear
+at the root, `Android/obb/PACKAGE/`, or `obb/PACKAGE/`, with valid main/patch
+filenames. Multiple base apps, mismatched split identities, malformed ZIPs,
+links, traversal, encrypted entries, conflicting paths and excessive expansion
+are refused. Limits are 10,000 members, 8 GiB total expansion, 4 GiB per member
+and a maximum compression ratio of 1,000. Originals are never moved or changed.
+Bundletool `.apks` archives are not yet supported.
+
+Updates retain package identity, launcher targets, app data, user configuration
+and origin provenance. Existing APKM targets stay APKM when an XAPK update has
+only a base APK. An existing single APK cannot acquire splits through an update:
+the existing stable-target policy refuses that format change. Exporting a new
+launcher or automatically resetting data is not used to work around it.
+
+Legacy entries without `origin` display `manual`; new manual imports record
+`origin: {"type": "manual"}`. Future repository origins can add repository URL/ID,
+package version, signing identity and verified-index provenance to that object.
+Manual updates cannot replace a repository-managed application. No repository
+networking, F-Droid trust keys or automated repository updates are included.
+
+See [the maintenance guide](../MAINTENANCE.md) for compact/verbose/short lists,
+shared standalone tool assignments and safe container commands, and
+[the v0.4.2 development scope](../maintenance/v0.4.2/DEVELOPMENT.md) for acceptance
+criteria and remaining platform follow-ups.

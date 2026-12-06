@@ -1,0 +1,119 @@
+{
+  "reviewed": "2026-12-06",
+  "issues": [
+    {
+      "number": 64,
+      "title": "Investigate Android MediaStore indexing of shared storage and host media folders",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/64"
+    },
+    {
+      "number": 63,
+      "title": "Investigate centralised container management through Leptron CLI and GUI",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/63"
+    },
+    {
+      "number": 62,
+      "title": "[Investigation] Review upstream Valve Lepton changes before v0.5.0",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/62"
+    },
+    {
+      "number": 61,
+      "title": "[Feature] F-Droid remote repository integration for Android Library",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/61"
+    },
+    {
+      "number": 60,
+      "title": "[Feature] Open-source ARM64 translation for x86_64 Lepton",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/60"
+    },
+    {
+      "number": 59,
+      "title": "[Feature] Support XAPK imports in the Android Library",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/59"
+    },
+    {
+      "number": 58,
+      "title": "[Feature] Dynamic Android display resizing and fullscreen/windowed transitions",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/58"
+    },
+    {
+      "number": 57,
+      "title": "[Roadmap] v0.4.1 compatibility tool maintenance release",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/57"
+    },
+    {
+      "number": 56,
+      "title": "[Investigation] Production-style Android security and application compatibility",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/56"
+    },
+    {
+      "number": 55,
+      "title": "[Build] Improve AOSP download and checkout progress reporting",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/55"
+    },
+    {
+      "number": 54,
+      "title": "[Investigation] Legitimate Widevine L3 integration",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/54"
+    },
+    {
+      "number": 53,
+      "title": "[Investigation] Open-source Google Play Services compatibility with microG",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/53"
+    },
+    {
+      "number": 52,
+      "title": "[Feature] Application data backup, restore and cross-image migration",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/52"
+    },
+    {
+      "number": 51,
+      "title": "[Bug] Scope Steam process detection to the relevant Linux user",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/51"
+    },
+    {
+      "number": 43,
+      "title": "[bug] allow for specifying user when installing an app via the `Lepton: Add Android Game` desktop shortcut on SteamOS",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/43"
+    },
+    {
+      "number": 42,
+      "title": "[Feature Request] Add VR mode back in",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/42"
+    },
+    {
+      "number": 41,
+      "title": "[Feature Request] TV apps",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/41"
+    },
+    {
+      "number": 22,
+      "title": "Make this steam independent",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/22"
+    },
+    {
+      "number": 15,
+      "title": "RetroArch: switching Lepton images can leave stale emulated storage; baked-only reset fails to recover",
+      "state": "open",
+      "url": "https://github.com/pjohno/lepton-x86_64/issues/15"
+    }
+  ]
+}

@@ -57,9 +57,11 @@ class CompletionTests(F.ProfileCase):
 
     def test_filename_completion_and_nested_options(self):
         (self.home/'A game.apk').write_text('apk');(self.home/'update.APKM').write_text('split')
+        (self.home/'archive.xapk').write_text('xapk')
         (self.home/'notes.txt').write_text('not an APK');(self.home/'APK folder').mkdir()
         rows=self.query('install',str(self.home)+'/')
         self.assertIn(str(self.home/'A game.apk'),rows);self.assertIn(str(self.home/'update.APKM'),rows)
+        self.assertIn(str(self.home/'archive.xapk'),rows)
         self.assertIn(str(self.home/'APK folder')+'/',rows);self.assertNotIn(str(self.home/'notes.txt'),rows)
         self.assertEqual(self.query('config','org.andstatus.game2048','share-'),['share-add','share-remove'])
         self.assertEqual(self.query('profiles','reset','--dr'),['--dry-run'])
@@ -79,7 +81,7 @@ class CompletionTests(F.ProfileCase):
 
     def test_bash_actual_function_completes_commands_packages_and_nested_flags(self):
         definition=TOOLS/'completions/leptron.bash'
-        for words,wanted in ((['leptron','add-to-s'],'add-to-steam'),(['leptron','add-to-steam','org.and'],'org.andstatus.game2048'),(['leptron','profiles','reset','--dr'],'--dry-run')):
+        for words,wanted in ((['leptron','add-to-s'],'add-to-steam'),(['leptron','add-to-steam','org.and'],'org.andstatus.game2048'),(['leptron','profiles','reset','--dr'],'--dry-run'), (['leptron','run','org.andstatus.game2048','--tool-'],'--tool-id'), (['leptron','containers','st'],'stop')):
             command='source '+shlex.quote(str(definition))+'; COMP_WORDS=('+shlex.join(words)+'); COMP_CWORD='+str(len(words)-1)+'; _leptron_complete; printf "%s\\n" "${COMPREPLY[@]}"'
             p=subprocess.run(['bash','--noprofile','--norc','-c',command],text=True,capture_output=True)
             self.assertEqual(p.returncode,0,p.stderr);self.assertIn(wanted,p.stdout.splitlines())
@@ -94,14 +96,14 @@ class CompletionTests(F.ProfileCase):
     def test_fish_actual_completion_engine(self):
         fish=self.shell('fish')
         (self.home/'A game.apk').write_text('apk')
-        for line,wanted in ((('leptron install '+str(self.home)+'/A\\ ga'),str(self.home/'A game.apk')),('leptron tools ','set-default'),('leptron add-to-s','add-to-steam'),('leptron add-to-steam org.and','org.andstatus.game2048'),('leptron tools set-','set-default')):
+        for line,wanted in ((('leptron install '+str(self.home)+'/A\\ ga'),str(self.home/'A game.apk')),('leptron tools ','set-default'),('leptron add-to-s','add-to-steam'),('leptron add-to-steam org.and','org.andstatus.game2048'),('leptron tools set-','set-default'),('leptron containers st','stop'),('leptron run org.andstatus.game2048 --tool-','--tool-id')):
             code='source '+shlex.quote(str(TOOLS/'completions/leptron.fish'))+'; complete -C '+shlex.quote(line)
             p=subprocess.run([fish,'--no-config','-c',code],text=True,capture_output=True)
             self.assertEqual(p.returncode,0,p.stderr);self.assertIn(wanted,[v.split('\t')[0] for v in p.stdout.splitlines()])
 
     def test_zsh_actual_function_and_argument_expansion(self):
         zsh=self.shell('zsh')
-        for words,wanted in ((['leptron','add-to-s'],'add-to-steam'),(['leptron','add-to-steam','org.and'],'org.andstatus.game2048'),(['leptron','tools','set-'],'set-default')):
+        for words,wanted in ((['leptron','add-to-s'],'add-to-steam'),(['leptron','add-to-steam','org.and'],'org.andstatus.game2048'),(['leptron','tools','set-'],'set-default'),(['leptron','containers','st'],'stop'),(['leptron','run','org.andstatus.game2048','--tool-'],'--tool-id')):
             # Capture the arguments passed to Zsh's completion API; all parsing,
             # backend queries, quoting and array expansion execute in real Zsh.
             code='compadd() { print -rl -- "${suggestions[@]}"; }; words=('+shlex.join(words)+'); CURRENT='+str(len(words))+'; source '+shlex.quote(str(TOOLS/'completions/_leptron'))

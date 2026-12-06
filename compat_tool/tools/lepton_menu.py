@@ -64,13 +64,15 @@ def add(root,package,tool_id=None,dry_run=False):
     _,config,_=lib.load_app(root,package,verify=True)
     identity=key(lib.marker_id(root),package)
     previous=lookup(lib.marker_id(root),package)
+    import lepton_standalone as standalone
     if previous and owned(previous):
-        if tool_id is not None and tool_id!=previous['tool_id']:
-            raise ValueError('Already in the application menu with '+previous['tool_id']+'. Its launch configuration was preserved; remove and re-add the menu entry to change its runtime explicitly.')
-        return 'Already in the application menu; existing launch configuration was kept.'
+        if tool_id is not None:
+            with lib.lock(root, True):
+                standalone.set_app(root, package, lib.load_app(root, package)[1], tool_id, dry_run)
+        return 'Already in the application menu; standalone assignment updated.' if tool_id else 'Already in the application menu; existing launch configuration was kept.'
     path=filename(identity)
     if os.path.lexists(path):raise ValueError('Refusing to overwrite an unrelated application-menu entry: '+str(path))
-    tool=lepton_steam.manage_module().select_tool(tool_id)
+    tool, _ = standalone.select(root, package, config, tool_id=tool_id)
     if tool is None:return 'Cancelled; nothing changed.'
     private=data_home()/'lepton-commands'
     dispatcher=private/'lepton-desktop-launch'
@@ -89,7 +91,7 @@ def add(root,package,tool_id=None,dry_run=False):
     entry='[Desktop Entry]\nType=Application\nName='+text(config['name'])+'\nExec=/usr/bin/env '+argument(dispatcher)+' --library-game '+identity+'\nIcon='+text(icon)+'\nTerminal=false\nCategories=Game;\nX-Leptron-Managed=1\n'
     record=dict(schema_version=1,id=identity,package=package,library=dict(id=lib.marker_id(root),path=str(root)),tool_id=tool['id'],runtime_fingerprint=android_profiles.runtime_fingerprint(Path(tool['dir'])/'compat_tool'),desktop_sha256=hashlib.sha256(entry.encode()).hexdigest(),icon=icon,icon_sha256=hashlib.sha256(candidate.read_bytes()).hexdigest() if icon!='applications-games' else None)
     if dry_run:return 'Would add '+config['name']+' to the application menu using '+tool['id']
-    with lib.lock(root,False):
+    with lib.lock(root,True):
         directory().mkdir(mode=0o700,parents=True,exist_ok=True);applications().mkdir(parents=True,exist_ok=True)
         lib.real_dir(directory());lib.real_dir(applications())
         if icon!='applications-games':
@@ -97,6 +99,7 @@ def add(root,package,tool_id=None,dry_run=False):
             if not icon_path.exists():atomic_new(icon_path,candidate.read_bytes())
             elif icon_path.is_symlink() or icon_path.read_bytes()!=candidate.read_bytes():raise ValueError('Conflicting owned artwork; preserved')
         # Receipt first: interruption leaves an identifiable missing launcher.
+        standalone.set_app(root, package, lib.load_app(root, package)[1], tool['id'])
         lib.atomic_json(directory()/(identity+'.json'),record)
         atomic_new(path,entry.encode())
     return 'Added '+config['name']+' to the application menu; app data is unchanged.'
@@ -123,21 +126,7 @@ def launch(identity):
     if record is None:raise ValueError('Game launcher receipt is missing. Add the game to the application menu again.')
     root=Path(record['library']['path']);lib.check_available(root,record['library'])
     lib.load_app(root,record['package'],verify=True)
-    import android_profiles
-    manager=lepton_steam.manage_module();installed=manager.valid_installs()
-    tools=[t for t in installed if t['id']==record['tool_id']]
-    if not tools and record.get('runtime_fingerprint'):
-        matching=[t for t in installed if android_profiles.runtime_fingerprint(Path(t['dir'])/'compat_tool')==record['runtime_fingerprint']]
-        selected=manager.management_install(matching)
-        if len(matching)>1 and any(t.get('variant')!='base' for t in matching):
-            matching.sort(key=lambda t:t is selected,reverse=True)
-            picked=manager.choose(manager.dialog_tool(),'The original runtime was removed. Choose a runtime with exactly the required fingerprint.',
-                                  [(t['id'],manager.describe(t),i==0) for i,t in enumerate(matching)],'Compatibility tool',radio=True)
-            if not picked:return None
-            selected=manager.lookup(matching,picked[0])
-        tools=[selected] if selected else []
-    if len(tools)!=1:raise ValueError('The selected runtime '+record['tool_id']+' is unavailable. Install a matching runtime or re-add this application-menu entry; app data is kept.')
-    if record.get('runtime_fingerprint') and android_profiles.runtime_fingerprint(Path(tools[0]['dir'])/'compat_tool')!=record['runtime_fingerprint']:
-        raise ValueError('The selected runtime identity changed; app data is preserved. Required fingerprint: '+record['runtime_fingerprint'])
+    # Resolve at execution time: old receipts supply the saved assignment until
+    # config records an explicit assignment or clear. Desktop identity is stable.
     import sys
-    return [sys.executable,str(data_home()/'lepton-commands/leptron-library-cli'),'run',record['package'],'--library-path',str(root),'--library-id',record['library']['id'],'--tool',tools[0]['dir']]
+    return [sys.executable,str(data_home()/'lepton-commands/leptron-library-cli'),'run',record['package'],'--library-path',str(root),'--library-id',record['library']['id']]
