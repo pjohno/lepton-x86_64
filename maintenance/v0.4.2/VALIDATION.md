@@ -73,3 +73,28 @@ Manual Steam Deck, AMD and Intel acceptance is pending. F-Droid networking,
 APK-to-split target transitions and the documented historical runtime follow-ups
 are not claimed complete. No merge, publication, deployment or user-installation
 update was performed.
+
+
+## Verified local candidate
+
+Bundle: `v0.4.2-beta.1`, built from source commit
+`dfc741ff96fc913666257a1db15274ee7798bde4`.
+
+Artifacts are in `bundles/candidates/v0.4.2-beta.1/`: archive, generated installer
+and checksum manifest. Both checksum entries and gzip integrity pass. Archive
+SHA256: `8ed9343a0df365ac717c7a36c270fd0fc9c0b4ff16826efadbcfc183aaff202b`.
+
+Independent verification matched all 27 packaged host replacements to the source
+checkout, verified 5,449 unchanged tar entries (content, numeric owners, modes,
+link targets and PAX metadata), retained the image provenance, and confirmed the
+installer matches its template. The archive comparator confirms identical
+rootfs, overlays, sysbake, raw xattrs and runtime fingerprint inputs. The runtime
+fingerprint remains
+`b48be89fb9e2eb6dc309e01e454efd35aa173042ddde5724b71025b9aad5912a`.
+
+All 11 packaged upload/recovery regression tests pass using the helper extracted
+from the candidate. Candidate provenance records the source commit above; a
+subsequent documentation-only evidence commit does not change those artifacts.
+See `candidate-verification.json` for exact artifact paths and local log paths.
+The candidate is unsigned and local. Manual hardware acceptance and release
+approval remain outstanding.

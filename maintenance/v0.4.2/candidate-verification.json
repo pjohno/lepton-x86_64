@@ -1,0 +1,35 @@
+{
+  "source_commit": "dfc741ff96fc913666257a1db15274ee7798bde4",
+  "bundle_id": "v0.4.2-beta.1",
+  "source_sha256": "f98082ebccecefa9099c505141c715109aeb42d47391af990247544601a5420a",
+  "candidate_sha256": "8ed9343a0df365ac717c7a36c270fd0fc9c0b4ff16826efadbcfc183aaff202b",
+  "fingerprint": "b48be89fb9e2eb6dc309e01e454efd35aa173042ddde5724b71025b9aad5912a",
+  "output": "/home/paulwork/WORK/UniStore/Codes/lepton86-public/bundles/candidates/v0.4.2-beta.1/lepton-x86_64-v0.4.2-beta.1.tar.gz",
+  "installer": "/home/paulwork/WORK/UniStore/Codes/lepton86-public/bundles/candidates/v0.4.2-beta.1/lepton-x86_64-v0.4.2-beta.1.install.sh",
+  "checksum": "/home/paulwork/WORK/UniStore/Codes/lepton86-public/bundles/candidates/v0.4.2-beta.1/lepton-x86_64-v0.4.2-beta.1.tar.gz.sha256",
+  "checksum_manifest": "passed (archive and installer)",
+  "gzip_integrity": "passed",
+  "unchanged_tar_entries_verified": 5449,
+  "host_files_matched": 27,
+  "unchanged_content_metadata": [
+    "numeric ownership",
+    "modes",
+    "link targets",
+    "PAX metadata",
+    "Android rootfs",
+    "image overlays",
+    "sysbake",
+    "raw xattrs",
+    "runtime fingerprint",
+    "image provenance"
+  ],
+  "packaged_upload_regressions": {
+    "tests": 11,
+    "result": "passed"
+  },
+  "independent_verification": "release/v0.4.2/evidence/independent-verification.log",
+  "platform_comparison": "release/v0.4.2/evidence/platform-comparison.json",
+  "publication": "not published",
+  "installation": "not installed",
+  "manual_acceptance": "pending"
+}

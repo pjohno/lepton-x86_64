@@ -185,5 +185,5 @@
     }
   ],
   "final_policy_cases": 18,
-  "packaging_status": "preflight passed; candidate preparation follows committed source"
+  "packaging_status": "passed; see candidate-verification.json"
 }
