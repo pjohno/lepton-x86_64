@@ -141,6 +141,12 @@ cp -a "$source" "$stage/compat_tool/images/rootfs"
         deploy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(actual / 'image-14/scripts/internal/deploy-compat-x86_64.sh', deploy)
         shutil.copyfile(actual / 'image-14/scripts/lib/workspace.sh', repo / 'image-14/scripts/lib/workspace.sh')
+        # The deployer overlays the shared host-tool manifest onto the stage.
+        shutil.copyfile(actual / 'image-14/scripts/internal/package-host-tools.py',
+                        repo / 'image-14/scripts/internal/package-host-tools.py')
+        shutil.copyfile(actual / 'image-14/scripts/lib/host-tools.json', repo / 'image-14/scripts/lib/host-tools.json')
+        shutil.copytree(actual / 'compat_tool/tools', repo / 'compat_tool/tools',
+                        ignore=shutil.ignore_patterns('__pycache__'), symlinks=True)
         runtime = repo / 'compat_tool/liblepton/ndk_auxv/runtime.sh'
         runtime.parent.mkdir(parents=True)
         for name in ('build.sh', 'validate.sh', 'ndk_auxv.c'):
