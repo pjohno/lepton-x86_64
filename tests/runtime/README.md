@@ -157,6 +157,27 @@ and TrichromeLibrary from the downloaded Google image, with x86_64 native
 libraries. Browser support is separate from WebView. This is useful for external
 OAuth/Custom Tabs; Google binaries remain outside Git.
 
+## Host clipboard
+
+`clipboard-probe/` checks host <-> Android text clipboard sync (framework
+patches 0029/0030 with the hwcomposer clipboard HAL) inside a private nested
+KWin (`kwin_wayland --virtual`, own D-Bus session), so the desktop clipboard is
+not touched. It needs `kwin_wayland` and `wl-clipboard` on the host and a
+prepared Android checkout to build the probe APK from its prebuilts:
+
+```bash
+bash tests/runtime/clipboard-probe/build.sh "$LEPTON_AOSP_DIR" /tmp/clipboard-probe.apk
+bash tests/runtime/clipboard-probe/run.sh STAGE_DIR /tmp/clipboard-probe.apk OUT_DIR --rendering amd
+```
+
+It prints `CLIPBOARD android_to_host=… host_to_android=… prelaunch=…` and
+fails unless both directions pass; images without the clipboard patches fail
+both. The nested compositor gets no input, so the selection serial is never
+refreshed and only orderings a user also produces are asserted. `prelaunch`
+(host text copied before the container started, seen on first focus) is
+informational: it is `missed` on current images; copying again, or moving the
+focus away and back, makes the text available.
+
 ## Offline media diagnostics
 
 ```bash
