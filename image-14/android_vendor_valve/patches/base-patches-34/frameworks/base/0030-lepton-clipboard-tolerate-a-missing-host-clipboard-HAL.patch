@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lepton contributors <lepton@example.invalid>
+Date: Mon, 7 Dec 2026 22:53:37 +0000
+Subject: [PATCH] lepton: clipboard: tolerate a missing host clipboard HAL
+
+HwBinder.getService(false) throws NoSuchElementException, not
+RemoteException, when vendor.waydroid.clipboard is not registered. The
+hwcomposer registers it from its own binder thread once its Wayland
+display is up, so ClipboardService could otherwise abort system_server
+during boot. Catch it as the pointer-capture patch (0009) does, and look
+the service up again on the next clipboard access.
+---
+ .../server/clipboard/ClipboardService.java    | 40 ++++++++++++++-----
+ 1 file changed, 29 insertions(+), 11 deletions(-)
+
+diff --git a/services/core/java/com/android/server/clipboard/ClipboardService.java b/services/core/java/com/android/server/clipboard/ClipboardService.java
+index 518c7db..b054d68 100644
+--- a/services/core/java/com/android/server/clipboard/ClipboardService.java
++++ b/services/core/java/com/android/server/clipboard/ClipboardService.java
+@@ -103,6 +103,7 @@ import com.android.server.wm.WindowManagerInternal;
+ 
+ import java.util.HashSet;
+ import java.util.List;
++import java.util.NoSuchElementException;
+ import java.util.function.Consumer;
+ 
+ import vendor.waydroid.clipboard.V1_0.IWaydroidClipboard;
+@@ -155,7 +156,7 @@ public class ClipboardService extends SystemService {
+     private final IBinder mPermissionOwner;
+     private final Consumer<ClipData> mEmulatorClipboardMonitor;
+     private final Handler mWorkerHandler;
+-    private IWaydroidClipboard mWaydroidClipboard = null;
++    private volatile IWaydroidClipboard mWaydroidClipboard = null;
+ 
+     @GuardedBy("mLock")
+     // Maps (userId, deviceId) to Clipboard.
+@@ -215,11 +216,24 @@ public class ClipboardService extends SystemService {
+         HandlerThread workerThread = new HandlerThread(TAG);
+         workerThread.start();
+         mWorkerHandler = workerThread.getThreadHandler();
+-        try {
+-            mWaydroidClipboard = IWaydroidClipboard.getService(false);
+-        } catch (RemoteException e) {
+-            Slog.e("waydroidclipboard", "Exception: ", e);
++        waydroidClipboard();
++    }
++
++    // lepton: HwBinder.getService throws NoSuchElementException when the host clipboard
++    // HAL is not registered (yet): the hwcomposer registers it from its own thread once
++    // the Wayland display is up. Never let that stop system_server; look it up again on
++    // the next clipboard access instead, and keep Android's own clipboard meanwhile.
++    private IWaydroidClipboard waydroidClipboard() {
++        IWaydroidClipboard service = mWaydroidClipboard;
++        if (service == null) {
++            try {
++                service = IWaydroidClipboard.getService(false);
++                mWaydroidClipboard = service;
++            } catch (RemoteException | NoSuchElementException e) {
++                Slog.w("waydroidclipboard", "Host clipboard unavailable: " + e);
++            }
+         }
++        return service;
+     }
+ 
+     @Override
+@@ -696,8 +710,9 @@ public class ClipboardService extends SystemService {
+                     scheduleAutoClear(userId, intendingUid, intendingDeviceId);
+                 }
+                 try {
+-                    if (mWaydroidClipboard != null) {
+-                        String waydroidPaste = mWaydroidClipboard.getClipboardData();
++                    final IWaydroidClipboard host = waydroidClipboard();
++                    if (host != null) {
++                        String waydroidPaste = host.getClipboardData();
+                         // Keep Android's own clip when the host has nothing to offer
+                         if (!waydroidPaste.isEmpty()) {
+                             ClipData clip =
+@@ -756,8 +771,9 @@ public class ClipboardService extends SystemService {
+                 return false;
+             }
+             try {
+-                if (mWaydroidClipboard != null) {
+-                    String waydroidPaste = mWaydroidClipboard.getClipboardData();
++                final IWaydroidClipboard host = waydroidClipboard();
++                if (host != null) {
++                    String waydroidPaste = host.getClipboardData();
+                     if (!waydroidPaste.isEmpty()) {
+                         return true;
+                     }
+@@ -972,10 +988,12 @@ public class ClipboardService extends SystemService {
+         if (deviceId == DEVICE_ID_DEFAULT) {
+             mEmulatorClipboardMonitor.accept(clip);
+             try {
+-                if (mWaydroidClipboard != null && clip != null && clip.getItemCount() > 0) {
++                final IWaydroidClipboard host =
++                        clip != null && clip.getItemCount() > 0 ? waydroidClipboard() : null;
++                if (host != null) {
+                     final CharSequence text = clip.getItemAt(0).getText();
+                     if (text != null) {
+-                        mWaydroidClipboard.sendClipboardData(text.toString());
++                        host.sendClipboardData(text.toString());
+                     }
+                 }
+             } catch (RemoteException e) {

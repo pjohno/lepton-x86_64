@@ -17,7 +17,7 @@ index 47eae0769d..7bd44867b6 100644
  org\.chromium\.arc
  org\.chromium\.arc\..*
 +
-+vendor.waydroid.window.*
++vendor.waydroid.*
 -- 
 2.55.0
 

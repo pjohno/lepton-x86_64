@@ -1,0 +1,118 @@
+From 8828dbe15ab8dd3bca0f19cf637bdf3e57681593 Mon Sep 17 00:00:00 2001
+From: jingjiezhuang <jingjie.zhuang@igg.com>
+Date: Tue, 19 Apr 2022 18:42:12 +0800
+Subject: [PATCH 1/1] clipboard: Talk with waydroid host service to get
+ clipboard synchronized
+
+Lepton x86_64: imported from Valve Lepton 3610e7f without its TextView
+change (showUIForTouchScreen() always true), which only changes when the
+floating copy/paste toolbar appears and is not needed to sync the clipboard.
+---
+ services/core/Android.bp                      |  1 +
+ .../server/clipboard/ClipboardService.java    | 43 +++++++++++++++++++
+ 2 files changed, 44 insertions(+)
+
+diff --git a/services/core/Android.bp b/services/core/Android.bp
+index 5fe4be72c036..714b1f1c5cac 100644
+--- a/services/core/Android.bp
++++ b/services/core/Android.bp
+@@ -255,6 +255,7 @@ java_library_static {
+         "net_flags_lib",
+         "stats_flags_lib",
+         "core_os_flags_lib",
++        "vendor.waydroid.clipboard-V1.0-java",
+     ],
+     javac_shard_size: 50,
+     javacflags: [
+diff --git a/services/core/java/com/android/server/clipboard/ClipboardService.java b/services/core/java/com/android/server/clipboard/ClipboardService.java
+index 49f607095b90..518c7db566d3 100644
+--- a/services/core/java/com/android/server/clipboard/ClipboardService.java
++++ b/services/core/java/com/android/server/clipboard/ClipboardService.java
+@@ -105,6 +105,8 @@ import java.util.HashSet;
+ import java.util.List;
+ import java.util.function.Consumer;
+ 
++import vendor.waydroid.clipboard.V1_0.IWaydroidClipboard;
++
+ /**
+  * Implementation of the clipboard for copy and paste.
+  * <p>
+@@ -153,6 +155,7 @@ public class ClipboardService extends SystemService {
+     private final IBinder mPermissionOwner;
+     private final Consumer<ClipData> mEmulatorClipboardMonitor;
+     private final Handler mWorkerHandler;
++    private IWaydroidClipboard mWaydroidClipboard = null;
+ 
+     @GuardedBy("mLock")
+     // Maps (userId, deviceId) to Clipboard.
+@@ -212,6 +215,11 @@ public class ClipboardService extends SystemService {
+         HandlerThread workerThread = new HandlerThread(TAG);
+         workerThread.start();
+         mWorkerHandler = workerThread.getThreadHandler();
++        try {
++            mWaydroidClipboard = IWaydroidClipboard.getService(false);
++        } catch (RemoteException e) {
++            Slog.e("waydroidclipboard", "Exception: ", e);
++        }
+     }
+ 
+     @Override
+@@ -687,6 +695,21 @@ public class ClipboardService extends SystemService {
+                 if (clipboard.primaryClip != null) {
+                     scheduleAutoClear(userId, intendingUid, intendingDeviceId);
+                 }
++                try {
++                    if (mWaydroidClipboard != null) {
++                        String waydroidPaste = mWaydroidClipboard.getClipboardData();
++                        // Keep Android's own clip when the host has nothing to offer
++                        if (!waydroidPaste.isEmpty()) {
++                            ClipData clip =
++                                new ClipData("host clipboard",
++                                             new String[]{"text/plain"},
++                                             new ClipData.Item(waydroidPaste));
++                            return clip;
++                        }
++                    }
++                } catch (RemoteException e) {
++                    Slog.e("waydroidclipboard", "Exception: ", e);
++                }
+                 return clipboard.primaryClip;
+             }
+         }
+@@ -732,6 +755,16 @@ public class ClipboardService extends SystemService {
+                     || isDeviceLocked(intendingUserId, deviceId)) {
+                 return false;
+             }
++            try {
++                if (mWaydroidClipboard != null) {
++                    String waydroidPaste = mWaydroidClipboard.getClipboardData();
++                    if (!waydroidPaste.isEmpty()) {
++                        return true;
++                    }
++                }
++            } catch (RemoteException e) {
++                Slog.e("waydroidclipboard", "Exception: ", e);
++            }
+             synchronized (mLock) {
+                 Clipboard clipboard = getClipboardLocked(intendingUserId, intendingDeviceId);
+                 return clipboard != null && clipboard.primaryClip != null;
+@@ -938,6 +971,16 @@ public class ClipboardService extends SystemService {
+             @Nullable ClipData clip, int uid, int deviceId, @Nullable String sourcePackage) {
+         if (deviceId == DEVICE_ID_DEFAULT) {
+             mEmulatorClipboardMonitor.accept(clip);
++            try {
++                if (mWaydroidClipboard != null && clip != null && clip.getItemCount() > 0) {
++                    final CharSequence text = clip.getItemAt(0).getText();
++                    if (text != null) {
++                        mWaydroidClipboard.sendClipboardData(text.toString());
++                    }
++                }
++            } catch (RemoteException e) {
++                Slog.e("waydroidclipboard", "Exception: ", e);
++            }
+         }
+ 
+         final int userId = UserHandle.getUserId(uid);
+-- 
+2.56.0
+

@@ -84,6 +84,7 @@ python3 -B "$repo/tests/runtime/test-apkm.py" -v
 python3 -B "$repo/tests/runtime/test-locale-build.py" -v
 python3 -B "$repo/tests/runtime/test-view-intents.py" -v
 python3 -B "$repo/tests/runtime/test-framework-patches.py" -v
+python3 -B "$repo/tests/runtime/test-clipboard-patches.py" -v
 python3 -B "$repo/tests/runtime/test-google-services.py" -v
 bash "$repo/tests/runtime/test-network-sysctls.sh"
 bash "$repo/tests/runtime/test-runtime-properties.sh"
