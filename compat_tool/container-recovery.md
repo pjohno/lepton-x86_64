@@ -193,6 +193,12 @@ then rechecks availability before normal fingerprint/ownership validation.
 Cancellation leaves the session running. Unknown ownership/state, a replacement
 container, failed shutdown or an owner still closing refuses a second instance.
 
+Start commands allocate their own temporary prefix before recovery; they never
+borrow the previous container's prefix. The old launcher or guardian may remove
+its own prefix during confirmed shutdown without invalidating the replacement's
+network configuration, generated launch scripts or other temporary files.
+Inspection commands continue to use the existing container's prefix.
+
 Inside the existing Gaming Mode bridge, the dialog uses the nested game display,
 so recovery can be offered without switching desktops. This presentation still
 requires actual Steam Deck acceptance. Without a usable dialog, the error names

@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,131 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(Path,'read_bytes',side_effect=[b'/tool/compat_tool/lepton waitforexitandrun\0',b'STEAM_COMPAT_DATA_PATH=/profile\0']):
             activity,owner=recovery.owner_state(item,'/profile')
             self.assertEqual(activity,'active session');self.assertEqual(owner[0],os.getpid())
+
+
+class LauncherRecoveryTests(unittest.TestCase):
+    def test_confirmed_recovery_relaunch_owns_all_temporary_resources(self):
+        self.recover_and_relaunch(direct_apk=False)
+
+    def test_direct_apk_recovery_keeps_prepared_apk_in_its_owned_prefix(self):
+        self.recover_and_relaunch(direct_apk=True)
+
+    def recover_and_relaunch(self,direct_apk):
+        """One real launcher invocation, including the actual recovery flow.
+
+        Substitute the dialog and container/hardware boundary, not determine_app,
+        setup_container, recovery, locking, prefix ownership or teardown.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            work=Path(directory);tool=work/'tool';tool.mkdir()
+            shutil.copy2(ROOT/'compat_tool/lepton',tool/'lepton')
+            shutil.copytree(ROOT/'compat_tool/liblepton',tool/'liblepton')
+            (tool/'tools').mkdir();(work/'bin').mkdir()
+            home=work/'home';home.mkdir(mode=0o700)
+            runtime=work/'runtime';runtime.mkdir(mode=0o700)
+            profile=work/'profile';profile.mkdir()
+            for name in ('save','lepton-runtime-fingerprint','lepton-managed.json'):
+                (profile/name).write_text('preserve '+name)
+            before={p.name:(p.read_bytes(),p.stat().st_ino) for p in profile.iterdir()}
+            with tempfile.TemporaryDirectory(prefix='lepton-context.',dir='/tmp') as old:
+                (work/'old-prefix').write_text(old)
+                (work/'state').write_text('old')
+                # Actual recovery and its CLI run in the launcher subprocess.
+                # Model central stop and the old owner's prefix cleanup at the
+                # external boundary, so reusing that prefix fails deterministically.
+                helper='''import os,sys,json,shutil
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0,REPO_TOOLS)
+import lepton_session_recovery as r
+w=Path(os.environ['RECOVERY_WORK'])
+def probe(name,data):
+    if (w/'state').read_text()=='absent':return dict(kind='absent',name=name,data=data)
+    return dict(kind='running',id='old-id',name=name,data=data,activity='active session',owner=None)
+def stop(identifier,yes=False):
+    assert identifier=='old-id' and yes
+    assert (w/'confirmed').exists()
+    shutil.rmtree((w/'old-prefix').read_text())
+    (w/'state').write_text('stopped')
+def remove(row):
+    assert row['id']=='old-id' and (w/'state').read_text()=='stopped'
+    (w/'state').write_text('absent')
+class UI:
+    def choose(self,*a,**k):return 'stop'
+    def ask(self,*a,**k):
+        (w/'confirmed').touch();return True
+with patch.object(r,'probe',side_effect=probe), patch.object(r,'other_users'), patch.object(r,'interface',return_value=UI()), patch.object(r.containers,'inspect_owned'), patch.object(r.containers,'stop',side_effect=stop), patch.object(r.containers,'remove_stopped',side_effect=remove):
+    sys.exit(r.main())
+'''.replace('REPO_TOOLS',repr(str(ROOT/'compat_tool/tools')))
+                (tool/'tools/lepton_session_recovery.py').write_text(helper)
+                (tool/'tools/lepton_lifecycle.py').write_text('''import os,sys
+from pathlib import Path
+w=Path(os.environ['RECOVERY_WORK'])
+if sys.argv[1]=='arm':
+    prefix=Path(sys.argv[sys.argv.index('--prefix')+1])
+    assert prefix.is_dir() and str(prefix)!=(w/'old-prefix').read_text()
+    assert all((prefix/name).is_file() for name in ('ipconfig.txt','app.rc','zygote.rc'))
+    if os.environ.get('RECOVERY_DIRECT_APK'):
+        assert (prefix/'tmp/game.apk').read_text()=='fixture apk'
+    (w/'guardian-prefix').write_text(str(prefix))
+    print(w/'record.json')
+else:(w/'state').write_text('absent')
+''')
+                podman=work/'bin/podman'
+                podman.write_text('''#!/bin/bash
+case "$1 ${2:-}" in
+    'container exists') [[ "$(cat "$RECOVERY_WORK/state")" != absent ]]; exit $? ;;
+    'inspect -f') cat "$RECOVERY_WORK/old-prefix" ;;
+esac
+''');podman.chmod(0o755)
+                systemctl=work/'bin/systemctl';systemctl.write_text('#!/bin/sh\nexit 1\n');systemctl.chmod(0o755)
+                # Keep the launcher orchestration and setup_container intact.
+                # The networking write is the production ipconfig redirection.
+                mounts=(ROOT/'compat_tool/liblepton/mounting.sh').read_text()
+                ipconfig=next(line.strip() for line in mounts.splitlines() if 'generate_ipconfig_txt >' in line)
+                with (tool/'liblepton/liblepton.sh').open('a') as stream:
+                    stream.write('''
+lepton_library_resolve() { :; }
+get_app_id() { echo org.andstatus.game2048; }; get_app_activity() { echo .Main; }
+print_apk_info() { :; }; ensure_permissions_ok() { :; }; autobake() { :; }
+check_host_gpu() { :; }; check_kept_app_data() { :; }; enable_vulkan_layers() { :; }
+setup_mounts() { :; }; setup_podman_base() { :; }; setup_podman_network() { :; }; setup_props() { :; }
+generate_ipconfig_txt() { echo network-config; }
+setup_podman_mounts() { '''+ipconfig+'''; }
+generate_app_launch_rc() { echo app > "$(prefix)/app.rc"; }
+generate_zygote_launch_rc() { echo zygote > "$(prefix)/zygote.rc"; }
+list_live_contexts() { [[ "$(cat "$RECOVERY_WORK/state")" != old ]] || echo "${RECOVERY_CONTEXT:-steamlaunch-123}"; }
+start_container() {
+    [[ "$LEPTON_PREFIX_OWNED" == "$LEPTON_PREFIX" ]]
+    [[ "$(cat "$RECOVERY_WORK/state")" == absent ]]
+    echo "$LEPTON_PREFIX" > "$RECOVERY_WORK/new-prefix"
+    echo new > "$RECOVERY_WORK/state"
+}
+app_install_needed() { return 1; }; auto_install_apps() { :; }
+wait_for_container() { [[ -f "$(prefix)/ipconfig.txt" ]]; }
+dump_logcat() { :; }; ndk_note_early_exit() { :; }; remove_baked_workdirs() { :; }
+''')
+                environment=dict(PATH=str(work/'bin')+':/usr/bin:/bin',HOME=str(home),TERM='dumb',
+                                 XDG_RUNTIME_DIR=str(runtime),RECOVERY_WORK=str(work),
+                                 SteamAppId='123',STEAM_COMPAT_DATA_PATH=str(profile))
+                command=['bash',str(tool/'lepton'),'waitforexitandrun','steamlaunch-123']
+                if direct_apk:
+                    apk=work/'game.apk';apk.write_text('fixture apk')
+                    environment.pop('SteamAppId')
+                    environment.update(RECOVERY_CONTEXT='game.apk',RECOVERY_DIRECT_APK='1')
+                    command=['bash',str(tool/'lepton'),'start',str(apk)]
+                result=subprocess.run(command,
+                                      env=environment,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=20)
+                self.assertEqual(result.returncode,0,result.stdout)
+                self.assertTrue((work/'confirmed').exists(),result.stdout)
+                self.assertFalse(Path(old).exists())
+                new=(work/'new-prefix').read_text().strip()
+                self.addCleanup(shutil.rmtree,new,True)
+                self.assertNotEqual(new,old)
+                self.assertEqual((work/'guardian-prefix').read_text(),new)
+                self.assertFalse(Path(new).exists(),'replacement teardown must remove its own prefix')
+                self.assertEqual((work/'state').read_text(),'absent')
+                self.assertEqual({p.name:(p.read_bytes(),p.stat().st_ino) for p in profile.iterdir()},before)
 
 
 spec=importlib.util.spec_from_file_location('recovery_world',ROOT/'tests/test-container-shutdown.py')
