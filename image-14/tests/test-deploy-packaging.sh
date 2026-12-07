@@ -111,6 +111,13 @@ reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-
 run --package-only --execute --stage-dir "$stage" --bundle-dir "$out" --bundle-id fixture > "$work/package.log"
 archive="$out/lepton-x86_64-fixture.tar.gz"
 (cd "$out" && sha256sum -c "$(basename "$archive").sha256")
+# Inspect and execute the real archive, isolated from source checkout imports.
+mkdir "$work/packaged-runtime"
+tar -xzf "$archive" -C "$work/packaged-runtime"
+for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/container-recovery.md; do
+    cmp "$repo/$document" "$work/packaged-runtime/$document"
+done
+"${PACKAGED_PYTHON:-python3}" -I -B "$repo/tests/fixtures/check-packaged-host.py" "$work/packaged-runtime" "$repo"
 tar -xOf "$archive" ./compat_tool/sysbake.xattrs > "$work/packaged-xattrs"
 not grep -q '^security.selinux=' "$work/packaged-xattrs"
 grep -qx 'user.fake=0x31' "$work/packaged-xattrs"

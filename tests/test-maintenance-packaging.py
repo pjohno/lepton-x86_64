@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -70,6 +71,34 @@ class PackagingTests(unittest.TestCase):
                     self.assertEqual(old.extractfile(entry).read(), new.extractfile(after).read())
         with self.assertRaisesRegex(L.BundleError, 'already exists'):
             P.package(self.source, self.output, self.baseline, 'v0.4.1-beta.1')
+
+    def test_actual_packaged_runtime_is_complete_and_executable(self):
+        P.package(self.source, self.output, self.baseline, 'v0.4.2-beta.1')
+        payload = self.root / 'payload'
+        payload.mkdir()
+        # Extract only the host tools, never synthetic Android links/metadata.
+        with tarfile.open(self.output) as archive:
+            for member in archive:
+                name = L.safe_name(member.name)
+                if name.startswith('compat_tool/tools/') and member.isreg():
+                    path = payload / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(archive.extractfile(member).read())
+                    path.chmod(member.mode)
+        subprocess.run([sys.executable, '-I', '-B', str(REPO / 'tests/fixtures/check-packaged-host.py'),
+                        str(payload), str(REPO)], check=True, cwd=self.root)
+        for name in ('lepton_session_recovery.py', 'lepton_lifecycle.py', 'lepton_clean_slate.py'):
+            path = payload / 'compat_tool/tools' / name
+            data, mode = path.read_bytes(), path.stat().st_mode
+            path.unlink()
+            result = subprocess.run([sys.executable, '-I', '-B',
+                                     str(REPO / 'tests/fixtures/check-packaged-host.py'),
+                                     str(payload), str(REPO)], cwd=self.root, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Missing packaged host tool: ' + name, result.stderr)
+            path.write_bytes(data)
+            path.chmod(mode)
+
 
     def test_gnu_headers_and_long_names_keep_all_logical_metadata(self):
         gnu = self.root / 'gnu.tar.gz'

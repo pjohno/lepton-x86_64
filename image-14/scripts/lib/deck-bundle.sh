@@ -168,6 +168,8 @@ python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read()
     exit 1
 }
 
+python3 "$repo/image-14/scripts/internal/package-host-tools.py" "$repo" --check
+
 # Require a previously validated stage. Do not dereference the source checkout's
 # external rootfs symlink, and do not assemble the Android rootfs here.
 for path in \
@@ -293,53 +295,12 @@ rm -f -- "$tmp/payload/compat_tool/install-profile"
 # These launch helpers must track the checked-out Fedora source, not an
 # older stage snapshot. Do not touch the staged Android rootfs.
 install -m 755 "$repo/compat_tool/lepton" "$tmp/payload/compat_tool/lepton"
-install -m 755 "$repo/compat_tool/tools/lepton-gamescope-bridge" \
-    "$tmp/payload/compat_tool/tools/lepton-gamescope-bridge"
-install -m 755 "$repo/compat_tool/tools/lepton-direct-wayland" \
-    "$tmp/payload/compat_tool/tools/lepton-direct-wayland"
-install -m 644 "$repo/compat_tool/tools/lepton-display-common.sh" \
-    "$tmp/payload/compat_tool/tools/lepton-display-common.sh"
-install -m 755 "$repo/compat_tool/tools/lepton-controller-hotplug-experiment" \
-    "$tmp/payload/compat_tool/tools/lepton-controller-hotplug-experiment"
-install -m 755 "$repo/compat_tool/tools/lepton-add-game" \
-    "$tmp/payload/compat_tool/tools/lepton-add-game"
-install -m 755 "$repo/compat_tool/tools/lepton-register-tool" \
-    "$tmp/payload/compat_tool/tools/lepton-register-tool"
-install -m 755 "$repo/compat_tool/tools/lepton-install-bundle" \
-    "$tmp/payload/compat_tool/tools/lepton-install-bundle"
-install -m 755 "$repo/compat_tool/tools/lepton-add-game-gui" \
-    "$tmp/payload/compat_tool/tools/lepton-add-game-gui"
-# Steam account choice, sourced by the add-game and Google GUIs.
-install -m 644 "$repo/compat_tool/tools/lepton-steam-account.sh" \
-    "$tmp/payload/compat_tool/tools/lepton-steam-account.sh"
-install -m 755 "$repo/compat_tool/tools/lepton-in-terminal" \
-    "$tmp/payload/compat_tool/tools/lepton-in-terminal"
-install -m 755 "$repo/compat_tool/tools/lepton-play" \
-    "$tmp/payload/compat_tool/tools/lepton-play"
-for tool in leptron android-library-runtime lepton-desktop-launch; do
-    install -m 755 "$repo/compat_tool/tools/$tool" "$tmp/payload/compat_tool/tools/$tool"
+# One host-tool manifest is shared with immutable bundle maintenance.
+python3 "$repo/image-14/scripts/internal/package-host-tools.py" "$repo" "$tmp/payload"
+# Older validated stages predate the host recovery/library documentation too.
+for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/container-recovery.md; do
+    install -m 644 "$repo/$document" "$tmp/payload/$document"
 done
-for module in android_library.py android_profiles.py lepton_steam.py lepton_tool_health.py lepton_stale_resources.py lepton_retention.py lepton_menu.py lepton_standalone.py lepton_games.py leptron_completion.py; do
-    install -m 644 "$repo/compat_tool/tools/$module" "$tmp/payload/compat_tool/tools/$module"
-done
-install -d "$tmp/payload/compat_tool/tools/completions"
-for definition in leptron.bash _leptron leptron.fish; do
-    install -m 644 "$repo/compat_tool/tools/completions/$definition" "$tmp/payload/compat_tool/tools/completions/$definition"
-done
-install -m 755 "$repo/compat_tool/tools/lepton-manage-installs" \
-    "$tmp/payload/compat_tool/tools/lepton-manage-installs"
-install -m 755 "$repo/compat_tool/tools/lepton-manage-games" \
-    "$tmp/payload/compat_tool/tools/lepton-manage-games"
-install -m 755 "$repo/compat_tool/tools/lepton-host-check" \
-    "$tmp/payload/compat_tool/tools/lepton-host-check"
-install -m 755 "$repo/compat_tool/tools/lepton-google-game-gui" \
-    "$tmp/payload/compat_tool/tools/lepton-google-game-gui"
-install -m 755 "$repo/compat_tool/tools/lepton-google-play-gui" \
-    "$tmp/payload/compat_tool/tools/lepton-google-play-gui"
-# Leptron: Tool Update and the release keys it trusts; the
-# installer copies both to ~/.local/share/lepton-release-manager.
-install -m 755 "$repo/compat_tool/tools/lepton-release-manager" \
-    "$tmp/payload/compat_tool/tools/lepton-release-manager"
 # The Leptron icon for the desktop and menu entries the installer adds, and
 # its badged variants for the utilities (install, update, manage, check) and
 # for the Google tools of GApps installs. Every bundle carries them, so a
@@ -352,13 +313,6 @@ for badge in add update manage check google-add google-signin google-play google
 done
 # Client customisation (stage, inject, adb, sysbake, package) reuses this
 # bundle's compiled assets and helpers. None needs an AOSP checkout.
-install -m 755 "$repo/compat_tool/tools/lepton-customize" \
-    "$tmp/payload/compat_tool/tools/lepton-customize"
-for module in lepton_customize_inject.py lepton_customize_package.py lepton_bundle_lib.py; do
-    install -m 644 "$repo/compat_tool/tools/$module" "$tmp/payload/compat_tool/tools/$module"
-done
-install -m 755 "$repo/compat_tool/tools/lepton-compare-bundles" \
-    "$tmp/payload/compat_tool/tools/lepton-compare-bundles"
 mkdir -p "$tmp/payload/tools/customize/internal" "$tmp/payload/tools/customize/lib"
 for helper in sysbake-isolated-x86_64.sh inject-ndk-translation.sh extract-ndk-translation.sh; do
     install -m 755 "$repo/image-14/scripts/internal/$helper" "$tmp/payload/tools/customize/internal/$helper"
@@ -416,11 +370,6 @@ install -m 644 "$repo/GAPPS.md" "$tmp/payload/GAPPS.md"
 [[ -s "$tmp/payload/compat_tool/liblepton/Vendor_28de_Product_11ff.kl" ]]
 for script in "${runtime_scripts[@]}"; do
     bash -n "$tmp/payload/compat_tool/liblepton/$script"
-done
-for tool in lepton-desktop-launch lepton-add-game lepton-release-manager lepton-manage-installs lepton-manage-games lepton-customize lepton_customize_inject.py \
-            lepton_customize_package.py lepton_bundle_lib.py lepton-compare-bundles \
-            leptron android-library-runtime android_library.py android_profiles.py lepton_steam.py lepton_tool_health.py lepton_stale_resources.py lepton_retention.py lepton_menu.py lepton_standalone.py lepton_games.py leptron_completion.py; do
-    python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$tmp/payload/compat_tool/tools/$tool"
 done
 grep -Fq 'no-force-stop' "$tmp/payload/compat_tool/liblepton/google_games.sh"
 for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compat_tool/tools/lepton-controller-hotplug-experiment \

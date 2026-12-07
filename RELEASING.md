@@ -379,6 +379,39 @@ successful testing. There is no requirement to publish stable v0.4.0 first.
 Never make different image variants appear compatible by changing fingerprint
 validation. Test each variant independently and test both directions with data.
 
+## v0.4.2 host packaging regression guard
+
+The unpublished v0.4.2 candidate built from an older validated stage omitted
+`lepton_session_recovery.py`, `lepton_lifecycle.py`, and `lepton_clean_slate.py`.
+Rebuild the candidate from corrected main and repeat Intel and Steam Deck
+acceptance before publication, including launching 2048 and the mandatory
+Steam lifecycle checks below. The failed candidate must not be published.
+Reuse the validated Android stage; no Android rebuild, sysbake regeneration,
+fingerprint changes, or changes to existing app data are needed for this fix.
+
+`image-14/scripts/lib/host-tools.json` is the shared host-tool inventory and mode
+manifest for standard/stage-only deployment, stage-to-bundle packaging, and
+bundle-to-bundle maintenance. Add new host helpers and their dependencies there.
+Maintenance now refreshes the complete host-tool set, including display and
+customization helpers, rather than retaining a second partial list. Android,
+overlay, sysbake, and fingerprint preservation checks remain enforced.
+
+Run these disposable-fixture regressions before producing a replacement:
+
+```bash
+python3 -B tests/test-maintenance-packaging.py
+bash image-14/tests/test-deploy-packaging.sh
+bash image-14/tests/test-deploy-compat-rootfs-source.sh
+```
+
+The tests inspect actual extracted host payloads, compare manifest bytes and
+modes, import every local Python module without checkout imports, and exercise
+recovery and lifecycle entrypoints. They also reject missing recovery,
+lifecycle, and clean-slate modules. The Python compatibility CI matrix includes
+the maintenance packaging regression under Python 3.9 through 3.15. Set
+`PACKAGED_PYTHON=/path/to/python3.9` for the shell tests to execute their packaged
+runtime checks with Python 3.9 as well.
+
 ## Bundle-to-bundle maintenance packaging
 
 For v0.4.x, the dedicated entry point below can consume an original verified

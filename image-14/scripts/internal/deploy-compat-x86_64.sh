@@ -225,6 +225,8 @@ rsync -a --no-owner --no-group --exclude='/images/rootfs' \
     --exclude='/sysbake' --exclude='/sysbake.xattrs' --exclude='/liblepton/apk_extractor/target/' \
     --exclude='/liblepton/ndk_auxv/bin/' --exclude=__pycache__/ \
     "$ROOT/compat_tool/" "$TEMP/compat_tool/"
+# Keep stage-only host payloads identical to both archive packaging paths.
+python3 "$ROOT/image-14/scripts/internal/package-host-tools.py" "$ROOT" "$TEMP"
 info 'Building standard Android x86_64 NDK compatibility shim'
 bash "$ROOT/compat_tool/liblepton/ndk_auxv/build.sh" --aosp "$LEPTON_AOSP_DIR" \
     --output "$TEMP/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
