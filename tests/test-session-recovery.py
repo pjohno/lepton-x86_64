@@ -110,6 +110,8 @@ class LauncherRecoveryTests(unittest.TestCase):
             shutil.copy2(ROOT/'compat_tool/lepton',tool/'lepton')
             shutil.copytree(ROOT/'compat_tool/liblepton',tool/'liblepton')
             (tool/'tools').mkdir();(work/'bin').mkdir()
+            # Shell-launched helpers must use this matrix interpreter too.
+            (work/'bin/python3').symlink_to(sys.executable)
             home=work/'home';home.mkdir(mode=0o700)
             runtime=work/'runtime';runtime.mkdir(mode=0o700)
             profile=work/'profile';profile.mkdir()
@@ -127,6 +129,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,REPO_TOOLS)
 import lepton_session_recovery as r
+assert Path(sys.executable).resolve()==Path(os.environ['RECOVERY_PYTHON']).resolve()
 w=Path(os.environ['RECOVERY_WORK'])
 def probe(name,data):
     if (w/'state').read_text()=='absent':return dict(kind='absent',name=name,data=data)
@@ -168,6 +171,10 @@ case "$1 ${2:-}" in
 esac
 ''');podman.chmod(0o755)
                 systemctl=work/'bin/systemctl';systemctl.write_text('#!/bin/sh\nexit 1\n');systemctl.chmod(0o755)
+                # Provide the process group with start_new_session below. CI's
+                # util-linux need not include the launcher's setpgid executable.
+                setpgid=work/'bin/setpgid'
+                setpgid.write_text('#!/bin/sh\necho "unexpected setpgid invocation" >&2\nexit 99\n');setpgid.chmod(0o755)
                 # Keep the launcher orchestration and setup_container intact.
                 # The networking write is the production ipconfig redirection.
                 mounts=(ROOT/'compat_tool/liblepton/mounting.sh').read_text()
@@ -196,6 +203,7 @@ dump_logcat() { :; }; ndk_note_early_exit() { :; }; remove_baked_workdirs() { :;
 ''')
                 environment=dict(PATH=str(work/'bin')+':/usr/bin:/bin',HOME=str(home),TERM='dumb',
                                  XDG_RUNTIME_DIR=str(runtime),RECOVERY_WORK=str(work),
+                                 IS_PARENT='true',RECOVERY_PYTHON=sys.executable,
                                  SteamAppId='123',STEAM_COMPAT_DATA_PATH=str(profile))
                 command=['bash',str(tool/'lepton'),'waitforexitandrun','steamlaunch-123']
                 if direct_apk:
@@ -204,7 +212,8 @@ dump_logcat() { :; }; ndk_note_early_exit() { :; }; remove_baked_workdirs() { :;
                     environment.update(RECOVERY_CONTEXT='game.apk',RECOVERY_DIRECT_APK='1')
                     command=['bash',str(tool/'lepton'),'start',str(apk)]
                 result=subprocess.run(command,
-                                      env=environment,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=20)
+                                      env=environment,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                                      start_new_session=True,timeout=20)
                 self.assertEqual(result.returncode,0,result.stdout)
                 self.assertTrue((work/'confirmed').exists(),result.stdout)
                 self.assertFalse(Path(old).exists())
