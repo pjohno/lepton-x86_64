@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO / 'compat_tool/tools'))
 import lepton_bundle_lib as L
 
 # Deliberately bounded maintenance surface. Never copy Android paths from source.
-HOST_FILES = ('lepton_standalone.py', 'completions/leptron.bash', 'completions/_leptron', 'completions/leptron.fish', 'lepton-manage-games', 'lepton_retention.py', 'lepton_menu.py', 'lepton_games.py', 'leptron_completion.py', 'android-library-runtime', 'android_library.py', 'lepton-host-check', 'lepton_clean_slate.py', 'lepton-desktop-launch', 'android_profiles.py', 'lepton-add-game', 'lepton-add-game-gui',
+HOST_FILES = ('lepton_session_recovery.py', 'lepton_lifecycle.py', 'lepton_standalone.py', 'completions/leptron.bash', 'completions/_leptron', 'completions/leptron.fish', 'lepton-manage-games', 'lepton_retention.py', 'lepton_menu.py', 'lepton_games.py', 'leptron_completion.py', 'android-library-runtime', 'android_library.py', 'lepton-host-check', 'lepton_clean_slate.py', 'lepton-desktop-launch', 'android_profiles.py', 'lepton-add-game', 'lepton-add-game-gui',
     'lepton-compare-bundles', 'lepton-google-game-gui', 'lepton-google-play-gui',
     'lepton-install-bundle', 'lepton-manage-installs', 'lepton-release-manager',
     'lepton_steam.py', 'leptron', 'lepton_stale_resources.py', 'lepton_tool_health.py')
@@ -59,7 +59,7 @@ def replacements(scan, version):
     files = {'compat_tool/tools/' + n: ((REPO / 'compat_tool/tools' / n).read_bytes(), 0o644 if n.endswith('.py') or n.startswith('completions/') else 0o755) for n in HOST_FILES}
     for asset_name in ('MAINTENANCE.md', 'compat_tool/android-library.md', 'compat_tool/container-recovery.md'):
         files[asset_name] = ((REPO / asset_name).read_bytes(), 0o644)
-    for host_script in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh'):
+    for host_script in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/liblepton/utils.sh'):
         files[host_script] = ((REPO / host_script).read_bytes(), 0o755)
     files['BUNDLE.json'] = (L.bundle_metadata(version, tool, name, tool, components).encode(), 0o644)
     files['STEAM-DECK-INSTALL.txt'] = (L.install_text(name, version, f'lepton-x86_64-{version}.install.sh', tool, tool).encode(), 0o644)

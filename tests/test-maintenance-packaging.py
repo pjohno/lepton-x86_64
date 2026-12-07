@@ -109,7 +109,7 @@ class PackagingTests(unittest.TestCase):
                 member=next(m for m in archive if m.name.lstrip('./')=='compat_tool/tools/'+name)
                 self.assertEqual(archive.extractfile(member).read(),(REPO/'compat_tool/tools'/name).read_bytes())
         with tarfile.open(self.output) as archive:
-            for name in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/container-recovery.md'):
+            for name in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/liblepton/utils.sh', 'compat_tool/container-recovery.md'):
                 member = next(m for m in archive if m.name.lstrip('./') == name)
                 self.assertEqual(archive.extractfile(member).read(), (REPO/name).read_bytes())
             instructions = archive.extractfile('./STEAM-DECK-INSTALL.txt').read().decode()

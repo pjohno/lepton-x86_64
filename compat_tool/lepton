@@ -123,9 +123,14 @@ function lepton_open_lock()
     umask "$old_umask"
 }
 
+function lepton_try_acquire_lock()
+{
+    flock --timeout "${1:-${LEPTON_LOCK_TIMEOUT:-10}}" "${LEPTON_LOCKFD}"
+}
+
 function lepton_acquire_lock()
 {
-    if ! flock --timeout "${LEPTON_LOCK_TIMEOUT:-10}" "${LEPTON_LOCKFD}"; then
+    if ! lepton_try_acquire_lock; then
         lepton_lock_error "Cannot acquire $LEPTON_LOCK_PATH (timeout: ${LEPTON_LOCK_TIMEOUT:-10}s). Another Lepton command for this user may still be running. Wait for it to finish or check LEPTON_LOCK_TIMEOUT and filesystem locking support; retry without deleting an active lock file."
     fi
 }
@@ -275,6 +280,21 @@ case "${COMMAND}" in
         generate_app_launch_rc
         generate_zygote_launch_rc
 
+        # Arm outside Steam's process group before creating a game container.
+        # A killed launcher cannot cancel the guardian's locked shutdown/removal.
+        LEPTON_LIFECYCLE_RECORD=
+        LEPTON_LIFECYCLE_TOKEN=
+        if [[ "${STEAM_COMPAT_DATA_PATH:-}" == /* ]]; then
+            lifecycle_helper="${SCRIPT_DIR}/tools/lepton_lifecycle.py"
+            lifecycle_args=(--owner "$$" --context "$LEPTON_CONTEXT" --data "$STEAM_COMPAT_DATA_PATH"
+                            --prefix "${LEPTON_PREFIX_OWNED:-}" --logfile "${LEPTON_LOG_FILE:-}")
+            [[ -z "${LEPTON_KEEP_CONTEXT:-}" ]] || lifecycle_args+=(--keep-container)
+            if ! LEPTON_LIFECYCLE_RECORD="$(python3 -E "$lifecycle_helper" arm "${lifecycle_args[@]}")"; then
+                die 'Cannot arm independent container shutdown; launch refused before creating a container'
+            fi
+            LEPTON_LIFECYCLE_TOKEN="${LEPTON_LIFECYCLE_RECORD##*/}"
+            LEPTON_LIFECYCLE_TOKEN="${LEPTON_LIFECYCLE_TOKEN%.json}"
+        fi
         logcat_debug "pre-start-container"
         start_container
 
@@ -322,8 +342,14 @@ case "${COMMAND}" in
 
         function teardown()
         {
-            # Prevent double-signal handling
-            trap "" INT TERM ERR
+            # Steam may terminate the entire original process group, including
+            # grep/tee. Never depend on that pipeline during critical cleanup.
+            [[ "${LEPTON_TEARDOWN_STARTED:-0}" != 1 ]] || return 0
+            LEPTON_TEARDOWN_STARTED=1
+            trap "" INT TERM ERR PIPE HUP
+            if [[ -n "${LEPTON_LOG_FILE:-}" ]]; then
+                { exec >>"$LEPTON_LOG_FILE" 2>&1; } || true
+            fi
 
             # If something fails here, just keep trucking.
             set +e
@@ -331,7 +357,31 @@ case "${COMMAND}" in
 
             # Signals can enter teardown while wait_for_container has released
             # the lock. Serialize with manual stop and other launchers too.
-            lock_lepton
+            if [[ -n "${LEPTON_LIFECYCLE_RECORD:-}" ]]; then
+                println "Requesting independent shutdown and container removal: $LEPTON_LIFECYCLE_RECORD"
+                # Normal app-exit may arrive with this FD still locked. The
+                # independent owner must acquire it, so never wait while holding it.
+                unlock_lepton
+                timeout --foreground --kill-after=1s 10s python3 -E "$lifecycle_helper" request "$LEPTON_LIFECYCLE_RECORD" --wait 8
+                local LIFECYCLE_STATUS=$?
+                if (( LIFECYCLE_STATUS == 0 )); then
+                    println 'Independent shutdown completed; persistent profile retained'
+                else
+                    println "Shutdown is pending or failed (status $LIFECYCLE_STATUS); inspect $LEPTON_LIFECYCLE_RECORD.status and .log; profile retained" >&2
+                fi
+                if (( LIFECYCLE_STATUS != 0 )); then
+                    kill_descendants
+                    return 0
+                fi
+            fi
+            # Legacy/non-game path: never let a fatal lock function exit silently
+            # and never mutate lifecycle state without the lock.
+            local TEARDOWN_LOCK_WAIT="${LEPTON_LOCK_TIMEOUT:-10}"
+            [[ -z "${LEPTON_LIFECYCLE_RECORD:-}" ]] || TEARDOWN_LOCK_WAIT=1
+            if ! lepton_try_acquire_lock "$TEARDOWN_LOCK_WAIT"; then
+                println "ERROR: shutdown lock unavailable; container/prefix retained. Use leptron containers stop after the current lifecycle operation finishes" >&2
+                return 1
+            fi
 
             if strace_enabled; then
                 println "Copying strace log to $(logcat_debug_dir)"
@@ -360,11 +410,13 @@ case "${COMMAND}" in
             # Give the watcher a chance to remove only its own guest links
             # while the Android container is still running.
             stop_lepton_hotplug_watcher
-            kill_container "${LEPTON_CONTEXT}" --quiet
+            if [[ -z "${LEPTON_LIFECYCLE_RECORD:-}" ]]; then
+                kill_container "${LEPTON_CONTEXT}" --quiet
+            fi
             logcat_debug "killed"
 
             # Define `LEPTON_KEEP_CONTEXT` to avoid cleanup
-            if [[ -z "${LEPTON_KEEP_CONTEXT:-}" ]]; then
+            if [[ -z "${LEPTON_KEEP_CONTEXT:-}" && -z "${LEPTON_LIFECYCLE_RECORD:-}" ]]; then
                 cleanup_container
             fi
             remove_prefix
@@ -380,12 +432,16 @@ case "${COMMAND}" in
             [[ -z "$LOGCAT_CAPTURE_PID" ]] || wait "$LOGCAT_CAPTURE_PID"
             kill_descendants
 
-            trap "-" INT TERM ERR
         }
         function handle_signal()
         {
+            trap "" INT TERM PIPE HUP
+            if [[ -n "${LEPTON_LOG_FILE:-}" ]]; then
+                { exec >>"$LEPTON_LOG_FILE" 2>&1; } || true
+            fi
             println "Signal ${1} received, killing container..."
             teardown
+            exit 0
         }
 
         app_start_time="$EPOCHSECONDS"

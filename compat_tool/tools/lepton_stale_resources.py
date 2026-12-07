@@ -81,6 +81,22 @@ def clean(dry_run=False, yes=False):
             print('Removed stopped container ' + row['name'] + '; persistent Android profile kept')
 
 
+def remove_stopped(row):
+    """Remove one verified stopped container, while the caller holds launcher_lock.
+
+    Podman releases its own overlay mounts. Never force removal or touch profiles.
+    """
+    item = inspect_owned(row, missing_ok=True)
+    if item is not None:
+        if item.get('State', {}).get('Running') is not False:
+            raise ValueError('Android has not stopped; container and profile retained')
+        response = podman('rm', '--ignore', row['id'])
+        if response.returncode:
+            raise ValueError('Android stopped but container removal failed: ' + response.stderr.strip())
+    if podman('container', 'exists', row['id']).returncode != 1:
+        raise ValueError('Container removal not verified; profile retained')
+
+
 def eligible(name, data):
     import re
     # Debug/build containers carry lepton=true too. A game profile is required.

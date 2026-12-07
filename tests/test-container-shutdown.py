@@ -192,11 +192,11 @@ int main(int argc, char **argv) {
         cls.envpatch.stop()
         # Leave evidence/profile files on disk for inspection, never reset a store.
 
-    def create(self,launch):
+    def create(self,launch,extra_labels=(),profile=None,container_name=None):
         token=str(time.monotonic_ns())
-        name=('lepton-steamlaunch-' if launch=='steam' else 'lepton-shutdown-'+launch+'-')+token
-        data=self.work/('profile-'+token)/('compatdata/'+token if launch=='steam' else 'org.example.fixture')
-        data.mkdir(mode=0o700,parents=True)
+        name=container_name or ('lepton-steamlaunch-' if launch=='steam' else 'lepton-shutdown-'+launch+'-')+token
+        data=profile or self.work/('profile-'+token)/('compatdata/'+token if launch=='steam' else 'org.example.fixture')
+        data.mkdir(mode=0o700,parents=True,exist_ok=True)
         (data/'lepton-runtime-fingerprint').write_text('fixture-fingerprint')
         (data/'lepton-managed.json').write_text('{"schema_version":1}')
         (data/'save').write_text('persistent save')
@@ -204,7 +204,7 @@ int main(int argc, char **argv) {
                          '--security-opt','label=disable','--label','lepton=true',
                          '--label','STEAM_COMPAT_DATA_PATH='+str(data),
                          '--mount','type=bind,source='+str(data)+',destination=/profile',
-                         '--rootfs',str(self.rootfs),'/system/bin/init')
+                         *extra_labels,'--rootfs',str(self.rootfs),'/system/bin/init')
         identifier=result.stdout.strip();self.ids.append(identifier)
         row=dict(id=identifier,name=name,state='running',data=str(data))
         return row,data

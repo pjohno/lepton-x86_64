@@ -479,3 +479,30 @@ Android platform hashes. Packaged regressions, real Podman tests and archive
 preservation checks passed. Manual shutdown and abandoned stopped-container
 cleanup have subsequently passed Steam Deck testing; see
 [shutdown validation](compat_tool/container-recovery.md#validation).
+
+
+### Mandatory Steam lifecycle acceptance for v0.4.2
+
+A compatibility-entrypoint test is insufficient to approve automatic shutdown.
+Before merge or final release packaging, run the actual Steam client on Steam
+Deck in Gaming Mode and Desktop Mode. For both Metrolist (background services)
+and 2048, repeat launch → normal Steam exit → relaunch at least three times,
+then repeat with Steam's **Stop Game** action. Also check standalone execution,
+manual `leptron containers stop`, abandoned stopped-container cleanup, and
+confirmation-based recovery from an existing running session.
+
+For every exit, separately verify Android is no longer running **and** the exact
+container has been removed. `exited` alone does not satisfy automatic cleanup
+acceptance. Confirm that Podman responds immediately and that settings/saves,
+shared files, receipts, ownership and runtime fingerprints survive relaunch.
+Recovery must distinguish an active launcher, an abandoned running container,
+an exited container and an unknown state; cancellation must leave the previous
+session alone. A failed shutdown must refuse the second launch with recovery
+instructions. Do not reset data to make a test pass.
+
+User acceptance has confirmed exited-container retention in both v0.4.1 and
+v0.4.2; record that as inherited behaviour. A still-running container that blocks
+relaunch is a separate failure. Beta.3 manual stop and stopped-container cleanup
+passed Steam Deck testing, but its automatic Steam exit was not reliable. The
+beta.4 guardian/recovery correction requires fresh actual-client acceptance;
+local signal, service and Podman tests do not substitute for these checks.

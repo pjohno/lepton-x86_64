@@ -13,6 +13,8 @@ printf '#!/bin/sh\n[ "$1" = unshare ] || exit 1\nshift\n[ "$1" = cat ] || exit 1
 chmod +x "$workflow_runtime/bin/podman"
 export PATH="$workflow_runtime/bin:$PATH"
 bash "$repo/tests/test-shell-assertions.sh"
+python3 -B "$repo/tests/test-session-recovery.py" -v
+python3 -B "$repo/tests/test-signal-teardown.py" -v
 python3 -B "$repo/tests/test-container-shutdown.py" -v
 python3 -B "$repo/tests/test-v042.py" -v
 python3 -B "$repo/tests/test-compat-maintenance.py" -v

@@ -25,7 +25,18 @@ fail() { echo "FAIL: $*" >&2; [[ ! -f "$work/out" ]] || sed 's/^/  | /' "$work/o
 tool="$work/tool"
 mkdir -p "$tool" "$work/bin" "$work/apks"
 cp -r "$repo/compat_tool/lepton" "$repo/compat_tool/liblepton" "$tool/"
-mkdir -p "$tool/liblepton/apk_extractor/bin"
+mkdir -p "$tool/liblepton/apk_extractor/bin" "$tool/tools"
+# Lifecycle ownership is tested with real services/containers in the dedicated
+# signal suite. This fixture substitutes the entire container lifecycle.
+cat > "$tool/tools/lepton_lifecycle.py" <<'PYHELPER'
+import os,sys
+from pathlib import Path
+work=Path(os.environ['STUB_DIR'])
+if sys.argv[1]=='arm':
+ print(work/'fixture-record.json')
+elif not os.environ.get('STUB_RETAIN_CONTAINER'):
+ (work/'exists-status').write_text('1')
+PYHELPER
 # The APK reader records the prefix it was run under and can block, so a
 # signal arrives while the launcher is still in early startup.
 cat > "$tool/liblepton/apk_extractor/bin/apk-info-extractor" <<'EOF'
