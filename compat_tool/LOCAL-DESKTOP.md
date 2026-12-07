@@ -291,6 +291,59 @@ fix, closing the full-UI window logs `ActivityManager: Killing <pid>:<game>...:
 remove task` and `LeptonProcessObserver: Process died`, then the launcher's
 normal teardown runs.
 
+## Clipboard
+
+From v0.5.0 images, plain text copied on the desktop can be pasted into the
+Android app, and text copied in the Android app can be pasted on the desktop.
+This uses Valve Lepton's clipboard change (3610e7f): the hwcomposer passes the
+Wayland selection to Android's clipboard service (framework patches 0029 and
+0030, hardware submodule `cee3709`). Only text is synchronised; images, files
+and other content stay on their own side.
+
+Known limitations:
+
+- **Direct Wayland only.** Synchronisation works when the game window goes
+  straight to the desktop (the local-desktop route on GNOME or KDE Plasma).
+  It does not work through Gamescope: copy and paste work inside Android and
+  inside the desktop, but not between them. This includes Steam Deck Desktop
+  Mode, which runs games through Gamescope, and is expected in Gaming Mode.
+- **Text copied before the game starts may not paste the first time.** Android
+  reliably receives desktop text that is copied while the game is running. Copy
+  it again once the game window is open.
+- **Everything Android copies reaches the desktop clipboard,** including text
+  that an app marks as sensitive (for example a password copied from an Android
+  password manager). Desktop clipboard managers such as Klipper may keep it in
+  their history. There is no way to turn synchronisation off yet.
+- **The desktop clipboard is shared.** Desktop text is offered only to the
+  Android app that has focus (or the keyboard), after Android's own clipboard
+  checks. All running Lepton games share the same desktop clipboard, so text
+  copied in one game can be pasted into another. When a game closes, text it
+  copied stays on the desktop only if a clipboard manager kept it.
+- **Paste with the keyboard or the app's own menu.** Valve's change that always
+  shows the touch copy/paste toolbar is not included. With a mouse, use
+  Ctrl+C/Ctrl+V or the app's context menu.
+
+### Clipboard validation record
+
+On 2026-12-07 the `v0.5.0-clipboard-1` bundle (images from `c1028af`, built
+incrementally from the v0.5.0 checkout) was checked against the v0.5.0
+baseline bundle that the user had validated on the Steam Deck that day:
+
+- **Translator payload:** byte-identical to the v0.5.0 baseline (`SHA256SUMS`
+  `4a356f43…`, 65 files).
+- **AMD (RX 6700 XT), Intel (UHD 630) and Steam Deck:** the seven Leptronator
+  fixtures (ARM64 and x86_64 smoke, CPU checks, Go probe, GLES ARM64 and x86_64,
+  Vulkan ARM64) passed on each, with host binfmt unchanged and no NDK
+  translation loaded.
+- **Clipboard probe** (`tests/runtime/clipboard-probe`, nested KWin): Android to
+  desktop and desktop to Android passed on AMD and Intel; the baseline images
+  failed both. Text copied before the container started was not seen.
+- **Intel Fedora KDE, real app:** the user confirmed copy and paste in both
+  directions.
+- **Steam Deck Desktop Mode (through Gamescope), Bluetooth keyboard and
+  mouse:** Android to Android and desktop to desktop worked; neither direction
+  between them did, as described above.
+
 ## Launcher-only Fedora deployment
 
 For the existing test installation, verify the 2048 shortcut's selected tool

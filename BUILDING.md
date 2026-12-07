@@ -672,6 +672,14 @@ bash image-14/scripts/build-leptronator-x86_64.sh --execute
 bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --bundle-id base-YYYYMMDD
 ```
 
+**Required once after the clipboard change (`c1028af`).** It moves the
+`image-14/android_hardware_waydroid` submodule to `cee3709`, adds framework
+patches 0029 and 0030 and changes build/soong patch 0003. Every checkout
+prepared before it, including the release build machine, needs
+`git submodule update image-14/android_hardware_waydroid` in the repository and
+then `--reset` before its next image build. An old checkout would otherwise
+build images without the clipboard framework changes.
+
 `--reset` returns the two translator projects to the Android manifest's
 revisions. The translator step checks out the pinned commits again and
 recompiles only what changed.

@@ -445,6 +445,11 @@ Compatibility varies from game to game: see the [tested games](GAMES.md).
   ([details](INSTALL-STEAM-DECK.md#game-data-between-launches)).
 - **Hardware video decoding** (`LEPTON_VIDEO_HWACCEL=true`) is experimental
   and tested with VLC; HDR is shown as SDR.
+- **Clipboard** (v0.5.0 images): text only, and only on direct Wayland
+  desktops, not through Gamescope (Steam Deck). Text copied before a game starts
+  may need copying again. Everything Android copies, including text marked
+  sensitive, reaches the shared desktop clipboard
+  ([details](compat_tool/LOCAL-DESKTOP.md#clipboard)).
 
 ## Documentation
 
