@@ -1378,10 +1378,13 @@ function determine_app()
         fi
     fi
 
-    if is_context_live; then
-        export LEPTON_PREFIX="$(podman inspect -f '{{ index .Config.Labels "PREFIX" }}' "lepton-${LEPTON_CONTEXT}" 2>/dev/null || true)"
-    elif [[ "${IS_START}" == "true" ]]; then
+    # A replacement launch must never borrow the old session's temporary
+    # resources: confirmed recovery lets its launcher/guardian remove them.
+    # Retain any prefix already allocated for this invocation's APK preparation.
+    if [[ "${IS_START}" == "true" ]]; then
         create_prefix
+    elif is_context_live; then
+        export LEPTON_PREFIX="$(podman inspect -f '{{ index .Config.Labels "PREFIX" }}' "lepton-${LEPTON_CONTEXT}" 2>/dev/null || true)"
     fi
 }
 
