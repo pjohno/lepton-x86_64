@@ -15,9 +15,13 @@ BIN="$TMP/bin"
 mkdir -p "$FAKE/image-14/scripts/internal" "$FAKE/image-14/scripts/lib" "$FAKE/compat_tool/liblepton/apk_extractor" \
     "$OUTPUT/rootfs" "$OUTPUT/native-bridge-research/test-rootfs" "$BIN"
 cp "$DEPLOY" "$FAKE/image-14/scripts/internal/"
+cp "$REPO/image-14/scripts/internal/package-host-tools.py" "$FAKE/image-14/scripts/internal/"
+cp "$REPO/image-14/scripts/lib/host-tools.json" "$FAKE/image-14/scripts/lib/"
 cp "$REPO/image-14/scripts/lib/workspace.sh" "$FAKE/image-14/scripts/lib/"
 mkdir -p "$FAKE/compat_tool/liblepton/ndk_auxv"
 cp "$REPO/compat_tool/liblepton/ndk_auxv/"{build.sh,validate.sh,ndk_auxv.c} "$FAKE/compat_tool/liblepton/ndk_auxv/"
+# Carry the actual host tools through the real stage rsync path.
+rsync -a --exclude=__pycache__/ "$REPO/compat_tool/tools/" "$FAKE/compat_tool/tools/"
 : > "$FAKE/compat_tool/lepton"
 : > "$FAKE/compat_tool/liblepton/apk_extractor/Makefile"
 printf 'LEPTON_OUTPUT_DIR=%q\n' "$OUTPUT" > "$FAKE/.build-env"
@@ -107,6 +111,8 @@ expect_fail --check --rootfs-source "$STAGED" --stage-dir "$OUTPUT/bridge-stage"
 
 # Default execution still uses the standard rootfs and fresh separate stage.
 run --execute --stage-dir "$OUTPUT/standard-stage" > /dev/null
+"${PACKAGED_PYTHON:-python3}" -I -B "$REPO/tests/fixtures/check-packaged-host.py" "$OUTPUT/standard-stage" "$REPO"
+
 cmp "$NORMAL/system/build.prop" "$OUTPUT/standard-stage/compat_tool/images/rootfs/system/build.prop"
 base_shim="$OUTPUT/standard-stage/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
 bash "$REPO/compat_tool/liblepton/ndk_auxv/validate.sh" "$base_shim"
