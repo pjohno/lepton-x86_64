@@ -137,3 +137,69 @@ container shutdown and abandoned stopped-container cleanup. These are additional
 hardware results; they do not extend the earlier Intel entrypoint tests into a
 claim of automated Steam client UI coverage. Stopped-container cleanup retains
 persistent app data and remains separate from profile deletion.
+
+
+## Steam exit and launch recovery (beta.4 acceptance candidate)
+
+Subsequent Steam acceptance found two distinct outcomes: Intel could leave an
+`exited` container, while Deck Gaming Mode could leave Android running after
+Steam reported exit. Further Deck comparison reproduced exited-container
+retention with both v0.4.1 and v0.4.2. That retention is inherited behaviour; it
+must not be confused with a running-container leak or with completed removal.
+
+A local controlled signal comparison reproduced a SIGPIPE exit in both the
+v0.4.1 and beta.3 launcher/logger code: a later group termination killed the
+logging pipeline after the first SIGTERM reached the handler. The next write
+could terminate the launcher before cleanup. Beta.3 also added a fatal global
+lock acquisition in teardown, providing another early-exit path. The Deck log
+alone does not establish which path occurred, or Steam's exact kill interval.
+Local real-Android Metrolist testing with v0.4.1 also retained an exited
+container under the controlled signal sequence. Actual Steam UI comparisons
+remain necessary.
+
+The correction arms a per-launch user service before creating the Android
+container. It watches the original launcher's process identity and accepts its
+shutdown request, so terminating the Steam-facing process group cannot cancel
+cleanup. A unique label binds it to that launch; it uses central stop and the
+same global/per-container locks, then verifies non-forced container removal.
+It cannot act on a replacement launch. Lock contention is retried within a
+bounded recovery window; failure records an explicit diagnostic and retains
+profiles instead of bypassing locks. No Android artifacts or fingerprint
+inputs change. An unavailable guardian refuses launch before container creation.
+
+Shutdown messages append directly to the launcher log rather than depending
+on the Gamescope console pipeline. Per-launch status and logs are under
+`${XDG_RUNTIME_DIR:-$HOME/.lepton-runtime}/lepton-lifecycle/`; the launcher log
+prints the exact record path. `done` means Android stopped and removal was
+verified, unless `LEPTON_KEEP_CONTEXT` explicitly requested container retention.
+A `failed` status needs investigation or confirmed manual stop; it never
+justifies resetting profiles. The active user service is named
+`lepton-lifecycle-<record-name>` and can also be inspected with `systemctl --user`.
+
+### Recovering when a previous session blocks launch
+
+The launch check distinguishes a verified active launcher, an abandoned running
+container, a stopped/exited container and an unknown or unverified state. An
+abandoned Android instance may still be playing audio or holding unsaved state;
+it is never stopped automatically just because its launcher has exited.
+
+Where the existing Zenity/KDialog interface is available, choose **View diagnostic
+details**, **Stop previous session and relaunch**, or **Cancel**. Stopping requires
+a separate explicit confirmation for that exact session, including genuinely
+active applications. Recovery releases the launch lock before prompting and
+uses `leptron containers stop`'s central implementation. It waits for the verified
+old launcher to finish, removes only its positively identified stopped container,
+then rechecks availability before normal fingerprint/ownership validation.
+Cancellation leaves the session running. Unknown ownership/state, a replacement
+container, failed shutdown or an owner still closing refuses a second instance.
+
+Inside the existing Gaming Mode bridge, the dialog uses the nested game display,
+so recovery can be offered without switching desktops. This presentation still
+requires actual Steam Deck acceptance. Without a usable dialog, the error names
+the application/container and prints the exact `leptron containers stop NAME`
+command and **Leptron: Manage Games → Running games and containers → Stop** route.
+Exited containers follow existing verified lifecycle cleanup; no profile reset
+or deletion is used for recovery.
+
+Repeated actual Gaming Mode launch/exit/relaunch cycles are a mandatory release
+gate. See [the acceptance checklist](../RELEASING.md#mandatory-steam-lifecycle-acceptance-for-v042).

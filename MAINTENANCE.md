@@ -218,3 +218,12 @@ or runtime fingerprint inputs. Manual container shutdown and cleanup of
 abandoned stopped containers have also been successfully tested on Steam Deck.
 Use `leptron containers clean --dry-run` to review cleanup before confirming;
 this removes eligible stopped containers while retaining persistent app data.
+
+
+Steam exit acceptance subsequently identified inherited exited-container
+retention and a separate running-container leak. Beta.4 adds an independent
+per-launch shutdown guardian and confirmed recovery of an existing session;
+[recovery and diagnostics](compat_tool/container-recovery.md#steam-exit-and-launch-recovery-beta4-acceptance-candidate)
+explain the distinction. A running session always requires confirmation before
+stop/relaunch; unknown state blocks launch. Actual Gaming Mode cycles remain a
+[mandatory release check](RELEASING.md#mandatory-steam-lifecycle-acceptance-for-v042).

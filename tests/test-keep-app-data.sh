@@ -47,7 +47,7 @@ get_app_mount_dir() { extract_app_mount_dir; }
 kill_container() { :; }
 findmnt() { if [[ "${MOUNTED:-no}" == yes ]]; then echo "$work overlay upperdir=$baked"; fi; }
 timeout() { while [[ "$1" == --* ]]; do shift; done; shift; "$@"; }
-lock_lepton() { :; }
+lepton_try_acquire_lock() { :; }
 podman() {
     echo "$*" >> "$work/podman.log"
     case "$1 ${2:-}" in

@@ -15,7 +15,7 @@ println() { printf '%s\n' "$*" >> "$TEST_DIR/teardown.log"; }
 strace_enabled() { return 1; }
 ndk_note_early_exit() { :; }
 uninherit_lepton_lock() { :; }
-lock_lepton() { touch "$TEST_DIR/teardown-lock"; }
+lepton_try_acquire_lock() { touch "$TEST_DIR/teardown-lock"; }
 logcat_debug_dir() { echo "$TEST_DIR/logcat"; }
 dump_logcat() {
     # Synchronous capture here would deadlock before reaching kill_container.

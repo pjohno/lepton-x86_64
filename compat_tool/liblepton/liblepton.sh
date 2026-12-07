@@ -422,8 +422,29 @@ function setup_container()
     if ! is_sysbake; then
         lepton_library_resolve
     fi
-    if lepton_managed_app && is_context_live; then
-        die "Managed profile is already running"
+    if ! is_sysbake && [[ "${STEAM_COMPAT_DATA_PATH:-}" == /* ]]; then
+        local RECOVERY_HELPER="${LEPTON_DIR}/../tools/lepton_session_recovery.py" RECOVERY_STATUS=0
+        local -a RECOVERY_ARGS=(--name "lepton-${LEPTON_CONTEXT}" --data "$STEAM_COMPAT_DATA_PATH"
+                               --application-directory "${LEPTON_MANAGED_APP:-}" --package "$(get_app_id)")
+        python3 -E "$RECOVERY_HELPER" "${RECOVERY_ARGS[@]}" --check || RECOVERY_STATUS=$?
+        if (( RECOVERY_STATUS == 10 )); then
+            # Never hold the global lifecycle lock while asking the player or
+            # while central stop waits for the old launcher to finish teardown.
+            unlock_lepton
+            RECOVERY_STATUS=0
+            python3 -E "$RECOVERY_HELPER" "${RECOVERY_ARGS[@]}" || RECOVERY_STATUS=$?
+            lock_lepton
+            if (( RECOVERY_STATUS == 2 )); then
+                println 'Recovery cancelled; previous session and app data kept'
+                exit 0
+            fi
+            (( RECOVERY_STATUS == 0 )) || die 'Managed profile is already running or recovery was cancelled; no second instance started'
+            RECOVERY_STATUS=0
+            python3 -E "$RECOVERY_HELPER" "${RECOVERY_ARGS[@]}" --check || RECOVERY_STATUS=$?
+        fi
+        (( RECOVERY_STATUS == 0 )) || die "Profile availability could not be verified; no second instance started. Run: leptron containers stop lepton-${LEPTON_CONTEXT}; or use Leptron: Manage Games → Running games and containers"
+    elif lepton_managed_app && is_context_live; then
+        die "Managed profile is already running. Run: leptron containers stop lepton-${LEPTON_CONTEXT}; or use Leptron: Manage Games → Running games and containers"
     fi
     check_kept_app_data || die "Profile safety check failed; existing data preserved"
     cleanup_container
@@ -509,6 +530,7 @@ function start_container()
             "${PODMAN_CMDLINE[@]}" \
             --label lepton=true \
             --label lepton_pid="$$" \
+            --label lepton_lifecycle_token="${LEPTON_LIFECYCLE_TOKEN:-}" \
             --label gdb_port=$(gdb_port) \
             --label lldb_port=$(lldb_port) \
             --label adb_port=$(adb_port) \
@@ -548,6 +570,7 @@ function start_container()
     WAIT_FILE_PID="$!"
 
     (
+        uninherit_lepton_lock
         while [[ -z "$(podman_attach pidof logd)" ]]; do
             sleep 1
         done
@@ -560,6 +583,7 @@ function start_container()
     START_WORKAROUND_PID="$!"
 
     (
+        uninherit_lepton_lock
         while [[ -z "$(podman_attach pidof logd)" ]]; do
             sleep 1
         done
@@ -663,8 +687,11 @@ function wait_for_container()
         wait "${WAIT_PID}" 2>/dev/null >/dev/null
     fi
 
-    # After the container has stopped, grab the lock
-    lock_lepton
+    # A guardian owns lifecycle mutations for current game launches. Let it
+    # acquire the lock; legacy launchers retain the original acquisition path.
+    if [[ -z "${LEPTON_LIFECYCLE_RECORD:-}" ]]; then
+        lock_lepton
+    fi
 
     println "Exited!"
 }
