@@ -121,7 +121,7 @@ function lepton_version()
 
 function lepton_rootfs_version()
 {
-    cat $(dirname "${LEPTON_DIR}")/images/version.txt 2>/dev/null ||
+    cat "$(dirname "${LEPTON_DIR}")/images/version.txt" 2>/dev/null ||
     echo "<unknown version>"
 }
 
