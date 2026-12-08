@@ -47,10 +47,13 @@ printf 'QAAAAstale\n' >> "$(adb_keys_file)"
 rm "$HOME/.android/adbkey.pub"
 write_adb_keys_file >/dev/null
 ! grep -q 'stale\|user-key' "$(adb_keys_file)" || fail "keys carried over between launches"
-# Without an adb client there is no Lepton key and a warning, never a failure.
+# Without an adb client there is no Lepton key, no failure and no launch noise
+# (Steam launches never use adb); the adb install route warns instead.
 HOME="$work/home2" ADB="$work/missing-adb"
 out="$(write_adb_keys_file)"
-[[ ! -s "$(adb_keys_file)" && "$out" == *WARNING* ]] || fail "missing adb client not handled: $out"
+[[ ! -s "$(adb_keys_file)" && -z "$out" ]] || fail "missing adb client not handled: $out"
+grep -A4 'export ADB_VENDOR_KEYS=' "$repo/compat_tool/liblepton/liblepton.sh" | grep -q 'adbd will refuse this installation' \
+    || fail "adb install route does not warn about a missing key"
 
 # The mount is read-only, at a path adbd reads, and not for sysbake.
 mounting="$repo/compat_tool/liblepton/mounting.sh"

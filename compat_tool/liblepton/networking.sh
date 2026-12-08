@@ -125,11 +125,10 @@ function write_adb_keys_file()
 {
     local FILE="$(adb_keys_file)" PUB
     : > "${FILE}"
+    # Without an adb client there is no key; the adb install route reports it.
     if ensure_lepton_adb_key; then
         cat -- "$(lepton_adb_key).pub" >> "${FILE}"
         printf '\n' >> "${FILE}"
-    else
-        println "WARNING: no adb client to create Lepton's adb key; the launcher cannot install apps over adb"
     fi
     PUB="${HOME}/.android/adbkey.pub"
     if [[ -r "${PUB}" ]]; then

@@ -923,6 +923,9 @@ function install_app()
         local INSTALL_TIMEOUT="${LEPTON_APP_INSTALL_TIMEOUT:-600}"
         # adbd only accepts known keys; the server reads this when it starts.
         export ADB_VENDOR_KEYS="$(lepton_adb_key)"
+        if [[ ! -s "${ADB_VENDOR_KEYS}" ]]; then
+            println "WARNING: no adb client (LEPTON_ADB) was found at launch to create Lepton's adb key; adbd will refuse this installation"
+        fi
         # user-build images leave adbd off; start it for this installation.
         podman_attach --no-term /system/bin/sh -c \
             '[ "$(getprop init.svc.adbd)" = running ] || setprop sys.usb.config adb' 2>/dev/null || true
