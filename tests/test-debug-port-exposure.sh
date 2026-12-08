@@ -98,4 +98,10 @@ mdns_block="$(sed -n '/Advertising adbd over mDNS is opt-in/,/^    fi$/p' "$repo
 [[ "$mdns_block" == *'debug_ports_exposure)" != lan'* ]] || fail "mDNS publication does not require lan exposure"
 grep -q -- '--label port_offset=' "$repo/compat_tool/liblepton/liblepton.sh" || fail "container lacks the port_offset label"
 
+# The launcher's adb session must address the device by the serial it connected with.
+lib="$repo/compat_tool/liblepton/liblepton.sh"
+connect_hosts="$(grep -o 'connect [a-z0-9.]*:"${ADB_PORT}"' "$lib" | sed 's/connect \(.*\):.*/\1/' | sort -u)"
+serial_hosts="$(grep -o -- '-s "*[a-z0-9.]*:"*${ADB_PORT}' "$lib" | sed 's/-s "*\(.*\):.*/\1/' | sort -u)"
+[[ -n "$connect_hosts" && "$connect_hosts" == "$serial_hosts" ]] || fail "adb connect host ($connect_hosts) differs from device serial host ($serial_hosts)"
+
 echo 'PASS: debug ports are loopback-only by default; lan exposure and mDNS are opt-in'

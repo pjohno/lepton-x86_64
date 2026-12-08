@@ -923,7 +923,7 @@ function install_app()
         local INSTALL_TIMEOUT="${LEPTON_APP_INSTALL_TIMEOUT:-600}"
         # Kill first to remove old connections
         "$ADB" -P "${TEMP_PORT}" kill-server 2>/dev/null
-        "$ADB" -P "${TEMP_PORT}" connect 127.0.0.1:"${ADB_PORT}" >/dev/null 2>/dev/null
+        "$ADB" -P "${TEMP_PORT}" connect localhost:"${ADB_PORT}" >/dev/null 2>/dev/null
         if ! timeout "${INSTALL_TIMEOUT}" "$ADB" -P "${TEMP_PORT}" -s "localhost:${ADB_PORT}" wait-for-device; then
             println "Device did not become available, installation will likely fail!"
         fi
