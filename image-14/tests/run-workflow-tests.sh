@@ -87,6 +87,7 @@ python3 -B "$repo/tests/runtime/test-framework-patches.py" -v
 python3 -B "$repo/tests/runtime/test-google-services.py" -v
 bash "$repo/tests/runtime/test-network-sysctls.sh"
 bash "$repo/tests/runtime/test-runtime-properties.sh"
+bash "$repo/tests/runtime/test-run-apk-session.sh"
 python3 -B "$repo/tests/runtime/test-video-vaapi-config.py" -v
 python3 -B "$repo/tests/runtime/test-local-display.py" -v
 python3 -B "$repo/tests/runtime/test-hwc-window-close.py" -v
