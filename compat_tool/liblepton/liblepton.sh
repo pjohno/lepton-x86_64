@@ -575,7 +575,7 @@ function start_container()
             sleep 1
         done
         # Check if CryptKeeper failed to start (bug!)
-        logcat_container "${CONTEXT}" | grep --line-buffered "Killing.*CryptKeeper.*start timeout" |
+        logcat_container "${CONTEXT}" | grep -a --line-buffered "Killing.*CryptKeeper.*start timeout" |
             while IFS= read -r line; do
                 podman_attach am start -n com.android.settings/.CryptKeeper
             done
@@ -588,7 +588,7 @@ function start_container()
             sleep 1
         done
         # Check if a service failed to start (bug!)
-        logcat_container "${CONTEXT}" | grep --line-buffered "Forcing bringing down service" |
+        logcat_container "${CONTEXT}" | grep -a --line-buffered "Forcing bringing down service" |
             while IFS= read -r line; do
                 FAILED_SERVICE="$(printf '%s\n' "$line" |
                     grep -o 'ServiceRecord{[^}]*}' |
@@ -753,12 +753,18 @@ function podman_attach_no_context_check()
         /vendor/xbin
     )
 
-    # --no-term prevents extra \r to be appended to the output
-    if [[ "$1" == "--no-term" ]]; then
+    # --no-term prevents extra \r to be appended to the output.
+    # Allocate a terminal only for an interactive caller. Launches from Steam,
+    # scripts and background jobs have none. On some hosts (seen with Podman
+    # 5.8) such an exec's terminal is hung up at once: Podman returns 255,
+    # set -e silently ends the launcher and its guardian then stops Android.
+    if [[ "${1:-}" == "--no-term" ]]; then
         TERM_ARGS="-i"
         shift
-    else
+    elif [[ -t 0 && -t 1 ]]; then
         TERM_ARGS="-it"
+    else
+        TERM_ARGS="-i"
     fi
 
     function join_by { local IFS="$1"; shift; println "$*"; }
