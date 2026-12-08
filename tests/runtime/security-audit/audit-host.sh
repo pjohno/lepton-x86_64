@@ -54,11 +54,12 @@ ADB="$STAGE/tools/platform-tools/adb"
 if [[ "$adbp" =~ ^[0-9]+$ && -x "$ADB" ]]; then
     srv=$((adbp + 10000))
     {
-        echo "== adb connect 127.0.0.1:$adbp"
-        timeout 20 "$ADB" -P "$srv" connect "127.0.0.1:$adbp" 2>&1
-        sleep 2
+        # As the launcher's install session does: connect and address localhost.
+        echo "== adb connect localhost:$adbp"
+        timeout 20 "$ADB" -P "$srv" connect "localhost:$adbp" 2>&1
+        timeout 30 "$ADB" -P "$srv" -s "localhost:$adbp" wait-for-device 2>&1
         timeout 10 "$ADB" -P "$srv" devices -l 2>&1
-        timeout 15 "$ADB" -P "$srv" -s "127.0.0.1:$adbp" shell id 2>&1
+        timeout 15 "$ADB" -P "$srv" -s "localhost:$adbp" shell id 2>&1
         timeout 10 "$ADB" -P "$srv" kill-server 2>&1
     } > "$OUT/adb-client.txt" 2>&1 || true
 fi
