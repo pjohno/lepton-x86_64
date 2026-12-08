@@ -69,6 +69,15 @@ if [[ "$adbp" =~ ^[0-9]+$ && -x "$ADB" ]]; then
     # The launcher's key, from the isolated home run-apk gives the launcher.
     key="$work/home/.local/share/lepton/adb/adbkey"
     mkdir -p "$OUT/nokey-home" "$OUT/key-home"
+    # user builds leave adbd off; start it exactly as the launcher's adb install does.
+    {
+        echo "== before"
+        "$P" exec "$c" /system/bin/sh -c 'for p in ro.build.type ro.debuggable init.svc.adbd sys.usb.config persist.sys.usb.config; do echo "$p=$(getprop $p)"; done' 2>&1
+        "$P" exec "$c" /system/bin/sh -c '[ "$(getprop init.svc.adbd)" = running ] || setprop sys.usb.config adb' 2>&1
+        sleep 3
+        echo "== after the launcher's on-demand start"
+        "$P" exec "$c" /system/bin/sh -c 'for p in init.svc.adbd sys.usb.config; do echo "$p=$(getprop $p)"; done' 2>&1
+    } > "$OUT/adb-on-demand.txt" 2>&1 || true
     {
         echo "== /adb_keys in the container"
         "$P" exec "$c" /system/bin/sh -c 'ls -l /adb_keys /data/misc/adb 2>&1; wc -l < /adb_keys' 2>&1
@@ -89,6 +98,8 @@ if [[ "$adbp" =~ ^[0-9]+$ && -x "$ADB" ]]; then
         timeout 30 "$ADB" -P "$srv" -s "localhost:$adbp" wait-for-device 2>&1
         timeout 10 "$ADB" -P "$srv" devices -l 2>&1
         timeout 15 "$ADB" -P "$srv" -s "localhost:$adbp" shell id 2>&1
+        echo "== adb root (refused on production builds)"
+        timeout 15 "$ADB" -P "$srv" -s "localhost:$adbp" root 2>&1
         timeout 10 "$ADB" -P "$srv" kill-server 2>&1
     } > "$OUT/adb-client.txt" 2>&1 || true
 fi
