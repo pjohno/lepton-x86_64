@@ -68,6 +68,7 @@ if [[ "$adbp" =~ ^[0-9]+$ && -x "$ADB" ]]; then
     srv=$((adbp + 10000))
     # The launcher's key, from the isolated home run-apk gives the launcher.
     key="$work/home/.local/share/lepton/adb/adbkey"
+    mkdir -p "$OUT/nokey-home" "$OUT/key-home"
     {
         echo "== /adb_keys in the container"
         "$P" exec "$c" /system/bin/sh -c 'ls -l /adb_keys /data/misc/adb 2>&1; wc -l < /adb_keys' 2>&1
