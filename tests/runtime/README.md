@@ -290,3 +290,28 @@ Codec2 service. With hardware decoding off, every media process shows 0 ns
 during the probe. `sample-video-engine.sh` samples the counters and CPU of the
 media processes during a run and totals them (`--summary`); see
 `image-14/docs/video-vaapi.md` for the full validation procedure.
+
+## Security probe and audit
+
+`security-probe/` is an ordinary app (only the INTERNET permission) that
+reports, one logcat line each, what an app can reach in the container: its
+kernel uid and capabilities, other apps' data, `/data/system`, system
+partitions, system properties, `su`, host-mounted directories (writable or
+not), device nodes, kernel debug filesystems, other processes, and whether
+adbd answers without authentication. `build.sh AOSP_DIR OUT_APK` builds it
+from a prepared checkout's prebuilts; `run.sh STAGE PROBE_APK OUT [run-apk
+options]` runs it through `run-apk.sh` and writes `OUT/secprobe.txt` (EXPOSED,
+BLOCKED or INFO per check; OK/FAIL for the external-storage check that must
+keep working). It writes and removes one file in each host directory it can
+write, so run it only through `run-apk.sh`'s isolated test homes. On hosts
+where the stage lies under `/mnt` or `/var/tmp`, Android's own mounts hide
+the test home from apps; use a stage under `/home` to see host mounts.
+
+`security-audit/audit-host.sh STAGE APK OUT [run-apk options]` records the
+container configuration from the host and, as container root, the build
+properties, identity, mounts, listeners and device nodes
+(`audit-inside.sh`), which bind-mounted host directories root can write, the
+debug ports' reachability on loopback and the LAN address, and adb with and
+without the launcher's key. Add `--default-network` to keep the launcher's
+port forwarding and `--network-sysctls` where Android needs it for an IPv4
+address.
