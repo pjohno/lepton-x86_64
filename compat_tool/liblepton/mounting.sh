@@ -668,7 +668,7 @@ function lepton_steam_mount_mode()
 function setup_mounts()
 {
     lepton_steam_mount_mode >/dev/null ||
-        die "LEPTON_STEAM_MOUNTS must be ro or rw, not '${LEPTON_STEAM_MOUNTS}'"
+        die "LEPTON_STEAM_MOUNTS must be ro or rw, not '${LEPTON_STEAM_MOUNTS:-}'"
     mkdir -p "$(data_mount_path)"
     mkdir -p "$(data_mount_path)/steam_app"
 

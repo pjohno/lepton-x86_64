@@ -17,7 +17,7 @@ for fn in lepton_android_hides podman_cmdline podman_mount_entry podman_mount_en
           lepton_shared_name_ok lepton_shared_folder_ok lepton_shared_host_ok \
           remove_empty_android_folder share_host_folder lepton_shared_link_is_ours \
           lepton_shared_default_word lepton_tell_player_shared lepton_shared_custom_names \
-          setup_shared_folders setup_mounts; do
+          setup_shared_folders lepton_steam_mount_mode setup_mounts; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/mounting.sh")"
     declare -F "$fn" > /dev/null || { echo "FAIL: $fn not found"; exit 1; }
 done
@@ -57,7 +57,7 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME
 mkdir -p "$HOME/Documents" "$HOME/Downloads" "$HOME/Videos" "$HOME/Music" "$HOME/Pictures" \
          "$HOME/.steam" "$work/tool/liblepton"
 # Globals setup_mounts reads. No rootfs_overlay next to LEPTON_DIR.
-export LEPTON_DIR="$work/tool/liblepton" BAKED_SYSTEM_DATA_DIR="$work/sysbake" LEPTON_DATA_DIR="$work/contexts"
+export LEPTON_DIR="$work/tool/liblepton" BAKED_SYSTEM_DATA_DIR="$work/sysbake" LEPTON_DATA_DIR="$work/contexts" LEPTON_CONTEXT=test
 steam="$work/steam"
 mkdir -p "$steam"
 
@@ -101,8 +101,14 @@ all_defaults_shared || fail "default folders not all shared"
 for d in Documents Downloads Videos Music Pictures; do ! mounted "$HOME/$d" || fail "$d also mounted at its host path"; done
 ! grep -q 'Shared folder' "$work/messages" || fail "default launch not quiet"
 link_is "$ext" "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media/0" || fail "media/0 link"
-# Inside a mounted library: no extra mount for external.
-! mounted "$ext" || fail "external mounted twice for a Steam profile"
+# Inside a read-only Steam library (the default): external alone is mounted rw
+# over it, once. With LEPTON_STEAM_MOUNTS=rw the library mount covers it.
+[[ "$(grep -cxF -- "type=bind,source=$ext,destination=$ext,rw" "$work/mounts")" == 1 ]] ||
+    fail "external not mounted rw once over the read-only library"
+mounted_at "$steam" "$steam" ro || fail "Steam library not mounted read-only"
+LEPTON_STEAM_MOUNTS=rw assert_status 0 run_mounts
+! mounted "$ext" || fail "external mounted twice for a writable Steam library"
+LEPTON_STEAM_MOUNTS=ro assert_status 0 run_mounts
 # Idempotent.
 cp "$work/mounts" "$work/mounts.before"; snapshot > "$work/links.before"
 assert_status 0 run_mounts

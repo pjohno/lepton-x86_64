@@ -216,6 +216,7 @@ ADB="$work/adb"
 apkm_split_paths() { :; }
 uninherit_lepton_lock() { :; }
 adb_port() { echo 5555; }
+lepton_adb_key() { echo "$work/adbkey"; }
 apk_path_in_container() { return 1; }
 podman_attach() { :; }
 assert_status 1 install_app
