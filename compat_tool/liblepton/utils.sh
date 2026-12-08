@@ -138,7 +138,10 @@ function log_to_file()
 
     mv "${LEPTON_LOG_FILE}" "${LEPTON_LOG_FILE%.log}.prev.log" 2>/dev/null || true
 
-    exec 1> >(uninherit_lepton_lock; grep --line-buffered -v "skipping destruction (fork without exec?)" | grep --line-buffered -v "from LD_PRELOAD cannot be preloaded" | tee -a --output-error=warn-nopipe "${LEPTON_LOG_FILE}" || true) 2>&1
+    # Logcat is mirrored here and can contain non-text bytes: grep -a keeps
+    # filtering lines instead of switching to "binary file matches" and
+    # discarding the rest of the log.
+    exec 1> >(uninherit_lepton_lock; grep -a --line-buffered -v "skipping destruction (fork without exec?)" | grep -a --line-buffered -v "from LD_PRELOAD cannot be preloaded" | tee -a --output-error=warn-nopipe "${LEPTON_LOG_FILE}" || true) 2>&1
 
     # When we start logging to file, we want to make it easy to differentiate different runs, so let's print empty lines, the date, and the PID:
     printf "\n\nLepton %s (rootfs %s) starting up at %s\n" "$(lepton_version)" "$(lepton_rootfs_version)" "$(date)"

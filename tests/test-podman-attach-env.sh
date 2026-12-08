@@ -34,3 +34,16 @@ for dropped in LD_PRELOAD LD_LIBRARY_PATH SteamAppId SteamAppId; do
     ! grep -q "^$dropped=" <<< "$record" || fail "game environment passed to Podman: $dropped"
 done
 echo "PASS: podman_attach passes Podman's own settings and Android's PATH, not the game's environment"
+
+# A terminal is requested only when the caller has one. Steam, scripts and
+# background launches have none; asking for one there ended launches on hosts
+# where Podman's exec then fails.
+podman_attach_no_context_check sh -c 'setprop ro.lepton.app_baked 1' < /dev/null > "$work/out"
+grep -q '^ARGS exec -i --env ' "$work/record" || fail "terminal requested without one: $(head -1 "$work/record")"
+podman_attach_no_context_check sh < /dev/null | cat > /dev/null
+grep -q '^ARGS exec -i --env ' "$work/record" || fail "terminal requested for piped output: $(head -1 "$work/record")"
+declare -f lepton_podman_environment podman_attach_no_context_check println > "$work/functions.sh"
+python3 -c 'import os, pty, sys; os.environ["PATH"] = sys.argv[1]; pty.spawn(["bash", "-c", "source \"$0\"; podman_attach_no_context_check sh", sys.argv[2]])' \
+    "$PATH" "$work/functions.sh" > /dev/null
+grep -q '^ARGS exec -it --env ' "$work/record" || fail "interactive terminal not requested: $(head -1 "$work/record")"
+echo "PASS: podman_attach requests a terminal only for an interactive caller"
