@@ -28,6 +28,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -52,7 +53,17 @@ FORMATS = (".apk", ".apkm")
 IMPORT_FORMATS = FORMATS + (".xapk",)
 MAX_ARCHIVE_BYTES = 8 * 1024 ** 3
 MAX_ARCHIVE_ENTRY = 4 * 1024 ** 3
-MAX_ARCHIVE_ENTRIES = 10000
+# Members of one APK. Large commercial apps ship tens of thousands of resource
+# files (CapCut 20.5.0's base.apk has 19,046), and APKs may use ZIP64 to exceed
+# 65,535. The byte, ratio and path checks bound each member, so this only
+# bounds the work per APK.
+MAX_APK_ENTRIES = 100000
+# Members of an APKM/XAPK envelope: split APKs, OBBs, icons and metadata only.
+MAX_CONTAINER_ENTRIES = 10000
+# Python's zipfile reads the whole central directory into memory before the
+# member count can be checked. Refuse larger directories from the end record:
+# 64 MiB holds MAX_APK_ENTRIES members with names averaging over 600 bytes.
+MAX_CENTRAL_DIRECTORY = 64 * 1024 ** 2
 DEFAULTS = ("Documents", "Downloads", "Videos", "Music", "Pictures")
 LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
 # Package metadata replaced by an update. Everything else in config.json (the
@@ -523,12 +534,15 @@ def archive_conflicts(entries, label, *, case_sensitive):
                                  f"{parent.filename!r} is a file but {entry.filename!r} needs it as a directory")
 
 
-def archive_entries(archive, label=None):
-    """Validate case-sensitive ZIP/APK contents without rewriting any bytes."""
+def archive_entries(archive, label=None, max_entries=None):
+    """Validate case-sensitive ZIP/APK contents without rewriting any bytes.
+
+    MAX_ENTRIES defaults to the APK limit; envelopes pass their own."""
     label = label or str(archive.filename or 'archive')
+    limit = MAX_APK_ENTRIES if max_entries is None else max_entries
     entries = archive.infolist()
-    if len(entries) > MAX_ARCHIVE_ENTRIES:
-        raise ValueError(f"{label}: archive member limit exceeded at {entries[MAX_ARCHIVE_ENTRIES].filename!r} ({len(entries)} > {MAX_ARCHIVE_ENTRIES})")
+    if len(entries) > limit:
+        raise ValueError(f"{label}: archive member limit exceeded at {entries[limit].filename!r} ({len(entries)} > {limit})")
     total = sum(e.file_size for e in entries)
     if total > MAX_ARCHIVE_BYTES:
         subtotal = 0
@@ -572,7 +586,7 @@ def archive_entries(archive, label=None):
 def extraction_entries(archive, label=None):
     """Validate an outer APKM/XAPK envelope for portable, unambiguous extraction."""
     label = label or str(archive.filename or 'archive')
-    names = archive_entries(archive, label)
+    names = archive_entries(archive, label, MAX_CONTAINER_ENTRIES)
     archive_conflicts(archive.infolist(), label, case_sensitive=False)
     return names
 
@@ -655,7 +669,49 @@ def android_sdk():
         return 34
 
 
-def open_archive(path, label):
+def declared_directory(path):
+    """(member count, central directory bytes) from the ZIP end record, or None
+    when there is none (zipfile then reports the damage). Read before zipfile
+    parses the whole central directory; archive_entries() still counts what
+    was actually parsed, so an understated end record gains nothing."""
+    with open(path, 'rb') as stream:
+        size = stream.seek(0, os.SEEK_END)
+        tail_size = min(size, 22 + 0xFFFF)  # end record plus the longest comment
+        stream.seek(size - tail_size)
+        tail = stream.read(tail_size)
+        at = tail.rfind(b'PK\x05\x06')
+        if at < 0 or len(tail) - at < 22:
+            return None
+        count, directory = struct.unpack('<HI', tail[at + 10:at + 16])
+        if count != 0xFFFF and directory != 0xFFFFFFFF:
+            return count, directory
+        # ZIP64: the locator just before the end record points to the
+        # ZIP64 end record, which holds the 64-bit values.
+        locator = tail[at - 20:at] if at >= 20 else b''
+        if len(locator) != 20 or locator[:4] != b'PK\x06\x07':
+            return count, directory
+        offset = struct.unpack('<Q', locator[8:16])[0]
+        if offset > size - 56:
+            return count, directory
+        stream.seek(offset)
+        record = stream.read(56)
+        if record[:4] != b'PK\x06\x06':
+            return count, directory
+        return struct.unpack('<QQ', record[32:48])
+
+
+def open_archive(path, label, max_entries):
+    """Open an APK (MAX_APK_ENTRIES) or APKM/XAPK envelope (MAX_CONTAINER_ENTRIES)."""
+    try:
+        declared = declared_directory(path)
+    except OSError as exc:
+        raise ValueError(f"{label} cannot be read: {exc}") from exc
+    if declared:
+        count, directory = declared
+        if count > max_entries:
+            raise ValueError(f"{label}: archive member limit exceeded ({count} declared > {max_entries})")
+        if directory > MAX_CENTRAL_DIRECTORY:
+            raise ValueError(f"{label}: central directory limit exceeded ({directory} > {MAX_CENTRAL_DIRECTORY} bytes)")
     try:
         return zipfile.ZipFile(path)
     except (zipfile.BadZipFile, EOFError) as exc:
@@ -664,8 +720,8 @@ def open_archive(path, label):
 
 def apk_metadata(path, label=None):
     label = label or path.name
-    with open_archive(path, label) as archive:
-        names = archive_entries(archive, label)
+    with open_archive(path, label, MAX_APK_ENTRIES) as archive:
+        names = archive_entries(archive, label, MAX_APK_ENTRIES)
         if "AndroidManifest.xml" not in names:
             raise ValueError(f"{label} has no AndroidManifest.xml")
         try:
@@ -704,7 +760,7 @@ def inspect(path, suffix, label=None):
     if suffix == ".apk":
         entries = {"base.apk": apk_metadata(path, label)}
     else:
-        with open_archive(path, label) as archive, tempfile.TemporaryDirectory() as tmp:
+        with open_archive(path, label, MAX_CONTAINER_ENTRIES) as archive, tempfile.TemporaryDirectory() as tmp:
             apks = sorted(name for name in extraction_entries(archive, label) if name.lower().endswith(".apk"))
             if "base.apk" not in apks or any(not re.fullmatch(r"[A-Za-z0-9_.-]+\.apk", name) for name in apks):
                 raise ValueError("APKM requires base.apk and flat split APK filenames")
@@ -754,7 +810,7 @@ def normalized_import(source):
         yield source, []
         return
     regular(source)
-    with tempfile.TemporaryDirectory(prefix='leptron-xapk-') as scratch, open_archive(source, source.name) as archive:
+    with tempfile.TemporaryDirectory(prefix='leptron-xapk-') as scratch, open_archive(source, source.name, MAX_CONTAINER_ENTRIES) as archive:
         work = Path(scratch)
         names = extraction_entries(archive, source.name)
         apk_names = sorted(n for n in names if n.lower().endswith('.apk'))

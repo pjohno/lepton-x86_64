@@ -73,6 +73,7 @@ python3 -B "$repo/tests/test-manage-games-gui.py" -v
 bash "$repo/tests/test-library-launch.sh"
 bash "$repo/tests/test-launch-reset.sh"
 bash "$repo/tests/test-podman-attach-env.sh"
+bash "$repo/tests/test-log-binary-logcat.sh"
 bash "$repo/tests/test-apk-set-identity.sh"
 bash "$repo/tests/test-graceful-stop.sh"
 bash "$repo/tests/test-shutdown-diagnostics.sh"
@@ -91,6 +92,7 @@ python3 -B "$repo/tests/runtime/test-clipboard-patches.py" -v
 python3 -B "$repo/tests/runtime/test-google-services.py" -v
 bash "$repo/tests/runtime/test-network-sysctls.sh"
 bash "$repo/tests/runtime/test-runtime-properties.sh"
+bash "$repo/tests/runtime/test-run-apk-session.sh"
 python3 -B "$repo/tests/runtime/test-video-vaapi-config.py" -v
 python3 -B "$repo/tests/runtime/test-local-display.py" -v
 python3 -B "$repo/tests/runtime/test-hwc-window-close.py" -v

@@ -550,6 +550,22 @@ done
 [[ "${status:-}" == 1 ]] || { tail -n 70 "$WORK/lepton.log" >&2; fail "Android did not boot within ${TIMEOUT}s"; }
 pass 'Android reported sys.boot_completed=1'
 
+# A session is alive while both the Lepton launcher and the Android container
+# run. The launcher's lifecycle guardian stops Android when the launcher
+# exits, so a dead launcher means the session is ending even if the container
+# is briefly still up. Observation loops must fail instead of passing then.
+session_end_reason() {
+    local state
+    if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then echo 'Lepton launcher exited'; return 0; fi
+    state="$(podman inspect --format '{{.State.Status}}' "$container" 2>/dev/null || echo absent)"
+    [[ "$state" == running ]] || { echo "Android container is $state"; return 0; }
+    return 1
+}
+fail_session_ended() {  # WHEN
+    tail -n 40 "$WORK/lepton.log" >&2
+    fail "Session ended $1 ($2); see $WORK/lepton.log and the Steam log under $WORK/home"
+}
+
 for name in ro.product.cpu.abilist ro.product.cpu.abilist64 ro.dalvik.vm.native.bridge; do
     value="$(podman exec "$container" /system/bin/getprop "$name" 2>/dev/null | tr -d '\r')"
     info "$name=$value"
@@ -619,8 +635,10 @@ if [[ "$SETUP_ONLY" == true ]]; then
                 info 'For uncertified-device registration: https://www.google.com/android/uncertified/'
             fi
         fi
+        if reason="$(session_end_reason)"; then fail_session_ended "after ${i}s of ${OBSERVE_SECONDS}s setup" "$reason"; fi
         sleep 1
     done
+    if reason="$(session_end_reason)"; then fail_session_ended 'before setup finished' "$reason"; fi
     pass "Setup finished; Android identity and account data retained in $WORK"
     exit 0
 fi
@@ -725,6 +743,8 @@ if [[ "$APP_MODE" == true ]]; then
         if ! timeout --foreground 10s podman exec "$container" /system/bin/pidof "$PACKAGE" > "$WORK/app-pid.txt" 2>/dev/null; then app_alive=false; break; fi
         if grep -Fq ">>> $PACKAGE <<<" "$WORK/app-logcat.log"; then app_alive=false; app_crashed=true; break; fi
         if grep -Fq "Process: $PACKAGE, PID:" "$WORK/app-logcat.log"; then app_alive=false; app_crashed=true; break; fi
+        # The app is still running, so a session ending now was not the app exiting.
+        if reason="$(session_end_reason)"; then fail_session_ended "while $PACKAGE was running" "$reason"; fi
         sleep 1
         i=$((i+1))
     done

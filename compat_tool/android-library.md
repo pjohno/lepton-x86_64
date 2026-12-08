@@ -850,8 +850,12 @@ Common flat APKPure layouts and nested APK paths are accepted. OBBs may appear
 at the root, `Android/obb/PACKAGE/`, or `obb/PACKAGE/`, with valid main/patch
 filenames. Multiple base apps, mismatched split identities, malformed ZIPs,
 links, traversal, encrypted entries, conflicting paths and excessive expansion
-are refused. Limits are 10,000 members, 8 GiB total expansion, 4 GiB per member
-and a maximum compression ratio of 1,000. Originals are never moved or changed.
+are refused. Each APK may have up to 100,000 members (large apps ship tens of
+thousands of resource files); an APKM or XAPK envelope, which holds only APKs,
+OBBs and metadata, up to 10,000. Member counts and central directories over
+64 MiB are refused from the ZIP end record before the directory is read. Every
+archive is limited to 8 GiB total expansion, 4 GiB per member and a maximum
+compression ratio of 1,000. Originals are never moved or changed.
 Bundletool `.apks` archives are not yet supported.
 
 Updates retain package identity, launcher targets, app data, user configuration
