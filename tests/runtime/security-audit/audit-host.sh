@@ -25,6 +25,19 @@ echo "work=$work container=$c" > "$OUT/meta.txt"
 "$P" inspect "$c" > "$OUT/inspect.json"
 cat "$HERE/audit-inside.sh" | "$P" exec -i "$c" /system/bin/sh > "$OUT/inside.txt" 2>&1 || true
 "$P" exec "$c" /system/bin/getprop > "$OUT/getprop.txt" 2>&1 || true
+# Which host directories can container root write? Probe each bind mount
+# destination that is a directory (run-apk's homes and stages are test data).
+python3 -I - "$OUT/inspect.json" <<'PY' > "$OUT/bind-dirs.txt" || true
+import json, sys
+for m in json.load(open(sys.argv[1]))[0]["Mounts"]:
+    if m.get("Type") == "bind":
+        print(m["Destination"], ",".join(m.get("Options", [])), "RW" if m.get("RW") else "RO", m["Source"], sep="\t")
+PY
+while IFS=$'\t' read -r dest opts rw src; do
+    [[ -d "$src" ]] || continue
+    res=$("$P" exec "$c" /system/bin/sh -c 'f="$1/.lepton-audit-probe"; if (echo x > "$f") 2>/dev/null; then rm -f "$f"; echo WRITABLE; else echo not-writable; fi' sh "$dest" 2>&1)
+    printf '%s\t%s\t%s\n' "$res" "$rw" "$dest"
+done < "$OUT/bind-dirs.txt" > "$OUT/host-dir-writability.txt"
 "$P" exec "$c" /system/bin/logcat -d -b all > "$OUT/logcat-all.txt" 2>&1 || true
 grep -E 'avc: *denied' "$OUT/logcat-all.txt" > "$OUT/avc.txt" || true
 ss -ltnup > "$OUT/host-listeners.txt" 2>&1 || true

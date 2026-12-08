@@ -655,8 +655,20 @@ function setup_shared_folders()
     done
 }
 
+# LEPTON_STEAM_MOUNTS=rw restores the old writable Steam client and library
+# mounts, for diagnosing a game that needs them. Default ro.
+function lepton_steam_mount_mode()
+{
+    case "${LEPTON_STEAM_MOUNTS:-ro}" in
+        ro|rw) print "${LEPTON_STEAM_MOUNTS:-ro}" ;;
+        *) return 1 ;;
+    esac
+}
+
 function setup_mounts()
 {
+    lepton_steam_mount_mode >/dev/null ||
+        die "LEPTON_STEAM_MOUNTS must be ro or rw, not '${LEPTON_STEAM_MOUNTS}'"
     mkdir -p "$(data_mount_path)"
     mkdir -p "$(data_mount_path)/steam_app"
 
@@ -731,9 +743,11 @@ function setup_mounts()
         mkdir -p "${DATA_WORKDIR}"
         podman_cmdline -v "${BAKED_SYSTEM_DATA_DIR}:/data:O,upperdir=${DATA_OVERLAY_UPPERDIR},workdir=${DATA_WORKDIR}"
 
-        # We need to mount this dir for dev contexts/*.apk contexts
-        mkdir -p "${LEPTON_DATA_DIR}"
-        podman_mount_entry "${LEPTON_DATA_DIR}" "${LEPTON_DATA_DIR}" rw
+        # Dev and *.apk contexts keep their compatdata and shader cache under
+        # their own context folder. Mount only that one: the others hold other
+        # games' Android data.
+        mkdir -p "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}"
+        podman_mount_entry "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}" "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}" rw
 
         if [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]]; then
             local ROOT HOST_LIBRARY_PATHS=()
@@ -757,14 +771,20 @@ function setup_mounts()
         fi
 
         # Also mount the whole STEAM_COMPAT_CLIENT_INSTALL_PATH into the container to avoid having to do path translations
+        # The Steam client and library folders hold programs the host runs
+        # (Steam itself, other games, Proton prefixes), so Android, where every
+        # process is root, only reads them: it installs APKs from them. The
+        # game's own external storage below stays writable.
+        local STEAM_MOUNT_MODE
+        STEAM_MOUNT_MODE="$(lepton_steam_mount_mode)"
         if [[ -n "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" ]]; then
-            podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" rw
+            podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_MOUNT_MODE}"
         fi
 
         # Now mount the apps library paths
         IFS=: read -ra library_paths <<< "${STEAM_COMPAT_LIBRARY_PATHS:-}"
         for library_path in "${library_paths[@]}"; do
-            podman_mount_entry "${library_path}" "${library_path}" rw
+            podman_mount_entry "${library_path}" "${library_path}" "${STEAM_MOUNT_MODE}"
         done
 
         # Symlink the /data/media/0 external storage location and mount relevant xdg dirs
@@ -789,6 +809,12 @@ function setup_mounts()
             mkdir -p "${TARGET_PATH}"
         fi
         setup_shared_folders "${TARGET_PATH}"
+        # Writable external storage inside a read-only Steam library (Podman
+        # mounts the deeper path over its parent).
+        if [[ "${STEAM_MOUNT_MODE:-}" == ro && "${TARGET_PATH}" == "${STEAM_COMPAT_DATA_PATH:-/nonexistent}/external" ]] &&
+            host_path_in_container "${TARGET_PATH}"; then
+            podman_mount_entry "${TARGET_PATH}" "${TARGET_PATH}" rw
+        fi
         if [[ -d "${STEAM_COMPAT_DATA_PATH:-}" ]]; then
             local GUEST_EXTERNAL_PATH="${STEAM_COMPAT_DATA_PATH}/external"
             local EXTERNAL_ALIAS="${LEPTON_PROFILE_EXTERNAL_STORAGE:-}"
