@@ -211,4 +211,16 @@ grep -qx 'ro.lepton.local_fullscreen=1' "$work/lepton.prop"
 grep -qx 'ro.lepton.local_output=DP-1' "$work/lepton.prop"
 LEPTON_LOCAL_DISPLAY_ACTIVE=1 LEPTON_LOCAL_FULLSCREEN=0 setup_props
 grep -qx 'ro.lepton.local_fullscreen=0' "$work/lepton.prop"
+# Host clipboard sharing: on by default, off on request, unknown values refused.
+unset LEPTON_CLIPBOARD_SHARING
+setup_props >/dev/null
+grep -qx 'ro.lepton.clipboard_sharing=true' "$work/lepton.prop"
+for v in false 0 no off; do
+    LEPTON_CLIPBOARD_SHARING=$v setup_props >/dev/null
+    grep -qx 'ro.lepton.clipboard_sharing=false' "$work/lepton.prop"
+done
+die() { printf '%s\n' "$*" >&2; exit 1; }
+if (LEPTON_CLIPBOARD_SHARING=maybe setup_props >/dev/null 2>&1); then
+    echo 'FAIL: LEPTON_CLIPBOARD_SHARING=maybe accepted' >&2; exit 1
+fi
 echo 'PASS: local fullscreen/windowed policy reaches Android properties; Deck and sysbake excluded'

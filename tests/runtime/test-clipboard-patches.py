@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PATCHES = ROOT / 'image-14/android_vendor_valve/patches/base-patches-34'
 UPSTREAM = PATCHES / 'frameworks/base/0029-clipboard-Talk-with-waydroid-host-service-to-get-cli.patch'
 LEPTON = PATCHES / 'frameworks/base/0030-lepton-clipboard-tolerate-a-missing-host-clipboard-HAL.patch'
+PRIVACY = PATCHES / 'frameworks/base/0031-lepton-clipboard-keep-sensitive-clips-in-Android-sharing-opt-out.patch'
+HWC_OPT_OUT = ROOT / 'image-14/patches/0031-hwc-clipboard-sharing-opt-out.patch'
 SERVICE = 'services/core/java/com/android/server/clipboard/ClipboardService.java'
 
 
@@ -38,7 +40,7 @@ class ClipboardPatchTests(unittest.TestCase):
             for name, lines in old_sides(UPSTREAM).items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(''.join(lines))
-            for patch in (UPSTREAM, LEPTON):
+            for patch in (UPSTREAM, LEPTON, PRIVACY):
                 # Fill in context the earlier patches did not show, never replace any.
                 for name, lines in old_sides(patch).items():
                     current = (root / name).read_text().splitlines(keepends=True)
@@ -60,9 +62,30 @@ class ClipboardPatchTests(unittest.TestCase):
             self.assertLess(own, service.index('host.getClipboardData()'))
             self.assertLess(service.index('host.getClipboardData()', own), service.index('return clipboard.primaryClip;', own))
             self.assertIn('"vendor.waydroid.clipboard-V1.0-java"', (root / 'services/core/Android.bp').read_text())
+            # Sensitive clips stay in Android; the check guards the only host send.
+            self.assertEqual(service.count('host.sendClipboardData('), 1)
+            send = service.index('host.sendClipboardData(')
+            self.assertIn('!isSensitiveClip(clip)', service[send - 200:send])
+            self.assertIn('extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false)', service)
+            # Stale host text never replaces a clip Android kept to itself.
+            self.assertIn('!waydroidPaste.equals(mHostTextWhenLocalClipKept)', service)
+            # The opt-out disables every host lookup.
+            lookup = service.index('private IWaydroidClipboard waydroidClipboard() {')
+            self.assertLess(service.index('if (!mHostClipboardSharing)', lookup),
+                            service.index('IWaydroidClipboard.getService(false)', lookup))
+            self.assertIn('SystemProperties.getBoolean("ro.lepton.clipboard_sharing", true)', service)
+
+    def test_hwc_opt_out_skips_the_host_selection_listener(self):
+        patch = HWC_OPT_OUT.read_text()
+        added = ''.join(line[1:] + '\n' for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
+        guard = added.index('if (property_get_bool("ro.lepton.clipboard_sharing", true)) {')
+        self.assertLess(guard, added.index('new WaydroidClipboard(pdev->display)'))
+        self.assertLess(guard, added.index('registerAsService()'))
+        for script in ('image-14/scripts/prepare-x86_64.sh', 'image-14/scripts/lib/image-provenance.sh'):
+            self.assertIn('0031-hwc-clipboard-sharing-opt-out.patch', (ROOT / script).read_text())
 
     def test_scope_excludes_toolbar_and_autofill_changes(self):
-        for patch in (UPSTREAM, LEPTON):
+        for patch in (UPSTREAM, LEPTON, PRIVACY):
             self.assertNotIn('TextView.java', patch.read_text())
         # Upstream's reworked 0013 also starts AutoFill; ours keeps it disabled.
         disable = (PATCHES / 'frameworks/base/0013-lepton-disable-many-more-services.patch').read_text()

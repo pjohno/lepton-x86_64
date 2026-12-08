@@ -1,0 +1,45 @@
+Lepton: hwcomposer: do not read the host clipboard when sharing is off
+
+The Waydroid clipboard HAL listens to the host's Wayland selection and reads
+every new plain-text selection into the hwcomposer's memory, whether or not
+Android ever pastes it. When the user turns host clipboard sharing off
+(LEPTON_CLIPBOARD_SHARING=false, which the launcher passes as
+ro.lepton.clipboard_sharing=false), do not create or register the HAL, so no
+data-device listener is installed and host clipboard contents never enter
+Android. ClipboardService then keeps Android's own clipboard (frameworks/base
+0030/0031).
+
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -710,15 +710,22 @@
+         goto shutdown;
+     }
+ 
+-    waydroidClipboard = new WaydroidClipboard(pdev->display);
+-    if (waydroidClipboard == nullptr) {
+-        ALOGE("Can not create an instance of Waydroid Clipboard HAL, exiting.");
+-        goto shutdown;
+-    }
+-    status = waydroidClipboard->registerAsService();
+-    if (status != OK) {
+-        ALOGE("Could not register service for Waydroid Clipboard HAL (%d).", status);
+-        goto shutdown;
++    // Lepton: with host clipboard sharing turned off (LEPTON_CLIPBOARD_SHARING=false
++    // sets ro.lepton.clipboard_sharing=false), do not listen to the host's selection at
++    // all, so host clipboard contents are never read into Android.
++    if (property_get_bool("ro.lepton.clipboard_sharing", true)) {
++        waydroidClipboard = new WaydroidClipboard(pdev->display);
++        if (waydroidClipboard == nullptr) {
++            ALOGE("Can not create an instance of Waydroid Clipboard HAL, exiting.");
++            goto shutdown;
++        }
++        status = waydroidClipboard->registerAsService();
++        if (status != OK) {
++            ALOGE("Could not register service for Waydroid Clipboard HAL (%d).", status);
++            goto shutdown;
++        }
++    } else {
++        ALOGI("Host clipboard sharing is off (ro.lepton.clipboard_sharing=false).");
+     }
+ 
+     ALOGI("Waydroid hwcomposer services are ready.");

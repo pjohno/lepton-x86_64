@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lepton contributors <lepton@example.invalid>
+Date: Tue, 8 Dec 2026 01:00:00 +0000
+Subject: [PATCH] lepton: clipboard: keep sensitive clips in Android; sharing
+ opt-out
+
+Apps mark passwords and one-time codes with ClipDescription.EXTRA_IS_SENSITIVE.
+Never send such a clip to the host desktop clipboard. Because the host then
+still holds older text, remember that text and keep returning Android's own
+clip to pastes until the host clipboard changes; this also stops a non-text
+clip being replaced by stale host text.
+
+ro.lepton.clipboard_sharing=false (set by the launcher for
+LEPTON_CLIPBOARD_SHARING=false) turns host clipboard sharing off in both
+directions; Android's own clipboard keeps working.
+---
+ .../server/clipboard/ClipboardService.java    | 33 +++++++++++++++++--
+ 1 file changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/services/core/java/com/android/server/clipboard/ClipboardService.java b/services/core/java/com/android/server/clipboard/ClipboardService.java
+index b054d687b3d8..76ff6ba476e9 100644
+--- a/services/core/java/com/android/server/clipboard/ClipboardService.java
++++ b/services/core/java/com/android/server/clipboard/ClipboardService.java
+@@ -65,9 +65,11 @@ import android.os.IUserManager;
+ import android.os.Looper;
+ import android.os.Message;
+ import android.os.Parcel;
++import android.os.PersistableBundle;
+ import android.os.RemoteCallbackList;
+ import android.os.RemoteException;
+ import android.os.ServiceManager;
++import android.os.SystemProperties;
+ import android.os.UserHandle;
+ import android.os.UserManager;
+ import android.provider.DeviceConfig;
+@@ -157,6 +159,14 @@ public class ClipboardService extends SystemService {
+     private final Consumer<ClipData> mEmulatorClipboardMonitor;
+     private final Handler mWorkerHandler;
+     private volatile IWaydroidClipboard mWaydroidClipboard = null;
++    // lepton: the launcher sets ro.lepton.clipboard_sharing=false when the user turns
++    // host clipboard sharing off (LEPTON_CLIPBOARD_SHARING=false).
++    private final boolean mHostClipboardSharing =
++            SystemProperties.getBoolean("ro.lepton.clipboard_sharing", true);
++    // lepton: host clipboard text when Android last kept a clip to itself (sensitive or
++    // not text). Pastes return Android's clip until the host clipboard changes.
++    @GuardedBy("mLock")
++    private String mHostTextWhenLocalClipKept = null;
+ 
+     @GuardedBy("mLock")
+     // Maps (userId, deviceId) to Clipboard.
+@@ -219,11 +229,21 @@ public class ClipboardService extends SystemService {
+         waydroidClipboard();
+     }
+ 
++    // lepton: ClipDescription.EXTRA_IS_SENSITIVE, set by apps on passwords and other secrets.
++    private static boolean isSensitiveClip(ClipData clip) {
++        final ClipDescription description = clip.getDescription();
++        final PersistableBundle extras = description != null ? description.getExtras() : null;
++        return extras != null && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false);
++    }
++
+     // lepton: HwBinder.getService throws NoSuchElementException when the host clipboard
+     // HAL is not registered (yet): the hwcomposer registers it from its own thread once
+     // the Wayland display is up. Never let that stop system_server; look it up again on
+     // the next clipboard access instead, and keep Android's own clipboard meanwhile.
+     private IWaydroidClipboard waydroidClipboard() {
++        if (!mHostClipboardSharing) {
++            return null;
++        }
+         IWaydroidClipboard service = mWaydroidClipboard;
+         if (service == null) {
+             try {
+@@ -713,8 +733,10 @@ public class ClipboardService extends SystemService {
+                     final IWaydroidClipboard host = waydroidClipboard();
+                     if (host != null) {
+                         String waydroidPaste = host.getClipboardData();
+-                        // Keep Android's own clip when the host has nothing to offer
+-                        if (!waydroidPaste.isEmpty()) {
++                        // Keep Android's own clip when the host has nothing to offer,
++                        // or nothing new since Android kept a clip to itself
++                        if (!waydroidPaste.isEmpty()
++                                && !waydroidPaste.equals(mHostTextWhenLocalClipKept)) {
+                             ClipData clip =
+                                 new ClipData("host clipboard",
+                                              new String[]{"text/plain"},
+@@ -987,13 +1009,18 @@ public class ClipboardService extends SystemService {
+             @Nullable ClipData clip, int uid, int deviceId, @Nullable String sourcePackage) {
+         if (deviceId == DEVICE_ID_DEFAULT) {
+             mEmulatorClipboardMonitor.accept(clip);
++            mHostTextWhenLocalClipKept = null;
+             try {
+                 final IWaydroidClipboard host =
+                         clip != null && clip.getItemCount() > 0 ? waydroidClipboard() : null;
+                 if (host != null) {
+                     final CharSequence text = clip.getItemAt(0).getText();
+-                    if (text != null) {
++                    if (text != null && !isSensitiveClip(clip)) {
+                         host.sendClipboardData(text.toString());
++                    } else {
++                        // lepton: never copy a clip the app marked sensitive (passwords,
++                        // one-time codes) to the host desktop.
++                        mHostTextWhenLocalClipKept = host.getClipboardData();
+                     }
+                 }
+             } catch (RemoteException e) {
+-- 
+2.56.1
+

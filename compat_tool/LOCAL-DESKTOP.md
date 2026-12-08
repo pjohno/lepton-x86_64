@@ -296,8 +296,8 @@ normal teardown runs.
 From v0.5.0 images, plain text copied on the desktop can be pasted into the
 Android app, and text copied in the Android app can be pasted on the desktop.
 This uses Valve Lepton's clipboard change (3610e7f): the hwcomposer passes the
-Wayland selection to Android's clipboard service (framework patches 0029 and
-0030, hardware submodule `cee3709`). Only text is synchronised; images, files
+Wayland selection to Android's clipboard service (framework patches 0029 to
+0031, hardware submodule `cee3709` and hwcomposer patch 0031). Only text is synchronised; images, files
 and other content stay on their own side.
 
 Known limitations:
@@ -310,10 +310,17 @@ Known limitations:
 - **Text copied before the game starts may not paste the first time.** Android
   reliably receives desktop text that is copied while the game is running. Copy
   it again once the game window is open.
-- **Everything Android copies reaches the desktop clipboard,** including text
-  that an app marks as sensitive (for example a password copied from an Android
-  password manager). Desktop clipboard managers such as Klipper may keep it in
-  their history. There is no way to turn synchronisation off yet.
+- **Text an app marks as sensitive stays in Android.** Password managers and
+  similar apps mark copied secrets with Android's sensitive flag; such text can
+  be pasted inside Android but is never sent to the desktop (images with
+  framework patch 0031). Apps that do not set the flag are not covered: their
+  text reaches the desktop clipboard, where clipboard managers such as Klipper
+  may keep it in their history.
+- **Synchronisation can be turned off** with `LEPTON_CLIPBOARD_SHARING=false`
+  (for example `LEPTON_CLIPBOARD_SHARING=false %command%` in a game's Steam
+  launch options). Android then keeps its own clipboard and never reads the
+  desktop clipboard (hwcomposer patch 0031). Images without these patches
+  ignore the setting.
 - **The desktop clipboard is shared.** Desktop text is offered only to the
   Android app that has focus (or the keyboard), after Android's own clipboard
   checks. All running Lepton games share the same desktop clipboard, so text

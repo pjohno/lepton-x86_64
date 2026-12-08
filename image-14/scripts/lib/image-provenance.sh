@@ -61,6 +61,7 @@ LEPTON_CUSTOM_PATCHES=(
     "external/stagefright-plugins|0028-stagefright-plugins-copy-back-step-timing.patch"
     "external/stagefright-plugins|0029-stagefright-plugins-copy-back-download.patch"
     "external/stagefright-plugins|0030-stagefright-plugins-va-direct-output.patch"
+    "hardware/waydroid|0031-hwc-clipboard-sharing-opt-out.patch"
 )
 
 # image_source_status REPO AOSP: verify copied source content and every patch.

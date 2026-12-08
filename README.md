@@ -447,8 +447,9 @@ Compatibility varies from game to game: see the [tested games](GAMES.md).
   and tested with VLC; HDR is shown as SDR.
 - **Clipboard** (v0.5.0 images): text only, and only on direct Wayland
   desktops, not through Gamescope (Steam Deck). Text copied before a game starts
-  may need copying again. Everything Android copies, including text marked
-  sensitive, reaches the shared desktop clipboard
+  may need copying again. Text an app marks as sensitive stays in Android;
+  other Android text reaches the shared desktop clipboard.
+  `LEPTON_CLIPBOARD_SHARING=false` turns synchronisation off
   ([details](compat_tool/LOCAL-DESKTOP.md#clipboard)).
 
 ## Documentation
