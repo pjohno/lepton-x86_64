@@ -11,7 +11,9 @@
 * ```LEPTON_KEEP_CONTEXT=true``` to keep a context after the container has exited, debug option.
 * ```LEPTON_STRACE=true``` to strace the application launched by the container.
 * ```LEPTON_DEBUG_LAUNCH=true``` to wait e.g. for gdb before continuing execution after forking, but before launching the app.
-* ```LEPTON_GDB_PORT``` to configure the port used by gdb/lldb.
+* `LEPTON_ADB_PORT`, `LEPTON_GDB_PORT` and `LEPTON_LLDB_PORT` choose the ports for adb, gdb and lldb. By default they are 45555, 41337 and 42337 (plus one for each further running instance), reachable from this computer only (127.0.0.1). With automatic port forwarding they must stay above 32767: lower ports are forwarded to every network interface, so a lower port stops the launch.
+* `LEPTON_DEBUG_PORTS_EXPOSURE=lan` makes adb, gdb and lldb reachable from the network on the old ports 5555, 1337 and 2337. adbd in the container runs as root, so anyone who can reach the port gets a root Android shell with the game's files and the Steam folders the container mounts. Use it only on a trusted network. The default is `loopback`.
+* `LEPTON_ADB_MDNS=true` advertises the adb port over mDNS (`_adb._tcp`) so that an adb server with mDNS auto-connect finds the instance. It is off by default and takes effect only with `LEPTON_DEBUG_PORTS_EXPOSURE=lan`.
 * ```WAYLAND_DISPLAY``` wayland display socket, used only in 2D app mode.
 * ```XDG_RUNTIME_DIR``` used to determine the pulseaudio socket and the per-user launcher lock.
 * ```ENABLE_VULKAN_VALIDATION_LAYER```, ```ENABLE_VULKAN_FDM_INJECTION_LAYER```, ```ENABLE_VULKAN_GFXRECONSTRUCT_LAYER```, ```ENABLE_VULKAN_RPO_LAYER```, ```ENABLE_VULKAN_RENDERDOC_CAPTURE``` can be used to enable the corresponding vulkan layers.  ```ENABLE_VULKAN_VALIDATION_LAYER_LATE``` will perform validation on the application and any other enabled layers, as opposed to only the output from the application itself.
@@ -30,7 +32,7 @@
 * ```LEPTON_LOCK_TIMEOUT``` maximum time in seconds to wait for the per-user `lepton.lock` (default 10). Initial acquisition and later re-acquisitions stop the command on failure; a timeout of 0 makes acquisition nonblocking. See [lock paths and launcher-only deployment](../FEDORA-DEBUGGING.md#per-user-launcher-lock).
 * ```LEPTON_APP_LAUNCH_TIMEOUT``` maximum time to wait until an app is considered as failed to start.
 * ```LEPTON_APP_INSTALL_TIMEOUT``` maximum time in seconds to wait for app installation. Defaults to 600.
-* ```LEPTON_NO_PORT_FORWARDING``` disable automatic port forwarding. This is mostly a debugging/test option.
+* ```LEPTON_NO_PORT_FORWARDING``` disable automatic port forwarding. This is mostly a debugging/test option. The debug ports are still forwarded, on loopback only unless `LEPTON_DEBUG_PORTS_EXPOSURE=lan`; `LEPTON_NO_DEBUG_PORTS=true` drops them too.
 
 * Various other environment variables like ```SteamAppId```, ```STEAM_COMPAT_DATA_PATH```, etc. are used to configure the launch of a game via steam.
 * Even more environment variables like, ```EnableFrameEndMarkers```, ```DisableTimelineSemaphoreWait```, ```HTTP_PROXY``` etc. are passed through to the container/app.

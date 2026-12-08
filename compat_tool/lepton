@@ -800,7 +800,7 @@ EOF
         println "    ${_GREEN}$0 start dev2${_PLAIN}"
         echo
         println "Next, list the currently running containers, along with their container IP addresses, and the port forward for adb:"
-        println "You can use this port number (usually 5555) to connect via ${_GREEN}adb connect $(hostname):5555${_PLAIN}"
+        println "You can use this port number (usually 45555) to connect from this computer via ${_GREEN}adb connect 127.0.0.1:45555${_PLAIN}"
         echo
         println "    ${_GREEN}$0 ps${_PLAIN}"
         echo

@@ -2,7 +2,7 @@
 
 Forward the port to the machine running vscode.
 ```
-ssh -L 1337:localhost:1337 steamos@device # or adb forward tcp:1337 tcp:1337
+ssh -L 1337:127.0.0.1:41337 steamos@device # the first instance's gdb port, reachable from the device itself only
 ```
 
 Launch your application.

@@ -534,6 +534,7 @@ function start_container()
             --label gdb_port=$(gdb_port) \
             --label lldb_port=$(lldb_port) \
             --label adb_port=$(adb_port) \
+            --label port_offset="${LEPTON_PORT_OFFSET:-}" \
             --label STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:-}" \
             --label PREFIX="${LEPTON_PREFIX:-}" \
             --label IP="$(podman_ip)" \
@@ -629,7 +630,11 @@ function start_container()
         logcat_container | tee -a "$(lepton_log_file)"
     ) &
 
-    if ! is_sysbake; then
+    # Advertising adbd over mDNS is opt-in, and only meaningful when the adb
+    # port is reachable from the network.
+    if ! is_sysbake && [[ "${LEPTON_ADB_MDNS:-false}" == true ]] && [[ "$(debug_ports_exposure)" != lan ]]; then
+        echo "WARNING: LEPTON_ADB_MDNS=true ignored: the adb port is reachable from this computer only (LEPTON_DEBUG_PORTS_EXPOSURE=loopback)."
+    elif ! is_sysbake && [[ "${LEPTON_ADB_MDNS:-false}" == true ]]; then
         (
             uninherit_lepton_lock
 
@@ -918,7 +923,7 @@ function install_app()
         local INSTALL_TIMEOUT="${LEPTON_APP_INSTALL_TIMEOUT:-600}"
         # Kill first to remove old connections
         "$ADB" -P "${TEMP_PORT}" kill-server 2>/dev/null
-        "$ADB" -P "${TEMP_PORT}" connect localhost:"${ADB_PORT}" >/dev/null 2>/dev/null
+        "$ADB" -P "${TEMP_PORT}" connect 127.0.0.1:"${ADB_PORT}" >/dev/null 2>/dev/null
         if ! timeout "${INSTALL_TIMEOUT}" "$ADB" -P "${TEMP_PORT}" -s "localhost:${ADB_PORT}" wait-for-device; then
             println "Device did not become available, installation will likely fail!"
         fi

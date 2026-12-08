@@ -41,13 +41,78 @@ function lepton_port_offset()
     print "${LEPTON_PORT_OFFSET}"
 }
 
-# Collect all forwarded ADB ports
+# Debug ports (adb, gdb, lldb) are reachable only from the host's loopback
+# interface by default. pasta's "-t auto" forwards every port the container
+# listens on in 1-32767 to all host interfaces (and the debug ports carry a
+# root adbd shell), so the default loopback ports sit above that range and get
+# an explicit 127.0.0.1 rule each. LEPTON_DEBUG_PORTS_EXPOSURE=lan restores the
+# old network-wide ports 5555, 1337 and 2337.
+LEPTON_PASTA_AUTO_MAX_PORT=32767
+
+function debug_ports_exposure()
+{
+    case "${LEPTON_DEBUG_PORTS_EXPOSURE:-loopback}" in
+        loopback|lan)
+            print "${LEPTON_DEBUG_PORTS_EXPOSURE:-loopback}"
+            ;;
+        *)
+            die "LEPTON_DEBUG_PORTS_EXPOSURE must be 'loopback' (default) or 'lan', not '${LEPTON_DEBUG_PORTS_EXPOSURE}'"
+            ;;
+    esac
+}
+
+# Base port for adb, gdb or lldb before the per-instance offset
+function debug_port_base()
+{
+    local BASE
+    case "${1}" in
+        adb) BASE=5555 ;;
+        gdb) BASE=1337 ;;
+        lldb) BASE=2337 ;;
+        *) die "Unknown debug port '${1}'" ;;
+    esac
+    if [[ "$(debug_ports_exposure)" == loopback ]]; then
+        BASE=$((BASE + 40000))
+    fi
+    print "${BASE}"
+}
+
+# Runs in the launcher's own shell (not a command substitution) so that die
+# stops the launch.
+function validate_debug_ports()
+{
+    debug_ports_exposure >/dev/null
+    if [[ "${LEPTON_DEBUG_PORTS_EXPOSURE:-loopback}" != loopback ]] \
+        || [[ "${LEPTON_NO_DEBUG_PORTS:-false}" == true ]] \
+        || [[ "${LEPTON_NO_PORT_FORWARDING:-false}" != "false" ]]; then
+        return 0
+    fi
+    local NAME PORT
+    for NAME in adb gdb lldb; do
+        PORT="$("${NAME}_port")"
+        if ! [[ "${PORT}" =~ ^[0-9]+$ ]] || (( PORT <= LEPTON_PASTA_AUTO_MAX_PORT || PORT > 65535 )); then
+            die "The ${NAME} port '${PORT}' must be a number above ${LEPTON_PASTA_AUTO_MAX_PORT}: lower ports are forwarded to every network interface. Choose another port, or set LEPTON_DEBUG_PORTS_EXPOSURE=lan to expose the debug ports to the network."
+        fi
+    done
+}
+
+# Collect the port offsets of all live instances
 function live_port_forwarding_offsets()
 {
     for CONTEXT in $(list_live_contexts); do
+        local OTHER_OFFSET="$(podman inspect -f '{{ index .Config.Labels "port_offset" }}' "lepton-${CONTEXT}" 2>/dev/null || true)"
+        if [[ "${OTHER_OFFSET}" =~ ^[0-9]+$ ]]; then
+            println "${OTHER_OFFSET}"
+            continue
+        fi
+        # Instances started before the port_offset label
         local OTHER_ADB_PORT="$(adb_port "${CONTEXT}")"
-        if [[ -n "${OTHER_ADB_PORT}" ]]; then
-            println $((${OTHER_ADB_PORT} - 5555))
+        if [[ "${OTHER_ADB_PORT}" =~ ^[0-9]+$ ]]; then
+            if (( OTHER_ADB_PORT >= 45555 )); then
+                println $((OTHER_ADB_PORT - 45555))
+            else
+                println $((OTHER_ADB_PORT - 5555))
+            fi
         fi
     done | sort -n
 }
@@ -102,15 +167,34 @@ function podman_network_options()
     # We need to map the gateway otherwise steamclient can't connect.
     PODMAN_NETWORK_OPTIONS+=" --map-gw"
 
+    local AUTO_FORWARDING=true
     if [[ "${LEPTON_NO_PORT_FORWARDING:-false}" != "false" ]]; then
-        if [[ "${LEPTON_NO_DEBUG_PORTS:-false}" == true ]]; then
-            PODMAN_NETWORK_OPTIONS+=" -t none -u none"
-        else
-            PODMAN_NETWORK_OPTIONS+=" -t $(adb_port) -t $(lldb_port) -t $(gdb_port)"
-        fi
-    else
+        AUTO_FORWARDING=false
+    fi
+
+    local DEBUG_FORWARDS=""
+    if [[ "${LEPTON_NO_DEBUG_PORTS:-false}" != true ]]; then
+        local NAME PORT
+        for NAME in adb lldb gdb; do
+            PORT="$("${NAME}_port")"
+            if [[ "$(debug_ports_exposure)" == loopback ]]; then
+                # validate_debug_ports has kept these above the auto range
+                DEBUG_FORWARDS+=" -t 127.0.0.1/${PORT}"
+            elif [[ "${AUTO_FORWARDING}" != true ]]; then
+                # lan exposure: "-t auto" already covers the debug ports
+                DEBUG_FORWARDS+=" -t ${PORT}"
+            fi
+        done
+    fi
+
+    if [[ "${AUTO_FORWARDING}" == true ]]; then
         PODMAN_NETWORK_OPTIONS+=" -t auto"
         PODMAN_NETWORK_OPTIONS+=" -u auto"
+        PODMAN_NETWORK_OPTIONS+="${DEBUG_FORWARDS}"
+    elif [[ -n "${DEBUG_FORWARDS}" ]]; then
+        PODMAN_NETWORK_OPTIONS+="${DEBUG_FORWARDS}"
+    else
+        PODMAN_NETWORK_OPTIONS+=" -t none -u none"
     fi
 
     PODMAN_NETWORK_OPTIONS+=" --no-splice"
@@ -128,9 +212,11 @@ function setup_podman_network()
         podman_cmdline "--network=none"
     else
         setup_podman_port_forwards
-        export LEPTON_ADB_PORT="${LEPTON_ADB_PORT:-$((5555 + $(lepton_port_offset)))}"
-        export LEPTON_GDB_PORT="${LEPTON_GDB_PORT:-$((1337 + $(lepton_port_offset)))}"
-        export LEPTON_LLDB_PORT="${LEPTON_LLDB_PORT:-$((2337 + $(lepton_port_offset)))}"
+        debug_ports_exposure >/dev/null
+        export LEPTON_ADB_PORT="${LEPTON_ADB_PORT:-$(($(debug_port_base adb) + $(lepton_port_offset)))}"
+        export LEPTON_GDB_PORT="${LEPTON_GDB_PORT:-$(($(debug_port_base gdb) + $(lepton_port_offset)))}"
+        export LEPTON_LLDB_PORT="${LEPTON_LLDB_PORT:-$(($(debug_port_base lldb) + $(lepton_port_offset)))}"
+        validate_debug_ports
         podman_cmdline "$(podman_network_options)"
         if [[ "${LEPTON_NETWORK_SYSCTLS:-false}" == true ]]; then
             # Android netd configures IPv6 sysctls even on IPv4-only networks.
