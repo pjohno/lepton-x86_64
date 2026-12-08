@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Boot STAGE with run-apk.sh (APK running), then record the container's
+# security configuration from the host and from inside as container root.
+#   audit-host.sh STAGE APK OUT [run-apk options...]
+set -Eeuo pipefail
+STAGE=${1:?}; APK=${2:?}; OUT=${3:?}; shift 3
+HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+mkdir -p "$OUT"
+start=$(date +%s)
+bash "$HERE/../run-apk.sh" --stage-dir "$STAGE" --apk "$APK" --app --timeout 150 --seconds 75 "$@" --execute > "$OUT/run-apk.log" 2>&1 &
+RUN=$!
+work=''
+for _ in $(seq 240); do
+    for w in $(ls -td "$STAGE"/.jni-smoke-work.* 2>/dev/null); do
+        [[ $(stat -c %Y "$w") -ge $start ]] && { work=$w; break; }
+    done
+    [[ -n "$work" && -f "$work/app-pid.txt" && -s "$work/app-pid.txt" ]] && break
+    kill -0 "$RUN" 2>/dev/null || break
+    sleep 1
+done
+P="$work/bin/podman"
+c=$("$P" ps --format '{{.Names}}' | grep '^lepton-' | head -1)
+echo "work=$work container=$c" > "$OUT/meta.txt"
+"$P" inspect "$c" > "$OUT/inspect.json"
+cat "$HERE/audit-inside.sh" | "$P" exec -i "$c" /system/bin/sh > "$OUT/inside.txt" 2>&1 || true
+"$P" exec "$c" /system/bin/getprop > "$OUT/getprop.txt" 2>&1 || true
+"$P" exec "$c" /system/bin/logcat -d -b all > "$OUT/logcat-all.txt" 2>&1 || true
+grep -E 'avc: *denied' "$OUT/logcat-all.txt" > "$OUT/avc.txt" || true
+ss -ltnup > "$OUT/host-listeners.txt" 2>&1 || true
+# The pasta command line shows what is forwarded and on which address.
+ps -eo pid,lstart,args | grep '[p]asta' > "$OUT/pasta.txt" 2>&1 || true
+# Reachability of each debug port on loopback and on the host's LAN address.
+lan=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
+for label in adb_port gdb_port lldb_port; do
+    port=$("$P" inspect -f "{{ index .Config.Labels \"$label\" }}" "$c" 2>/dev/null || true)
+    for addr in 127.0.0.1 ${lan:+"$lan"}; do
+        python3 -I - "$addr" "$port" "$label" <<'PY' >> "$OUT/reachability.txt" 2>&1 || true
+import socket, sys
+addr, port, label = sys.argv[1], sys.argv[2], sys.argv[3]
+if not port.isdigit():
+    print(f"{label} {addr}: no port"); sys.exit()
+s = socket.socket(); s.settimeout(3)
+try:
+    s.connect((addr, int(port))); print(f"{label} {addr}:{port} OPEN")
+except OSError as e:
+    print(f"{label} {addr}:{port} closed ({e.__class__.__name__})")
+PY
+    done
+done
+# An adb client on loopback, through the stage's own adb.
+adbp=$("$P" inspect -f '{{ index .Config.Labels "adb_port" }}' "$c" 2>/dev/null || true)
+ADB="$STAGE/tools/platform-tools/adb"
+if [[ "$adbp" =~ ^[0-9]+$ && -x "$ADB" ]]; then
+    srv=$((adbp + 10000))
+    {
+        echo "== adb connect 127.0.0.1:$adbp"
+        timeout 20 "$ADB" -P "$srv" connect "127.0.0.1:$adbp" 2>&1
+        sleep 2
+        timeout 10 "$ADB" -P "$srv" devices -l 2>&1
+        timeout 15 "$ADB" -P "$srv" -s "127.0.0.1:$adbp" shell id 2>&1
+        timeout 10 "$ADB" -P "$srv" kill-server 2>&1
+    } > "$OUT/adb-client.txt" 2>&1 || true
+fi
+wait "$RUN" || echo "run-apk exit $?" >> "$OUT/run-apk.log"
+cp "$work/lepton.log" "$OUT/" 2>/dev/null || true
+echo "audit written to $OUT"

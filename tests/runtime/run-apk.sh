@@ -27,6 +27,7 @@ APKM=false
 DEBUG_PROPS=()
 INPUT_SCRIPT=
 NETWORK_SYSCTLS=false
+DEFAULT_NETWORK=false
 CODEC2=false
 VIDEO_HWACCEL=false
 PROFILE=''
@@ -60,6 +61,7 @@ For a regular game APK, add --app. Optional game/debug settings:
   --codec2                  Force Codec2 with gralloc buffers (default on images with patch 0013)
   --video-hwaccel            Experimental VA-API video decoding (LEPTON_VIDEO_HWACCEL=true)
   --network-sysctls          Allow netd sysctl writes in the private network namespace
+  --default-network          Use the launcher's port forwarding (auto app ports, loopback debug ports)
   --input-script FILE        Test: run input commands while observing the app, one per line:
                              sleep SECONDS | tap X Y | swipe X1 Y1 X2 Y2 MS | key KEYCODE |
                              text WORD | shot NAME (screenshot to shot-NAME.png); # comments
@@ -95,6 +97,7 @@ while (($#)); do
         --until-exit) UNTIL_EXIT=true; shift ;;
         --media-smoke) APP_MODE=true; MEDIA_SMOKE=true; shift ;;
         --network-sysctls) NETWORK_SYSCTLS=true; shift ;;
+        --default-network) DEFAULT_NETWORK=true; shift ;;
         --input-script) (($# >= 2)) || fail '--input-script requires FILE'
             INPUT_SCRIPT="$(realpath -e -- "$2")" || fail "Input script missing: $2"; shift 2 ;;
         --setprop) (($# >= 2)) || fail '--setprop requires NAME=VALUE'
@@ -460,8 +463,13 @@ export LEPTON_FORCE_SOFTWARE
 # Hardware modes test the requested driver even on a host with both GPUs.
 if [[ "$RENDERING" == software ]]; then unset LEPTON_VULKAN_DRIVER; else export LEPTON_VULKAN_DRIVER="$VULKAN_HAL"; fi
 export LEPTON_ALLOW_KMSG=false LEPTON_GAMEPAD_PASSTHROUGH=false
-export LEPTON_NO_PORT_FORWARDING=true TERM=dumb TMPDIR="$WORK/tmp"
-export LEPTON_NO_DEBUG_PORTS=true
+export TERM=dumb TMPDIR="$WORK/tmp"
+if [[ "$DEFAULT_NETWORK" == true ]]; then
+    # The launcher's own forwarding: auto app ports plus loopback debug ports.
+    unset LEPTON_NO_PORT_FORWARDING LEPTON_NO_DEBUG_PORTS LEPTON_DEBUG_PORTS_EXPOSURE LEPTON_ADB_MDNS
+else
+    export LEPTON_NO_PORT_FORWARDING=true LEPTON_NO_DEBUG_PORTS=true
+fi
 export LEPTON_NETWORK_SYSCTLS="$NETWORK_SYSCTLS"
 # Default: Lepton decides (Codec2 for audio when the DMA heap is usable).
 if [[ "$CODEC2" == true ]]; then export LEPTON_CODEC2=true; else unset LEPTON_CODEC2; fi
