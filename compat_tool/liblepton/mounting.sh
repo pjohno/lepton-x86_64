@@ -1377,9 +1377,14 @@ function setup_podman_mounts()
     # devpts mount
     podman_mount_entry_type "devpts" /dev/pts "mode=644,ptmxmode=666"
 
-    # debugfs mount
-    podman_mount_entry "/sys/kernel/debug" "/sys/kernel/debug" rw
-    podman_mount_entry "/sys/kernel/tracing" "/sys/kernel/tracing" rw
+    # debugfs and tracefs: kernel tracing (perfetto's traced_probes) only.
+    # They expose host kernel state, so mount them only where tracing is
+    # wanted: SteamOS devkit mode (which starts traced_probes) or
+    # LEPTON_KERNEL_TRACING=true.
+    if steamos_devmode_enabled || [[ "${LEPTON_KERNEL_TRACING:-false}" == true ]]; then
+        podman_mount_entry "/sys/kernel/debug" "/sys/kernel/debug" rw
+        podman_mount_entry "/sys/kernel/tracing" "/sys/kernel/tracing" rw
+    fi
     podman_cmdline --tmpfs /sys/fs/bpf:rw,mode=700
 
     podman_mount_entry_optional "${APK_AUTO_INSTALL_DIR}" "/data/auto_install" rw,U

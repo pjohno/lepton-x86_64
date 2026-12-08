@@ -36,4 +36,8 @@ ext="$(grep -n -A5 'Writable external storage inside a read-only Steam library' 
 lib_line="$(grep -n 'podman_mount_entry "${library_path}"' <<<"$body" | cut -d: -f1)"
 ext_line="$(grep -n 'podman_mount_entry "${TARGET_PATH}" "${TARGET_PATH}" rw' <<<"$body" | cut -d: -f1)"
 (( lib_line < ext_line )) || fail "external mount registered before library mounts"
+# Kernel debug/trace filesystems only when tracing is wanted.
+trace="$(grep -n -B2 -A1 'podman_mount_entry "/sys/kernel/tracing"' "$m")"
+[[ "$trace" == *'if steamos_devmode_enabled || [[ "${LEPTON_KERNEL_TRACING:-false}" == true ]]; then'* ]] \
+    || fail "tracefs mounted unconditionally: $trace"
 echo 'PASS: Steam client and libraries are read-only; only own external storage and context are writable'
