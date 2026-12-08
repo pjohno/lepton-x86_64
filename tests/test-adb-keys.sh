@@ -69,4 +69,11 @@ grep -Eq '^\s*ro\.adb\.secure=1\s*$' "$device" || fail "ro.adb.secure=1 missing"
 ! grep -Eq '^\s*ro\.(adb\.secure=0|debuggable=)' "$device" || fail "device.mk sets ro.debuggable or disables adb authentication"
 ! grep -Eq '^PRODUCT_PACKAGES \+= (strace|gdbserver)$' "$device" || fail "strace/gdbserver installed on user builds"
 grep -qx 'PRODUCT_PACKAGES_DEBUG += strace' "$device" || fail "strace not in debug packages"
+# user-build images leave adbd off; the launcher's adb fallback starts it first.
+start_line="$(grep -n "setprop sys.usb.config adb" "$lib" | head -1 | cut -d: -f1)"
+[[ -n "$start_line" && "$start_line" -lt "$kill_line" ]] || fail "adb fallback does not start adbd before connecting"
+# Both variants are accepted by the image build entry points.
+for script in image-14/scripts/build-images-x86_64.sh image-14/do_build_x86_64.sh; do
+    grep -q 'aosp_lepton_x86_64-ap2a-user"\|aosp_lepton_x86_64-ap2a-user'"'"'' "$repo/$script" || fail "$script refuses the user variant"
+done
 echo 'PASS: adbd accepts only the launch-time keys; the launcher presents its own; image security props follow the variant'

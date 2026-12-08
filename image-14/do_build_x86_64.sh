@@ -141,7 +141,8 @@ BUILDER="${LEPTON_BUILD_CONTAINER:-lepton-builder-ubuntu26:latest}"
 # Child scripts retain legacy defaults when invoked directly. The full pipeline
 # must pass its selected builder through even with an older .build-env.
 export LEPTON_BUILD_CONTAINER="$BUILDER"
-[[ "$LEPTON_BUILD_TARGET" == 'aosp_lepton_x86_64-ap2a-userdebug' ]] ||
+[[ "$LEPTON_BUILD_TARGET" == 'aosp_lepton_x86_64-ap2a-userdebug' ||
+   "$LEPTON_BUILD_TARGET" == 'aosp_lepton_x86_64-ap2a-user' ]] ||
     fail 'Unexpected Android build target'
 
 TARGET="$LEPTON_AOSP_DIR"

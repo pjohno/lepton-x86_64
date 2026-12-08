@@ -923,6 +923,9 @@ function install_app()
         local INSTALL_TIMEOUT="${LEPTON_APP_INSTALL_TIMEOUT:-600}"
         # adbd only accepts known keys; the server reads this when it starts.
         export ADB_VENDOR_KEYS="$(lepton_adb_key)"
+        # user-build images leave adbd off; start it for this installation.
+        podman_attach --no-term /system/bin/sh -c \
+            '[ "$(getprop init.svc.adbd)" = running ] || setprop sys.usb.config adb' 2>/dev/null || true
         # Kill first to remove old connections
         "$ADB" -P "${TEMP_PORT}" kill-server 2>/dev/null
         "$ADB" -P "${TEMP_PORT}" connect localhost:"${ADB_PORT}" >/dev/null 2>/dev/null

@@ -88,7 +88,11 @@ LEPTON_ROOTFS_DIR="$(lepton_output_path "$RAW_ROOTFS")"
   exit 1
 }
 
-[[ "$LEPTON_BUILD_TARGET" == "aosp_lepton_x86_64-ap2a-userdebug" ]] || {
+# userdebug: development images (debuggable; su, strace, gdbserver).
+# user: production-style images (not debuggable, no debug packages, adbd off
+# unless the launcher starts it).
+[[ "$LEPTON_BUILD_TARGET" == "aosp_lepton_x86_64-ap2a-userdebug" ||
+   "$LEPTON_BUILD_TARGET" == "aosp_lepton_x86_64-ap2a-user" ]] || {
   echo "Unexpected Android build target" >&2
   exit 1
 }
