@@ -4,6 +4,11 @@
 # its own D-Bus session), so the desktop session and its clipboard are untouched.
 #   run.sh STAGE_DIR PROBE_APK OUT_DIR [--rendering MODE]
 # Prints CLIPBOARD android_to_host=PASS|FAIL host_to_android=PASS|FAIL prelaunch=seen|missed
+#   sensitive=kept|leaked|lost|unseen (only with --sensitive-first)
+# --sensitive-first (first option): the app's only copy is marked sensitive;
+#   success means the host kept its own text and Android pastes the secret.
+# With LEPTON_CLIPBOARD_SHARING=false, also set EXPECT_SHARING=false: success
+# then means nothing crossed in either direction.
 # The nested compositor gets no input, so the Wayland selection serial is never
 # refreshed: only orderings a user would also produce are asserted.
 #  android_to_host  Android copies while the host selection predates the
@@ -14,6 +19,8 @@
 set -Eeuo pipefail
 STAGE=${1:?Usage: $0 STAGE_DIR PROBE_APK OUT_DIR [--rendering MODE]}
 APK=${2:?}; OUT=${3:?}; shift 3
+SENSITIVE_FIRST=false
+if [[ "${1:-}" == --sensitive-first ]]; then SENSITIVE_FIRST=true; shift; set -- --setprop debug.lepton.clipprobe=sensitive_first "$@"; fi
 REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 mkdir -p "$OUT"
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
@@ -44,7 +51,7 @@ for _ in $(seq 300); do
     if [[ -n "$log" && -z "${at_read+x}" ]] && grep -q 'LEPTON_CLIP READ' "$log"; then
         at_read=$(timeout 5 wl-paste -n 2>/dev/null || true)
     fi
-    [[ -n "$log" ]] && grep -q 'LEPTON_CLIP WROTE' "$log" && break
+    [[ -n "$log" ]] && grep -q 'LEPTON_CLIP WROTE\|LEPTON_CLIP SENSITIVE_READ' "$log" && break
     kill -0 "$RUN" 2>/dev/null || break
     sleep 1
 done
@@ -52,6 +59,10 @@ pasted=$(timeout 5 wl-paste -n 2>/dev/null || true)
 marker=$([[ -n "$log" ]] && sed -n 's/.*LEPTON_CLIP WROTE text=//p' "$log" | head -1 | tr -d '\r' || true)
 wl-copy "$during"
 for _ in $(seq 15); do [[ -n "$log" ]] && grep -q "LEPTON_CLIP CHANGED text=$during" "$log" && break; sleep 1; done
+# In --sensitive-first runs the loop above waited for SENSITIVE_READ, so
+# "pasted" is the host clipboard after Android's only (sensitive) copy.
+after_sensitive=''
+[[ "$SENSITIVE_FIRST" != true ]] || after_sensitive=$pasted
 wait "$RUN" || echo "run-apk exit $?" >> "$OUT/run-apk.log"; RUN=''
 [[ -z "$log" ]] || cp "$log" "$OUT/app-logcat.log"
 grep -h 'LEPTON_CLIP\|waydroidclipboard\|ClipboardService' "$OUT/app-logcat.log" 2>/dev/null | cut -c1-200 > "$OUT/clip-lines.txt" || true
@@ -60,5 +71,22 @@ a2h=FAIL; h2a=FAIL; pre=missed
 grep -q "LEPTON_CLIP CHANGED text=$during" "$OUT/clip-lines.txt" && h2a=PASS
 grep -q -E "LEPTON_CLIP (READ .*|CHANGED )text=$before" "$OUT/clip-lines.txt" && pre=seen
 printf 'host at first read: %s\nhost pasted: %s\nandroid marker: %s\n' "${at_read:-}" "$pasted" "$marker" >> "$OUT/clip-lines.txt"
-echo "CLIPBOARD android_to_host=$a2h host_to_android=$h2a prelaunch=$pre"
-[[ "$a2h" == PASS && "$h2a" == PASS ]]
+secret=$(sed -n 's/.*LEPTON_CLIP SENSITIVE_WROTE text=//p' "$OUT/clip-lines.txt" | head -1 | tr -d '\r')
+sensitive=unseen
+if [[ -n "$secret" ]]; then
+    if [[ "$after_sensitive" == "$secret" ]]; then sensitive=leaked
+    elif grep -q "LEPTON_CLIP SENSITIVE_READ text=$secret" "$OUT/clip-lines.txt"; then sensitive=kept
+    else sensitive=lost; fi
+fi
+printf 'host after sensitive copy: %s\n' "$after_sensitive" >> "$OUT/clip-lines.txt"
+# kept: the host never saw it and Android pastes it; leaked: the host has it;
+# lost: neither (Android pasted something else).
+echo "CLIPBOARD android_to_host=$a2h host_to_android=$h2a prelaunch=$pre sensitive=$sensitive"
+if [[ "$SENSITIVE_FIRST" == true ]]; then
+    [[ "$sensitive" == kept && "$after_sensitive" == "$before" ]]
+elif [[ "${EXPECT_SHARING:-true}" == false ]]; then
+    # LEPTON_CLIPBOARD_SHARING=false: nothing crosses in either direction.
+    [[ "$a2h" == FAIL && "$h2a" == FAIL ]]
+else
+    [[ "$a2h" == PASS && "$h2a" == PASS ]]
+fi

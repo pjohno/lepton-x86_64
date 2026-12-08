@@ -178,6 +178,14 @@ refreshed and only orderings a user also produces are asserted. `prelaunch`
 informational: it is `missed` on current images; copying again, or moving the
 focus away and back, makes the text available.
 
+`run.sh STAGE APK OUT --sensitive-first [run-apk options]` makes the app's only
+copy a clip marked `EXTRA_IS_SENSITIVE` (Android's first copy is the one the
+nested compositor accepts, so a leak shows). It prints `sensitive=kept` when
+the host kept its own text and Android pastes the secret (images with
+framework patch 0031), `leaked` when the host received it. With
+`LEPTON_CLIPBOARD_SHARING=false EXPECT_SHARING=false`, success means nothing
+crossed in either direction.
+
 ## Offline media diagnostics
 
 ```bash
