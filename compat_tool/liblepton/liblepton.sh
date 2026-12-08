@@ -921,6 +921,8 @@ function install_app()
         # Installing copies the .apk several times and can take minutes on slow
         # storage. Give up if it takes far longer than that instead of hanging.
         local INSTALL_TIMEOUT="${LEPTON_APP_INSTALL_TIMEOUT:-600}"
+        # adbd only accepts known keys; the server reads this when it starts.
+        export ADB_VENDOR_KEYS="$(lepton_adb_key)"
         # Kill first to remove old connections
         "$ADB" -P "${TEMP_PORT}" kill-server 2>/dev/null
         "$ADB" -P "${TEMP_PORT}" connect localhost:"${ADB_PORT}" >/dev/null 2>/dev/null

@@ -1430,6 +1430,12 @@ function setup_podman_mounts()
     # Mount in our prop file
     podman_mount_entry "$(props_file)" "/vendor/waydroid.prop" ro,U
 
+    # Keys adbd accepts (see write_adb_keys_file)
+    if ! is_sysbake; then
+        write_adb_keys_file
+        podman_mount_entry "$(adb_keys_file)" "/adb_keys" ro
+    fi
+
     # Next, mounts for things like pulse, wayland, etc...
     podman_mount_entry "${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}" "/waydroid/xdg/wayland-0" rw,U
     if ! is_sysbake; then

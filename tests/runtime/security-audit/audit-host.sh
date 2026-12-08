@@ -53,7 +53,22 @@ adbp=$("$P" inspect -f '{{ index .Config.Labels "adb_port" }}' "$c" 2>/dev/null 
 ADB="$STAGE/tools/platform-tools/adb"
 if [[ "$adbp" =~ ^[0-9]+$ && -x "$ADB" ]]; then
     srv=$((adbp + 10000))
+    # The launcher's key, from the isolated home run-apk gives the launcher.
+    key="$work/home/.local/share/lepton/adb/adbkey"
     {
+        echo "== /adb_keys in the container"
+        "$P" exec "$c" /system/bin/sh -c 'ls -l /adb_keys /data/misc/adb 2>&1; wc -l < /adb_keys' 2>&1
+        echo "== without a key (expect unauthorized when ro.adb.secure=1)"
+        env -u ADB_VENDOR_KEYS HOME="$OUT/nokey-home" timeout 20 "$ADB" -P "$((srv + 1))" connect "localhost:$adbp" 2>&1
+        sleep 3
+        env -u ADB_VENDOR_KEYS HOME="$OUT/nokey-home" timeout 10 "$ADB" -P "$((srv + 1))" devices 2>&1
+        env -u ADB_VENDOR_KEYS HOME="$OUT/nokey-home" timeout 15 "$ADB" -P "$((srv + 1))" -s "localhost:$adbp" shell id 2>&1
+        env HOME="$OUT/nokey-home" timeout 10 "$ADB" -P "$((srv + 1))" kill-server 2>&1
+    } > "$OUT/adb-nokey.txt" 2>&1 || true
+    [[ -s "$key" ]] && export ADB_VENDOR_KEYS="$key"
+    export HOME="$OUT/key-home"
+    {
+        echo "ADB_VENDOR_KEYS=${ADB_VENDOR_KEYS:-<none>}"
         # As the launcher's install session does: connect and address localhost.
         echo "== adb connect localhost:$adbp"
         timeout 20 "$ADB" -P "$srv" connect "localhost:$adbp" 2>&1

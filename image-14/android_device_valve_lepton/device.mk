@@ -236,9 +236,11 @@ PRODUCT_PACKAGES_REMOVE += Bluetooth
 PRODUCT_PROPERTY_OVERRIDES += \
     persist.bluetooth.enable=false
 
+# adbd accepts only the keys the launcher mounts at /adb_keys (Lepton's own
+# key and the user's ~/.android/adbkey.pub). ro.debuggable follows the build
+# variant: 1 for userdebug and eng, 0 for user.
 PRODUCT_PRODUCT_PROPERTIES+= \
-    ro.adb.secure=0 \
-    ro.debuggable=1
+    ro.adb.secure=1
 
 PRODUCT_PACKAGES += com.android.permission
 
@@ -247,7 +249,8 @@ PRODUCT_PACKAGES -= Bluetooth
 PRODUCT_PACKAGES -= BluetoothMidiService
 PRODUCT_PACKAGES -= com.android.bluetooth
 
-PRODUCT_PACKAGES += strace
-PRODUCT_PACKAGES += gdbserver
+# Debugging tools: userdebug and eng builds only
+PRODUCT_PACKAGES_DEBUG += strace
+PRODUCT_PACKAGES_DEBUG += gdbserver
 
 PRODUCT_PACKAGES += DocumentsUI

@@ -464,6 +464,8 @@ export LEPTON_FORCE_SOFTWARE
 if [[ "$RENDERING" == software ]]; then unset LEPTON_VULKAN_DRIVER; else export LEPTON_VULKAN_DRIVER="$VULKAN_HAL"; fi
 export LEPTON_ALLOW_KMSG=false LEPTON_GAMEPAD_PASSTHROUGH=false
 export TERM=dumb TMPDIR="$WORK/tmp"
+# As the installed tool's entry script does: the stage's own adb client.
+if [[ -x "$STAGE/tools/platform-tools/adb" ]]; then export LEPTON_ADB="$STAGE/tools/platform-tools/adb"; else unset LEPTON_ADB; fi
 if [[ "$DEFAULT_NETWORK" == true ]]; then
     # The launcher's own forwarding: auto app ports plus loopback debug ports.
     unset LEPTON_NO_PORT_FORWARDING LEPTON_NO_DEBUG_PORTS LEPTON_DEBUG_PORTS_EXPOSURE LEPTON_ADB_MDNS

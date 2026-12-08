@@ -6,7 +6,12 @@ Each instance's adb port is reachable from this computer only, at 127.0.0.1. The
 adb connect 127.0.0.1:45555
 ```
 
-adbd in the container runs as root, so the port is not exposed to the network by default. To reach it from another device on a trusted network, start the instance with `LEPTON_DEBUG_PORTS_EXPOSURE=lan`: the ports then return to 5555, 1337 and 2337 on every network interface.
+adbd accepts only two keys, which each launch mounts read-only at `/adb_keys` (images with `ro.adb.secure=1`):
+
+* Lepton's own key, `~/.local/share/lepton/adb/adbkey`, created on first launch for the launcher's own adb sessions. To use it yourself: `ADB_VENDOR_KEYS=~/.local/share/lepton/adb/adbkey adb connect 127.0.0.1:45555`.
+* Your own adb key, `~/.android/adbkey.pub`, if it exists when the game starts. adb creates it the first time it runs, so after `adb start-server` the next launch accepts your plain `adb connect`.
+
+Lepton cannot show Android's "Allow USB debugging?" prompt, so other keys show as `unauthorized`. adbd in the container has root access, so the port is not exposed to the network by default. To reach it from another device on a trusted network, start the instance with `LEPTON_DEBUG_PORTS_EXPOSURE=lan`: the ports then return to 5555, 1337 and 2337 on every network interface.
 
 With `LEPTON_DEBUG_PORTS_EXPOSURE=lan`, `LEPTON_ADB_MDNS=true` also advertises the instance via mDNS. An adb server started with mDNS auto connect then finds it without `adb connect`:
 

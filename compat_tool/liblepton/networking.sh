@@ -96,6 +96,49 @@ function validate_debug_ports()
     done
 }
 
+# adbd authenticates clients (ro.adb.secure=1 in current images). The
+# launcher's own adb sessions use a per-user Lepton key; the user's own adb
+# key (~/.android/adbkey.pub) is authorized too, so their adb works without a
+# confirmation dialog, which Lepton cannot show. Only these keys are accepted:
+# the list is rebuilt for every launch and mounted read-only at /adb_keys.
+function lepton_adb_key()
+{
+    print "${HOME}/.local/share/lepton/adb/adbkey"
+}
+
+function ensure_lepton_adb_key()
+{
+    local KEY="$(lepton_adb_key)"
+    [[ -s "${KEY}" && -s "${KEY}.pub" ]] && return 0
+    [[ -x "${ADB:-}" ]] || return 1
+    mkdir -p -m 0700 -- "$(dirname "${KEY}")"
+    ( umask 077; "${ADB}" keygen "${KEY}" >/dev/null 2>&1 ) && [[ -s "${KEY}.pub" ]]
+}
+
+function adb_keys_file()
+{
+    print "$(prefix)/adb_keys"
+}
+
+# Writes the authorized keys for this launch; prints nothing.
+function write_adb_keys_file()
+{
+    local FILE="$(adb_keys_file)" PUB
+    : > "${FILE}"
+    if ensure_lepton_adb_key; then
+        cat -- "$(lepton_adb_key).pub" >> "${FILE}"
+        printf '\n' >> "${FILE}"
+    else
+        println "WARNING: no adb client to create Lepton's adb key; the launcher cannot install apps over adb"
+    fi
+    PUB="${HOME}/.android/adbkey.pub"
+    if [[ -r "${PUB}" ]]; then
+        cat -- "${PUB}" >> "${FILE}"
+        printf '\n' >> "${FILE}"
+    fi
+    chmod 0644 -- "${FILE}"
+}
+
 # Collect the port offsets of all live instances
 function live_port_forwarding_offsets()
 {
