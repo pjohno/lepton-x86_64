@@ -152,11 +152,11 @@ class ArchiveCaseTests(L.LibraryCase):
         with zipfile.ZipFile(source, 'w') as archive:
             archive.writestr('res/3Q.xml', '1234')
             archive.writestr('res/3q.xml', '5678')
-        cases = [('MAX_ARCHIVE_ENTRIES', 1, 'member limit'),
-                 ('MAX_ARCHIVE_BYTES', 7, 'total decompression limit'),
-                 ('MAX_ARCHIVE_ENTRY', 3, 'res/3Q.xml.*entry decompression limit')]
+        shared = [('MAX_ARCHIVE_BYTES', 7, 'total decompression limit'),
+                  ('MAX_ARCHIVE_ENTRY', 3, 'res/3Q.xml.*entry decompression limit')]
+        members = {lib.archive_entries: 'MAX_APK_ENTRIES', lib.extraction_entries: 'MAX_CONTAINER_ENTRIES'}
         for validator in (lib.archive_entries, lib.extraction_entries):
-            for constant, limit, reason in cases:
+            for constant, limit, reason in [(members[validator], 1, 'member limit')] + shared:
                 with self.subTest(validator=validator.__name__, constant=constant), zipfile.ZipFile(source) as archive, patch.object(lib, constant, limit):
                     with self.assertRaisesRegex(ValueError, reason):
                         validator(archive, 'limits fixture')
@@ -166,6 +166,73 @@ class ArchiveCaseTests(L.LibraryCase):
             with zipfile.ZipFile(source) as archive:
                 with self.assertRaisesRegex(ValueError, 'res/compressed.xml.*compression ratio limit'):
                     validator(archive)
+
+    def large_apk(self, name, members, pkg=L.package):
+        """An APK with MEMBERS extra resource files (stored, a few bytes each)."""
+        path = self.apk(name, pkg=pkg)
+        with zipfile.ZipFile(path, 'a') as archive:
+            for index in range(members):
+                archive.writestr(f'res/s/{index:x}.xml', 'r')
+        return path
+
+    def test_apks_with_more_members_than_the_former_limit_install_on_every_route(self):
+        # CapCut 20.5.0's base.apk has 19,046 members; the old shared limit was 10,000.
+        for suffix in ('.apk', '.apkm', '.xapk'):
+            with self.subTest(suffix=suffix):
+                package = 'org.example.large' + suffix[1:]
+                apk = self.large_apk('large-source.apk', 19046, pkg=package)
+                with zipfile.ZipFile(apk) as archive:
+                    self.assertGreater(len(archive.infolist()), 10000)
+                source = apk if suffix == '.apk' else self.envelope(suffix, apk)
+                _, config, _, _ = self.install(source)
+                self.assertEqual(config['package'], package)
+
+    def test_apks_over_the_apk_member_limit_are_refused_on_every_route(self):
+        apk = self.large_apk('oversized-source.apk', lib.MAX_APK_ENTRIES - 1)  # + manifest and dex
+        self.assertEqual(lib.declared_directory(apk)[0], lib.MAX_APK_ENTRIES + 1)
+        for suffix in ('.apk', '.apkm', '.xapk'):
+            with self.subTest(suffix=suffix):
+                source = apk if suffix == '.apk' else self.envelope(suffix, apk)
+                with self.assertRaisesRegex(ValueError, r'member limit exceeded \(100001 declared > 100000\)'):
+                    self.install(source)
+        # The refusal comes from the end record, before zipfile parses the
+        # central directory.
+        with patch.object(lib.zipfile, 'ZipFile', side_effect=AssertionError('parsed')):
+            with self.assertRaisesRegex(ValueError, 'member limit exceeded'):
+                lib.apk_metadata(apk)
+        self.assertFalse(lib.app_entries(self.root))
+
+    def test_envelopes_over_the_container_member_limit_are_refused(self):
+        apk = self.apk('base-source.apk')
+        for suffix in ('.apkm', '.xapk'):
+            with self.subTest(suffix=suffix):
+                source = self.envelope(suffix, apk)
+                with zipfile.ZipFile(source, 'a') as archive:
+                    for index in range(lib.MAX_CONTAINER_ENTRIES):
+                        archive.writestr(f'extra/{index}.txt', 'x')
+                with self.assertRaisesRegex(ValueError, r'member limit exceeded \(10001 declared > 10000\)'):
+                    self.install(source)
+        self.assertFalse(lib.app_entries(self.root))
+
+    def test_central_directory_size_is_bounded_before_parsing(self):
+        apk = self.apk('directory.apk')
+        with patch.object(lib, 'MAX_CENTRAL_DIRECTORY', 50), \
+                patch.object(lib.zipfile, 'ZipFile', side_effect=AssertionError('parsed')):
+            with self.assertRaisesRegex(ValueError, 'central directory limit exceeded'):
+                lib.apk_metadata(apk)
+
+    def test_understated_end_record_is_still_caught_by_the_parsed_member_count(self):
+        apk = self.apk('understated.apk')
+        with zipfile.ZipFile(apk, 'a') as archive:
+            archive.writestr('res/extra.xml', 'x')
+        data = bytearray(apk.read_bytes())
+        end = data.rfind(b'PK\x05\x06')
+        data[end + 8:end + 12] = (1).to_bytes(2, 'little') * 2  # claim one member
+        apk.write_bytes(bytes(data))
+        self.assertEqual(lib.declared_directory(apk)[0], 1)
+        with patch.object(lib, 'MAX_APK_ENTRIES', 2):
+            with self.assertRaisesRegex(ValueError, r"member limit exceeded at .* \(3 > 2\)"):
+                lib.apk_metadata(apk)
 
     def test_signature_checks_are_not_bypassed_by_case_distinct_resources(self):
         os.environ['LEPTON_APKSIGNER'] = str(self.signer)
