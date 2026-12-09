@@ -140,6 +140,11 @@ source "$root/image-14/scripts/lib/leptronator-product.sh"
 lepton_install_translator_product "$integration/product" "$tree/device/waydroid/waydroid" ||
     fail 'Could not install the pinned translator product'
 bash "$tree/$bt/leptronator/cxx18/update-links.sh" --check >> "$log" 2>&1
+# libEGL patch 0010 hides the GL extensions whose functions the translator
+# cannot forward; the list must match these pins before hours of compilation.
+python3 "$integration/gl_extension_coverage.py" --tree "$tree" \
+    --patch "$root/image-14/patches/0010-egl-hide-untranslatable-gl-extensions.patch" >> "$log" 2>&1 ||
+    fail "Patch 0010's hidden GL extensions do not match the pinned translator; see $log"
 toolchain_id=$(podman image inspect "$builder" --format '{{.Id}}')
 mkdir -p "$tree/.leptronator-state"
 {

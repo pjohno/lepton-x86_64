@@ -1,8 +1,8 @@
 diff --git a/opengl/libs/EGL/egl_object.cpp b/opengl/libs/EGL/egl_object.cpp
-index 33a77c4470..0d2cde85f3 100644
+index 33a77c4470..abe4123ec7 100644
 --- a/opengl/libs/EGL/egl_object.cpp
 +++ b/opengl/libs/EGL/egl_object.cpp
-@@ -16,10 +16,94 @@
+@@ -16,10 +16,97 @@
  
  #include "egl_object.h"
  
@@ -19,41 +19,44 @@ index 33a77c4470..0d2cde85f3 100644
  
 +namespace {
 +
-+// Lepton x86_64: arm64-only apps run through NDK translation, whose GLES
-+// proxies can only forward entry points they know. ANGLE advertises the
-+// extensions below, but the translator has no wrapper for any of their
-+// ANGLE/CHROMIUM-only functions, so eglGetProcAddress returns NULL to the app.
-+// Skia (Flutter, HWUI-like engines) then rejects the whole GL context. Hide
-+// them from translated processes only; extensions without entry points, and
-+// ANGLE ones the translator does forward, stay visible. Native x86 apps are
-+// unaffected. Set debug.lepton.gl.hide_untranslatable_extensions=false to
-+// disable.
++// Lepton x86_64: arm64-only apps run through the built-in ARM64 translator,
++// whose GL proxies forward only the entry points they have wrappers for;
++// eglGetProcAddress returns NULL to the app for the rest. An app that sees an
++// extension advertised and then calls one of its functions jumps to address 0,
++// and Skia (Flutter and similar engines) rejects a context whose advertised
++// extensions lack functions. Hide, from translated processes only, every
++// ANGLE extension with at least one function the translator cannot forward,
++// whether or not this GPU advertises it, plus the function-less companions of
++// hidden extensions. Extensions the translator forwards completely stay
++// visible. image-14/leptronator/gl_extension_coverage.py checks this list
++// against the pinned translator sources. Native x86_64 apps are unaffected.
++// Set debug.lepton.gl.hide_untranslatable_extensions=false to disable.
 +constexpr const char* kUntranslatableGlExtensions[] = {
 +        "GL_ANGLE_base_vertex_base_instance",
 +        "GL_ANGLE_base_vertex_base_instance_shader_builtin",
 +        "GL_ANGLE_copy_texture_3d",
 +        "GL_ANGLE_get_image",
-+        "GL_ANGLE_get_tex_level_parameter",
 +        "GL_ANGLE_logic_op",
 +        "GL_ANGLE_memory_object_flags",
-+        "GL_ANGLE_multi_draw",
-+        "GL_ANGLE_polygon_mode",
++        "GL_ANGLE_memory_object_fuchsia",
++        "GL_ANGLE_provoking_vertex",
 +        "GL_ANGLE_request_extension",
 +        "GL_ANGLE_robust_client_memory",
++        "GL_ANGLE_semaphore_fuchsia",
 +        "GL_ANGLE_shader_pixel_local_storage",
 +        "GL_ANGLE_shader_pixel_local_storage_coherent",
++        "GL_ANGLE_texture_external_update",
 +        "GL_ANGLE_texture_multisample",
-+        "GL_ANGLE_vulkan_image",
-+        "GL_CHROMIUM_bind_uniform_location",
 +        "GL_CHROMIUM_copy_compressed_texture",
-+        "GL_CHROMIUM_copy_texture",
++        "GL_CHROMIUM_framebuffer_mixed_samples",
 +        "GL_CHROMIUM_lose_context",
++        "GL_MESA_framebuffer_flip_y",
 +};
 +
 +// The zygote loads the native bridge library into every app, so its presence
 +// proves nothing. Only processes running translated code map the guest linker
 +// or guest libraries. Checked per new context, never cached across fork.
-+bool isNdkTranslatedProcess() {
++bool isArm64TranslatedProcess() {
 +    if (!base::GetBoolProperty("debug.lepton.gl.hide_untranslatable_extensions", true)) {
 +        return false;
 +    }
@@ -72,7 +75,7 @@ index 33a77c4470..0d2cde85f3 100644
 +}
 +
 +void hideUntranslatableGlExtensions(std::string& extensions) {
-+    if (!isNdkTranslatedProcess()) return;
++    if (!isArm64TranslatedProcess()) return;
 +    std::stringstream in(extensions);
 +    std::string token;
 +    std::string kept;
@@ -89,7 +92,7 @@ index 33a77c4470..0d2cde85f3 100644
 +    }
 +    if (hidden == 0) return;
 +    extensions = kept;
-+    ALOGI("Lepton: hid %zu GL extensions the NDK translator cannot forward", hidden);
++    ALOGI("Lepton: hid %zu GL extensions the ARM64 translator cannot forward", hidden);
 +}
 +
 +} // namespace
@@ -97,7 +100,7 @@ index 33a77c4470..0d2cde85f3 100644
  egl_object_t::egl_object_t(egl_display_t* disp) : display(disp), count(1) {
      // NOTE: this does an implicit incRef
      display->addObject(this);
-@@ -323,6 +407,7 @@ void egl_context_t::onMakeCurrent(EGLSurface draw, EGLSurface read) {
+@@ -323,6 +410,7 @@ void egl_context_t::onMakeCurrent(EGLSurface draw, EGLSurface read) {
      // e.g. due to robustness failure, this context might also be reset and glGetString can
      // return NULL.
      gl_extensions = exts;
