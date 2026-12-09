@@ -48,6 +48,10 @@ esac
 for variable in LEPTON_OUTPUT_DIR LEPTON_BUILD_TARGET LEPTON_BUILD_JOBS LEPTON_MIN_FREE_GIB; do
   [[ -n "${!variable:-}" ]] || { echo "ERROR: Missing config: $variable" >&2; exit 1; }
 done
+[[ "$LEPTON_BUILD_TARGET" == aosp_lepton_x86_64-ap2a-user ||
+   "$LEPTON_BUILD_TARGET" == aosp_lepton_x86_64-ap2a-userdebug ]] || {
+  echo "ERROR: Unsupported build target: $LEPTON_BUILD_TARGET" >&2; exit 1;
+}
 [[ $LEPTON_MIN_FREE_GIB =~ ^[0-9]+$ && $LEPTON_BUILD_JOBS =~ ^[1-9][0-9]*$ ]] || {
   echo 'ERROR: Invalid numeric configuration' >&2; exit 1;
 }
@@ -244,6 +248,12 @@ if [[ "$ACTION" == --execute || "$ACTION" == --sync-only ]]; then
   mkdir -- "$STATE"
 fi
 
+# This repo project is overwritten by the pinned hardware submodule during
+# vendoring. Supply its Git objects locally too: the historical GitLab branch
+# need not be reachable (or even contain the Android 14 sources we build).
+bash "$IMAGE/scripts/internal/seed-waydroid-mirror.sh" \
+  "$IMAGE/android_hardware_waydroid" "$STATE/waydroid-mirror.git"
+
 # Read-only source checkout inside Podman and writable output mount are
 # explicit; never invoke container.sh, which has optional SSH/root rewrites.
 run_in_builder() {
@@ -270,6 +280,10 @@ run_in_builder() {
     --group-add keep-groups \
     --security-opt=label=disable \
     --hostname=lepton-build \
+    -e LEPTON_BUILD_TARGET="$LEPTON_BUILD_TARGET" \
+    -e GIT_CONFIG_COUNT=1 \
+    -e GIT_CONFIG_KEY_0=url.file:///workspace/output/.lepton-clean14-state/waydroid-mirror.git.insteadOf \
+    -e GIT_CONFIG_VALUE_0=https://gitlab.steamos.cloud/frame-public/android_hardware_waydroid \
     -e TERM=xterm "${LEPTON_SOURCE_CACHE_MOUNT[@]}" \
     -v "$IMAGE:/workspace:ro" \
     -v "$TARGET:/workspace/output:rw" \
