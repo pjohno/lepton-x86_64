@@ -17,7 +17,7 @@
 # the pre-2026-12-03 hashes, which stay fetchable from
 # archive/pre-authorship-2026-12-03/* tags.
 LEPTRONATOR_URL=https://github.com/pjohno/leptronator.git
-LEPTRONATOR_REV=2d1dae94b7860eb710f99a2ee6f04aff2fe38b35
+LEPTRONATOR_REV=cd9bd5dc3a38ade894e5037f9a857d02b5a9a8d8
 NBS_URL=https://github.com/pjohno/platform_frameworks_libs_native_bridge_support.git
 NBS_REV=49d998e3f76bb3e9ab30742bd41d1a2f102fb218
 # Upstream bases (informational; contained in the histories above)
