@@ -16,9 +16,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / 'image-14/scripts'
-SPEC = importlib.util.spec_from_file_location('recovery', SCRIPTS / 'internal/recover-source-locks.py')
-recovery = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(recovery)
 REAL_GIT = shutil.which('git')
 
 
@@ -49,6 +46,11 @@ class SourceResetTests(unittest.TestCase):
         self.track_process(os.getpid())
         self.checker = self.base / 'recover-fixture.py'
         write(self.checker, self.checker_source())
+        # In-process fault injection must use the same private /proc view as
+        # subprocess checks, rather than inspecting unrelated host Git jobs.
+        spec = importlib.util.spec_from_file_location('recovery_fixture', self.checker)
+        self.recovery = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.recovery)
         self.root = self.base / 'ws/aosp'
         self.state = self.root / '.lepton-clean14-state'
         self.state.mkdir(parents=True)
@@ -127,6 +129,12 @@ else:
         link = self.proc / str(pid)
         if not link.exists():
             link.symlink_to(f'/proc/{pid}', target_is_directory=True)
+
+    def track_benign_process(self):
+        child = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.terminate)
+        self.track_process(child.pid)
 
     def lock(self, name=None, old=True):
         project = self.root / (name or self.projects[0])
@@ -302,9 +310,10 @@ fi
 
     def test_ambiguous_proc_and_symlink_locks(self):
         lock = self.lock()
-        with patch.object(recovery.Path, 'read_bytes', side_effect=PermissionError('proc restricted')):
-            with self.assertRaisesRegex(recovery.Unsafe, 'Cannot inspect host process'):
-                recovery.recover(self.root)
+        self.track_benign_process()
+        with patch.object(self.recovery.Path, 'read_bytes', side_effect=PermissionError('proc restricted')):
+            with self.assertRaisesRegex(self.recovery.Unsafe, 'Cannot inspect host process'):
+                self.recovery.recover(self.root)
         self.assertTrue(lock.exists())
         lock.unlink()
         outside = self.base / 'precious'
@@ -315,17 +324,20 @@ fi
 
     def test_uninspectable_fds_block_only_when_locks_exist(self):
         # Non-dumpable processes (ssh-agent, keyring daemons) hide /proc/PID/fd.
-        real_iterdir = recovery.Path.iterdir
+        real_iterdir = self.recovery.Path.iterdir
 
         def hidden_fds(path):
-            if path.name == 'fd' and path.parent.parent == recovery.Path('/proc'):
+            if path.name == 'fd' and path.parent.parent == self.proc:
                 raise PermissionError(13, 'Permission denied', str(path))
             return real_iterdir(path)
-        with patch.object(recovery.Path, 'iterdir', hidden_fds):
-            recovery.check_processes({})  # no locks: nothing to look for
+        # Track a real benign process whose fd inspection can be denied.
+        # The test process itself is deliberately excluded by the checker.
+        self.track_benign_process()
+        with patch.object(self.recovery.Path, 'iterdir', hidden_fds):
+            self.recovery.check_processes({})  # no locks: nothing to look for
             lock = self.lock()
-            with self.assertRaisesRegex(recovery.Unsafe, 'open files of PID .* while index locks exist'):
-                recovery.recover(self.root)
+            with self.assertRaisesRegex(self.recovery.Unsafe, 'open files of PID .* while index locks exist'):
+                self.recovery.recover(self.root)
         self.assertTrue(lock.exists())
 
     def test_external_gitdir_and_unmarked_checkout_refused(self):
@@ -408,9 +420,9 @@ fi
             calls += 1
             if calls == 2:
                 lock.write_text('new owner')
-        with patch.object(recovery, 'check_processes', side_effect=racing_operation):
-            with self.assertRaisesRegex(recovery.Unsafe, 'changed during inspection'):
-                recovery.recover(self.root)
+        with patch.object(self.recovery, 'check_processes', side_effect=racing_operation):
+            with self.assertRaisesRegex(self.recovery.Unsafe, 'changed during inspection'):
+                self.recovery.recover(self.root)
         self.assertEqual(lock.read_text(), 'new owner')
 
     def test_repeated_reset_failures_then_resume_success(self):

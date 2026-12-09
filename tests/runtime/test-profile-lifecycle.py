@@ -4,6 +4,7 @@
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -24,18 +25,26 @@ class ProfileTests(unittest.TestCase):
             (root / "data/data_workdir").mkdir()
             (root / "data/app_overlay").mkdir()
             (root / "prefix").mkdir()
+            # Cleanup now invokes Podman through external timeout; a shell
+            # function is invisible to that command. Supply a real executable
+            # double, as the other launcher-cleanup fixtures do.
+            bindir = root / 'bin'
+            bindir.mkdir()
+            podman = bindir / 'podman'
+            podman.write_text('''#!/bin/sh
+case "$1 ${2:-}" in
+    'container exists') exit 1;;
+    'unshare rm') shift; exec "$@";;
+    *) exit 2;;
+esac
+''')
+            podman.chmod(0o755)
             code = '''set -euo pipefail
 case_root=$1
 LEPTON_CONTEXT=dev
 LEPTON_PREFIX=$(mktemp -d /tmp/lepton-context.XXXXXXXX)
 LEPTON_PREFIX_OWNED=$LEPTON_PREFIX
 printf '%s' "$LEPTON_PREFIX" > "$case_root/prefix-path"
-podman() {
-    case "$1 ${2:-}" in
-        'container exists') return 1;;
-        'unshare rm') shift; "$@";;
-    esac
-}
 is_app() { return 1; }
 data_mount_path() { printf '%s/data/data_overlay\\n' "$case_root"; }
 data_workdir() { printf '%s/data/data_workdir\\n' "$case_root"; }
@@ -44,12 +53,21 @@ get_baked_app_data_dir() { printf '%s/data\\n' "$case_root"; }
 println() { :; }
 '''
             code += FUNCTIONS + '\nremove_prefix\n! clear_baked_app_data "normal shutdown"\n'
-            result = subprocess.run(["bash", "-c", code, "--", directory], text=True,
-                                    capture_output=True, env={**os.environ, "LEPTON_NO_CLEANUP": str(preserve).lower()})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(Path((root / "prefix-path").read_text()).exists())
-            self.assertTrue((root / "prefix").exists())
-            self.assertEqual(identity.read_text(), "registered-identity")
+            try:
+                result = subprocess.run(["bash", "-c", code, "--", directory], text=True,
+                                        capture_output=True, timeout=15,
+                                        env={**os.environ, "PATH": str(bindir) + ':' + os.environ['PATH'],
+                                             "LEPTON_NO_CLEANUP": str(preserve).lower()})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(Path((root / "prefix-path").read_text()).exists())
+                self.assertTrue((root / "prefix").exists())
+                self.assertEqual(identity.read_text(), "registered-identity")
+            finally:
+                # Assert real cleanup above first; remove only this fixture's
+                # known prefix if an assertion or the subprocess failed.
+                record = root / "prefix-path"
+                if record.exists():
+                    shutil.rmtree(record.read_text(), ignore_errors=True)
 
     def test_default_preserves_identity(self):
         self.cleanup_case(False)

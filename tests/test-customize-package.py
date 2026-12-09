@@ -203,6 +203,12 @@ class Harness:
         runtime = Path(f'/run/user/{os.getuid()}')
         if not (runtime.is_dir() and runtime.stat().st_uid == os.getuid()):
             raise unittest.SkipTest('The isolated sysbake helper requires a /run/user runtime directory')
+        # Mocks still exercise the real helper's lock and socket paths. Keep
+        # them private so concurrent suites cannot contend with each other or
+        # a developer's real isolated sysbake run.
+        private_runtime = tempfile.TemporaryDirectory(prefix='lepton-test-', dir=runtime)
+        self.addCleanup(private_runtime.cleanup)
+        runtime = Path(private_runtime.name)
         probe = root / 'xattr-probe'
         probe.write_text('')
         try:
