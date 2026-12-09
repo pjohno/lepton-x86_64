@@ -43,7 +43,22 @@ grep -q '^ARGS exec -i --env ' "$work/record" || fail "terminal requested withou
 podman_attach_no_context_check sh < /dev/null | cat > /dev/null
 grep -q '^ARGS exec -i --env ' "$work/record" || fail "terminal requested for piped output: $(head -1 "$work/record")"
 declare -f lepton_podman_environment podman_attach_no_context_check println > "$work/functions.sh"
-python3 -c 'import os, pty, sys; os.environ["PATH"] = sys.argv[1]; pty.spawn(["bash", "-c", "source \"$0\"; podman_attach_no_context_check sh", sys.argv[2]])' \
-    "$PATH" "$work/functions.sh" > /dev/null
+# Supply a private terminal without pty.spawn(), which puts the caller's
+# stdin in raw mode and can receive SIGTTOU when run as a background job.
+# Check the child status as well as the recorded Podman arguments.
+python3 - "$PATH" "$work/functions.sh" <<'PYTTY'
+import os
+import pty
+import subprocess
+import sys
+master, slave = pty.openpty()
+try:
+    subprocess.run(['bash', '-c', 'source "$0"; podman_attach_no_context_check sh', sys.argv[2]],
+                   env={**os.environ, 'PATH': sys.argv[1]}, stdin=slave, stdout=slave,
+                   stderr=slave, start_new_session=True, check=True, timeout=10)
+finally:
+    os.close(slave)
+    os.close(master)
+PYTTY
 grep -q '^ARGS exec -it --env ' "$work/record" || fail "interactive terminal not requested: $(head -1 "$work/record")"
 echo "PASS: podman_attach requests a terminal only for an interactive caller"
