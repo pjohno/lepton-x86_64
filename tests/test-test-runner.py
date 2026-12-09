@@ -49,7 +49,10 @@ if __name__=='__main__':unittest.main()
             data=json.loads(report.read_text())
             self.assertEqual({s['suite'] for s in data['suites']},{'test-cli-version.py','test-python-compatibility.py'})
             self.assertTrue(all(s['exit_code']==0 for s in data['suites']))
-            self.assertEqual(len(data['tests']),8)
+            # Every case of both sample suites, however many they have.
+            expected=sum(text.count('\n    def test_') for text in
+                         ((ROOT/'tests'/name).read_text() for name in ('test-cli-version.py','test-python-compatibility.py')))
+            self.assertEqual(len(data['tests']),expected)
 
     def test_named_case_runs_exactly_one_real_test(self):
         with tempfile.TemporaryDirectory() as temp:
