@@ -136,6 +136,9 @@ Later versions, updates and repairs: double-tap
 ([details](INSTALL-STEAM-DECK.md#later-versions-updates-and-repair)).
 **Leptron: Manage Installs** removes older installs; game data is never
 deleted with them.
+From the terminal, `leptron tools remove TOOL_ID` previews removal;
+add `--execute` to remove it. Multiple IDs or backup directory names are accepted.
+Removing the management default selects the newest remaining valid base tool.
 
 The installer adds five desktop and menu entries: **Leptron: Install Game**
 (add a game), **Leptron: Manage Games** (games, their data and the library),

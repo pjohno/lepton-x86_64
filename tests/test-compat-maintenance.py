@@ -110,6 +110,40 @@ class InstallCase(unittest.TestCase):
             self.manager.main()
         self.assertEqual(self.manager.default_tool(), 'lepton_b')
 
+    def test_cli_remove_previews_then_removes_default_without_a_library(self):
+        cli = load(TOOLS / 'leptron')
+        self.manager.set_default(self.entry('lepton_b'))
+        registration = self.b / 'compatibilitytool.vdf'
+        with patch.object(steam, 'manage_module', return_value=self.manager):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(cli.main(['tools', 'remove', 'lepton_b']), 0)
+            self.assertIn('Would remove:', output.getvalue())
+            self.assertTrue(registration.is_file())
+            self.assertEqual(self.manager.default_tool(), 'lepton_b')
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(cli.main(['tools', 'remove', 'lepton_b', '--execute']), 0)
+            self.assertIn('Removed:', output.getvalue())
+            self.assertFalse(self.b.exists())
+            self.assertTrue(self.a.is_dir())
+            self.assertEqual(self.manager.default_tool(), 'lepton_a')
+
+    def test_cli_remove_checks_all_targets_before_deleting(self):
+        cli = load(TOOLS / 'leptron')
+        with patch.object(steam, 'manage_module', return_value=self.manager):
+            with self.assertRaisesRegex(ValueError, 'No Lepton install'):
+                cli.main(['tools', 'remove', 'lepton_a', 'missing', '--execute'])
+            with patch.object(self.manager, 'in_use', side_effect=lambda path: path == str(self.b)):
+                with self.assertRaisesRegex(ValueError, 'is running'):
+                    cli.main(['tools', 'remove', 'lepton_a', 'lepton_b', '--execute'])
+            self.assertTrue(self.a.is_dir())
+            self.assertTrue(self.b.is_dir())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(['tools', 'remove', 'lepton_a', 'lepton_b', '--execute']), 0)
+            self.assertFalse(self.a.exists())
+            self.assertFalse(self.b.exists())
+
     def test_base_runtime_is_automatic_and_explicit_choice_can_cancel(self):
         self.manager.set_default(self.entry('lepton_a'))
         (self.b / 'compat_tool/images/rootfs/system/build.prop').unlink()
