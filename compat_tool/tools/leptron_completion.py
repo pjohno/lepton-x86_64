@@ -132,6 +132,10 @@ def candidates(make_parser,words):
             if len(positionals)<len(positional) or action.nargs in ('+','*'):dest=action.dest
     command=tokens[0] if tokens else ''
     if dest=='package':values=packages(command)
+    elif dest=='tool_ids' and command=='tools':
+        import lepton_steam
+        values=[t['dir'] if t['conflict'] or t['kind']!='install' else t['id']
+                for t in lepton_steam.manage_module().discover(read_only=True)]
     elif dest in ('tool_id','tool'):
         import lepton_steam
         values=[t['id'] for t in lepton_steam.manage_module().valid_installs(read_only=True)]

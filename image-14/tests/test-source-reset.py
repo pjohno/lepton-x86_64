@@ -178,6 +178,10 @@ exec {shlex.quote(REAL_GIT)} "$@"
         write(binary / 'podman', '''#!/bin/bash
 set -eu
 [[ "$1" == run ]] || exit 0
+# Forward only the build target the wrapper passes with -e, as Podman would.
+for arg in "$@"; do
+  [[ "$arg" != LEPTON_BUILD_TARGET=* ]] || export "$arg"
+done
 input=$(cat)
 if [[ "$input" == *reset-sources.sh* ]]; then
   bash "$FAKE_SOURCE/image-14/scripts/internal/reset-sources.sh" "$FAKE_AOSP"

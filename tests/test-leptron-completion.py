@@ -181,6 +181,13 @@ class CompletionTests(F.ProfileCase):
         custom_id=next(p['id'] for p in data['profiles'] if p['path']==str(custom))
         self.assertIn(custom_id,self.query('profiles','info',''))
         self.assertEqual(self.query('tools','set-default','game_'),['game_runtime'])
+        self.assertEqual(self.query('tools','rem'),['remove'])
+        self.assertEqual(self.query('tools','remove','game_'),['game_runtime'])
+        self.assertEqual(self.query('tools','remove','game_runtime','game_'),['game_runtime'])
+        self.assertEqual(self.query('tools','remove','game_runtime','--ex'),['--execute'])
+        (runtime/'compat_tool/images/rootfs/system/build.prop').unlink()
+        self.assertEqual(self.query('tools','remove','game_'),['game_runtime'])
+        (runtime/'compat_tool/images/rootfs/system/build.prop').write_text('fixture')
         self.assertEqual(self.query('add-to-menu','org.andstatus.game2048','--tool-id','game_'),['game_runtime'])
         code='source '+shlex.quote(str(TOOLS/'completions/leptron.bash'))+'; COMP_WORDS=(leptron add-to-menu org.andstatus.game2048 --tool-id = game_); COMP_CWORD=5; _leptron_complete; printf \"%s\\n\" \"${COMPREPLY[@]}\"'
         result=subprocess.run(['bash','--noprofile','--norc','-c',code],text=True,capture_output=True)

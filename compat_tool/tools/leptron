@@ -899,6 +899,9 @@ def make_parser():
     actions = tools.add_subparsers(dest="action", required=True)
     actions.add_parser("list").add_argument("--json", action="store_true")
     actions.add_parser("audit")
+    remove = actions.add_parser("remove", help="Preview removal of installed tools or backups")
+    remove.add_argument("tool_ids", nargs="+", metavar="ID", help="Tool ID, directory or backup name")
+    remove.add_argument("--execute", action="store_true", help="Actually remove the selected tools (default: preview only)")
     actions.add_parser("default")
     actions.add_parser("auto-default", help="Refresh the newest valid base management tool (custom fallback if none remains)")
     actions.add_parser("set-default").add_argument("tool_id")
@@ -1132,6 +1135,10 @@ def main(argv=None):
             return 0
         import lepton_steam
         manager = lepton_steam.manage_module()
+        if args.action == "remove":
+            for message in manager.remove(args.tool_ids, args.execute):
+                print(message)
+            return 0
         if args.action == 'standalone-default':
             import lepton_standalone as standalone
             if args.tool_id:

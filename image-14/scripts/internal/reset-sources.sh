@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Container stage; called only after host lock recovery and reset.started.
 set -Eeuo pipefail
+: "${LEPTON_BUILD_TARGET:?Missing LEPTON_BUILD_TARGET}"
 cd "${1:-/workspace/output}"
 [[ -f .repo/manifest.xml && -f build/envsetup.sh ]] || { echo 'Missing synced AOSP checkout'; exit 1; }
 # Projects whose .git link was overwritten (older vendoring copied a
@@ -47,6 +48,6 @@ echo '[PASS] All Android projects match the pinned manifest'
 set +u
 # shellcheck disable=SC1091
 source build/envsetup.sh >/dev/null
-lunch aosp_lepton_x86_64-ap2a-userdebug >/dev/null
+lunch "$LEPTON_BUILD_TARGET" >/dev/null
 m installclean
 echo '[PASS] Installed build outputs removed (intermediates kept for speed)'

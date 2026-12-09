@@ -663,6 +663,15 @@ interrupted, rerun `--reset` to retry it. This also recovers a previous reset
 that failed during patching with `No Git project`. It is not the ordinary
 incremental path.
 
+Reset selects `LEPTON_BUILD_TARGET` from `.build-env` for `m installclean`,
+just as the image build does. Source preparation supplies `hardware/waydroid`
+from a local Git mirror of the verified, pinned
+`image-14/android_hardware_waydroid` submodule. The historical GitLab project
+name and branch remain in the manifest for compatibility with existing repo
+stores, but preparation redirects that fetch to the local mirror; it does not
+require access to that GitLab endpoint. An uninitialized hardware submodule
+still needs to be downloaded from its configured source.
+
 ```bash
 bash image-14/scripts/preflight-x86_64.sh existing
 bash image-14/scripts/prepare-x86_64.sh --reset
