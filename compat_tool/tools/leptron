@@ -85,8 +85,17 @@ def executing_tool_info():
     api = metadata.get('android_api', metadata.get('api_level'))
     api = str(api) if type(api) is int else metadata_text(api)
     api = api or properties.get('ro.build.version.sdk') or properties.get('ro.system.build.version.sdk') or 'unknown'
+    translator = text('translator')
+    if translator not in TRANSLATION_TEXT:
+        rootfs = root / 'compat_tool/images/rootfs'
+        translator = next((name for name, relative in (('leptronator', 'system/lib64/libberberis_arm64.so'),
+                                                       ('ndk', 'system/lib64/libndk_translation.so'))
+                           if (rootfs / relative).exists()), None)
+        if translator is None and (rootfs / 'system').is_dir():
+            translator = 'none'
     return dict(version=release, bundle=bundle, architecture=architecture, variant=variant,
-                android=android, api=api, tool_id=text('tool_id') or 'unknown', location=str(root))
+                android=android, api=api, translation=TRANSLATION_TEXT.get(translator, 'unknown'),
+                tool_id=text('tool_id') or 'unknown', location=str(root))
 
 
 def report_tool_version(verbose=False):
@@ -96,10 +105,27 @@ def report_tool_version(verbose=False):
         print('Leptron ' + info['version'] + suffix)
         return
     fields = [('Version', info['version'] + suffix), ('Architecture', info['architecture']),
-              ('Image Variant', info['variant']), ('Android', info['android']), ('API Level', info['api']),
+              ('Image Variant', info['variant']), ('ARM64 Support', info['translation']),
+              ('Android', info['android']), ('API Level', info['api']),
               ('Tool ID', info['tool_id']), ('Location', info['location'])]
     for label, value in fields:
         print(f'{label:<13}: {value}')
+
+
+TRANSLATION_TEXT = {'leptronator': 'yes (Leptronator)', 'ndk': 'yes (Google NDK)', 'none': 'no'}
+
+
+def capability_text(entry):
+    """'GApps: no, ARM64 translation: yes (Leptronator), Widevine: no'. ARM64
+    translation names the translator (lepton-manage-installs sets 'translator';
+    older entries only have the Google NDK flag)."""
+    caps = entry.get('capabilities', {})
+    flag = lambda key: 'unknown' if caps.get(key) is None else 'yes' if caps[key] else 'no'
+    translator = entry.get('translator')
+    if translator is None and caps.get('ndk') is not None:
+        translator = 'ndk' if caps['ndk'] else 'none'
+    return ('GApps: ' + flag('gapps') + ', ARM64 translation: ' + TRANSLATION_TEXT.get(translator, 'unknown') +
+            ', Widevine: ' + flag('widevine'))
 
 
 def tool_blocks(entries):
@@ -107,10 +133,7 @@ def tool_blocks(entries):
         return 'No Lepton installs found.'
     blocks = []
     for entry in entries:
-        caps = entry.get('capabilities', {})
-        variant = entry.get('variant', 'unknown') + '; ' + ', '.join(
-            label + ': ' + ('unknown' if caps.get(key) is None else 'yes' if caps[key] else 'no')
-            for key, label in (('gapps', 'GApps'), ('ndk', 'ARM64 translation'), ('widevine', 'Widevine')))
+        variant = entry.get('variant', 'unknown') + '; ' + capability_text(entry)
         fields = [('Name', entry['id'] + (' [default management tool]' if entry['default'] else '')),
                   ('Full Name', entry['name']), ('Variant', variant), ('Location', entry['dir']),
                   ('Status', entry['kind'] + '; ' + entry['layout']),

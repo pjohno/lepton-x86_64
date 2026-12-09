@@ -75,6 +75,17 @@ class VersionTests(unittest.TestCase):
         self.meta['version']='v0.4.3';self.write_meta()
         self.assertIn('Leptron v0.4.3',self.run_cli('--version'))
 
+    def test_verbose_names_the_arm64_translator(self):
+        out=self.run_cli('version','--verbose')
+        self.assertIn('ARM64 Support: unknown',out)
+        self.meta['translator']='leptronator';self.write_meta()
+        self.assertIn('ARM64 Support: yes (Leptronator)',self.run_cli('version','--verbose'))
+        del self.meta['translator'];self.write_meta()
+        lib=self.root/'compat_tool/images/rootfs/system/lib64';lib.mkdir(parents=True)
+        self.assertIn('ARM64 Support: no',self.run_cli('version','--verbose'))
+        (lib/'libndk_translation.so').write_text('fixture')
+        self.assertIn('ARM64 Support: yes (Google NDK)',self.run_cli('version','--verbose'))
+
     def test_legacy_missing_malformed_and_platform_properties(self):
         prop=self.root/'compat_tool/images/rootfs/system/build.prop';prop.parent.mkdir(parents=True)
         prop.write_text('ro.product.cpu.abilist=x86_64,x86\nro.build.version.release=14\nro.build.version.sdk=34\n')
@@ -109,6 +120,16 @@ class ToolListTests(unittest.TestCase):
             self.assertIn(value,out)
         self.assertEqual(CLI.tool_blocks([]),'No Lepton installs found.')
 
+    def test_arm64_translation_names_the_translator(self):
+        cases=((dict(translator='leptronator'),'yes (Leptronator)'),(dict(translator='ndk'),'yes (Google NDK)'),
+               (dict(translator='none'),'no'),(dict(),'no'))
+        for fields,text in cases:
+            self.assertIn('ARM64 translation: '+text+', Widevine: no',CLI.tool_blocks([self.entry(**fields)]))
+        older=self.entry();older['capabilities']=dict(gapps=False,ndk=True,widevine=False)
+        self.assertIn('ARM64 translation: yes (Google NDK)',CLI.tool_blocks([older]))
+        older['capabilities']['ndk']=None
+        self.assertIn('ARM64 translation: unknown',CLI.tool_blocks([older]))
+
 loader=importlib.machinery.SourceFileLoader('version_install_fixtures',str(ROOT/'tests/test-compat-maintenance.py'))
 F=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader));loader.exec_module(F)
 
@@ -117,6 +138,23 @@ class ToolListCLITests(unittest.TestCase):
     entry=F.InstallCase.entry
     def setUp(self):
         F.InstallCase.setUp(self)
+
+    def test_leptronator_installs_list_their_translator_and_stay_base(self):
+        meta=json.loads((self.a/'BUNDLE.json').read_text());meta['translator']='leptronator'
+        (self.a/'BUNDLE.json').write_text(json.dumps(meta))
+        lib=self.b/'compat_tool/images/rootfs/system/lib64';lib.mkdir(parents=True)
+        entries={e['id']:e for e in self.manager.discover()}
+        self.assertEqual(entries['lepton_a']['translator'],'leptronator')
+        self.assertEqual(entries['lepton_b']['translator'],'none')
+        (lib/'libberberis_arm64.so').write_text('fixture')
+        entries={e['id']:e for e in self.manager.discover()}
+        for identifier in ('lepton_a','lepton_b'):
+            entry=entries[identifier]
+            self.assertEqual((entry['translator'],entry['variant'],entry['capabilities']['ndk']),('leptronator','base',False))
+            self.assertIn('ARM64 translation: yes (Leptronator)',self.manager.describe(entry))
+        result=subprocess.run([sys.executable,str(TOOLS/'leptron'),'tools','list'],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.count('ARM64 translation: yes (Leptronator)'),2)
 
     def test_actual_human_blocks_and_unchanged_json(self):
         self.manager.set_default(self.entry('lepton_b'))

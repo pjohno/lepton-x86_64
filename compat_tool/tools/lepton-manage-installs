@@ -373,6 +373,37 @@ def installation_variant(directory, metadata):
     return kind, flags
 
 
+TRANSLATOR_MARKERS = (('leptronator', 'system/lib64/libberberis_arm64.so'),
+                      ('ndk', 'system/lib64/libndk_translation.so'))
+
+
+def installation_translator(directory, metadata, flags):
+    """The ARM64 translator an install runs ARM64 apps with: 'leptronator'
+    (built in from v0.5.0), 'ndk' (the optional Google NDK component), 'none',
+    or None when unknown. Kept apart from the 'ndk' flag, which also decides
+    whether an install counts as customized."""
+    declared = metadata.get('translator')
+    if declared in ('leptronator', 'ndk', 'none'):
+        return declared
+    rootfs = directory / 'compat_tool/images/rootfs'
+    for name, relative in TRANSLATOR_MARKERS:
+        if (rootfs / relative).exists():
+            return name
+    if flags.get('ndk') is True:
+        return 'ndk'
+    return 'none' if (rootfs / 'system').is_dir() else None
+
+
+def translation_text(entry):
+    """The 'ARM64 translation' value shown in listings."""
+    translator = entry.get('translator')
+    if translator is None:
+        ndk = entry.get('capabilities', {}).get('ndk')
+        translator = None if ndk is None else 'ndk' if ndk else 'none'
+    return {'leptronator': 'yes (Leptronator)', 'ndk': 'yes (Google NDK)',
+            'none': 'no'}.get(translator, 'unknown')
+
+
 def validation(entry):
     """Reasons an installation cannot be selected. No capability guessing."""
     problems = []
@@ -497,6 +528,7 @@ def discover(read_only=False):
                      layout=layout_of(directory, tools), vdf=vdf, env=env,
                      bundle=meta.get("bundle_id") or "", conflict=False)
         entry['variant'], entry['capabilities'] = installation_variant(directory, meta)
+        entry['translator'] = installation_translator(directory, meta, entry['capabilities'])
         entry['version'] = next((value for value in (meta.get('version'), meta.get('bundle_id'), meta.get('source_bundle_id'))
                                  if isinstance(value, str) and semantic_version(value) != (0,)), '')
         if kind == "install":
@@ -1181,13 +1213,20 @@ def choose(ui, prompt, rows, header, radio=False):
     return [t for t in tags if t]
 
 
+def capability_text(entry):
+    """'GApps: no, ARM64 translation: yes (Leptronator), Widevine: no'."""
+    caps = entry.get('capabilities', {})
+    flag = lambda key: 'unknown' if caps.get(key) is None else 'yes' if caps[key] else 'no'
+    return ('GApps: ' + flag('gapps') + ', ARM64 translation: ' + translation_text(entry) +
+            ', Widevine: ' + flag('widevine'))
+
+
 def describe(entry):
     parts = [entry["name"]]
     if entry.get('bundle'):
         parts.append(entry['bundle'])
     if 'capabilities' in entry:
-        parts.append(entry.get('variant', 'unknown') + ' variant; ' + ', '.join({'gapps': 'GApps', 'ndk': 'ARM64 translation', 'widevine': 'Widevine'}[key] + ': ' + ('unknown' if value is None else 'yes' if value else 'no')
-                               for key, value in entry['capabilities'].items()))
+        parts.append(entry.get('variant', 'unknown') + ' variant; ' + capability_text(entry))
     if entry["default"]:
         parts.append("[management default]")
     if entry["conflict"]:
