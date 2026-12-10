@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Lepton shows Android in a host window or on a TV that never rotates.
+     Games that ask for portrait (or call setRequestedOrientation) would
+     otherwise rotate Android's display inside the landscape window, so the
+     picture appears sideways and mouse/touch input lands on the wrong axes.
+     Ignoring orientation requests keeps the display landscape and letterboxes
+     portrait games instead, as on Android tablets and Chromebooks. -->
+<display-settings>
+<!-- Use physical port number instead of local id -->
+<config identifier="1" />
+
+<display name="port:0"
+    ignoreOrientationRequest="true" />
+</display-settings>
