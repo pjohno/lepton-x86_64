@@ -16,7 +16,7 @@ done
 for fn in extract_app_mount_dir extract_app_hash; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/app_metadata.sh")"
 done
-for fn in lepton_tell_player lepton_notice_player; do
+for fn in lepton_tell_player lepton_notice_player lepton_game_title; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/utils.sh")"
 done
 eval "$(grep '^LEPTON_NOTICE_LINE=' "$repo/compat_tool/liblepton/utils.sh")"
@@ -38,6 +38,8 @@ export XDG_DATA_HOME="$work/data"
 msg() { : > "$work/dialog"; LEPTON_MESSAGE_FILE="$work/dialog" "$@"; }
 println() { printf '%s\n' "$*" >> "$work/messages"; }
 is_app() { true; }
+# The status page runs inside the container; record what it would show.
+lepton_show_status() { printf 'status: %s\n' "$1" >> "$work/messages"; }
 is_sysbake() { return 1; }
 is_steamlaunch() { [[ "$LEPTON_CONTEXT" == steamlaunch-* ]]; }
 extract_app_id() { echo com.example.game; }
@@ -223,6 +225,7 @@ assert_status 1 install_app
 assert_saved
 # continue_boot must never reset private storage.
 continue_boot_after_bake; assert_saved
+grep -qx 'status: Starting the game…' "$work/messages" || { echo "FAIL: resumed boot did not show the starting status"; exit 1; }
 # Settings are persistent too; cleanup doesn't unlink them.
 echo settings > "$baked/data_overlay/system/users/0/settings_secure.xml"
 cleanup_container
