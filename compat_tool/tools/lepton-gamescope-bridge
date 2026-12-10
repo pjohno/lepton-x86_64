@@ -68,11 +68,48 @@ if [[ "$display_mode" == desktop && "${LEPTON_DESKTOP_DIRECT:-0}" == 1 ]]; then
     exec "$(dirname -- "${BASH_SOURCE[0]}")/lepton-direct-wayland" "$@"
 fi
 
+# One root-window property of an X display; nothing when it is not there.
+root_property() {
+    DISPLAY="$1" xprop -root "$2" 2>/dev/null |
+        awk -F '= ' 'NF > 1 {print $2; exit}' || true
+}
 # Steam's Gamescope says whether it shows the built-in screen (0) or an
-# external one (1); nothing when it does not publish this.
-display_is_external() {
-    DISPLAY="$outer_display" xprop -root GAMESCOPE_DISPLAY_IS_EXTERNAL 2>/dev/null |
-        awk -F '= ' 'NF > 1 && ($2 == 0 || $2 == 1) {print $2; exit}' || true
+# external one (1), but only on its first Xwayland (server 0, where Steam
+# itself runs: :0 on a Deck). Games are given its second Xwayland (:1), which
+# does not carry the property. Find the first server of the same Gamescope
+# (same GAMESCOPE_PID), never another Gamescope such as Lepton's own nested
+# one. The display found is kept; it is looked for again only if it stops
+# answering. Prints nothing when Gamescope does not say.
+x11_socket_dir="${LEPTON_X11_SOCKET_DIR:-/tmp/.X11-unix}"
+status_display=""
+find_status_display() {
+    local pid socket candidate
+    pid="$(root_property "$outer_display" GAMESCOPE_PID)"
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 0
+    for socket in "$x11_socket_dir"/X*; do
+        candidate=":${socket##*/X}"
+        [[ "$candidate" =~ ^:[0-9]+$ ]] || continue
+        [[ "$(root_property "$candidate" GAMESCOPE_PID)" == "$pid" ]] || continue
+        [[ "$(root_property "$candidate" GAMESCOPE_XWAYLAND_SERVER_ID)" == 0 ]] || continue
+        echo "$candidate"
+        return 0
+    done
+}
+# Sets external to 0, 1, or empty when Gamescope does not say. Call it
+# directly, not in $(...), so the display it finds is kept.
+read_display_is_external() {
+    local display value
+    external=""
+    for display in "$status_display" "$outer_display"; do
+        [[ -n "$display" ]] || continue
+        value="$(root_property "$display" GAMESCOPE_DISPLAY_IS_EXTERNAL)"
+        [[ "$value" == 0 || "$value" == 1 ]] && { external="$value"; return 0; }
+    done
+    status_display="$(find_status_display)"
+    [[ -n "$status_display" ]] || return 0
+    value="$(root_property "$status_display" GAMESCOPE_DISPLAY_IS_EXTERNAL)"
+    [[ "$value" == 0 || "$value" == 1 ]] && external="$value"
+    return 0
 }
 gaming_touch_auto=0
 
@@ -109,7 +146,8 @@ else
     # watcher below follows docking and undocking while the game runs.
     gaming_touch_auto=1
     gaming_touch_mode=4
-    case "$(display_is_external)" in
+    read_display_is_external
+    case "$external" in
         1) gaming_touch_mode=1; display_kind="external display" ;;
         0) display_kind="built-in display" ;;
         *) display_kind="display type unknown" ;;
@@ -291,7 +329,7 @@ watch_touch_mode() {
         sleep "$interval"
         [[ -n "$inner" ]] || read -r inner < "$inner_display_file" 2>/dev/null || true
         [[ -n "$inner" ]] || continue
-        external="$(display_is_external)"
+        read_display_is_external
         case "$external" in
             1) mode=1 ;;
             0) mode=4 ;;
