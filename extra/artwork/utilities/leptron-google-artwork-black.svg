@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="320" height="320" viewBox="0 0 320 320">
   <title>Leptron — black icon, Google G and picture badges</title>
   <desc>Calligraphic ell in a shaded teal field sphere; a tilted blue orbit and particle that never cross the ell. Layers: rear orbit, field, ell, front orbit, particle. Black background.</desc>
-  <rect id="background" inkscape:label="00 · Black background" x="0" y="0" width="100%" height="100%" fill="#000000"/>
+  <rect id="background" inkscape:label="00 · Black background" x="0" y="0" width="320" height="320" fill="#000000"/>
   <defs>
     <radialGradient id="field-shading" cx="116.73" cy="112.18" r="165.10" fx="116.73" fy="112.18" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3FD0BA"/><stop offset="0.35" stop-color="#0FA992"/><stop offset="0.75" stop-color="#00806F"/><stop offset="1" stop-color="#004F46"/></radialGradient>
     <radialGradient id="field-rim" cx="160.00" cy="160.00" r="113.86" gradientUnits="userSpaceOnUse"><stop offset="0.82" stop-color="#003B34" stop-opacity="0"/><stop offset="1" stop-color="#003B34" stop-opacity="0.45"/></radialGradient>

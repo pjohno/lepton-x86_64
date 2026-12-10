@@ -143,14 +143,14 @@ SHORTCUTS = {"lepton-x86_64-add-game": "Leptron: Install Game", "lepton-x86_64-g
              "lepton-x86_64-manage-games": "Leptron: Manage Games",
              "lepton-release-manager": "Leptron: Tool Update"}
 icon = share / "lepton-release-manager/leptron-icon.svg"
-check(icon.read_bytes() == (repo / "extra/artwork/leptron-icon-black.svg").read_bytes(), "Leptron icon installed")
+check(icon.read_bytes() == (repo / "extra/artwork/leptron-icon-dark.svg").read_bytes(), "Leptron icon installed")
 # The utilities use the icon with a badge; Manage Games the plain icon.
 ICONS = {"lepton-x86_64-add-game": "add", "lepton-x86_64-gpu-check": "check",
          "lepton-x86_64-manage-installs": "manage", "lepton-x86_64-manage-games": "icon",
          "lepton-release-manager": "update"}
 for badge in ("add", "update", "manage", "check", "google-add", "google-signin", "google-play", "google-artwork"):
     check((share / ("lepton-release-manager/leptron-%s.svg" % badge)).read_bytes() ==
-          (repo / ("extra/artwork/utilities/leptron-%s-black.svg" % badge)).read_bytes(), "%s icon installed" % badge)
+          (repo / ("extra/artwork/utilities/leptron-%s-dark.svg" % badge)).read_bytes(), "%s icon installed" % badge)
 
 def check_shortcuts():
     """Exactly one entry per shortcut in the menu and on the desktop, with the

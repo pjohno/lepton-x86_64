@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="837" height="320" viewBox="0 0 837 320">
   <title>Leptron — black horizontal logo</title>
   <desc>The icon is the l of leptron, followed by the outlined letters eptron (a teal script r) on the same baseline. Black background.</desc>
-  <rect id="background" inkscape:label="00 · Black background" x="0" y="0" width="100%" height="100%" fill="#000000"/>
+  <rect id="background" inkscape:label="00 · Black background" x="0" y="0" width="837" height="320" fill="#000000"/>
   <defs>
     <radialGradient id="field-shading" cx="116.73" cy="112.18" r="165.10" fx="116.73" fy="112.18" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3FD0BA"/><stop offset="0.35" stop-color="#0FA992"/><stop offset="0.75" stop-color="#00806F"/><stop offset="1" stop-color="#004F46"/></radialGradient>
     <radialGradient id="field-rim" cx="160.00" cy="160.00" r="113.86" gradientUnits="userSpaceOnUse"><stop offset="0.82" stop-color="#003B34" stop-opacity="0"/><stop offset="1" stop-color="#003B34" stop-opacity="0.45"/></radialGradient>
