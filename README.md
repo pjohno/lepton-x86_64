@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-**Run Android games and applications on Linux and Steam Deck.**
+**Run Android games and applications on Linux.**
 
 Leptron runs Android 14 in a container on your computer. Each app can be a
 normal Steam shortcut: you press Play, and Android starts, shows the game

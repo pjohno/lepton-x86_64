@@ -1,6 +1,6 @@
 # Leptron {{VERSION}}
 
-**Run Android games and applications on Linux and Steam Deck.**
+**Run Android games and applications on Linux.**
 
 **Beta.** Leptron is an independent community project that runs Android 14
 games and apps (APK and APKM) on x86_64 Linux, from Steam or with the
