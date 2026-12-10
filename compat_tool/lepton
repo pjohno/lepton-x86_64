@@ -465,12 +465,20 @@ case "${COMMAND}" in
             if rootfs_has_google_services && { google_services_wait_pending || lepton_managed_install_pending; }; then
                 prepare_google_services=true
             fi
+            if lepton_managed_install_pending; then
+                if [[ -s "$(get_baked_app_data_dir)/lepton-managed.json" ]]; then
+                    lepton_show_status "Updating $(lepton_game_title)…"
+                else
+                    lepton_show_status "Installing $(lepton_game_title)…"
+                fi
+            fi
             if lepton_managed_install; then
                 if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
                     teardown
                     exit 0
                 fi
                 if [[ "$prepare_google_services" == true ]]; then
+                    lepton_show_status "Preparing Google Play services…"
                     prepare_google_services_for_game
                 fi
                 continue_boot_after_bake
@@ -480,6 +488,7 @@ case "${COMMAND}" in
             fi
         elif app_install_needed; then
             clear_app_install_complete
+            lepton_show_status "Installing $(lepton_game_title)…"
             if install_app; then
                 # x86_64 port: patch ARM64 wait hints; pick the translator mode.
                 if declare -F ndk_prepare_installed_app >/dev/null; then

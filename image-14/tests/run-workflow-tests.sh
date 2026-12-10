@@ -82,6 +82,7 @@ bash "$repo/tests/test-shutdown-diagnostics.sh"
 bash "$repo/tests/test-google-game-gui.sh"
 python3 -B "$repo/tests/test-google-play-shortcut.py" -v
 bash "$repo/tests/test-google-play-launch.sh"
+bash "$repo/tests/test-status-screen.sh"
 bash "$repo/tests/test-google-play-gui.sh"
 python3 -B "$repo/tests/test-register-tool.py" -v
 python3 -B "$repo/tests/test-probe-binderfs.py" -v

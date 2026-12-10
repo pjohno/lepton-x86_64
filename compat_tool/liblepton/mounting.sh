@@ -1565,6 +1565,9 @@ function ensure_permissions_ok()
 
 function continue_boot_after_bake()
 {
+    if is_app || google_play_mode; then
+        lepton_show_status "Starting $(lepton_game_title)…"
+    fi
     # Android's package manager owns app-private data. Never replace it with
     # a fresh legacy host directory after installation or repair.
     podman_attach sh -c "setprop ro.lepton.app_baked 1"
