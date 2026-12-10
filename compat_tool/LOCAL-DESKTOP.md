@@ -166,8 +166,8 @@ remain available. The main screen's size comes from `kscreen-doctor` on KDE
 Plasma, or from Mutter's DisplayConfig D-Bus API (via `busctl`) on GNOME, so
 `LEPTON_DESKTOP_FULLSCREEN=1` renders at the screen's real resolution on both;
 without either answer the window is 1024x640. Gamescope is a separate package
-on desktop Linux (Steam does not provide it). Gaming Mode's SDL/X11 fullscreen path and touch mode 4 are
-unchanged for normal Deck installs. Unmarked tools still support the existing
+on desktop Linux (Steam does not provide it). Gaming Mode's SDL/X11 fullscreen path and its automatic touch mode (4 on the
+built-in screen, 1 on an external display) are unchanged for normal Deck installs. Unmarked tools still support the existing
 experimental `LEPTON_DESKTOP_DIRECT=1` opt-in; it uses the same direct helper.
 The explicit local Gamescope fallback takes precedence over that older option.
 

@@ -535,10 +535,24 @@ Manual Fedora testing of the mode-1 desktop default confirmed mouse movement,
 clicking, keyboard input, window focus and 2048 interaction without failures.
 This validates physical mouse and keyboard input, not a physical Fedora touchscreen.
 
-Gaming Mode continues to default to **mode 4 (native touch passthrough)** to
-preserve native multitouch. This default applies to the existing Gaming Mode
-path generally; no Steam Deck hardware detection is introduced. Its SDL/X11
-backend and other launch behavior are unchanged.
+Gaming Mode picks its touch mode from the screen Steam is showing, which
+Steam's Gamescope publishes as `GAMESCOPE_DISPLAY_IS_EXTERNAL`:
+
+- **Built-in touchscreen: mode 4 (native touch passthrough)**, for native
+  multitouch. Mode 4 drops all mouse input, including the trackpads and
+  Steam Input's mouse emulation (see the table below).
+- **External display (TV, monitor, dock, Steam Machine): mode 1 (touch as
+  left-click)**, so a mouse, the trackpads or Steam Input's mouse emulation
+  can operate apps without gamepad support. The screen cannot be touched
+  there, so nothing is lost.
+- **Unknown** (Gamescope does not say): mode 4, as before.
+
+Docking or undocking while a game runs switches the mode within about a
+second; the launch log records each change (`Lepton Gaming Mode touch mode: 1
+(automatic: now on the external display)`). Steam's own touch setting is not
+changed. Setting `LEPTON_GAMING_TOUCH_MODE` turns this off: that mode is used
+for the whole launch. The SDL/X11 backend and other launch behavior are
+unchanged.
 
 Set either touch override per game through Steam Launch Options. Mode 0 remains
 available for pointer-only compatibility, mode 1 trades native multitouch for
@@ -595,9 +609,9 @@ Steam Deck hardware testing produced these results:
 
 These are observed Deck results, not a guarantee for every Gamescope version
 or game. Fedora mode-1 mouse, keyboard and focus testing also passed.
-Gaming Mode keeps mode 4 for
-native multitouch; select mode 1 per game when mouse/single-touch compatibility
-is preferred.
+On an external display Gaming Mode already uses mode 1; on the built-in screen
+it keeps mode 4 for native multitouch. Select mode 1 per game when
+mouse/single-touch compatibility is preferred on the Deck's own screen too.
 
 In the game's Steam Properties → Launch Options, compare these settings:
 
@@ -619,7 +633,8 @@ LEPTON_GAMING_TOUCH_MODE=1 %command%
 LEPTON_GAMING_TOUCH_MODE=4 %command%
 ```
 
-Removing the override also restores Gaming Mode's mode 4. Mode 1 does not
+Removing the override restores the automatic choice (mode 4 on the built-in
+screen, mode 1 on an external display). Mode 1 does not
 provide native multitouch; mode 0 does not provide touchscreen taps/drags in
 the Deck tests. Keep the game, resolution, scaling and controller layout
 unchanged when comparing physical mouse, Steam Input mouse emulation,

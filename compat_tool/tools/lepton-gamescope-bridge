@@ -68,6 +68,14 @@ if [[ "$display_mode" == desktop && "${LEPTON_DESKTOP_DIRECT:-0}" == 1 ]]; then
     exec "$(dirname -- "${BASH_SOURCE[0]}")/lepton-direct-wayland" "$@"
 fi
 
+# Steam's Gamescope says whether it shows the built-in screen (0) or an
+# external one (1); nothing when it does not publish this.
+display_is_external() {
+    DISPLAY="$outer_display" xprop -root GAMESCOPE_DISPLAY_IS_EXTERNAL 2>/dev/null |
+        awk -F '= ' 'NF > 1 && ($2 == 0 || $2 == 1) {print $2; exit}' || true
+}
+gaming_touch_auto=0
+
 # Nested Wayland Gamescope routes absolute mouse motion through its touch
 # handler. Passthrough (4) can leave Android's mouse at (0,0); left-click
 # mode (1) supports mouse and single-touch emulation, without native multitouch. Each nested backend has its own touch override;
@@ -82,17 +90,31 @@ if [[ "$display_mode" == desktop ]]; then
             ;;
     esac
     echo "Lepton Desktop Mode touch mode: $desktop_touch_mode (--default-touch-mode $desktop_touch_mode)"
-else
-    # Experimental Gaming Mode comparisons; preserve passthrough by default.
-    gaming_touch_mode="${LEPTON_GAMING_TOUCH_MODE-4}"
+elif [[ -n "${LEPTON_GAMING_TOUCH_MODE+set}" ]]; then
+    # An explicit Gaming Mode mode is kept for the whole launch.
+    gaming_touch_mode="$LEPTON_GAMING_TOUCH_MODE"
     case "$gaming_touch_mode" in
         0|1|4) ;;
         *)
-            printf 'ERROR: Invalid LEPTON_GAMING_TOUCH_MODE: %q; expected 0 (hover), 1 (left-click), or 4 (passthrough, default)\n' "$gaming_touch_mode" >&2
+            printf 'ERROR: Invalid LEPTON_GAMING_TOUCH_MODE: %q; expected 0 (hover), 1 (left-click), or 4 (passthrough)\n' "$gaming_touch_mode" >&2
             exit 2
             ;;
     esac
-    echo "Lepton Gaming Mode touch mode: $gaming_touch_mode"
+    echo "Lepton Gaming Mode touch mode: $gaming_touch_mode (LEPTON_GAMING_TOUCH_MODE)"
+else
+    # Automatic: native multitouch passthrough (4) on the built-in touchscreen.
+    # Mode 4 drops all mouse input (USB mouse, trackpads, Steam Input mouse
+    # emulation), so on an external display (TV, monitor, Steam Machine),
+    # where the screen cannot be touched, use left-click mode (1). The
+    # watcher below follows docking and undocking while the game runs.
+    gaming_touch_auto=1
+    gaming_touch_mode=4
+    case "$(display_is_external)" in
+        1) gaming_touch_mode=1; display_kind="external display" ;;
+        0) display_kind="built-in display" ;;
+        *) display_kind="display type unknown" ;;
+    esac
+    echo "Lepton Gaming Mode touch mode: $gaming_touch_mode (automatic: $display_kind)"
 fi
 
 # Android's screen size is fixed when it starts, so pick it now.
@@ -252,13 +274,57 @@ if [[ "$display_mode" == desktop ]]; then
     exit "${status:-0}"
 fi
 
+# The nested Gamescope's own X display, where its touch mode can be changed
+# while it runs (STEAM_TOUCH_CLICK_MODE on the root window).
+inner_display_file=""
+if (( gaming_touch_auto )); then
+    inner_display_file="$(mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/lepton-display.XXXXXX" 2>/dev/null)" || inner_display_file=""
+fi
+touch_watcher=""
+# Automatic mode: follow docking and undocking. Only a definite answer from
+# Steam's Gamescope changes the mode; failures are retried on the next check.
+watch_touch_mode() {
+    local current="$gaming_touch_mode" inner="" external mode
+    local interval="${LEPTON_TOUCH_WATCH_INTERVAL:-1}"
+    [[ "$interval" =~ ^[0-9]+(\.[0-9]+)?$ ]] || interval=1
+    while kill -0 "$child" 2>/dev/null; do
+        sleep "$interval"
+        [[ -n "$inner" ]] || read -r inner < "$inner_display_file" 2>/dev/null || true
+        [[ -n "$inner" ]] || continue
+        external="$(display_is_external)"
+        case "$external" in
+            1) mode=1 ;;
+            0) mode=4 ;;
+            *) continue ;;
+        esac
+        [[ "$mode" != "$current" ]] || continue
+        if DISPLAY="$inner" xprop -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE "$mode" 2>/dev/null; then
+            [[ "$external" == 1 ]] && display_kind="external display" || display_kind="built-in display"
+            echo "Lepton Gaming Mode touch mode: $mode (automatic: now on the $display_kind)"
+            current="$mode"
+        fi
+    done
+}
+stop_touch_watcher() {
+    [[ -z "$touch_watcher" ]] || kill "$touch_watcher" 2>/dev/null || true
+    [[ -z "$inner_display_file" ]] || rm -f -- "$inner_display_file"
+}
+trap 'stop_touch_watcher; stop_child; cleanup_message_file' EXIT
+
 # Preserve Gaming Mode's SDL/X11 backend, fullscreen and Steam window tagging.
-SDL_VIDEODRIVER=x11 ENABLE_GAMESCOPE_WSI=0 \
+SDL_VIDEODRIVER=x11 ENABLE_GAMESCOPE_WSI=0 LEPTON_INNER_DISPLAY_FILE="$inner_display_file" \
 gamescope --backend sdl --expose-wayland -f \
     -W "$width" -H "$height" -w "$width" -h "$height" \
     --default-touch-mode "$gaming_touch_mode" \
-    -- sh -c 'export GAMESCOPE_WAYLAND_DISPLAY="$WAYLAND_DISPLAY"; exec "$@"' sh "$@" &
+    -- sh -c 'export GAMESCOPE_WAYLAND_DISPLAY="$WAYLAND_DISPLAY"
+[ -z "${LEPTON_INNER_DISPLAY_FILE:-}" ] || printf "%s\n" "${DISPLAY:-}" > "$LEPTON_INNER_DISPLAY_FILE"
+unset LEPTON_INNER_DISPLAY_FILE
+exec "$@"' sh "$@" &
 child=$!
+if [[ -n "$inner_display_file" ]]; then
+    watch_touch_mode &
+    touch_watcher=$!
+fi
 
 # Steam Stop/INT: forward TERM; the wait below then lets Lepton finish.
 trap 'kill -TERM "$child" 2>/dev/null || true' INT TERM
