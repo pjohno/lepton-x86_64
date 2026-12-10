@@ -36,9 +36,25 @@ echo "     0x500002 \"Lepton: game could not start\": (\"kdialog\")  600x300+0+0
 echo "     0x500003 \"Lepton Binder Unavailable\": (\"kdialog\")  600x300+0+0  +0+0"'
 fake xprop 'if [[ "$*" == *_NET_WM_PID* ]]; then echo "_NET_WM_PID(CARDINAL) = $(cat "$WORK/gamescope.pid" 2>/dev/null)"
 elif [[ "$*" == *" STEAM_GAME" && "$*" != *-set* ]]; then echo "STEAM_GAME(CARDINAL) = ${SteamAppId:-}"
-elif [[ "$*" == *GAMESCOPE_DISPLAY_IS_EXTERNAL* ]]; then
-    if [[ -s "$WORK/external" ]]; then echo "GAMESCOPE_DISPLAY_IS_EXTERNAL(CARDINAL) = $(cat "$WORK/external")"
-    else echo "GAMESCOPE_DISPLAY_IS_EXTERNAL:  not found."; fi
+elif [[ "$*" == "-root GAMESCOPE_"* ]]; then
+    # As on a Deck: Steam'"'"'s Gamescope (pid 500) has Xwayland servers 0 (:0 or
+    # :5, Steam itself) and 1 (:1, games); only server 0 says whether the
+    # display is external. :2 is another Gamescope that says the opposite.
+    external="$(cat "$WORK/external" 2>/dev/null || true)"
+    case "${DISPLAY:-}" in
+        :0|:5) pid=500 server=0 ;;
+        :1) pid=500 server=1 external="" ;;
+        :2) pid=600 server=0; [[ -z "$external" ]] || external=$((1 - external)) ;;
+        *) pid="" server="" external="" ;;
+    esac
+    case "${!#}" in
+        GAMESCOPE_PID) value="$pid" ;;
+        GAMESCOPE_XWAYLAND_SERVER_ID) value="$server" ;;
+        GAMESCOPE_DISPLAY_IS_EXTERNAL) value="$external" ;;
+        *) value="" ;;
+    esac
+    if [[ -n "$value" ]]; then echo "${!#}(CARDINAL) = $value"; else echo "${!#}:  not found."; fi
+    echo "xprop DISPLAY=${DISPLAY:-} $*" >> "$WORK/root-queries"
 elif [[ "$*" == *STEAM_TOUCH_CLICK_MODE* ]]; then echo "xprop DISPLAY=${DISPLAY:-} $*" >> "$LOG"
 else echo "xprop $*" >> "$LOG"; fi'
 fake kdialog 'echo "kdialog QT=${QT_QPA_PLATFORM:-} SCALE=${QT_SCALE_FACTOR:-} DISPLAY=${DISPLAY:-} $*" >> "$LOG"; [[ "${QT_QPA_PLATFORM:-}" != xcb ]] || sleep 0.5'
@@ -183,6 +199,24 @@ EXTERNAL=1 run "${gaming_fast[@]}" FAKE_DOCK_TO=0; expect "$(gaming_cmd 1280x800
 # Steam's display stays untouched, and no helper file is left behind.
 ! "$real_grep" -q 'DISPLAY=:0 .*STEAM_TOUCH_CLICK_MODE' "$work/log" || fail "changed Steam's own touch mode"
 [[ -z "$(find "$work" -maxdepth 1 -name 'lepton-display.*')" ]] || fail 'display file left behind'
+# Games get Gamescope's second Xwayland (:1), which does not say whether the
+# display is external: the bridge asks Steam's own (server 0, here :5) of the
+# same Gamescope, and ignores another Gamescope (:2) that says the opposite.
+mkdir -p "$work/x11-sockets"; touch "$work/x11-sockets/"{X1,X2,X5,Xbogus}
+game_display=(DISPLAY=:1 GAMESCOPE_WAYLAND_DISPLAY=gamescope-0 LEPTON_TOUCH_WATCH_INTERVAL=0.1 LEPTON_X11_SOCKET_DIR="$work/x11-sockets")
+EXTERNAL=1 run "${game_display[@]}"; expect "$(gaming_cmd 1280x800 1)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 1 (automatic: external display)' "$work/out" || fail 'external display not found from the game display'
+EXTERNAL=0 run "${game_display[@]}"; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 4 (automatic: built-in display)' "$work/out" || fail 'built-in display not found from the game display'
+rm -f "$work/root-queries"
+EXTERNAL=0 run "${game_display[@]}" FAKE_DOCK_TO=1; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'xprop DISPLAY=:9 -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 1' "$work/log" || fail 'docking not followed from the game display'
+# The display found is kept: the watcher asks it directly, not every socket.
+[[ "$("$real_grep" -c 'DISPLAY=:2 ' "$work/root-queries")" -le 2 ]] || fail 'status display searched again on every check'
+# Without Steam's Gamescope (no server 0 of the same pid): mode 4, unknown.
+rm -f "$work/x11-sockets/X5"
+EXTERNAL=1 run "${game_display[@]}"; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 4 (automatic: display type unknown)' "$work/out" || fail 'unknown display not reported'
 # An explicit mode is kept: no detection change, no live switching.
 EXTERNAL=1 run "${gaming_fast[@]}" LEPTON_GAMING_TOUCH_MODE=4 FAKE_DOCK_TO=0; expect "$(gaming_cmd 1280x800 4)"
 ! "$real_grep" -q STEAM_TOUCH_CLICK_MODE "$work/log" || fail 'explicit touch mode was switched'
