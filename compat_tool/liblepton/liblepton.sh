@@ -541,6 +541,7 @@ function start_container()
             --rootfs "${ROOTFS}":O \
                 /init
     ) &
+    local PODMAN_RUN_PID="$!"
 
     # Fallback for when the above podman events was executed after podman run.
     (
@@ -552,7 +553,23 @@ function start_container()
 
         kill "${WAIT_CONTAINER_CREATION_PID}" 2>/dev/null >/dev/null || true
     ) &
+    local CREATION_FALLBACK_PID="$!"
 
+    # Wait for the container to be created, or for podman run to end without
+    # creating it (a missing mount source, for example). Waiting only for the
+    # creation would hang forever after such a failure, holding the per-user
+    # lock and so blocking every later Lepton launch.
+    while kill -0 "${WAIT_CONTAINER_CREATION_PID}" 2>/dev/null; do
+        kill -0 "${PODMAN_RUN_PID}" 2>/dev/null || break
+        sleep 0.1
+    done
+    if ! podman container exists "lepton-${CONTEXT}"; then
+        pkill -P "${WAIT_CONTAINER_CREATION_PID}" 2>/dev/null || true
+        kill "${WAIT_CONTAINER_CREATION_PID}" "${CREATION_FALLBACK_PID}" 2>/dev/null || true
+        local PODMAN_RUN_STATUS=0
+        wait "${PODMAN_RUN_PID}" 2>/dev/null || PODMAN_RUN_STATUS=$?
+        die "Podman could not create container lepton-${CONTEXT} (podman run exit status ${PODMAN_RUN_STATUS}). Podman's error is shown above."
+    fi
     wait "${WAIT_CONTAINER_CREATION_PID}" 2>/dev/null >/dev/null || true
 
     # When the container has been created, we can safely unlock, since the
