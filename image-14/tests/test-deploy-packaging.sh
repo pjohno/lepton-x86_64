@@ -146,11 +146,11 @@ done
 
 tar -xOf "$archive" ./tools/customize/internal/private_storage.py | cmp - "$repo/image-14/scripts/internal/private_storage.py"
 # The Leptron icon the installer gives the desktop and menu entries.
-tar -xOf "$archive" ./compat_tool/artwork/leptron-icon.svg | cmp - "$repo/extra/artwork/leptron-icon-black.svg"
+tar -xOf "$archive" ./compat_tool/artwork/leptron-icon.svg | cmp - "$repo/extra/artwork/leptron-icon-dark.svg"
 # Every bundle carries the Google tools' icons too, so a GApps bundle
 # customised from the base bundle has them; the base installer never uses them.
 for badge in add update manage check google-add google-signin google-play google-artwork; do
-    tar -xOf "$archive" "./compat_tool/artwork/leptron-$badge.svg" | cmp - "$repo/extra/artwork/utilities/leptron-$badge-black.svg"
+    tar -xOf "$archive" "./compat_tool/artwork/leptron-$badge.svg" | cmp - "$repo/extra/artwork/utilities/leptron-$badge-dark.svg"
 done
 # The Steam account choice the add-game and Google GUIs source.
 tar -xOf "$archive" ./compat_tool/tools/lepton-steam-account.sh | cmp - "$repo/compat_tool/tools/lepton-steam-account.sh"
@@ -240,9 +240,9 @@ for entry in add-game:add:'Install Game' gpu-check:check:'Check Graphics' manage
     grep -Fqx "Name=Leptron: $title" "$file"
     grep -Fqx "Icon=$deck_home/.local/share/lepton-release-manager/leptron-$icon.svg" "$file"
 done
-cmp -s "$repo/extra/artwork/leptron-icon-black.svg" "$deck_home/.local/share/lepton-release-manager/leptron-icon.svg"
+cmp -s "$repo/extra/artwork/leptron-icon-dark.svg" "$deck_home/.local/share/lepton-release-manager/leptron-icon.svg"
 for badge in add update manage check google-add google-signin google-play google-artwork; do
-    cmp -s "$repo/extra/artwork/utilities/leptron-$badge-black.svg" "$deck_home/.local/share/lepton-release-manager/leptron-$badge.svg"
+    cmp -s "$repo/extra/artwork/utilities/leptron-$badge-dark.svg" "$deck_home/.local/share/lepton-release-manager/leptron-$badge.svg"
 done
 grep -Fq -- '--gpu-check --execute' "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
 grep -Fq "lepton-in-terminal\" \"$deck_home/.local/share/lepton-commands/lepton-run-apk\"" "$deck_home/.local/share/applications/lepton-x86_64-gpu-check.desktop"
@@ -462,7 +462,7 @@ for entry in google-add:google-add:'Add Google Game' google-sign-in:google-signi
     file="$g_apps/lepton-x86_64-$name.desktop"
     grep -Fqx "Name=Leptron: $title" "$file"
     grep -Fqx "Icon=$g_icons/leptron-$icon.svg" "$file"
-    cmp -s "$repo/extra/artwork/utilities/leptron-$icon-black.svg" "$g_icons/leptron-$icon.svg"
+    cmp -s "$repo/extra/artwork/utilities/leptron-$icon-dark.svg" "$g_icons/leptron-$icon.svg"
 done
 not grep -q 'Name=Lepton: ' "$g_apps"/lepton-x86_64-google-*.desktop
 [[ -x "$g_dest/compat_tool/tools/lepton-google-game-gui" ]]
