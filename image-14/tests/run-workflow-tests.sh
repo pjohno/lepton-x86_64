@@ -38,6 +38,7 @@ bash "$repo/image-14/tests/test-steam-compat-install.sh"
 python3 -B "$repo/tests/test-steam-compat.py" -v
 python3 -B "$repo/image-14/tests/test-source-reset.py" -v
 python3 -B "$repo/tests/test-prepare-sources.py" -v
+python3 -B "$repo/tests/test-classify-apk.py" -v
 bash "$repo/compat_tool/liblepton/ndk_auxv/test.sh"
 python3 -B "$repo/tests/test-customize.py" -v
 python3 -B "$repo/tests/test-customize-inject.py" -v

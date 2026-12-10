@@ -33,6 +33,19 @@ retains the full selected APK set beneath the test workspace. APKs must be at
 the archive root with safe, unique filenames. `.xapk` and `.apks` formats are not
 supported by this path.
 
+## Choosing test games
+
+`classify-apk.py FILE...` describes APKs and `.apkm`/`.xapk`/`.apks` envelopes
+without installing them: how Lepton runs each app (natively on x86_64, through
+the ARM64 translator, or not at all, including apps whose x86_64 copy lacks some
+ARM64 libraries), the engine recognised from its native libraries, the graphics,
+audio and media libraries the native code links or mentions, and notable SDKs
+such as Steamworks, crash reporters and anti-tamper. Use it to pick ARM64-only
+games that cover different engines and system paths. `--json` prints machine-
+readable reports. Package names and versions need the bundled
+`apk-info-extractor` (built by `make -C compat_tool/liblepton/apk_extractor
+install-native`, or set `LEPTON_APK_EXTRACTOR`).
+
 ## Locale-service framework experiment
 
 `build-locale-services.sh --aosp DIR --output-dir NEW_DIR --execute` incrementally
