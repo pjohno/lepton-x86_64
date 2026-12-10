@@ -46,7 +46,9 @@ Notes:
 - Crossy Roads -- gapps is required to run in the background but login not required
 - **Mind Gazing** is a Flutter game built for ARM64 only. It needs the GL
   extension filter added in v0.2.0-alpha to get past its splash screen.
-- Marvel SNAP works -- but in portrait mode!!!
+- Marvel SNAP works -- but in portrait mode!!! Portrait-only games now show in
+  a 3:4 window with black bars; see `LEPTON_PORTRAIT_ASPECT` in
+  [configuration](compat_tool/configuration.md) for another shape.
 
 
 ## Not working

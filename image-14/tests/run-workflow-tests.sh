@@ -73,6 +73,7 @@ python3 -B "$repo/tests/test-leptron-completion.py" -v
 python3 -B "$repo/tests/test-manage-games-gui.py" -v
 bash "$repo/tests/test-library-launch.sh"
 bash "$repo/tests/test-launch-reset.sh"
+bash "$repo/tests/test-portrait-aspect.sh"
 bash "$repo/tests/test-podman-attach-env.sh"
 bash "$repo/tests/test-log-binary-logcat.sh"
 bash "$repo/tests/test-apk-set-identity.sh"

@@ -994,6 +994,9 @@ function generate_app_launch_rc()
             println "    exec -- /system/bin/sh -c \"$(debugger_wait_commands)\"" >>"${APP_LAUNCH_RC}"
         fi
 
+        # A per-game shape for a portrait-only game's window, before it opens.
+        lepton_portrait_aspect_rc >>"${APP_LAUNCH_RC}"
+
         # Run the actual app
         println "    exec -- /system/bin/sh -c \"$(lepton_launch_commands)\"" >>"${APP_LAUNCH_RC}"
 
@@ -1011,6 +1014,7 @@ function generate_app_launch_rc()
         # another game) does not end the session; Steam's Stop does.
         println "on property:sys.boot_completed=1 && property:ro.lepton.app_baked=1" >>"${APP_LAUNCH_RC}"
         println "    exec -- /system/bin/timeout 10 /system/bin/logcat -e \"End Intent.*android.intent.action.MEDIA_MOUNTED\" -m 1" >>"${APP_LAUNCH_RC}"
+        lepton_portrait_aspect_rc >>"${APP_LAUNCH_RC}"
         println "    exec -- /system/bin/sh -c \"$(lepton_launch_commands)\"" >>"${APP_LAUNCH_RC}"
         chmod 0644 "${APP_LAUNCH_RC}"
     fi
