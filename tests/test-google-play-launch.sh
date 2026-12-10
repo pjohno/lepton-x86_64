@@ -33,6 +33,10 @@ for fn in lepton_runtime_fingerprint existing_app_profile check_kept_app_data le
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
 eval "$(sed -n '/^function generate_app_launch_rc()/,/^}/p' "$repo/compat_tool/liblepton/mounting.sh")"
+# The portrait letterbox line generate_app_launch_rc adds (fix/portrait-aspect).
+for fn in lepton_portrait_aspect lepton_portrait_aspect_rc; do
+    eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/properties.sh")"
+done
 is_sysbake() { return 1; }
 extract_app_id() { echo com.example.game; }
 podman_mount_entry() { echo "mount $*" >> "$work/mounts"; }
