@@ -35,6 +35,44 @@ function lepton_notice_player()
     printf '%s\n' "$LEPTON_NOTICE_LINE" "$@" > "$LEPTON_MESSAGE_FILE" 2>/dev/null || true
 }
 
+# Status screen (v0.5.0 images): one line over the Leptron wallpaper while a
+# game is installed, updated or started. Images without the app, a stopped
+# container or a failed start leave the launch unchanged.
+LEPTON_STATUS_APK='system/system_ext/app/LeptonStatus/LeptonStatus.apk'
+function lepton_status_screen_available()
+{
+    [[ "${LEPTON_STATUS_SCREEN:-true}" != false ]] || return 1
+    local FILE
+    for FILE in "${LEPTON_DIR}/../images/rootfs_overlay/${LEPTON_STATUS_APK}" \
+                "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}/${LEPTON_STATUS_APK}"; do
+        [[ -f "${FILE}" ]] && return 0
+    done
+    return 1
+}
+
+# The name the player knows: the library's name for the app, else "the game".
+function lepton_game_title()
+{
+    local NAME=""
+    if declare -F google_play_mode >/dev/null && google_play_mode; then
+        printf '%s\n' "Google Play"
+        return
+    fi
+    if declare -F lepton_managed_app >/dev/null && lepton_managed_app && [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]]; then
+        NAME="$(python3 -E -c 'import json, sys; print(json.load(open(sys.argv[1])).get("name") or "")' \
+            "${LEPTON_LIBRARY_ROOT}/$(get_app_id)/config.json" 2>/dev/null | head -n 1 | tr -d '\000-\037')" || NAME=""
+    fi
+    printf '%s\n' "${NAME:-the game}"
+}
+
+function lepton_show_status()
+{
+    lepton_status_screen_available || return 0
+    # A subshell: podman_attach exits when the container has gone.
+    ( podman_attach --no-term am start -n lepton.status/.StatusActivity --es message "$1" ) \
+        </dev/null >/dev/null 2>&1 || true
+}
+
 function die()
 {
     printf '%s\n' "$@" >&2
