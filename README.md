@@ -420,6 +420,11 @@ compatibility; decoder, video output and service restrictions still apply.
 
 Compatibility varies from game to game: see the [tested games](GAMES.md).
 
+**Online games with anti-cheat can ban your account.** Such games may suspend
+accounts used on emulators or containers. Leptron does not test or support
+them; if you try one, use an account you can afford to lose
+([details](GAMES.md)).
+
 ## Known limitations
 
 - **Release bundles are base bundles:** no Google Play services and no ARM64
@@ -549,7 +554,7 @@ and resets Podman.
 | `0008-inputreader-separate-steam-input-pads.patch` | Steam Input controllers appear as separate Android controllers |
 | `0009-hwc-local-wayland-fullscreen.patch` | Native fullscreen and output selection for direct Wayland desktops |
 | `0010-egl-hide-untranslatable-gl-extensions.patch` | Arm64 games under NDK translation don't see ANGLE GL extensions the translator can't forward (fixes Flutter/Skia games stuck loading) |
-| `0011-hwc-present-framebuffer-after-color-layers.patch` | Desktop windows keep updating when the bottom layer is a color layer (letterboxed games such as Roblox stayed on their splash screen until Alt+Tab) |
+| `0011-hwc-present-framebuffer-after-color-layers.patch` | Desktop windows keep updating when the bottom layer is a color layer (letterboxed games stayed on their splash screen until Alt+Tab) |
 | `0012-hwc-window-close-android14-task-codes.patch` | Closing the game's desktop window ends the game: the Waydroid task service used Android 13 binder codes, so on Android 14 the close removed nothing (also fixes per-task close/focus) |
 | `0013-minigbm-gbm-mesa-no-allocator-map.patch` | Music and video apps decode audio without host DMA-BUF heap access: the AMD allocator no longer crashes on Codec2 buffers allocated through gralloc (Valve's upstream approach) |
 | `0014-minigbm-gbm-mesa-blob-cpu-surface.patch` | The same on Intel: gralloc imports and maps Codec2 BLOB buffers as the 4096-wide surface they were allocated as, which iris accepts (issue #30) |
