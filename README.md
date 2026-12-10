@@ -316,6 +316,12 @@ an SD card. A `leptron run` profile made by an earlier version in
 belongs to this library; nothing is moved. When Leptron can't tell, it stops
 and shows the two `--data-root` choices.
 
+With more than one Lepton tool installed, the first `leptron run` of a game
+asks which tool to use and remembers the answer for that game. Change it with
+`leptron config PACKAGE tool set TOOL_ID` (see `leptron tools list`), or use
+`--tool-id TOOL_ID` for one launch without changing it. If the remembered tool
+is removed, the next run asks again; the game's data is kept.
+
 Steam-distributed Android games and apps installed from Google Play are not
 part of the library and work as before. Steam shortcuts that earlier versions
 of Install Game made straight to a downloaded APK keep working with their

@@ -391,9 +391,45 @@ class StandaloneTests(F.F.ProfileCase):
         self.assertNotEqual(result.returncode,0);self.assertIn('fingerprint changed',result.stderr)
         (self.steam/'compatibilitytools.d/other.vdf').unlink()
         result=self.leptron('run',F.F.PACKAGE,check=False)
-        self.assertNotEqual(result.returncode,0);self.assertIn('unavailable',result.stderr)
+        # Without a terminal the replacement can't be confirmed: still fails closed.
+        self.assertNotEqual(result.returncode,0);self.assertIn('no longer installed',result.stderr)
         self.assertEqual((self.root/F.F.PACKAGE/'config.json').read_bytes(),before)
         self.assertFalse((self.root/'compatdata').exists())
+
+    def test_first_choice_is_remembered_and_missing_tool_is_chosen_again(self):
+        standalone.set_global(None)
+        manager=standalone.lepton_steam.manage_module()
+        # manage_module loads a fresh copy each call: pin one so it can be patched.
+        pin=patch.object(standalone.lepton_steam,'manage_module',return_value=manager);pin.start();self.addCleanup(pin.stop)
+        config=lib.load_app(self.root,F.F.PACKAGE)[1];config.pop('standalone_tool',None)
+        lib.atomic_json(self.root/F.F.PACKAGE/'config.json',config)
+        picks=[]
+        def pick(requested=None,gui=False,capability=None,force=False):
+            picks.append(force);return standalone.resolve_id('other')
+        with patch.object(manager,'select_tool',pick):
+            # Dry runs and plain selection don't save.
+            entry,source=standalone.select(self.root,F.F.PACKAGE,config)
+            self.assertEqual((entry['id'],source),('other','automatic'))
+            self.assertNotIn('standalone_tool',lib.load_app(self.root,F.F.PACKAGE)[1])
+            entry,source=standalone.select(self.root,F.F.PACKAGE,config,remember=True)
+            self.assertEqual((entry['id'],source),('other','application'))
+        self.assertEqual(lib.load_app(self.root,F.F.PACKAGE)[1]['standalone_tool']['tool_id'],'other')
+        self.assertEqual(picks,[False,False])
+        # The next run uses the saved tool without asking.
+        config=lib.load_app(self.root,F.F.PACKAGE)[1]
+        with patch.object(manager,'select_tool',side_effect=AssertionError('asked again')):
+            self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config,remember=True),(standalone.resolve_id('other'),'application'))
+            # --tool-id is for this launch only.
+            self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config,'game_runtime',remember=True)[0]['id'],'game_runtime')
+        self.assertEqual(lib.load_app(self.root,F.F.PACKAGE)[1]['standalone_tool']['tool_id'],'other')
+        # The assigned tool is removed: the user confirms a replacement, which is saved.
+        (self.steam/'compatibilitytools.d/other.vdf').unlink()
+        def replace(requested=None,gui=False,capability=None,force=False):
+            picks.append(force);return standalone.resolve_id('game_runtime')
+        with patch.object(manager,'select_tool',replace):
+            self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config,remember=True)[0]['id'],'game_runtime')
+        self.assertEqual(picks[-1],True)
+        self.assertEqual(lib.load_app(self.root,F.F.PACKAGE)[1]['standalone_tool']['tool_id'],'game_runtime')
 
 
 class XapkTests(L.LibraryCase):
