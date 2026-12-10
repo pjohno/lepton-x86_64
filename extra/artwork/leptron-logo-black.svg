@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="820" height="320" viewBox="0 0 820 320">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="837" height="320" viewBox="0 0 837 320">
   <title>Leptron — black horizontal logo</title>
-  <desc>The icon is the l of leptron, followed by the outlined letters eptron on the same baseline. Black background.</desc>
+  <desc>The icon is the l of leptron, followed by the outlined letters eptron (a teal script r) on the same baseline. Black background.</desc>
   <rect id="background" inkscape:label="00 · Black background" x="0" y="0" width="100%" height="100%" fill="#000000"/>
   <defs>
     <radialGradient id="field-shading" cx="116.73" cy="112.18" r="165.10" fx="116.73" fy="112.18" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3FD0BA"/><stop offset="0.35" stop-color="#0FA992"/><stop offset="0.75" stop-color="#00806F"/><stop offset="1" stop-color="#004F46"/></radialGradient>
@@ -21,8 +21,8 @@
     <path id="eptron-0" inkscape:label="e" d="M586 -24C842 -24 1046 122 1085 332H816C789 250 710 197 595 197C440 197 350 298 345 454H1096V533C1096 855 887 1080 576 1080C273 1080 58 849 58 527C58 206 266 -24 586 -24ZM347 642C363 774 450 856 582 856C715 856 803 774 818 642Z" transform="translate(274.53 243.68) scale(0.083333 -0.083333)"/>
     <path id="eptron-1" inkscape:label="p" d="M104 -418H399V158H402C463 39 570 -22 709 -22C985 -22 1166 198 1166 529C1166 853 981 1078 711 1078C574 1078 463 1023 398 913H395V1056H104ZM633 218C484 218 385 340 385 529C385 717 484 840 633 840C776 840 869 727 869 529C869 331 776 218 633 218Z" transform="translate(370.36 243.68) scale(0.083333 -0.083333)"/>
     <path id="eptron-2" inkscape:label="t" d="M711 1056H495V1344H200V1056H18V825H200V280C200 88 307 0 539 0H711V231H598C518 231 495 254 495 326V825H711Z" transform="translate(472.36 243.68) scale(0.083333 -0.083333)"/>
-    <path id="eptron-3" inkscape:label="r" d="M104 0H399V572C399 731 488 815 609 815C659 815 714 811 736 810V1061C712 1062 683 1063 649 1063C510 1063 430 1003 391 876H388V1056H104Z" transform="translate(535.28 243.68) scale(0.083333 -0.083333)"/>
-    <path id="eptron-4" inkscape:label="o" d="M594 -24C915 -24 1131 196 1131 527C1131 858 915 1080 594 1080C274 1080 58 858 58 527C58 196 274 -24 594 -24ZM594 215C451 215 355 331 355 527C355 724 452 841 594 841C737 841 834 724 834 527C834 331 738 215 594 215Z" transform="translate(598.94 243.68) scale(0.083333 -0.083333)"/>
-    <path id="eptron-5" inkscape:label="n" d="M399 587C399 751 484 824 606 824C729 824 800 749 800 607V0H1094V661C1094 928 949 1078 724 1078C572 1078 465 1010 394 890V1056H104V0H399Z" transform="translate(698.03 243.68) scale(0.083333 -0.083333)"/>
+    <path id="eptron-3" inkscape:label="r (script, Erewhon Math Bold)" d="M26 202 77 176C128 250 156 338 164 378C187 384 222 390 240 390C254 390 270 380 270 370C270 351 264 338 256 311L194 154C185 123 176 93 176 71C176 15 222 -14 288 -14C385 -14 440 107 469 171L430 192C396 124 368 71 340 71C318 71 305 79 305 101C305 133 399 325 399 386C399 454 332 460 298 460C283 460 207 453 176 447C176 447 179 465 179 481C179 503 155 525 120 525C77 525 46 494 46 447C46 417 77 388 106 381C97 344 65 262 26 202ZM111 455C111 461 113 466 117 466C120 466 122 464 122 460C122 456 121 451 120 447C116 448 111 451 111 455Z" transform="translate(530.92 243.68) scale(0.167619 -0.167619)" fill="#0FA992" stroke="#0FA992" stroke-width="41.76" stroke-linejoin="round"/>
+    <path id="eptron-4" inkscape:label="o" d="M594 -24C915 -24 1131 196 1131 527C1131 858 915 1080 594 1080C274 1080 58 858 58 527C58 196 274 -24 594 -24ZM594 215C451 215 355 331 355 527C355 724 452 841 594 841C737 841 834 724 834 527C834 331 738 215 594 215Z" transform="translate(615.54 243.68) scale(0.083333 -0.083333)"/>
+    <path id="eptron-5" inkscape:label="n" d="M399 587C399 751 484 824 606 824C729 824 800 749 800 607V0H1094V661C1094 928 949 1078 724 1078C572 1078 465 1010 394 890V1056H104V0H399Z" transform="translate(714.63 243.68) scale(0.083333 -0.083333)"/>
   </g>
 </svg>
