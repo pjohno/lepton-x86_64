@@ -147,7 +147,8 @@ class GameTests(F.ProfileCase):
         (self.steam/'compatibilitytools.d/game_runtime.vdf').unlink()
         result=subprocess.run(menu.launch(record['id']),capture_output=True,text=True)
         self.assertNotEqual(result.returncode,0)
-        self.assertIn('unavailable',result.stderr)
+        # The runtime is never replaced silently: the user is told and must choose.
+        self.assertIn('is no longer installed; select another. App data is kept.',result.stderr)
         self.assertFalse(self.runlog.exists())
 
     def test_retained_data_inside_tool_blocks_removal_and_replacement(self):
