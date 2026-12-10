@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Shared standalone runtime policy; app data is never modified here."""
+import sys
 from pathlib import Path
 import android_library as lib
 import android_profiles as profiles
@@ -44,7 +45,14 @@ def saved(root, package, config):
     return None
 
 
-def select(root, package, config, tool_id=None, tool=None):
+def select(root, package, config, tool_id=None, tool=None, remember=False):
+    """Pick the runtime for run/apply.
+
+    --tool-id/--tool apply to this launch only. Otherwise the app's assigned
+    tool is used, then the global default. When neither is set, or the one set
+    is no longer installed, the user picks a tool; with remember=True and more
+    than one tool installed, that pick becomes the app's assigned tool.
+    """
     if tool_id and tool:
         raise ValueError('Choose only one of --tool-id and --tool')
     if tool:
@@ -57,6 +65,12 @@ def select(root, package, config, tool_id=None, tool=None):
         tool_id = tool
     assignment = saved(root, package, config)
     selected = tool_id or (assignment or {}).get('tool_id') or global_tool()
+    missing = None
+    if selected and not tool_id:
+        try:
+            resolve_id(selected)
+        except ValueError:
+            missing, selected = selected, None
     if selected:
         entry = resolve_id(selected)
         if not tool_id and assignment and assignment.get('runtime_fingerprint'):
@@ -64,9 +78,19 @@ def select(root, package, config, tool_id=None, tool=None):
             if actual != assignment['runtime_fingerprint']:
                 raise ValueError('Assigned standalone tool runtime fingerprint changed; app data is kept. Required: ' + assignment['runtime_fingerprint'])
         return entry, 'command line' if tool_id else 'application' if assignment else 'global default'
-    entry = lepton_steam.manage_module().select_tool()
+    manager = lepton_steam.manage_module()
+    if missing:
+        print(f'The compatibility tool {missing} assigned to {package} is no longer installed; '
+              'select another. App data is kept.', file=sys.stderr)
+    # A replacement runtime is always confirmed: app data belongs to one runtime.
+    entry = manager.select_tool(force=bool(missing))
     if entry is None:
         raise ValueError('No standalone compatibility tool selected')
+    if remember and (missing or len(manager.valid_installs(read_only=True)) > 1):
+        set_app(root, package, config, entry['id'])
+        print(f'{package} now uses {entry["id"]}. Change it with: leptron config {package} tool set TOOL_ID '
+              '(or --tool-id TOOL_ID for one launch).', file=sys.stderr)
+        return entry, 'application'
     return entry, 'automatic'
 
 

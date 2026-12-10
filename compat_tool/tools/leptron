@@ -1354,7 +1354,7 @@ def main(argv=None):
             tool = lib.TOOLS / ("lepton-play" if cmd in {"apply", "run"} else "lepton-add-game")
             if cmd in {'run','apply'}:
                 import lepton_standalone as standalone
-                entry, source = standalone.select(root, args.package, config, args.tool_id, args.tool)
+                entry, source = standalone.select(root, args.package, config, args.tool_id, args.tool, remember=not dry_run)
                 tool = Path(entry['dir']) / 'compat_tool/tools/lepton-play'
                 args.tool = entry['dir']
                 args.tool_id = None  # old runtime helpers understand --tool DIR
