@@ -76,6 +76,7 @@ grep -q 'system_ext_specific: true' "$repo/image-14/android_device_valve_lepton/
 [[ "$LEPTON_STATUS_APK" == system/system_ext/app/LeptonStatus/LeptonStatus.apk ]] || fail 'apk path'
 grep -q 'package="lepton.status"' "$repo/image-14/android_device_valve_lepton/LeptonStatus/AndroidManifest.xml" || fail 'package'
 grep -q 'android:name=".StatusActivity"' "$repo/image-14/android_device_valve_lepton/LeptonStatus/AndroidManifest.xml" || fail 'activity'
+grep -q 'android:noHistory="true"' "$repo/image-14/android_device_valve_lepton/LeptonStatus/AndroidManifest.xml" || fail 'page stays behind the game'
 grep -q 'LeptonStatus' "$repo/image-14/android_device_valve_lepton/device.mk" || fail 'not in the image'
 
 echo 'PASS: status screen: image app detected, game name (library, fallback, Google Play) as one argument, control characters dropped, off switch, failures never end the launch, launcher steps and image module in step'

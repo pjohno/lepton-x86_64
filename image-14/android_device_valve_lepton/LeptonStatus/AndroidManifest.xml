@@ -9,11 +9,14 @@
         android:hasCode="true">
 
         <!-- Not exported: only the launcher (root in the container) starts it.
-             singleTask: a new message replaces the text on the same page. -->
+             singleTask: a new message replaces the text on the same page.
+             noHistory: once the game covers it, the page closes, so leaving
+             the game shows the home screen, not an old "Starting" message. -->
         <activity
             android:name=".StatusActivity"
             android:exported="false"
             android:launchMode="singleTask"
+            android:noHistory="true"
             android:excludeFromRecents="true"
             android:resizeableActivity="true"
             android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar"
