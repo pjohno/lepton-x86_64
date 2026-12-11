@@ -36,12 +36,17 @@ support or profile-aware host checks must be repackaged with current host
 scripts; no Android rebuild or sysbake regeneration is needed. Compatibility
 IDs, game data, rootfs and container ownership are unchanged.
 
-Host checks keep Podman, BinderFS, graphics, native Steam, Python, attr and
-dialog requirements. Only the `steamos` profile requires Gamescope. Both GNOME
-and KDE Plasma Wayland use the same direct route. An X11 session is rejected
-for `local-desktop`. Headless/SSH installs without a usable Wayland socket get
-a warning: games still require Steam to run in a Wayland desktop session,
-and the existing direct launcher validates the socket at launch.
+Host checks keep Podman, BinderFS, graphics, Python, attr and dialog
+requirements. Steam is optional (v0.5.0): without a usable native Steam the
+check warns, and the installer installs into Lepton's folder without a Steam
+registration; `leptron run`, the desktop menu and the management commands
+work. Running the installer again with `--replace` once Steam is installed
+registers the same tool. Only `--steam-compat` (Steam's own folder) needs
+Steam. Only the `steamos` profile requires Gamescope. Both GNOME and KDE
+Plasma Wayland use the same direct route. An X11 session is rejected for
+`local-desktop`. Headless/SSH installs without a usable Wayland socket get a
+warning: games still need a Wayland desktop session to run, and the existing
+direct launcher validates the socket at launch.
 
 AMD RADV is the established graphics path. Intel Gen9+ ANV/Iris requires an
 Intel-enabled image with `vendor/lib64/hw/vulkan.intel.so` and remains experimental.
