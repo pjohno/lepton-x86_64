@@ -480,11 +480,33 @@ source build/envsetup.sh >/dev/null
 echo "[INFO] Selecting $LEPTON_BUILD_TARGET"
 lunch "$LEPTON_BUILD_TARGET"
 
+# Every image build stamps all partitions with its own build number.
+# Android processes an image update (permission grants, code caches, new
+# system packages) only when the partition fingerprints change, but the
+# partitions' build.prop rules do not depend on the build number: an
+# incremental build kept the previous fingerprints (dev.15-17 shared one;
+# notes/phase0-verification.md, finding A). Removing them makes ninja
+# regenerate each with this build's eng.lepton.<date.time>.
+PRODUCT_OUT_DIR="$(get_build_var PRODUCT_OUT)"
+for prop in system/build.prop vendor/build.prop odm/etc/build.prop product/etc/build.prop \
+            system_ext/etc/build.prop vendor_dlkm/etc/build.prop odm_dlkm/etc/build.prop \
+            system_dlkm/etc/build.prop; do
+  rm -f -- "$PRODUCT_OUT_DIR/$prop"
+done
+
 echo "[START] Compiling systemimage and vendorimage"
 if [[ "$LEPTON_VERIFY_LOCAL_HWC" == true ]]; then
   m -j"$LEPTON_BUILD_JOBS" hwcomposer.waydroid
 fi
 m -j"$LEPTON_BUILD_JOBS" systemimage vendorimage
+
+system_number="$(sed -n 's/^ro.system.build.version.incremental=//p' "$PRODUCT_OUT_DIR/system/build.prop")"
+vendor_number="$(sed -n 's/^ro.vendor.build.version.incremental=//p' "$PRODUCT_OUT_DIR/vendor/build.prop")"
+if [[ -z "$system_number" || "$system_number" != "$vendor_number" ]]; then
+  echo "[WARN] Partition build numbers differ (system=${system_number:-none}, vendor=${vendor_number:-none}); Android may not process this image as an update"
+else
+  echo "[INFO] Partition build number: $system_number"
+fi
 
 echo "[PASS] Android build command completed"
 INNER
