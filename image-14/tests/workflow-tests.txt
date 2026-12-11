@@ -25,6 +25,7 @@ image-14/tests/test-inject-ndk-translation-odm.sh
 image-14/tests/test-workspace-and-inputs.sh
 image-14/tests/test-image-provenance.sh
 image-14/tests/test-build-recovery.sh
+image-14/tests/test-partition-fingerprints.sh
 image-14/tests/test-incremental-build.sh
 image-14/tests/test-preflight-tools.sh
 tests/test-build-preflight.py
@@ -54,12 +55,15 @@ tests/test-version-paths.sh
 tests/test-debug-port-exposure.sh
 tests/test-adb-keys.sh
 tests/test-steam-mounts-readonly.sh
+tests/test-standalone-without-steam.sh
 tests/test-launcher-prefix-cleanup.sh
 tests/test-host-check.sh
 tests/test-gpu-selection.sh
 tests/test-deck-clean-slate.sh
 tests/test-steamlaunch-install-route.sh
 tests/test-keep-app-data.sh
+tests/test-runtime-identity.py
+tests/test-dispatcher.py
 tests/test-shared-folders.sh
 tests/test-android-library.py
 tests/test-install-existing.py

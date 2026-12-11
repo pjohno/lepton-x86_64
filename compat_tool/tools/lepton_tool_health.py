@@ -9,6 +9,21 @@ from pathlib import Path
 import lepton_steam as steam
 
 
+def dispatcher_id():
+    import lepton_dispatch
+    return lepton_dispatch.TOOL_ID
+
+
+def dispatcher_installed(folder):
+    """The dispatcher folder when FOLDER holds a complete Leptron dispatcher."""
+    import lepton_dispatch
+    found, _ = lepton_dispatch.installed(Path(folder).parent)
+    if found is None or found != Path(folder) or not all(
+            (found / name).is_file() for name in ('lepton-x86_64-entry', 'toolmanifest.vdf', 'lib/lepton_dispatch.py')):
+        return None
+    return found
+
+
 def registrations(manager):
     """All identifiable Lepton registrations, including unavailable targets."""
     root = manager.steam_root(required=False)
@@ -30,6 +45,9 @@ def registrations(manager):
                 problems.append('registration is a symbolic link')
             if target is None or not target.is_dir():
                 problems.append('installation directory unavailable (reconnect its drive before removing registration)')
+            elif tool == dispatcher_id():
+                if dispatcher_installed(target) is None:
+                    problems.append('incomplete Leptron dispatcher (refresh it with leptron dispatcher install)')
             elif not manager.is_lepton_dir(target):
                 problems.append('incomplete installation')
             found.append(dict(id=tool, registration=str(vdf), directory=str(target) if target else None,
@@ -54,6 +72,7 @@ def audit():
     shortcuts, complete = steam.all_shortcuts(root) if root else ([], True)
     mappings, _ = steam.compatibility_assignments(root) if root else ([], None)
     valid = {e['id'] for e in entries if not manager.validation(e)}
+    valid |= {r['id'] for r in registered if r['id'] == dispatcher_id() and not r['problems']}
     known = {s['appid'] for s in shortcuts}
     for mapping in mappings:
         mapping.pop('span', None)
@@ -75,7 +94,16 @@ def change_shortcut(appid, tool_id, userdata, dry_run=False, yes=False, remove=F
     import android_profiles as profiles
     manager = steam.manage_module()
     root = manager.steam_root()
-    entry = manager.select_tool(requested=tool_id) if not remove else None
+    import lepton_dispatch
+    if tool_id == lepton_dispatch.TOOL_ID and not remove:
+        # The dispatcher is not a versioned install: it runs each game on the
+        # runtime its profile is pinned to.
+        folder, _ = lepton_dispatch.installed(manager.compat_tools_dir())
+        if folder is None:
+            raise ValueError('The Leptron dispatcher is not installed; run leptron dispatcher install first')
+        entry = dict(id=lepton_dispatch.TOOL_ID, dir=str(folder), capabilities={})
+    else:
+        entry = manager.select_tool(requested=tool_id) if not remove else None
     shortcuts, complete = steam.all_shortcuts(root)
     if not complete:
         raise ValueError('Steam shortcuts could not all be read; nothing was changed')
@@ -101,7 +129,8 @@ def change_shortcut(appid, tool_id, userdata, dry_run=False, yes=False, remove=F
     google = target == steam.google_play_target()
     if old is None or not str(old['tool']).startswith('lepton_') or not (managed or google):
         raise ValueError('This shortcut cannot be positively identified as Lepton; use Steam to manage it')
-    if entry and not (Path(entry['dir']) / 'compat_tool/lepton-x86_64-entry').is_file():
+    if entry and not (Path(entry['dir']) / 'compat_tool/lepton-x86_64-entry').is_file() and \
+            entry['id'] != lepton_dispatch.TOOL_ID:
         raise ValueError('Replacement needs a self-contained launcher; use Steam for this legacy tool')
     if google and entry and entry['capabilities'].get('gapps') is not True:
         raise ValueError('Google Play requires a known GApps installation')

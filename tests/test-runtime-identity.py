@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Android image/base identity, profile.json, the base store and per-profile
+locks (lepton_runtime.py), on disposable fixture tools and profiles."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "compat_tool/tools"))
+import android_profiles as profiles  # noqa: E402
+import lepton_runtime as runtime  # noqa: E402
+
+HELPER = ROOT / "compat_tool/tools/lepton_runtime.py"
+PROPS = ("ro.build.version.sdk=34\nro.build.version.security_patch=2024-08-05\nro.build.type=user\n"
+         "ro.system.build.fingerprint=Linux-PC/aosp/lepton:14/AP2A/eng.lepton.1:user/test-keys\n")
+
+
+def make_tool(root, image="image-1", base="base-1", name="tool"):
+    tool = Path(root) / name
+    rootfs = tool / "compat_tool/images/rootfs"
+    (rootfs / "system/framework").mkdir(parents=True)
+    (rootfs / "vendor").mkdir(parents=True)
+    (rootfs / "system/build.prop").write_text(PROPS)
+    (rootfs / "vendor/build.prop").write_text("ro.vendor.build.fingerprint=vendor-1\n")
+    (rootfs / "system/framework/services.jar").write_text(image)
+    (rootfs / "system/bin").mkdir()
+    os.symlink("app_process64", rootfs / "system/bin/app_process")
+    overlay = tool / "compat_tool/images/rootfs_overlay/system/bin"
+    overlay.mkdir(parents=True)
+    (overlay / "helper").write_text("host-side 1")
+    sysbake = tool / "compat_tool/sysbake"
+    (sysbake / "system").mkdir(parents=True)
+    (sysbake / "system/packages.xml").write_text(base)
+    (tool / "compat_tool/sysbake.xattrs").write_text("# file: sysbake/system\nuser.overlay.x=0\n")
+    (tool / "BUNDLE.json").write_text(json.dumps(dict(tool_id=name, display_name=f"Lepton {name}")))
+    return tool / "compat_tool"
+
+
+class RuntimeCase(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        env = mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.work / "cache"),
+                                           "XDG_DATA_HOME": str(self.work / "data"), "HOME": str(self.work)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.logs = []
+
+    def log(self, message):
+        self.logs.append(message)
+
+    def profile(self, name="123", data=True):
+        profile = self.work / "compatdata" / name
+        (profile / "baked/data_overlay").mkdir(parents=True)
+        if data:
+            (profile / "baked/data_overlay/save").write_text("progress")
+        return profile
+
+
+class IdentityTests(RuntimeCase):
+    def test_same_image_in_two_tools_has_the_same_identity(self):
+        a = make_tool(self.work, name="tool_a")
+        b = make_tool(self.work, name="tool_b")
+        (b.parent / "BUNDLE.json").write_text('{"tool_id": "other", "display_name": "v0.5.1"}')
+        (b / "images/rootfs_overlay/system/bin/helper").write_text("host-side 2")  # host-only change
+        ia, ib = runtime.identity(a), runtime.identity(b)
+        self.assertEqual(ia["image_id"], ib["image_id"])
+        self.assertEqual(ia["base_id"], ib["base_id"])
+        self.assertEqual(ia["legacy_fingerprint"], profiles.runtime_fingerprint(a))
+        self.assertEqual(ia["manifest"]["sdk"], 34)
+        self.assertEqual(ia["manifest"]["build_tags"], "test-keys")
+
+    def test_material_differences_change_the_right_id(self):
+        a = make_tool(self.work, name="tool_a")
+        b = make_tool(self.work, name="tool_b")
+        (b / "images/rootfs/system/lib64").mkdir()
+        (b / "images/rootfs/system/lib64/libberberis_arm64.so").write_text("translator")
+        c = make_tool(self.work, name="tool_c", base="base-2")
+        d = make_tool(self.work, name="tool_d")
+        os.chmod(d / "images/rootfs/system/framework/services.jar", 0o600)  # permissions are content too
+        ia, ib, ic, idd = (runtime.identity(t) for t in (a, b, c, d))
+        self.assertNotEqual(ia["image_id"], ib["image_id"])
+        self.assertEqual(ia["base_id"], ib["base_id"])
+        self.assertEqual(ia["image_id"], ic["image_id"])
+        self.assertNotEqual(ia["base_id"], ic["base_id"])
+        self.assertNotEqual(ia["image_id"], idd["image_id"])
+
+    def test_cache_is_used_only_while_the_files_are_unchanged(self):
+        tool = make_tool(self.work)
+        first = runtime.identity(tool, log=self.log)
+        self.assertEqual(len(self.logs), 1)
+        self.assertEqual(runtime.identity(tool, log=self.log)["image_id"], first["image_id"])
+        self.assertEqual(len(self.logs), 1, "second call must come from the cache")
+        jar = tool / "images/rootfs/system/framework/services.jar"
+        jar.write_text("image-2")
+        changed = runtime.identity(tool, log=self.log)
+        self.assertEqual(len(self.logs), 2)
+        self.assertNotEqual(changed["image_id"], first["image_id"])
+        # Replacing a file but forging size and mtime still changes the inode.
+        info = jar.stat()
+        replacement = jar.with_name("new.jar")
+        replacement.write_text("image-3")
+        os.utime(replacement, ns=(info.st_atime_ns, info.st_mtime_ns))
+        os.replace(replacement, jar)
+        self.assertNotEqual(runtime.identity(tool)["image_id"], changed["image_id"])
+        # A damaged cache file is ignored, never trusted.
+        cache = next((self.work / "cache/lepton/runtime-identity").iterdir())
+        cache.write_text('{"schema": 1, "image_id": "0"}')
+        self.assertEqual(runtime.identity(tool)["image_id"], runtime.identity(tool, refresh=True)["image_id"])
+
+    def test_restored_xattrs_and_atime_do_not_change_identity(self):
+        tool = make_tool(self.work)
+        first = runtime.identity(tool, log=self.log)
+        os.utime(tool / "sysbake/system/packages.xml", ns=(1, (tool / "sysbake/system/packages.xml").stat().st_mtime_ns))
+        os.chmod(tool / "sysbake/system", 0o755)  # same mode: ctime changes only
+        self.assertEqual(runtime.identity(tool, log=self.log)["base_id"], first["base_id"])
+        self.assertEqual(len(self.logs), 1)
+
+    def test_missing_parts_are_errors(self):
+        tool = make_tool(self.work)
+        shutil.rmtree(tool / "sysbake")
+        with self.assertRaises(runtime.RuntimeError_):
+            runtime.identity(tool)
+
+
+class ProfileTests(RuntimeCase):
+    def test_new_adopted_and_matching_profiles(self):
+        tool = make_tool(self.work)
+        profile = self.profile(data=False)
+        result = runtime.launch_check(profile, tool, existing=False, log=self.log)
+        self.assertEqual(result["status"], "new")
+        (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(tool)["legacy_fingerprint"])
+        created = runtime.record_new(profile, tool, package="com.example.game")
+        self.assertEqual(created["history"][-1]["event"], "created")
+        result = runtime.launch_check(profile, tool, package="com.example.game", log=self.log)
+        self.assertEqual((result["status"], result["base"]), ("ok", str(tool / "sysbake")))
+        self.assertEqual(result["profile_id"], created["profile_id"])
+        # A profile from an older Lepton (fingerprint only) is adopted, once.
+        os.unlink(profile / "baked/profile.json")
+        result = runtime.launch_check(profile, tool, log=self.log)
+        self.assertEqual(result["status"], "ok")
+        adopted = runtime.read_profile(profile)
+        self.assertEqual(adopted["history"][-1]["event"], "adopted")
+        self.assertEqual(runtime.launch_check(profile, tool)["profile_id"], adopted["profile_id"])
+
+    def test_refusals_change_nothing(self):
+        tool = make_tool(self.work)
+        other = make_tool(self.work, image="image-2", name="other")
+        profile = self.profile()
+        (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(tool)["legacy_fingerprint"])
+        runtime.record_new(profile, tool, package="com.example.game")
+        before = (profile / "baked/profile.json").read_bytes()
+        self.assertEqual(runtime.launch_check(profile, other)["reason"], "image")
+        self.assertEqual(runtime.launch_check(profile, tool, package="com.other")["reason"], "package")
+        (profile / "baked" / runtime.FINGERPRINT).write_text("0" * 64)
+        self.assertEqual(runtime.launch_check(profile, tool)["reason"], "metadata")
+        (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(tool)["legacy_fingerprint"])
+        self.assertEqual((profile / "baked/profile.json").read_bytes(), before)
+        for state in ("migrating", "importing", "restoring"):
+            data = json.loads(before)
+            data["state"] = state
+            (profile / "baked/profile.json").write_text(json.dumps(data))
+            self.assertEqual(runtime.launch_check(profile, tool)["reason"], "state")
+        for damaged in ("{", "[]", json.dumps(dict(json.loads(before), schema=2)),
+                        json.dumps(dict(json.loads(before), runtime={}))):
+            (profile / "baked/profile.json").write_text(damaged)
+            self.assertEqual(runtime.launch_check(profile, tool)["reason"], "metadata")
+        os.unlink(profile / "baked/profile.json")
+        os.symlink(self.work / "elsewhere.json", profile / "baked/profile.json")
+        self.assertEqual(runtime.launch_check(profile, tool)["reason"], "metadata")
+        os.unlink(profile / "baked/profile.json")
+        (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(other)["legacy_fingerprint"])
+        self.assertEqual(runtime.launch_check(profile, tool)["reason"], "fingerprint")
+        self.assertFalse((profile / "baked/profile.json").exists(), "a mismatch is never adopted")
+
+    def test_profile_pinned_to_a_stored_base_mounts_that_base(self):
+        old = make_tool(self.work, name="old")
+        new = make_tool(self.work, base="base-2", name="new")
+        library = self.work / "library"
+        library.mkdir()
+        profile = self.profile()
+        stored = runtime.store_base(old, library)
+        self.assertEqual(stored, library / ".lepton/bases" / runtime.identity(old)["base_id"])
+        data = runtime.new_profile(runtime.identity(old), runtime.tool_metadata(old))
+        data["runtime"]["legacy_fingerprint"] = runtime.legacy_fingerprint(new / "images/rootfs", stored / "sysbake")
+        runtime.write_profile(profile, data, "migrated")
+        result = runtime.launch_check(profile, new, library_root=library, log=self.log)
+        self.assertEqual((result["status"], result["base"]), ("ok", str(stored / "sysbake")))
+        # The store copy is verified: a changed file makes it unavailable.
+        os.chmod(stored / "sysbake/system/packages.xml", 0o644)
+        (stored / "sysbake/system/packages.xml").write_text("tampered")
+        self.assertEqual(runtime.launch_check(profile, new, library_root=library)["reason"], "base")
+
+    def test_store_base_is_verified_and_idempotent(self):
+        tool = make_tool(self.work)
+        first = runtime.store_base(tool)
+        self.assertEqual(runtime.store_base(tool), first)
+        record = json.loads((first / "base.json").read_text())
+        self.assertEqual(record["base_id"], first.name)
+        self.assertEqual(runtime.stored_base(first.name), (first / "sysbake", first / "sysbake.xattrs"))
+        self.assertEqual([p.name for p in first.parent.iterdir()], [first.name], "no temporary leftovers")
+        shutil.rmtree(first / "sysbake/system")
+        self.assertIsNone(runtime.stored_base(first.name))
+        with self.assertRaises(runtime.RuntimeError_):
+            runtime.store_base(tool)  # a damaged copy is never overwritten
+
+
+class LockTests(RuntimeCase):
+    def test_lock_is_exclusive_across_paths_and_processes(self):
+        profile = self.profile()
+        link = self.work / "link"
+        os.symlink(profile, link)
+        with runtime.profile_lock(profile):
+            with self.assertRaises(runtime.Busy):
+                with runtime.profile_lock(link):
+                    pass
+            result = subprocess.run([sys.executable, "-c", f"""
+import sys; sys.path.insert(0, {str(ROOT / 'compat_tool/tools')!r})
+import lepton_runtime as r
+try:
+    with r.profile_lock({str(profile)!r}): print('locked')
+except r.Busy: print('busy')"""], capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.strip(), "busy")
+        moved = self.work / "moved"
+        with runtime.profile_lock(profile):
+            os.rename(profile, moved)
+            with self.assertRaises(runtime.Busy):
+                with runtime.profile_lock(moved):
+                    pass
+
+    def test_hold_lock_lasts_as_long_as_the_launcher(self):
+        profile = self.profile()
+        launcher = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(launcher.kill)
+        env = dict(os.environ, LEPTON_PODMAN=str(self.fake_podman("[]")))
+        holder = subprocess.Popen([sys.executable, "-E", str(HELPER), "hold-lock", str(profile),
+                                   "--pid", str(launcher.pid)], stdout=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(holder.kill)
+        self.addCleanup(holder.stdout.close)
+        self.assertEqual(holder.stdout.readline().strip(), "locked")
+        second = subprocess.run([sys.executable, "-E", str(HELPER), "hold-lock", str(profile), "--pid",
+                                 str(os.getpid()), "--no-container-check", "--wait", "0.5"], capture_output=True,
+                                text=True, env=env)
+        self.assertEqual(second.returncode, 3)
+        self.assertTrue(second.stdout.startswith("busy"))
+        launcher.kill()
+        launcher.wait()
+        holder.wait(timeout=10)
+        with runtime.profile_lock(profile):
+            pass
+
+    def test_another_entry_points_container_counts_as_busy(self):
+        profile = self.profile()
+        containers = [dict(name="lepton-steamlaunch-1", data=str(profile), running=True)]
+        with mock.patch.object(profiles, "lepton_containers", return_value=(containers, True)):
+            self.assertEqual(runtime.containers_using(profile, "lepton-steamlaunch-2"), ["lepton-steamlaunch-1"])
+            self.assertEqual(runtime.containers_using(profile, "lepton-steamlaunch-1"), [])
+            with tempfile.TemporaryFile("w+") as out:
+                self.assertEqual(runtime.hold_lock(profile, os.getpid(), "lepton-steamlaunch-2", out=out), 3)
+                out.seek(0)
+                self.assertIn("lepton-steamlaunch-1", out.read())
+        with mock.patch.object(profiles, "lepton_containers", return_value=([], False)):
+            with tempfile.TemporaryFile("w+") as out:
+                self.assertEqual(runtime.hold_lock(profile, os.getpid(), out=out, wait=0), 3)
+
+    def fake_podman(self, listing):
+        path = self.work / "podman"
+        path.write_text(f"#!/bin/sh\ncase \"$1\" in ps) echo '{listing}' ;; *) exit 125 ;; esac\n")
+        path.chmod(0o755)
+        return path
+
+
+class ProfileManagementTests(RuntimeCase):
+    def test_identify_reads_metadata_and_reset_keeps_it(self):
+        tool = make_tool(self.work)
+        profile = self.profile()
+        (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(tool)["legacy_fingerprint"])
+        data = runtime.record_new(profile, tool, package="com.example.game")
+        found = profiles.identify(profile)
+        self.assertTrue(found["identified"])
+        self.assertEqual(found["metadata"]["profile_id"], data["profile_id"])
+        plan = profiles.Plan("reset", str(profile))
+        profiles.reset_actions(plan, profile, found["owned"], sizes=False)
+        deleted = {Path(a["path"]).name for a in plan.actions if a["type"] == "delete"}
+        self.assertIn("data_overlay", deleted)
+        self.assertNotIn("profile.json", deleted)
+        self.assertNotIn(runtime.FINGERPRINT, deleted)
+        (profile / "baked/profile.json").write_text("{")
+        found = profiles.identify(profile)
+        self.assertFalse(found["identified"])
+        self.assertTrue(any("profile.json" in p for p in found["problems"]))
+        self.assertFalse(found["blockers"], "damaged metadata is not a reason to refuse a reset")
+
+    def test_deleting_from_a_locked_profile_is_refused(self):
+        profile = self.profile()
+        plan = profiles.Plan("reset", str(profile))
+        plan.delete(profile / "baked/data_overlay", profile, "Android data", False)
+        with runtime.profile_lock(profile):
+            with mock.patch.object(profiles, "mount_points", return_value=([], True)):
+                with self.assertRaises(profiles.Refused):
+                    profiles.carry_out(plan)
+        self.assertTrue((profile / "baked/data_overlay/save").exists())
+
+
+class ProfileListingTests(unittest.TestCase):
+    """leptron profiles list/info show each profile's id and runtime pin."""
+
+    def test_listing_shows_profile_id_and_pin(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("profile_fixtures", str(ROOT / "tests/test-profile-management.py"))
+        fixtures = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(fixtures)
+
+        class Case(fixtures.ProfileCase):
+            def runTest(inner):
+                inner.world()
+                pin = dict(image_id="1" * 64, base_id="2" * 64, legacy_fingerprint=fixtures.FINGERPRINT,
+                           android_fingerprint="Linux-PC/aosp/lepton:14/AP2A/eng.lepton.1:user/test-keys")
+                data = dict(schema=1, profile_id="a" * 32, created="2026-12-11T00:00:00+00:00", app={},
+                            runtime=pin, state="ready", history=[])
+                (inner.managed / "baked/profile.json").write_text(json.dumps(data))
+                found, _ = inner.listing()
+                row = found[f"steam-{inner.appid}"]
+                inner.assertEqual((row["profile_id"], row["profile_state"]), ("a" * 32, "ready"))
+                inner.assertEqual(row["runtime_pin"]["image_id"], "1" * 64)
+                text = inner.leptron("profiles", "info", f"steam-{inner.appid}").stdout
+                inner.assertIn("Profile id:  " + "a" * 32 + " (ready)", text)
+                inner.assertIn("Pinned to:   image 111111111111, base 222222222222", text)
+        result = unittest.TestResult()
+        Case().run(result)
+        self.assertFalse(result.errors or result.failures, result.errors + result.failures)
+
+
+if __name__ == "__main__":
+    unittest.main()

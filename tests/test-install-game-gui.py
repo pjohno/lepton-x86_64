@@ -99,7 +99,8 @@ class InstallGameTests(unittest.TestCase):
         self.tools.mkdir(parents=True)
         for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_steam.py", "lepton-manage-installs",
                      "lepton-steam-account.sh", "lepton-add-game-gui", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py",
-                     "lepton_retention.py", "leptron_completion.py", "lepton-desktop-launch"):
+                     "lepton_retention.py", "leptron_completion.py", "lepton-desktop-launch", "lepton_runtime.py",
+                     "lepton_bundle_lib.py"):
             shutil.copy2(TOOLS / name, self.tools / name)
         shutil.copy2(TOOLS / "lepton-add-game", self.tools / "lepton-add-game.real")
         library_tests.script(self.tools / "lepton-add-game", SHIM)

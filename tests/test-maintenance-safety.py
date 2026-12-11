@@ -58,6 +58,35 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(self.vdf.read_bytes(), b'shortcut fixture snapshot')
         self.assertEqual(persistent.read_bytes(), b'saves')
 
+    def test_library_shortcut_switches_to_the_installed_dispatcher_only(self):
+        import android_library as lib
+        import lepton_dispatch as dispatch
+        library = self.home / 'Android_Library'
+        (library / 'org.example.game').mkdir(parents=True)
+        game = library / 'org.example.game/game.apk'
+        game.write_text('apk')
+        self.shortcut['exe'] = f'"{game}"'
+        self.stack.enter_context(patch.object(lib, 'configured', return_value=(library, {})))
+        before = self.config.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'leptron dispatcher install'):
+            health.change_shortcut(3000000001, dispatch.TOOL_ID, None, yes=True)
+        self.assertEqual(self.config.read_bytes(), before)
+        tools = self.manager.compat_tools_dir(create=True)
+        dispatch.install(tools)
+        health.change_shortcut(3000000001, dispatch.TOOL_ID, None, yes=True)
+        self.assertIn('"name" "lepton_leptron"', self.config.read_text())
+        self.assertIn('"456" { "name" "proton_experimental" }', self.config.read_text())
+        audit = health.registrations(self.manager)
+        self.assertEqual([r['problems'] for r in audit if r['id'] == dispatch.TOOL_ID], [[]])
+
+    def test_google_play_is_not_switched_to_the_dispatcher(self):
+        import lepton_dispatch as dispatch
+        dispatch.install(self.manager.compat_tools_dir(create=True))
+        before = self.config.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Google Play requires'):
+            health.change_shortcut(3000000001, dispatch.TOOL_ID, None, yes=True)
+        self.assertEqual(self.config.read_bytes(), before)
+
     def test_change_during_confirmation_refuses_without_overwriting(self):
         def change(_):
             self.config.write_text('Steam changed this after the plan')

@@ -16,6 +16,7 @@ work="$(realpath -e -- "$work")"
 trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf -- "$work"' EXIT
 export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" XDG_DATA_HOME="$work/home/.local/share"
 export XDG_RUNTIME_DIR="$work/run"
+export XDG_CACHE_HOME="$work/cache" LEPTON_RUNTIME_HELPER="$repo/compat_tool/tools/lepton_runtime.py"
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 LEPTON_DIR="$repo/compat_tool/liblepton"
@@ -24,7 +25,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 source "$LEPTON_DIR/utils.sh"
 source "$LEPTON_DIR/android_library.sh"
 for fn in profile_has_no_mounts clear_baked_app_data lepton_reset_notice lepton_runtime_fingerprint \
-          existing_app_profile check_kept_app_data lepton_tool_for_fingerprint lepton_profile_refused; do
+          existing_app_profile check_kept_app_data lepton_tool_for_fingerprint lepton_profile_refused \
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/liblepton.sh")"
 done
 eval "$(sed -n "/^function get_baked_app_data_dir()/,/^}/p" "$LEPTON_DIR/baking.sh")"
