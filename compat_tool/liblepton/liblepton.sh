@@ -305,12 +305,25 @@ function lepton_tool_for_fingerprint()
     return 1
 }
 
+# The installed tool with the Android image PROFILE ($1) is pinned to (after
+# leptron migrate its stored fingerprint names no single tool), if any.
+function lepton_tool_for_profile()
+{
+    [[ -d "$1" ]] || return 1
+    lepton_runtime_helper resolve "$1" 2>/dev/null | python3 -c '
+import json, sys
+result = json.load(sys.stdin)
+if result.get("status") != "found":
+    sys.exit(1)
+print(result.get("display_name") or result.get("tool_id") or result["tool"])'
+}
+
 # A refused profile otherwise only shows in the log: the game seems to do
 # nothing. Tell the player why and what they can do (lepton_tell_player: a
 # popup from the Gamescope bridge). It only explains; nothing is deleted.
 function lepton_profile_refused()
 {
-    local REASON="$1" STORED="${2:-}" GAME TOOL MESSAGE
+    local REASON="$1" STORED="${2:-}" PROFILE="${3:-}" GAME TOOL MESSAGE
     GAME="$(lepton_session_name)"
     local RESET="To use this tool instead, reset the game's data: add
 LEPTON_RESET_APP_DATA=true %command%
@@ -339,6 +352,17 @@ Its Android data was created by another Lepton tool:
 $TOOL
 
 To keep your data, select that tool in the game's Properties > Compatibility.
+
+$RESET"
+            elif TOOL="$(lepton_tool_for_profile "$PROFILE")"; then
+                println "Profile's Android image is in installed tool: $TOOL"
+                MESSAGE="$GAME can't start with this Lepton tool. Nothing has been deleted.
+
+Its Android data uses the Android image of another Lepton tool:
+$TOOL
+
+To keep your data, select that tool, or the Leptron tool (which picks it by
+itself), in the game's Properties > Compatibility.
 
 $RESET"
             else
@@ -410,7 +434,7 @@ function check_kept_app_data()
         fi
         if [[ -z "$STORED" || "$STORED" != "$CURRENT" ]]; then
             println "ERROR: previous fingerprint=${STORED:-unknown}; runtime fingerprint mismatch/unknown; profile preserved but not mounted: $DIR. Select the original Android runtime and sysbake; back up before diagnosing compatibility." >&2
-            lepton_profile_refused fingerprint "$STORED"
+            lepton_profile_refused fingerprint "$STORED" "$(dirname -- "$DIR")"
             return 1
         fi
         println "Runtime fingerprint match; previous fingerprint known"

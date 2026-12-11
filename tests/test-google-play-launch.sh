@@ -31,7 +31,7 @@ not google_play_mode
 for fn in get_baked_app_data_dir app_install_complete_path is_app_baked app_install_needed; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/baking.sh")"
 done
-for fn in lepton_runtime_fingerprint existing_app_profile check_kept_app_data lepton_profile_refused lepton_tool_for_fingerprint \
+for fn in lepton_runtime_fingerprint existing_app_profile check_kept_app_data lepton_profile_refused lepton_tool_for_fingerprint lepton_tool_for_profile \
           lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
