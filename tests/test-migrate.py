@@ -37,6 +37,7 @@ import lepton_runtime as runtime  # noqa: E402
 
 PACKAGE = management.PACKAGE
 NEW_PROPS = ("ro.build.version.sdk=34\nro.build.version.security_patch=2024-09-05\nro.build.type=user\n"
+             "ro.dalvik.vm.native.bridge=0\n"
              "ro.system.build.fingerprint=Linux-PC/aosp/lepton:14/AP2A/eng.lepton.2:user/test-keys\n")
 
 
@@ -188,6 +189,15 @@ class EligibilityTests(MigrateCase):
             self.assertEqual(len(reasons), 1, reasons)
             self.assertIn("Google services", reasons[0])
         self.assertEqual(migrate.eligibility(source, destination), [])
+        # ARM64 translators: native to Leptronator is the v0.4.x upgrade; the others are refused.
+        self.assertEqual((source["translator"], destination["translator"]), ("none", "none"))
+        self.assertEqual(migrate.eligibility(dict(source, translator="none"),
+                                             dict(destination, translator="leptronator")), [])
+        for old, new, reason in (("leptronator", "none", "no ARM64 translator"), ("ndk", "leptronator", "not yet proven"),
+                                 (None, "none", "unknown")):
+            reasons = migrate.eligibility(dict(source, translator=old), dict(destination, translator=new))
+            self.assertEqual(len(reasons), 1, reasons)
+            self.assertIn(reason, reasons[0])
         self.refused("missing_tool", "No installed Lepton tool")
 
     def test_running_profile_space_and_missing_base_are_refused(self):

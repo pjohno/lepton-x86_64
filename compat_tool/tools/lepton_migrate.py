@@ -92,7 +92,19 @@ def rule_fingerprint_changes(source, destination):
                 "the destination image must be rebuilt with a new build number")
 
 
-RULES = [rule_same_image, rule_gapps, rule_sdk, rule_security_patch, rule_build_tags, rule_fingerprint_changes]
+def rule_translator(source, destination):
+    old, new = source.get("translator"), destination.get("translator")
+    if old is None or new is None:
+        return "the ARM64 translator of one of the images is unknown, so the move cannot be checked"
+    if old != "none" and new == "none":
+        return f"the destination has no ARM64 translator ({old} now): ARM64 apps in the profile would stop working"
+    if old == "ndk" and new != "ndk":
+        return ("moving from NDK translation to another translator is not yet proven on real profiles (apps "
+                "prepared for NDK translation); keep the NDK tool, or start the game afresh on the new one")
+
+
+RULES = [rule_same_image, rule_gapps, rule_sdk, rule_security_patch, rule_build_tags, rule_translator,
+         rule_fingerprint_changes]
 
 
 def eligibility(source, destination):
