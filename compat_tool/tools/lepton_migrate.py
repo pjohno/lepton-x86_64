@@ -325,6 +325,13 @@ def plan(root, package, runtime_key):
     destination_pin = runtime.runtime_pin(destination)
     assessment = assess(source_pin, destination_pin)
     reasons = list(assessment["incompatible"])
+    if not (destination_root / "compat_tool/tools/lepton_runtime.py").is_file():
+        # A v0.4.x launcher mounts its own base, takes no profile lock and
+        # ignores the migrating state: it cannot run a pinned profile safely.
+        reasons.append("the destination tool's launcher predates runtime pins (v0.4.x): it would start the profile "
+                       "on its own Android base, without the profile lock; update that tool's launcher first, or "
+                       "go back by restoring a backup (leptron profiles backups)")
+        assessment = dict(assessment, classification=INCOMPATIBLE)
     base = runtime.stored_base(source_pin["base_id"], root)
     base_source = None
     if base is None:

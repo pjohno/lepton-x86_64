@@ -45,6 +45,7 @@ NEW_PROPS = ("ro.build.version.sdk=34\nro.build.version.security_patch=2024-09-0
 class MigrateCase(imports.ImportCase):
     def setUp(self):
         super().setUp()
+        self.v050_launcher(self.tool / "compat_tool")
         self.new = self.make("tool_b", NEW_PROPS, base="base-2")
         # The library's profile, pinned to tool_a, as a launch leaves it.
         self.legacy_profile(self.target)
@@ -57,10 +58,18 @@ class MigrateCase(imports.ImportCase):
         self.before = management.tree(self.target)
         self.boots = []
 
-    def make(self, name, props, image="image-2", base="base-1"):
+    def make(self, name, props, image="image-2", base="base-1", launcher=True):
         compat = runtime_tests.make_tool(Path(os.environ["XDG_DATA_HOME"]), image=image, base=base, name=name)
         (compat / "images/rootfs/system/build.prop").write_text(props)
+        if launcher:
+            self.v050_launcher(compat)
         return compat.parent
+
+    @staticmethod
+    def v050_launcher(compat):
+        """Mark a fixture tool's launcher as one that honours runtime pins (v0.5.0)."""
+        (compat / "tools").mkdir(exist_ok=True)
+        (compat / "tools/lepton_runtime.py").write_text("# fixture: a launcher with runtime pins\n")
 
     def boot(self, ok=True):
         def stand_in(result, token, log):
@@ -215,6 +224,11 @@ class EligibilityTests(MigrateCase):
         self.assertIn("older build", result["unverified"][0])
         self.assertIsNone(migrate.build_stamp("Linux-PC/aosp/lepton:14/AP2A/eng.lepton.2:user/test-keys"))
         self.refused("missing_tool", "No installed Lepton tool")
+
+    def test_a_destination_launcher_without_runtime_pins_is_refused(self):
+        tool = self.make("v043", NEW_PROPS, image="image-8", launcher=False)
+        self.assertFalse((tool / "compat_tool/tools/lepton_runtime.py").exists())  # as v0.4.x tools
+        self.refused("v043", "predates runtime pins")
 
     def test_running_profile_space_and_missing_base_are_refused(self):
         with mock.patch.object(runtime, "containers_using", return_value=["lepton-steamlaunch-1"]):
