@@ -331,8 +331,19 @@ lookup_install() {
 }
 # Steam's compatibility-tool folder, from the shared resolver (~/.steam/root
 # first; refuses missing, Flatpak-only, untrusted or ambiguous Steam folders).
+# Steam is optional: without a usable Steam folder the tool is installed in
+# Lepton's folder and found through its settings file; leptron run, the menu
+# and the management commands work. Only --steam-compat needs Steam.
+STEAM_AVAILABLE=true
 if grep -q -- '--steam-tools' "$MANAGE"; then
-    STEAM_TOOLS="$(manage --steam-tools 2>&1)" || fail "${STEAM_TOOLS#ERROR: }"
+    if ! STEAM_TOOLS="$(manage --steam-tools 2>&1)"; then
+        [[ "$STEAM_COMPAT" == false ]] ||
+            fail "--steam-compat installs into Steam's folder, but: ${STEAM_TOOLS#ERROR: }"
+        info "Installing without Steam: ${STEAM_TOOLS#ERROR: }"
+        info 'Games run with leptron run and the desktop menu. With Steam installed later, run this installer again with --replace to register the tool.'
+        STEAM_TOOLS=''
+        STEAM_AVAILABLE=false
+    fi
 else
     # A bundle older than this installer: Lepton's folder only, as before.
     [[ "$STEAM_COMPAT" == false ]] || fail 'This bundle is too old for --steam-compat; install it without that option'
@@ -360,7 +371,8 @@ if [[ "$INTERACTIVE" == true && -z "$INTO" && "$REPLACE" == false && "$NEW" == f
     choice="$(manage --gui-choose-target --new-id "$TOOL_ID" --new-name "$TOOL_NAME")" ||
         fail 'Installation cancelled; nothing was changed'
     [[ "$choice" == new ]] || INTO="$choice"
-    if [[ "$choice" == new && "$STEAM_COMPAT" == false ]] && grep -q -- '--gui-choose-layout' "$MANAGE"; then
+    if [[ "$choice" == new && "$STEAM_COMPAT" == false && "$STEAM_AVAILABLE" == true ]] &&
+       grep -q -- '--gui-choose-layout' "$MANAGE"; then
         layout_choice="$(manage --gui-choose-layout --new-name "$TOOL_NAME" --new-dir "$INSTALL_NAME")" ||
             fail 'Installation cancelled; nothing was changed'
         [[ "$layout_choice" != steam-compat ]] || STEAM_COMPAT=true
@@ -386,6 +398,8 @@ if [[ -n "$INTO" ]]; then
     if grep -q -- '--print-layout' "$MANAGE"; then TARGET_LAYOUT="$(manage --print-layout "$INTO")"; fi
     [[ -d "$TARGET_DIR" && ! -L "$TARGET_DIR" ]] || fail "Refusing to overwrite $TARGET_DIR"
     if [[ "$TARGET_LAYOUT" == steam-compat ]]; then
+        [[ "$STEAM_AVAILABLE" == true ]] ||
+            fail "$INTO is installed in Steam's folder, but Steam is not available (see above); nothing was changed"
         [[ "$(dirname -- "$TARGET_DIR")" == "$STEAM_TOOLS" ]] || fail "Refusing to overwrite $TARGET_DIR"
     else
         [[ "$TARGET_DIR" == "$HOME/"* ]] || fail "Refusing to overwrite $TARGET_DIR"
@@ -429,8 +443,10 @@ info "Tool: $TOOL_NAME ($TOOL_ID)"
 info "Install directory: $DEST"
 if [[ "$DEST_LAYOUT" == steam-compat ]]; then
     info "Layout: self-contained Steam compatibility tool (registered by $DEST/compatibilitytool.vdf)"
-else
+elif [[ "$STEAM_AVAILABLE" == true ]]; then
     info "Layout: Lepton folder (registered by $STEAM_TOOLS/$TOOL_ID.vdf)"
+else
+    info "Layout: Lepton folder (found through $CONFIG_DIR/$TOOL_ID.env; no Steam registration)"
 fi
 for id in "${REMOVE_IDS[@]}"; do
     [[ "$id" != "$TOOL_ID" ]] || fail "--remove $id would remove the install being created"
@@ -440,7 +456,9 @@ if ((${#REMOVE_IDS[@]})); then
     manage --remove "${REMOVE_IDS[@]}" | sed 's/^/[INFO] /' || fail 'Nothing was changed'
 fi
 registration="$STEAM_TOOLS/$TOOL_ID.vdf"
-if [[ "$DEST_LAYOUT" == legacy ]]; then
+if [[ "$STEAM_AVAILABLE" == false ]]; then
+    registration=''
+elif [[ "$DEST_LAYOUT" == legacy ]]; then
     if [[ -f "$registration" ]] && ! grep -Fq "\"$DEST/compat_tool\"" "$registration"; then
         fail "Steam tool ID $TOOL_ID is already registered for another directory: $registration"
     fi
@@ -604,7 +622,7 @@ if [[ -n "$BACKUP" ]]; then
             fail 'Could not unregister the old copy; nothing was changed'
         DISABLED_TARGET=true
     fi
-    if [[ "$MIGRATE" == true && -f "$registration" ]]; then
+    if [[ "$MIGRATE" == true && -n "$registration" && -f "$registration" ]]; then
         # Kept inside the old copy until the move has succeeded.
         mv -f -- "$registration" "$TARGET_DIR/.lepton-legacy-registration.vdf" ||
             rollback 'Could not move the old Steam registration aside'
@@ -626,10 +644,14 @@ if [[ -f "$DEST/compat_tool/tools/lepton_runtime.py" ]]; then
         rollback 'The installed Android image could not be verified'
 fi
 
-register_args=(--execute)
-[[ -z "$INTO" ]] || register_args+=(--replace)
-python3 "$DEST/compat_tool/tools/lepton-register-tool" "${register_args[@]}" ||
-    rollback 'Steam registration failed'
+if [[ "$STEAM_AVAILABLE" == true ]]; then
+    register_args=(--execute)
+    [[ -z "$INTO" ]] || register_args+=(--replace)
+    python3 "$DEST/compat_tool/tools/lepton-register-tool" "${register_args[@]}" ||
+        rollback 'Steam registration failed'
+else
+    info 'Not registered with Steam (Steam is not available)'
+fi
 
 if [[ "$TOOL_ONLY" == true ]]; then
     exit 0
@@ -864,7 +886,7 @@ fi
 # otherwise never wait for input, just print the command (below). An existing
 # Google Play shortcut is never changed, so upgrades do not ask again.
 GOOGLE_PLAY_HINT=false
-if [[ "$HAS_GAPPS" == true && -f "$DEST/compat_tool/tools/lepton-google-play-gui" ]]; then
+if [[ "$HAS_GAPPS" == true && "$STEAM_AVAILABLE" == true && -f "$DEST/compat_tool/tools/lepton-google-play-gui" ]]; then
     GOOGLE_PLAY_HINT=true
     play_status="$(python3 "$DEST/compat_tool/tools/lepton-add-game" --google-play --status 2>/dev/null)" || play_status=''
     if grep -Eq $'^[^\t]+\t[0-9]+\t' <<< "$play_status"; then
@@ -888,6 +910,7 @@ expected_driver='SwiftShader: software rendering'
 [[ "$amd" != true ]] || expected_driver=RADV
 [[ "$amd" == true || "$bundle_has_intel" != true ]] || expected_driver='Intel (ANV)'
 
+if [[ "$STEAM_AVAILABLE" == true ]]; then
 cat <<EOF
 
 Next steps (desktop icons or application menu > Games; no typing needed)
@@ -902,6 +925,20 @@ In a terminal: leptron install GAME.apk, then (with Steam exited)
 Graphics check in a terminal: $private_bin/lepton-run-apk --gpu-check --execute
 Installed in: $DEST ($DEST_LAYOUT layout)
 EOF
+else
+cat <<EOF
+
+Next steps without Steam (desktop icons or application menu > Games)
+  1. "Leptron: Check Graphics" (about a minute; should report $expected_driver)
+  2. "Leptron: Install Game": pick an APK or APKM; it is installed into
+     your Android Library and gets a menu entry
+  3. "Leptron: Tool Update": later versions, updates and repair
+In a terminal: leptron install GAME.apk, then leptron run PACKAGE;
+              leptron --help lists the rest
+Graphics check in a terminal: $private_bin/lepton-run-apk --gpu-check --execute
+Installed in: $DEST ($DEST_LAYOUT layout; not registered with Steam)
+EOF
+fi
 if [[ "$GOOGLE_PLAY_HINT" == true ]]; then
     cat <<EOF
 

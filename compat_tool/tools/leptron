@@ -816,14 +816,29 @@ def migrate_command(args):
             pin = lepton_runtime.profile_pin(profile)
         except lepton_runtime.RuntimeError_ as exc:
             raise ValueError(str(exc)) from None
+        if pin and "image_id" not in pin and pin.get("legacy_fingerprint"):
+            # A v0.4.x profile: migrate adopts it through the tool with its fingerprint.
+            tools = lepton_runtime.tools_for(legacy=pin["legacy_fingerprint"])
+            if not tools:
+                raise ValueError(f"{profile} is a v0.4.x profile and no installed tool has its fingerprint "
+                                 f"({pin['legacy_fingerprint'][:12]}); install that tool again to migrate it")
+            pin = lepton_runtime.runtime_pin(tools[0]["identity"])
+            print(f"{args.package} has a v0.4.x profile, made with {tools[0]['tool_id']}; migrate records its pin.")
         if not pin or "image_id" not in pin:
             raise ValueError(f"{profile} has no runtime pin yet; launch it once (or import it) first")
         print(f"{args.package} uses image {pin['image_id'][:12]} (Android {pin.get('android_fingerprint')}).")
-        for tool, ident, reasons in migrate.candidates(pin):
+        for tool, ident, assessment in migrate.candidates(pin):
             name = lepton_runtime.tool_metadata(tool / "compat_tool")["tool_id"]
+            reasons = assessment["incompatible"]
             if ident and ident["image_id"] == pin["image_id"]:
                 reasons = reasons[:1]  # the profile's own image: the other rules add nothing
-            print(f"  {name}: " + ("eligible" if not reasons else "; ".join(reasons)))
+            if reasons:
+                print(f"  {name}: refused: " + "; ".join(reasons))
+            elif assessment["classification"] == migrate.UNVERIFIED:
+                print(f"  {name}: eligible, unverified (needs --accept-unverified): " +
+                      "; ".join(assessment["unverified"]))
+            else:
+                print(f"  {name}: eligible, verified ({assessment['basis']})")
         if not args.runtime:
             print(f"Migrate with: leptron migrate {args.package} --runtime TOOL_ID")
         return 0
@@ -832,11 +847,50 @@ def migrate_command(args):
     print(migrate.summary(result), flush=True)
     if args.dry_run:
         return 0
-    confirm(args)
-    backup = migrate.carry_out(root, result)
+    if result["classification"] == migrate.UNVERIFIED and not args.accept_unverified:
+        if args.yes or not sys.stdin.isatty():
+            raise ValueError("This migration is unverified (see the warnings above). Nothing was changed. To go "
+                             "ahead anyway, add --accept-unverified.")
+        confirm(args, "This migration is unverified (see the warnings above). Accept the risk? A backup is kept "
+                      "either way. [y/N] ")
+    else:
+        confirm(args)
+    backup = migrate.carry_out(root, result, accept_unverified=True)
     print(f"{args.package} now runs on {result['destination_name']} (image {result['destination']['image_id'][:12]}). "
           f"The previous profile is kept as backup {backup.parent.name}/{backup.name}: leptron profiles restore "
           f"{backup.parent.name}/{backup.name} brings it back; leptron profiles discard-backup deletes it.")
+    return 0
+
+
+def storage_command(args):
+    """leptron storage: see lepton_storage.py."""
+    import lepton_storage as storage
+    found = lib.configured()
+    root = None
+    if found is not None:
+        try:
+            root = lib.library()
+        except (OSError, ValueError) as exc:
+            if args.action == "reclaim":
+                raise ValueError(f"The Android Library is not available ({exc}); connect it first, so that its "
+                                 "profiles and backups are taken into account. Nothing was changed.") from None
+            print(f"Note: the Android Library is not available ({exc}); its data is not shown.", file=sys.stderr)
+    result = storage.report(root, sizes=not args.no_sizes)
+    if args.action == "show":
+        print(json.dumps(result, indent=4) if args.json else storage.text(result))
+        return 0
+    items = storage.reclaimable(result)
+    if not items:
+        print("Nothing to reclaim: every stored base is needed, and there are no leftovers.")
+        return 0
+    print("Delete (no profile or backup needs these):")
+    for kind, path, size in items:
+        print(f"  {kind}: {path} ({storage.human(size)})")
+    if args.dry_run:
+        return 0
+    confirm(args)
+    done = storage.reclaim(root, log=print)
+    print(f"Reclaimed {len(done)} of {len(items)}.")
     return 0
 
 
@@ -1109,7 +1163,7 @@ CATEGORIES={
  'Game management':('install','list','info','run','update','apply','reset','uninstall','reinstall','discard','recover','restore-apk'),
  'Steam integration':('add-to-steam','remove-from-steam','shortcuts','dispatcher'),
  'Application menu integration':('add-to-menu','remove-from-menu'),
- 'App data and advanced Android profile management':('retained','profiles','migrate'),
+ 'App data and advanced Android profile management':('retained','profiles','migrate','storage'),
  'Library and storage management':('init','status','forget','library','containers'),
  'Compatibility tool management':('tools',),
  'Configuration and diagnostics':('config','inspect','version')}
@@ -1355,6 +1409,13 @@ def make_parser():
         action.add_argument("--dry-run", action="store_true")
         action.add_argument("--yes", action="store_true")
     actions.add_parser("recover", help="Undo an interrupted migration (puts its backup back)").add_argument("package")
+    storage = commands.add_parser("storage", help="Disk space used by profiles, backups, stored Android bases and "
+                                                   "leftovers; reclaim what nothing needs")
+    storage.add_argument("action", nargs="?", choices=("show", "reclaim"), default="show")
+    storage.add_argument("--json", action="store_true", help="show: print the report as JSON")
+    storage.add_argument("--no-sizes", action="store_true", help="Skip measuring disk use (faster)")
+    storage.add_argument("--dry-run", action="store_true", help="reclaim: list what would be deleted")
+    storage.add_argument("--yes", action="store_true", help="reclaim: go ahead without asking")
     migrate = commands.add_parser("migrate", help="Move a game's Android data to another Android image; a backup "
                                                   "is kept")
     migrate.add_argument("package")
@@ -1362,6 +1423,9 @@ def make_parser():
     migrate.add_argument("--list", action="store_true", help="Show every installed tool and whether it is eligible")
     migrate.add_argument("--dry-run", action="store_true", help="Check and show the plan; change nothing")
     migrate.add_argument("--yes", action="store_true", help="Go ahead without asking")
+    migrate.add_argument("--accept-unverified", action="store_true",
+                         help="Go ahead with a transition that is not verified (a translator, build variant or "
+                              "Keystore change, or an older build); a backup is kept either way")
     group = commands.add_parser("library", help="Reset or remove the Android Library itself")
     actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
     for name, text in {"reset": "Uninstall every app with its profiles and shortcuts; the empty library stays",
@@ -1411,6 +1475,8 @@ def main(argv=None):
         return dispatcher_command(args)
     if cmd == "migrate":
         return migrate_command(args)
+    if cmd == "storage":
+        return storage_command(args)
     if cmd == "shortcuts":
         import lepton_tool_health as health
         if args.action == "list":

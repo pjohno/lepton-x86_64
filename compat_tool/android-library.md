@@ -477,8 +477,9 @@ written and checked, so earlier releases recognise their profiles.
 
 Each profile records its pin in `baked/profile.json`: schema, profile ID,
 package and library, the image and base IDs, the legacy fingerprint, the
-Android build fingerprint, SDK, security patch, build tags, GApps and
-translator, a state (`ready`, or an operation in progress), and a short
+Android build fingerprint, SDK, security patch, build type and tags, GApps,
+translator, the platform signing certificate (SHA-256 of
+`framework-res.apk`'s certificate) and the declared KeyMint HALs, a state (`ready`, or an operation in progress), and a short
 history. A profile without one (made by v0.4.x) is adopted on its first
 launch with a matching runtime. A launch is refused, and nothing is mounted
 or changed, when `profile.json` is damaged or from a newer Lepton, when the
@@ -491,7 +492,11 @@ Steam therefore never discards or recreates a game's data.
 Every launch and every management operation on a profile takes an exclusive
 lock on its folder (`flock`), held until the container exits, whichever
 route the profile was reached by. A second launch, or a reset or removal
-of a running profile, is refused with a message; nothing is changed. `leptron profiles list` and `info` show the profile ID and pin.
+of a running profile, is refused with a message; nothing is changed.
+Restore, recovery and a failed migration's rollback put a backup folder in
+the profile's place: the backup is locked before it is renamed in, and a
+lock is only granted on the folder the profile path names at that moment, so
+a launch waiting meanwhile never runs on the folder that was replaced. `leptron profiles list` and `info` show the profile ID and pin.
 
 ### One profile for Steam, the menu and `leptron run`: the Leptron tool
 
@@ -617,14 +622,9 @@ Steam profile first. A migration:
    in the middle of another operation; its runtime is known (an older profile
    is adopted through the installed tool with its fingerprint); its base is in
    the base store or in an installed tool; there is room for a full backup
-   copy plus 10 %; and the destination is eligible. Refused: the same image;
-   adding or removing Google services; an older Android version or security
-   patch; an older Lepton build of the same Android (its build stamp, such
-   as `20261203.195102`, is earlier: to go back, restore the backup instead);
-   a different signing (`release-keys` / `test-keys`); losing the ARM64
-   translator, or moving from NDK translation to another (not yet proven);
-   and an image reporting the same Android build fingerprint as the current
-   one, since Android would not run its update path. Every reason is listed.
+   copy plus 10 %; the destination tool's launcher honours runtime pins
+   (v0.5.0 or later); and the move between the two images is not known to be
+   incompatible (below). Every reason is listed.
 2. under the profile's lock: stores the base, copies the whole profile to
    `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`), and marks the
    profile `migrating`, pinned to the new image on its own base.
@@ -641,8 +641,69 @@ says to run `leptron profiles recover PACKAGE`, which puts the backup back.
 `leptron profiles restore` brings back any backup later; whatever was played
 since is not lost, because the profile it replaces becomes a backup too.
 
+#### Verified, unverified and known-incompatible moves
+
+Every move between two images is classed; `--list` and the plan show the
+class and every reason.
+
+| Class | When | What happens |
+| --- | --- | --- |
+| known-incompatible | the same image; adding or removing Google services; an older Android (SDK) or security patch (keys in Android Keystore have been upgraded to the newer patch level and cannot be used again); a different platform signing certificate (or, for pins without one, different build tags such as `release-keys` / `test-keys`); losing the ARM64 translator; an unknown SDK or translator; an image reporting the same Android build fingerprint (Android would not run its update path); a pair recorded as incompatible | refused |
+| unverified | NDK translation ↔ Leptronator; a change of build variant (`user` ↔ `userdebug`/`eng`; towards a debuggable image the warning adds that anything with adb access can read the game's private data); an older build of the same Android (its build stamp, such as `20261203.195102`, is earlier); a change of the declared KeyMint HALs | allowed only with `--accept-unverified` (or by answering a separate question at a terminal); each reason is shown as a warning and recorded in the profile's history |
+| verified | Android's standard update path (same signing keys, build variant and translator; a newer build of the same or a newer Android), or a pair recorded as verified | goes ahead after the usual confirmation |
+
+A backup is made in every class. Changing translator regenerates nothing in
+the profile: Android recompiles ARM64 apps' code for this computer under either
+translator, Leptronator's extracted copies of an app's own libraries
+(`cache/berberis_extract`) are valid on any image and ignored by NDK
+translation, and Lepton's NDK mode setting stays for a move back.
+
+Validated pairs are recorded by image ID in `image-transitions.json`: one
+shipped in a tool's `compat_tool/` folder, and the user's own
+`~/.config/lepton/image-transitions.json`:
+
+```json
+{"schema": 1, "transitions": [
+  {"from": "<image ID>", "to": "<image ID>", "status": "verified", "evidence": "what was tested"},
+  {"from": "<image ID>", "to": "<image ID>", "status": "incompatible", "evidence": "what broke"}]}
+```
+
+A `verified` record lifts only the unverified warnings; it never allows a
+known-incompatible move. An `incompatible` record refuses the pair and wins
+over a `verified` one.
+
 Not checked automatically in this release: Google accounts and GMS state, and
 keystore upgrade errors in the log. Google-services migration is not offered.
+
+### Disk space: `leptron storage`
+
+Image transitions keep data on purpose: the original base of every profile,
+a full backup for each migration, restore and replacing import, and the Steam
+or standalone profile an import copied from.
+
+```sh
+leptron storage                  # profiles, backups, stored bases, leftovers, with sizes
+leptron storage --json
+leptron storage reclaim --dry-run
+leptron storage reclaim          # asks first; --yes for scripts
+```
+
+The report marks profiles an import superseded and every backup with the
+command that deletes it (`leptron profiles remove`, `leptron profiles
+discard-backup`); those hold game data and are never deleted by `reclaim`.
+`reclaim` deletes only:
+
+- stored bases no profile and no backup is pinned to (a launch takes a base
+  other than its tool's own from the store only); while any profile's
+  metadata cannot be read, every base is kept;
+- leftovers of interrupted operations: partial or incomplete backups, a
+  profile folder an interrupted restore or rollback moved aside, a base copy
+  that never finished. A leftover beside a profile is kept while that profile
+  is locked or in the middle of an operation.
+
+Each item is checked again just before it is deleted. With a configured
+library on a disconnected drive, `reclaim` refuses (its profiles and backups
+could not be taken into account).
 
 ### Operations
 

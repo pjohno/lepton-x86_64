@@ -41,6 +41,7 @@
   "lepton_stale_resources.py": "0644",
   "lepton_standalone.py": "0644",
   "lepton_steam.py": "0644",
+  "lepton_storage.py": "0644",
   "lepton_tool_health.py": "0644",
   "leptron": "0755",
   "leptron_completion.py": "0644"
