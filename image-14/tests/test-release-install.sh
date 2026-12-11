@@ -239,7 +239,7 @@ check(not (tools_dir / "lepton_x86_64_v0_1_0_alpha.vdf").exists(), "a standalone
 check(not (share / "lepton_x86_64_v0_1_0_alpha").exists(), "installed into Lepton's folder too")
 check((steam_tool / "tools/platform-tools/adb").is_file(), "ADB missing from the self-contained install")
 tool = next(t for t in M.installed_tools() if t["id"] == "lepton_x86_64_v0_1_0_alpha")
-check(tool["layout"] == "steam-compat" and "Steam's compatibility-tool folder" in M.describe_tool(tool), "layout listed")
+check(tool["layout"] == "steam-compat" and "Steam's compatibility tools folder" in M.describe_tool(tool), "layout listed")
 check(M.install(new, "lepton_x86_64_v0_1_0_alpha", UI(), T, keys=None) is True, "steam-compat update failed")
 registration = (steam_tool / "compatibilitytool.vdf").read_text()
 check('"lepton v0.2.0-alpha x86_64 (community)"' in registration, "name not refreshed after update")

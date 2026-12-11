@@ -132,7 +132,7 @@ steam_dir="$tools/lepton_x86_64_v0_1_0_alpha"
 # 1. --check changes nothing, in either layout.
 before="$(snapshot)"
 inst v0.1.0-alpha --check --steam-compat || { cat "$work/out"; fail 'steam-compat check'; }
-grep -q 'Layout: self-contained Steam compatibility tool' "$work/out"
+grep -q 'as a self-contained Steam compatibility tool' "$work/out"
 grep -q "Install directory: $(realpath "$tools")/lepton_x86_64_v0_1_0_alpha" "$work/out"
 inst v0.1.0-alpha --check || { cat "$work/out"; fail 'legacy check'; }
 [[ "$(snapshot)" == "$before" ]] || fail '--check changed files'
@@ -276,7 +276,10 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$home" PATH="$work/gui-bin:$PATH" 
     LEPTON_HOST_OS_RELEASE="$work/steamos" bash "$out/lepton-x86_64-gui.install.sh" --allow-non-amd --pause \
     --adb-zip "$work/fake-adb/platform-tools.zip" < /dev/null > "$work/gui.out" 2>&1 ||
     { cat "$work/gui.out"; fail 'graphical install'; }
-grep -q "Where should lepton gui x86_64 (community) be installed" "$work/gui.log"
+grep -q "Where should the Lepton compatibility tool lepton gui x86_64 (community) be installed" "$work/gui.log"
+# The choice shows the real folders.
+grep -Fq "Local user folder (recommended): $home/.local/share/lepton_x86_64_gui" "$work/gui.log"
+grep -Fq "Steam's compatibility tools folder: $(realpath "$tools")/lepton_x86_64_gui" "$work/gui.log"
 [[ -f "$tools/lepton_x86_64_gui/compatibilitytool.vdf" ]] || fail 'layout choice ignored'
 
 # 12. Removal of both layouts; other tools and game data stay.
