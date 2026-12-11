@@ -542,6 +542,41 @@ def application_table(root, args):
     return 0
 
 
+def runtimes_text(report):
+    """leptron tools runtimes, for people."""
+    lines = []
+    for tool in report["tools"]:
+        if tool.get("error"):
+            lines.append(f"{tool['display_name']} ({tool['tool_id']}): runtime unreadable: {tool['error']}")
+            continue
+        changed = tool.get("changed")
+        state = ("not recorded at installation (installed before v0.5.0)" if changed is None else
+                 "as installed" if not changed else "CHANGED since installation (" + ", ".join(changed) +
+                 "); install it again")
+        lines.append(f"{tool['display_name']} ({tool['tool_id']})\n  {tool['path']}\n  image {tool['image_id'][:12]}, "
+                     f"base {tool['base_id'][:12]}" + (f", Android {tool['android']}" if tool.get("android") else "") +
+                     f"\n  {state}")
+    if not report["tools"]:
+        lines.append("No Lepton tools are installed.")
+    if report["missing"]:
+        lines.append("")
+        lines.append("Profiles whose runtime is not installed (their data is kept):")
+        for item in report["missing"]:
+            who = item.get("name") or item.get("package") or item["path"]
+            if item.get("problem"):
+                lines.append(f"  {who}: {item['problem']}\n    {item['path']}")
+                continue
+            pin = item["pin"]
+            hint = (pin.get("tool_hint") or {})
+            needs = (f"image {pin['image_id'][:12]}" + (f" (Android {pin['android_fingerprint']})"
+                                                        if pin.get("android_fingerprint") else "")
+                     if pin.get("image_id") else f"runtime fingerprint {pin['legacy_fingerprint'][:12]}")
+            made = f", made by {hint.get('display_name') or hint.get('tool_id')}" if hint else ""
+            lines.append(f"  {who}: needs {needs}{made}\n    {item['path']}")
+        lines.append("Install that tool again (the same bundle) and they run as before.")
+    return "\n".join(lines)
+
+
 def dispatcher_command(args):
     """leptron dispatcher: install, refresh, inspect or remove the Leptron Steam tool."""
     import lepton_dispatch as dispatch
@@ -975,6 +1010,8 @@ def make_parser():
     actions = tools.add_subparsers(dest="action", required=True)
     actions.add_parser("list").add_argument("--json", action="store_true")
     actions.add_parser("audit")
+    actions.add_parser("runtimes", help="Each tool's Android image, and profiles whose runtime is not installed"
+                       ).add_argument("--json", action="store_true")
     remove = actions.add_parser("remove", help="Preview removal of installed tools or backups")
     remove.add_argument("tool_ids", nargs="+", metavar="ID", help="Tool ID, directory or backup name")
     remove.add_argument("--execute", action="store_true", help="Actually remove the selected tools (default: preview only)")
@@ -1221,6 +1258,14 @@ def main(argv=None):
             import lepton_tool_health as health
             print(json.dumps(health.audit(), indent=2))
             return 0
+        if args.action == "runtimes":
+            import lepton_runtime
+            report = lepton_runtime.runtime_report()
+            if args.json:
+                print(json.dumps(report, indent=2, sort_keys=True, default=str))
+                return 0
+            print(runtimes_text(report))
+            return 1 if report["missing"] else 0
         import lepton_steam
         manager = lepton_steam.manage_module()
         if args.action == "remove":

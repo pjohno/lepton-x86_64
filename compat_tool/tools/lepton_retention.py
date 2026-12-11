@@ -152,14 +152,16 @@ def get(record_id):
     return record
 
 
-def removal_warnings(selected, installed):
-    """Evaluate the complete post-removal set, never each removal independently."""
+def removal_warnings(selected, installed, include_profiles=True):
+    """Evaluate the complete post-removal set, never each removal independently.
+    include_profiles=False: retained records only (profiles are checked by
+    image, and their bases stored, by lepton_runtime.dependents)."""
     import android_profiles as profiles
     removed={e['dir'] for e in selected}
     remaining=[e for e in installed if e['dir'] not in removed]
     records=list(read_all())
     env=profiles.Environment(tools=False)
-    for profile in profiles.discover(env)[0]:
+    for profile in profiles.discover(env)[0] if include_profiles else ():
         if profile['identified'] and profile.get('fingerprint'):
             records.append(dict(package=profile.get('name') or profile['path'],fingerprint=profile['fingerprint']))
     warnings=[]

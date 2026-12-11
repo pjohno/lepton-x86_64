@@ -74,16 +74,20 @@ def read_json(path):
     return None
 
 
-def library_root():
-    """The configured Android Library, if it is connected."""
+def configured_library():
+    """(root, connected) of the configured Android Library, or (None, False)."""
     settings = read_json(config_home() / "android-library.json")
     if not settings or not isinstance(settings.get("path"), str):
-        return None
+        return None, False
     root = Path(settings["path"])
     marker = read_json(root / ".lepton-library.json")
-    if not marker or marker.get("id") != settings.get("id"):
-        return None
-    return root
+    return root, bool(marker) and marker.get("id") == settings.get("id")
+
+
+def library_root():
+    """The configured Android Library, if it is connected."""
+    root, connected = configured_library()
+    return root if connected else None
 
 
 def library_package(target, root):
@@ -180,8 +184,11 @@ def resolve(argv, environ):
     verb = argv[0] if argv else ""
     target = argv[-1] if verb in LAUNCH_VERBS and len(argv) > 1 else None
     steam_profile = environ.get("STEAM_COMPAT_DATA_PATH") or None
-    root = library_root()
+    root, connected = configured_library()
     package = library_package(target, root)
+    if package and not connected:
+        raise Refused(f"This game is in the Android Library at {root}, which is not available (is its drive or "
+                      "card connected?). Reconnect it and start the game again. Nothing was changed.")
     profile, standalone, note = choose_profile(steam_profile, package, root)
     preferred = preferred_tools(package, root)
     tool, source = choose_runtime(profile, preferred) if profile else (

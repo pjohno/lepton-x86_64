@@ -1093,20 +1093,51 @@ def removal_snapshot(entries):
     return result
 
 
-def remove(keys, execute, expected=None):
+class StillNeeded(Exception):
+    """remove(keep_if_needed=True): a profile still needs one of the installs."""
+
+
+def remove(keys, execute, expected=None, keep_if_needed=False):
     with installation_lock():
-        return remove_locked(keys, execute, expected)
+        return remove_locked(keys, execute, expected, keep_if_needed)
 
 
-def app_data_removal_warnings(selected):
+def runtime_dependents(selected):
+    """(profiles the selected installs can run, with what removing them
+    means; problem). See lepton_runtime.dependents."""
+    try:
+        import lepton_runtime
+    except ImportError:
+        return [], None  # an older tool without image identities: the fingerprint warnings below apply
+    try:
+        return lepton_runtime.dependents([e['dir'] for e in selected], lepton_runtime.discovered_profiles()), None
+    except Exception as exc:  # noqa: BLE001 - any failure means: promise nothing, remove nothing silently
+        return [], 'Could not check which profiles need these runtimes: ' + str(exc) + '. App data is not removed.'
+
+
+def app_data_removal_warnings(selected, dependents=None):
+    """Warnings for the confirmation: profiles left without a runtime,
+    bases that will be stored, retained data. DEPENDENTS from
+    runtime_dependents (computed here when omitted)."""
+    if dependents is None:
+        dependents = runtime_dependents(selected)
+    entries, problem = dependents
+    warnings = [problem] if problem else []
+    try:
+        import lepton_runtime
+        warnings += [lepton_runtime.describe_dependent(d) for d in entries if d['status'] != 'kept']
+        checked = not problem
+    except ImportError:
+        checked = False
     try:
         import lepton_retention
-        return lepton_retention.removal_warnings(selected,valid_installs())
+        warnings += lepton_retention.removal_warnings(selected, valid_installs(), include_profiles=not checked)
     except (ImportError,OSError,ValueError) as exc:
-        return ['Could not verify app-data runtime dependencies: '+str(exc)+'. App data is not removed.']
+        warnings.append('Could not verify app-data runtime dependencies: '+str(exc)+'. App data is not removed.')
+    return warnings
 
 
-def remove_locked(keys, execute, expected=None):
+def remove_locked(keys, execute, expected=None, keep_if_needed=False):
     installs = discover()
     selected = []
     for key in keys:
@@ -1123,9 +1154,22 @@ def remove_locked(keys, execute, expected=None):
             fail(entry["name"] + " is running (a game or test uses it); stop it first. Nothing was removed.")
         if execute:
             removal_guard(Path(entry['dir']))
-    messages = ['WARNING: '+w for w in app_data_removal_warnings(selected)]
+    dependents = runtime_dependents(selected)
+    messages = ['WARNING: '+w for w in app_data_removal_warnings(selected, dependents)]
+    needed = [d for d in dependents[0] if d['status'] in ('stranded', 'damaged')]
+    if keep_if_needed and (needed or dependents[1]):
+        raise StillNeeded('\n'.join(messages))
     if execute:
         for message in messages:print(message,file=sys.stderr)
+        # Profiles that run on another tool with the same image keep their
+        # base: store it while a tool that has it is still installed.
+        if dependents[0]:
+            import lepton_runtime
+            failed = lepton_runtime.protect(dependents[0], log=lambda m: print(m, file=sys.stderr))
+            if failed:
+                fail('Could not store the Android base that ' + ', '.join(
+                    str(f.get('name') or f['path']) for f in failed) + ' needs (' + failed[0]['error'] +
+                    '). Nothing was removed.')
     for entry in selected:
         note = ""
         if entry["shortcuts"]:
@@ -1347,6 +1391,8 @@ def main():
                         help="(installer) remove lepton-* commands earlier versions put in ~/.local/bin")
     parser.add_argument("--json", action="store_true", help="With --list: machine-readable output")
     parser.add_argument("--execute", action="store_true", help="With --remove: actually remove")
+    parser.add_argument("--keep-if-needed", action="store_true",
+                        help="With --remove: remove nothing (exit 3) if a profile would be left without its runtime")
     parser.add_argument("--exclude", action="append", default=[], help="With --gui: hide this tool ID")
     parser.add_argument("--prompt", default="Select Lepton installs to remove:", help="With --gui")
     parser.add_argument("--quiet-if-empty", action="store_true", help="With --gui: no message if nothing found")
@@ -1401,8 +1447,12 @@ def main():
                 print(("* " if entry["default"] else "  ") + entry["id"] + "\n      " + describe(entry))
         return 0
     if args.remove:
-        for line in remove(args.remove, args.execute):
-            print(line)
+        try:
+            for line in remove(args.remove, args.execute, keep_if_needed=args.keep_if_needed):
+                print(line)
+        except StillNeeded as exc:
+            print(exc)
+            return 3
         return 0
     if args.print_dir:
         print(lookup(discover(), args.print_dir)["dir"])

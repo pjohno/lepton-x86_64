@@ -527,6 +527,34 @@ dispatcher install` refreshes it. `leptron run` and `apply` choose the
 runtime the same way: an existing profile follows its pin. A `--tool-id` or
 `--tool` with another image is refused by the launch's profile check.
 
+### Installing, replacing and removing tools never strands a profile
+
+- **Install** records the tool's image and base IDs
+  (`compat_tool/.lepton-runtime-seal.json`; reading the whole image once also
+  fills the identity cache). A customised bundle whose image does not match
+  the digest it declares is not installed. `leptron tools runtimes` shows each
+  tool's image, base and Android build, whether it still matches what was
+  installed (a changed image is reported, and named when a launch is
+  refused), and every profile whose runtime is no longer installed, with
+  what made it.
+- **Replace** (`--replace`, or choosing to replace in the installer): before the previous
+  copy is deleted, every profile it can run is checked. A profile whose image
+  the new version also has, but on another base, gets its base stored first.
+  A profile whose image the new version does not have keeps the previous
+  copy: the installer says which games need it and keeps it as
+  `<folder>.previous-<date>`. The Leptron tool and `leptron run` use it by
+  themselves.
+- **Remove** (`leptron tools remove`, Manage Installs): the preview lists the
+  profiles that would be left without a runtime, and those whose base will be
+  stored. Bases are stored before anything is deleted; if one cannot be, the
+  removal stops and nothing is removed. Removing the last tool with a
+  profile's image is still allowed after the warning, because the data stays
+  and installing the same bundle again brings it back.
+- A tool deleted by hand: launches through the Leptron tool, and `leptron
+  run`, stop with the name of the tool the data needs, and `tools runtimes`
+  lists the profile. Reinstalling that bundle is enough; nothing has to be
+  repaired.
+
 ### Operations
 
 | Command | Deletes | Keeps |

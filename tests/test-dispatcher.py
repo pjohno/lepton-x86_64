@@ -193,6 +193,16 @@ class ResolveTests(DispatchCase):
         decision = dispatch.resolve(["waitforexitandrun", str(root / "org.example.game/game.apk")], {})
         self.assertEqual((decision["tool"], decision["source"]), (str(a), "profile"))
 
+    def test_disconnected_library_is_refused_before_any_tool_runs(self):
+        root = self.library()
+        self.tool("tool_a")
+        self.default("tool_a")
+        (root / ".lepton-library.json").unlink()
+        with self.assertRaisesRegex(dispatch.Refused, "not available"):
+            dispatch.resolve(["waitforexitandrun", str(root / "org.example.game/game.apk")], {})
+        decision = dispatch.resolve(["waitforexitandrun", str(self.work / "x/y/other.apk")], {})
+        self.assertEqual(decision["package"], None)
+
     def test_no_tool_at_all_is_refused(self):
         root = self.library()
         with self.assertRaisesRegex(dispatch.Refused, "No Lepton tool"):
