@@ -38,6 +38,7 @@ import android_library as lib
 import lepton_steam as steam_files
 
 FINGERPRINT = "lepton-runtime-fingerprint"
+PROFILE_JSON = "profile.json"  # lepton_runtime.py: profile id and runtime pin
 RECEIPT = "lepton-managed.json"
 # What the launcher creates in a profile folder. Nothing else there is ours,
 # except Add Google Game's record of the game (GApps installs), a small file.
@@ -550,7 +551,8 @@ def identify(directory):
     except PermissionError:
         problem = "the folder cannot be read"
         return {"owned": [], "identified": False, "problems": [problem], "blockers": [problem], "trash": False,
-                "fingerprint": None, "managed": None, "others": [], "evidence": None, "google_game": False}
+                "fingerprint": None, "managed": None, "others": [], "evidence": None, "google_game": False,
+                "metadata": None}
     except OSError:
         return None
     owned = sorted(names & set(OWNED))
@@ -564,7 +566,7 @@ def identify(directory):
     for name in owned + ([TRASH] if trash else []):
         if not is_real_dir(directory / name):
             blockers.append(f"{name} is not a real folder (a file or symbolic link), which Lepton never follows")
-    fingerprint = managed = evidence = None
+    fingerprint = managed = evidence = metadata = None
     if "baked" in owned and is_real_dir(directory / "baked"):
         value = read_small(directory / "baked" / FINGERPRINT, 200)
         fingerprint = value if value and HEX64.fullmatch(value) else None
@@ -577,6 +579,17 @@ def identify(directory):
         else:
             problems.append("baked/ has no Lepton runtime fingerprint and not the layout of an earlier Lepton "
                             "release")
+        profile_data = read_small(directory / "baked" / PROFILE_JSON, 1 << 20)
+        if profile_data is not None or os.path.lexists(directory / "baked" / PROFILE_JSON):
+            import lepton_runtime
+            try:
+                metadata = lepton_runtime.validate_profile(json.loads(profile_data or ""))
+            except (ValueError, lepton_runtime.RuntimeError_) as exc:
+                metadata = None
+                problems.append(f"its profile metadata (baked/profile.json) is damaged: {exc}")
+            else:
+                if evidence is None and not problems:
+                    evidence = "profile metadata"
         receipt_data = read_small(directory / "baked" / RECEIPT, 1 << 20)
         if receipt_data is not None:
             try:
@@ -597,7 +610,8 @@ def identify(directory):
     problems = blockers + problems
     return {"owned": owned, "trash": trash, "fingerprint": fingerprint, "managed": managed, "problems": problems,
             "blockers": blockers, "evidence": evidence, "google_game": google_game,
-            "identified": not problems and (evidence is not None or trash), "others": others}
+            "identified": not problems and (evidence is not None or trash), "others": others,
+            "metadata": metadata}
 
 
 def receipt_index(env):
@@ -984,7 +998,7 @@ def reset_actions(plan, path, owned, keep=(), sizes=True):
     baked = path / "baked"
     if is_real_dir(baked):
         for entry in sorted(baked.iterdir()):
-            if entry.name != FINGERPRINT:
+            if entry.name not in (FINGERPRINT, PROFILE_JSON):
                 plan.delete(entry, path, "Android data, installed app and accounts", sizes)
     for name in ("internal", "lepton-apkm"):
         if name in owned and name not in keep:
@@ -997,6 +1011,8 @@ def reset_actions(plan, path, owned, keep=(), sizes=True):
         if is_real_dir(path / name):
             plan.keep(path / name, "files in the profile's shared storage (Documents, Download, ...)")
     plan.keep(baked / FINGERPRINT, "kept so the folder is still recognised; the next launch starts afresh")
+    if os.path.lexists(baked / PROFILE_JSON):
+        plan.keep(baked / PROFILE_JSON, "the profile's identity; the next launch pins it to the tool it uses")
 
 
 def profile_plan(env, profiles, keys, mode, allow_shared=False, force=False):
@@ -1386,9 +1402,26 @@ def execute(make_plan, expected=None, library_root=None, libraries=()):
         return plan, carry_out(plan)
 
 
-def carry_out(plan):
+def carry_out(plan, lock_profiles=True):
     """Carry out PLAN's actions in order; returns what was done. The caller
-    has checked the plan and holds the locks."""
+    has checked the plan and holds the locks. Profiles that lose anything are
+    locked too (lepton_runtime.profile_lock), so no launch from any entry
+    point and no other operation uses them meanwhile; the launcher's own
+    reset already holds its profile's lock (LOCK_PROFILES false)."""
+    with contextlib.ExitStack() as stack:
+        if lock_profiles:
+            import lepton_runtime
+            bases = dict.fromkeys(item["base"] for item in plan.actions if item["type"] == "delete")
+            for base in bases:
+                if is_real_dir(Path(base) / "baked"):
+                    try:
+                        stack.enter_context(lepton_runtime.profile_lock(base))
+                    except lepton_runtime.RuntimeError_ as exc:
+                        raise Refused(str(exc)) from None
+        return _carry_out(plan)
+
+
+def _carry_out(plan):
     messages = []
     actions = sorted(plan.actions, key=lambda item: ORDER[item["type"]])
     for action in actions:
@@ -1470,7 +1503,7 @@ def launch_reset(directory, keep=("lepton-apkm",)):
     reset_actions(plan, path, found["owned"], keep=keep, sizes=False)
     for receipt in launch_receipts(path):
         plan.add("receipt", path=receipt)
-    return carry_out(plan)
+    return carry_out(plan, lock_profiles=False)
 
 
 def launch_receipts(path):

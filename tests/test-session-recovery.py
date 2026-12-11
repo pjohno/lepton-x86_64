@@ -110,6 +110,9 @@ class LauncherRecoveryTests(unittest.TestCase):
             shutil.copy2(ROOT/'compat_tool/lepton',tool/'lepton')
             shutil.copytree(ROOT/'compat_tool/liblepton',tool/'liblepton')
             (tool/'tools').mkdir();(work/'bin').mkdir()
+            # The real per-profile lock (lepton_runtime.py hold-lock) and what it imports.
+            for name in ('lepton_runtime.py','lepton_bundle_lib.py','android_profiles.py','android_library.py','lepton_steam.py'):
+                shutil.copy2(ROOT/'compat_tool/tools'/name,tool/'tools'/name)
             # Shell-launched helpers must use this matrix interpreter too.
             (work/'bin/python3').symlink_to(sys.executable)
             home=work/'home';home.mkdir(mode=0o700)

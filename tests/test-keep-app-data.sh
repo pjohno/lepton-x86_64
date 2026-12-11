@@ -6,6 +6,7 @@ source "$repo/tests/lib/assert-status.sh"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"; [[ -z "${LEPTON_PREFIX:-}" ]] || rm -rf -- "$LEPTON_PREFIX"' EXIT
 for fn in profile_has_no_mounts should_keep_app_data remove_baked_workdirs lepton_runtime_fingerprint existing_app_profile check_kept_app_data \
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base \
           remove_prefix remove_prefix_dir remove_owned_prefix clear_baked_app_data prepare_baked_data_for_removal data_mount_path data_workdir app_workdir app_datadir cleanup_container install_app \
           lepton_tool_for_fingerprint lepton_profile_refused lepton_reset_notice; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
@@ -34,7 +35,8 @@ print() { printf '%s' "$*"; }
 # Gamescope bridge would pass (LEPTON_MESSAGE_FILE), only when a test sets it.
 unset LEPTON_MESSAGE_FILE
 mkdir -p "$work/data"
-export XDG_DATA_HOME="$work/data"
+export XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
+export LEPTON_RUNTIME_HELPER="$repo/compat_tool/tools/lepton_runtime.py"
 msg() { : > "$work/dialog"; LEPTON_MESSAGE_FILE="$work/dialog" "$@"; }
 println() { printf '%s\n' "$*" >> "$work/messages"; }
 is_app() { true; }
@@ -86,6 +88,12 @@ echo packages > "$BAKED_SYSTEM_DATA_DIR/system/packages.xml"
 echo apk > "$work/game.apk"
 code='/data/app/~~92IMBVGz9LPLyu0rqw6EQA==/com.example.game-eL88PbfLTRbkvc0bFKfWAQ=='
 check_kept_app_data
+# A new profile is pinned to the runtime it starts on (image and base ids).
+profile_field() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$baked/profile.json" "$1"; }
+[[ "$(profile_field 'd["state"]')" == ready && "$(profile_field 'd["app"]["package"]')" == com.example.game ]]
+[[ "$(profile_field 'd["runtime"]["legacy_fingerprint"]')" == "$(cat "$baked/lepton-runtime-fingerprint")" ]]
+profile_id="$(profile_field 'd["profile_id"]')"
+grep -q 'Profile pinned to this runtime: profile_id=' "$work/messages"
 mkdir -p "$baked/data_overlay/system/users/0" "$baked/data_overlay/user/0/com.example.game/shared_prefs" "$baked/app_overlay" "$STEAM_COMPAT_DATA_PATH/external"
 save="$baked/data_overlay/user/0/com.example.game/shared_prefs/KorgeNativeStorage.xml"
 echo 'board=2048;level=7' > "$save"
@@ -202,6 +210,22 @@ grep -q 'its APK no longer matches the copy installed' "$work/dialog"
 grep -q 'put back the original APK' "$work/dialog" && grep -q 'permanently deletes' "$work/dialog"
 sed -i '$d' "$work/game.apk"
 msg check_kept_app_data; [[ ! -s "$work/dialog" ]]   # valid profile: no message
+# Profiles made before profile.json are adopted by their runtime fingerprint
+# (same id rules); damaged metadata or an unfinished operation never mounts.
+mv "$baked/profile.json" "$work/profile.json"
+check_kept_app_data; grep -q '^Profile adopted: id ' "$work/messages"
+[[ "$(profile_field 'd["history"][-1]["event"]')" == adopted ]]
+mv "$work/profile.json" "$baked/profile.json"
+echo '{"schema": 1' > "$work/damaged.json"; cp "$baked/profile.json" "$work/profile.json"
+cp "$work/damaged.json" "$baked/profile.json"
+msg refuses; grep -q 'cannot be read' "$work/dialog"
+python3 - "$work/profile.json" "$baked/profile.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1])); data["state"] = "migrating"
+json.dump(data, open(sys.argv[2], "w"))
+PY
+msg refuses; grep -q 'leptron profiles recover' "$work/dialog"
+cp "$work/profile.json" "$baked/profile.json"; check_kept_app_data
 cp "$BAKED_SYSTEM_DATA_DIR/system/packages.xml" "$work/sys-packages"
 echo new-sysbake > "$BAKED_SYSTEM_DATA_DIR/system/packages.xml"; refuses
 cp "$work/sys-packages" "$BAKED_SYSTEM_DATA_DIR/system/packages.xml"; check_kept_app_data
@@ -281,6 +305,8 @@ LEPTON_MESSAGE_FILE="$work/dialog" LEPTON_RESET_APP_DATA=true check_kept_app_dat
 [[ ! -e "$STEAM_COMPAT_DATA_PATH/external/Android" && ! -e "$STEAM_COMPAT_DATA_PATH/internal" ]]
 [[ "$(cat "$STEAM_COMPAT_DATA_PATH/external/save")" == shared ]]
 [[ "$(head -n 1 "$work/dialog")" == '#lepton-notice' ]] && grep -q 'Remove LEPTON_RESET_APP_DATA=true' "$work/dialog"
+# A reset keeps the profile's identity and pins it again to the tool in use.
+[[ "$(profile_field 'd["profile_id"]')" == "$profile_id" && "$(profile_field 'd["history"][-1]["event"]')" == reset ]]
 # Source invariant: a single deletion caller, solely under explicit reset.
 [[ "$(rg -c 'clear_baked_app_data "' "$repo/compat_tool/liblepton/liblepton.sh")" == 1 ]]
 ! rg -q 'clear_baked_app_data|rm -rf /data/data' "$repo/compat_tool/lepton" "$repo/compat_tool/liblepton/mounting.sh"

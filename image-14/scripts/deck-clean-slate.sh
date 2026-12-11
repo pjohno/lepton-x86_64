@@ -50,7 +50,7 @@ if [[ "$LOCAL" == false ]]; then
         {
             printf 'export LEPTON_MANAGEMENT_TOOLS="$(mktemp -d /tmp/lepton-cleanup.XXXXXXXX)"\n'
             printf 'trap '\''rm -rf -- "$LEPTON_MANAGEMENT_TOOLS"'\'' EXIT\n'
-            for module in android_profiles.py android_library.py lepton_steam.py lepton-manage-installs lepton_stale_resources.py lepton_clean_slate.py lepton_retention.py lepton_menu.py; do
+            for module in android_profiles.py android_library.py lepton_steam.py lepton-manage-installs lepton_stale_resources.py lepton_clean_slate.py lepton_retention.py lepton_menu.py lepton_runtime.py lepton_bundle_lib.py; do
                 printf 'base64 -d > "$LEPTON_MANAGEMENT_TOOLS/%s" <<'\''LEPTON_HELPER'\''\n' "$module"
                 base64 "$helper_source/$module"
                 printf 'LEPTON_HELPER\n'
