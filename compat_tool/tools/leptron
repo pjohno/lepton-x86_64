@@ -854,6 +854,38 @@ def migrate_command(args):
     return 0
 
 
+def storage_command(args):
+    """leptron storage: see lepton_storage.py."""
+    import lepton_storage as storage
+    found = lib.configured()
+    root = None
+    if found is not None:
+        try:
+            root = lib.library()
+        except (OSError, ValueError) as exc:
+            if args.action == "reclaim":
+                raise ValueError(f"The Android Library is not available ({exc}); connect it first, so that its "
+                                 "profiles and backups are taken into account. Nothing was changed.") from None
+            print(f"Note: the Android Library is not available ({exc}); its data is not shown.", file=sys.stderr)
+    result = storage.report(root, sizes=not args.no_sizes)
+    if args.action == "show":
+        print(json.dumps(result, indent=4) if args.json else storage.text(result))
+        return 0
+    items = storage.reclaimable(result)
+    if not items:
+        print("Nothing to reclaim: every stored base is needed, and there are no leftovers.")
+        return 0
+    print("Delete (no profile or backup needs these):")
+    for kind, path, size in items:
+        print(f"  {kind}: {path} ({storage.human(size)})")
+    if args.dry_run:
+        return 0
+    confirm(args)
+    done = storage.reclaim(root, log=print)
+    print(f"Reclaimed {len(done)} of {len(items)}.")
+    return 0
+
+
 def backup_command(args):
     import lepton_migrate as migrate
     root = lib.library()
@@ -1123,7 +1155,7 @@ CATEGORIES={
  'Game management':('install','list','info','run','update','apply','reset','uninstall','reinstall','discard','recover','restore-apk'),
  'Steam integration':('add-to-steam','remove-from-steam','shortcuts','dispatcher'),
  'Application menu integration':('add-to-menu','remove-from-menu'),
- 'App data and advanced Android profile management':('retained','profiles','migrate'),
+ 'App data and advanced Android profile management':('retained','profiles','migrate','storage'),
  'Library and storage management':('init','status','forget','library','containers'),
  'Compatibility tool management':('tools',),
  'Configuration and diagnostics':('config','inspect','version')}
@@ -1369,6 +1401,13 @@ def make_parser():
         action.add_argument("--dry-run", action="store_true")
         action.add_argument("--yes", action="store_true")
     actions.add_parser("recover", help="Undo an interrupted migration (puts its backup back)").add_argument("package")
+    storage = commands.add_parser("storage", help="Disk space used by profiles, backups, stored Android bases and "
+                                                   "leftovers; reclaim what nothing needs")
+    storage.add_argument("action", nargs="?", choices=("show", "reclaim"), default="show")
+    storage.add_argument("--json", action="store_true", help="show: print the report as JSON")
+    storage.add_argument("--no-sizes", action="store_true", help="Skip measuring disk use (faster)")
+    storage.add_argument("--dry-run", action="store_true", help="reclaim: list what would be deleted")
+    storage.add_argument("--yes", action="store_true", help="reclaim: go ahead without asking")
     migrate = commands.add_parser("migrate", help="Move a game's Android data to another Android image; a backup "
                                                   "is kept")
     migrate.add_argument("package")
@@ -1428,6 +1467,8 @@ def main(argv=None):
         return dispatcher_command(args)
     if cmd == "migrate":
         return migrate_command(args)
+    if cmd == "storage":
+        return storage_command(args)
     if cmd == "shortcuts":
         import lepton_tool_health as health
         if args.action == "list":
