@@ -8,25 +8,6 @@ import android_profiles as profiles
 import lepton_steam
 
 
-def default_path():
-    return lib.settings_path().parent / 'standalone-tool.json'
-
-
-def global_tool():
-    path = default_path()
-    return lib.read_json(path).get('tool_id') if lib.exists(path) else None
-
-
-def set_global(tool_id, dry_run=False):
-    if tool_id:
-        resolve_id(tool_id)
-    if not dry_run:
-        path = default_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        lib.real_dir(path.parent)
-        lib.atomic_json(path, dict(schema_version=1, tool_id=tool_id))
-
-
 def resolve_id(tool_id):
     matches = [t for t in lepton_steam.manage_module().valid_installs(read_only=True) if t['id'] == tool_id]
     if len(matches) != 1:
@@ -78,18 +59,19 @@ def select(root, package, config, tool_id=None, tool=None, remember=False, profi
 
     A profile that already holds Android data runs on the runtime it is
     pinned to (profile.json, or the legacy fingerprint): the installed tool
-    with that image, preferring the app's assigned tool and then the global
-    default when several match. --tool-id/--tool apply to this launch only
-    and must have that runtime. Otherwise the app's assigned tool is used,
-    then the global default. When neither is set, or the one set is no
-    longer installed, the user picks a tool; with remember=True and more
-    than one tool installed, that pick becomes the app's assigned tool.
+    with that image, preferring the app's assigned tool when several match.
+    --tool-id/--tool apply to this launch only and must have that runtime.
+    Otherwise the app's assigned tool is used. There is no default tool: a
+    game without one (installed before tools were assigned at install, or
+    whose tool was removed) uses the only installed tool, or the user
+    chooses from every installed tool; with remember=True that becomes the
+    app's assigned tool.
     """
     if tool_id and tool:
         raise ValueError('Choose only one of --tool-id and --tool')
     if profile is not None and not tool_id and not tool:
         preferred = []
-        for candidate in ((saved(root, package, config) or {}).get('tool_id'), global_tool()):
+        for candidate in ((saved(root, package, config) or {}).get('tool_id'),):
             if candidate:
                 try:
                     preferred.append(resolve_id(candidate)['dir'])
@@ -109,7 +91,7 @@ def select(root, package, config, tool_id=None, tool=None, remember=False, profi
             return dict(id=str(directory), dir=str(directory)), 'command line'
         tool_id = tool
     assignment = saved(root, package, config)
-    selected = tool_id or (assignment or {}).get('tool_id') or global_tool()
+    selected = tool_id or (assignment or {}).get('tool_id')
     missing = None
     if selected and not tool_id:
         try:
@@ -122,16 +104,21 @@ def select(root, package, config, tool_id=None, tool=None, remember=False, profi
             actual = profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')
             if actual != assignment['runtime_fingerprint']:
                 raise ValueError('Assigned standalone tool runtime fingerprint changed; app data is kept. Required: ' + assignment['runtime_fingerprint'])
-        return entry, 'command line' if tool_id else 'application' if assignment else 'global default'
+        return entry, 'command line' if tool_id else 'application'
     manager = lepton_steam.manage_module()
     if missing:
         print(f'The compatibility tool {missing} assigned to {package} is no longer installed; '
               'select another. App data is kept.', file=sys.stderr)
+    elif len(manager.valid_installs(read_only=True)) > 1:
+        print(f'{package} has no Lepton compatibility tool yet; choose the one it should use.', file=sys.stderr)
     # A replacement runtime is always confirmed: app data belongs to one runtime.
-    entry = manager.select_tool(force=bool(missing))
+    if not missing and len(manager.valid_installs(read_only=True)) > 1 and not sys.stdin.isatty():
+        raise ValueError(f'{package} has no Lepton compatibility tool assigned and several are installed. '
+                         f'Choose one with: leptron config {package} tool set TOOL_ID (see leptron tools list)')
+    entry = manager.select_tool(force=bool(missing), ask_all=True)
     if entry is None:
-        raise ValueError('No standalone compatibility tool selected')
-    if remember and (missing or len(manager.valid_installs(read_only=True)) > 1):
+        raise ValueError('No Lepton compatibility tool selected; nothing was started')
+    if remember:
         set_app(root, package, config, entry['id'])
         print(f'{package} now uses {entry["id"]}. Change it with: leptron config {package} tool set TOOL_ID '
               '(or --tool-id TOOL_ID for one launch).', file=sys.stderr)
@@ -150,8 +137,8 @@ def set_app(root, package, config, tool_id, dry_run=False):
 
 def report(root, package, config):
     assignment = saved(root, package, config)
-    selected = (assignment or {}).get('tool_id') or global_tool()
-    result = dict(saved=assignment, tool_id=selected, source='application' if assignment else 'global default' if selected else 'automatic', available=None)
+    selected = (assignment or {}).get('tool_id')
+    result = dict(saved=assignment, tool_id=selected, source='application' if assignment else 'unassigned', available=None)
     if selected:
         try:
             entry = resolve_id(selected)

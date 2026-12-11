@@ -119,18 +119,21 @@ warnings/details; they never authorise deletion. Listing creates no app data.
 leptron config com.example.game tool show
 leptron config com.example.game tool set TOOL_ID
 leptron config com.example.game tool clear
-leptron tools standalone-default             # show standalone execution default
-leptron tools standalone-default TOOL_ID     # set, independent of management
-leptron tools standalone-default clear
 leptron run com.example.game --tool-id TOOL_ID
 ```
 
 `run`, `apply`, application-menu launchers and Manage Games standalone launches
-share the per-app assignment. An explicit `--tool-id` (or legacy `--tool ID|DIR`)
-wins for one launch; then the saved app assignment, then the standalone global
-default, then safe automatic selection. Overrides never save the choice. A
-missing explicitly selected tool or changed saved runtime identity is an error.
-Changing the global default does not change explicit app choices or Steam tools.
+share the per-app assignment. There is no default tool: each game is given its
+Lepton compatibility tool when it is installed (`leptron install` asks in a
+terminal, or takes `--runtime TOOL_ID`, which a script must pass when several
+tools are installed; Install Game asks in a dialog). An explicit `--tool-id` (or
+legacy `--tool ID|DIR`) wins for one launch and never saves the choice; then the
+saved app assignment. A game without one (installed before v0.5.0, or after
+`tool clear`) uses the only installed tool, or the first launch in a terminal
+asks from every installed tool and saves the answer. A missing explicitly
+selected tool or changed saved runtime identity is an error. A Steam launch
+through the Leptron dispatcher of a game without a tool falls back to the
+management default (the newest base tool).
 
 Existing menu receipts supply their selected runtime until an assignment is
 explicitly changed or cleared. This lazy migration writes nothing during reads

@@ -1205,9 +1205,6 @@ def make_parser():
     actions.add_parser("default")
     actions.add_parser("auto-default", help="Refresh the newest valid base management tool (custom fallback if none remains)")
     actions.add_parser("set-default").add_argument("tool_id")
-    default = actions.add_parser('standalone-default', help='Show, set or clear the default Lepton compatibility tool for new applications')
-    default.add_argument('tool_id', nargs='?', help='Installed tool ID, or clear')
-    default.add_argument('--dry-run', action='store_true')
     actions.add_parser("choose").add_argument("--dialog", action="store_true")
     containers = commands.add_parser("containers", help="Inspect, stop and safely clean game containers across tools")
     actions = containers.add_subparsers(dest="action", required=True)
@@ -1286,10 +1283,14 @@ def make_parser():
                                 help="On first use, set up the default library even if that directory "
                                      "already holds other files (they are kept)")
         guided = action.add_argument_group(
-            "guided setup", "In a terminal, install then offers each step below; without one, only the steps "
-                            "named here run. A step that fails never undoes the install. An existing runtime "
-                            "assignment and existing shortcuts are always kept.")
-        guided.add_argument("--runtime", metavar="TOOL_ID", help="Lepton compatibility tool for the app: a tool ID, or default")
+            "guided setup", "A new game is always given its Lepton compatibility tool: the only one installed, "
+                            "or the one chosen in a terminal or with --runtime. In a terminal, install then "
+                            "offers each other step below; without one, only the steps named here run. A step "
+                            "that fails never undoes the install. An existing tool assignment and existing "
+                            "shortcuts are always kept.")
+        guided.add_argument("--runtime", metavar="TOOL_ID",
+                            help="The Lepton compatibility tool this game uses (needed without a terminal when "
+                                 "several are installed)")
         guided.add_argument("--steam-shortcut", action=argparse.BooleanOptionalAction, default=None,
                             help="Add a Steam shortcut that runs through the Leptron dispatcher (needs Steam)")
         guided.add_argument("--menu-shortcut", action=argparse.BooleanOptionalAction, default=None,
@@ -1298,7 +1299,8 @@ def make_parser():
                             help="Name for the shortcuts when the APK has none")
         guided.add_argument("--userdata", type=Path, help="Steam userdata/<id> folder, when there are several accounts")
         guided.add_argument("--launch", choices=("steam", "standalone", "no"), help="Launch the app afterwards")
-        guided.add_argument("--no-guide", action="store_true", help="Ask nothing after installing, even in a terminal")
+        guided.add_argument("--no-guide", action="store_true",
+                            help="Ask nothing, even in a terminal (then --runtime is needed when several tools are installed)")
     for name, description in {
         "info": "Show versions, launchers, Steam/standalone app data and storage",
         "run": "Launch with separate standalone app data",
@@ -1517,12 +1519,6 @@ def main(argv=None):
             for message in manager.remove(args.tool_ids, args.execute):
                 print(message)
             return 0
-        if args.action == 'standalone-default':
-            import lepton_standalone as standalone
-            if args.tool_id:
-                standalone.set_global(None if args.tool_id == 'clear' else args.tool_id, args.dry_run)
-            print(standalone.global_tool() or 'automatic')
-            return 0
         if args.action == "list":
             entries = manager.discover()
             for entry in entries:
@@ -1611,6 +1607,11 @@ def main(argv=None):
                 if guided:guided.guide(root,proposal[1],args,interactive=False)
                 return 0
             mode,expected=proposal
+            # Every new game gets its Lepton compatibility tool at install:
+            # without a terminal, --runtime must name it when there is a choice.
+            if mode=='import' and guided and not dry_run:
+                refusal=guided.tool_needed(args,guided.interactive_for(args))
+                if refusal:raise ValueError(refusal)
         directory, config, apk, staged = lib.import_app(
             root, args.file, mode=mode,expected=expected,
             replace=getattr(args, "replace_same_version", False), obbs=args.obb, dry_run=dry_run)
@@ -1623,14 +1624,15 @@ def main(argv=None):
             print(f"{package} {version(config)} is already installed; launchers and app data were kept.")
         else:
             print(f"{'Would store' if dry_run else 'Library APK'} {apk} ({version(config)})")
-            if dry_run or not guided or not guided.wanted(args,guided.terminal()):
+            if dry_run or not guided or not (guided.interactive_for(args) or guided.requested(args)):
                 if config["name"] == package:
                     print("The app's display name could not be read; add-to-steam uses the package name unless "
                           "you pass --name.")
                 print(f"Next: leptron add-to-steam {package}, or leptron run {package}")
         if not dry_run and guided:
             # Questions only after a new install: an update keeps launchers as they are.
-            guided.guide(root,package,args,interactive=None if mode=='import' and not staged else False)
+            new=mode=='import' and not staged
+            guided.guide(root,package,args,interactive=None if new else False,new=new)
         return 0
     if cmd == "reset":
         return reset_command(args,root)

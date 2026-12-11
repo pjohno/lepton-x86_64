@@ -13,7 +13,7 @@ import subprocess
 import sys
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -349,9 +349,10 @@ class StandaloneTests(F.F.ProfileCase):
         super().setUp();self.app();self.runtime_root=self.tool();self.other=self.second()
 
     def test_precedence_override_and_cli_apply_consistency(self):
-        standalone.set_global('other')
         config=lib.load_app(self.root,F.F.PACKAGE)[1]
-        self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[0]['id'],'other')
+        # No default tool: without a terminal an unassigned game names no tool.
+        with self.assertRaisesRegex(ValueError,'several are installed'):
+            standalone.select(self.root,F.F.PACKAGE,config)
         self.leptron('config',F.F.PACKAGE,'tool','set','game_runtime')
         config=lib.load_app(self.root,F.F.PACKAGE)[1]
         self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[0]['id'],'game_runtime')
@@ -364,9 +365,9 @@ class StandaloneTests(F.F.ProfileCase):
         self.assertIn(str(self.runtime_root),json.loads(self.runlog.read_text()))
         self.leptron('config',F.F.PACKAGE,'tool','clear')
         config=lib.load_app(self.root,F.F.PACKAGE)[1]
-        self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[0]['id'],'other')
-        standalone.set_global(None)
-        self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config)[1],'automatic')
+        with self.assertRaisesRegex(ValueError,'tool set TOOL_ID'):
+            standalone.select(self.root,F.F.PACKAGE,config)
+        self.assertFalse(hasattr(standalone,'set_global'))
 
     def test_menu_change_and_legacy_migration_preserve_identity(self):
         self.leptron('add-to-menu',F.F.PACKAGE,'--tool-id','game_runtime')
@@ -397,15 +398,16 @@ class StandaloneTests(F.F.ProfileCase):
         self.assertFalse((self.root/'compatdata').exists())
 
     def test_first_choice_is_remembered_and_missing_tool_is_chosen_again(self):
-        standalone.set_global(None)
         manager=standalone.lepton_steam.manage_module()
+        # In a terminal: the user is asked (from every tool, no default).
+        tty=patch.object(standalone.sys,'stdin',Mock(isatty=lambda:True));tty.start();self.addCleanup(tty.stop)
         # manage_module loads a fresh copy each call: pin one so it can be patched.
         pin=patch.object(standalone.lepton_steam,'manage_module',return_value=manager);pin.start();self.addCleanup(pin.stop)
         config=lib.load_app(self.root,F.F.PACKAGE)[1];config.pop('standalone_tool',None)
         lib.atomic_json(self.root/F.F.PACKAGE/'config.json',config)
         picks=[]
-        def pick(requested=None,gui=False,capability=None,force=False):
-            picks.append(force);return standalone.resolve_id('other')
+        def pick(requested=None,gui=False,capability=None,force=False,ask_all=False):
+            picks.append((force,ask_all));return standalone.resolve_id('other')
         with patch.object(manager,'select_tool',pick):
             # Dry runs and plain selection don't save.
             entry,source=standalone.select(self.root,F.F.PACKAGE,config)
@@ -414,7 +416,7 @@ class StandaloneTests(F.F.ProfileCase):
             entry,source=standalone.select(self.root,F.F.PACKAGE,config,remember=True)
             self.assertEqual((entry['id'],source),('other','application'))
         self.assertEqual(lib.load_app(self.root,F.F.PACKAGE)[1]['standalone_tool']['tool_id'],'other')
-        self.assertEqual(picks,[False,False])
+        self.assertEqual(picks,[(False,True),(False,True)])
         # The next run uses the saved tool without asking.
         config=lib.load_app(self.root,F.F.PACKAGE)[1]
         with patch.object(manager,'select_tool',side_effect=AssertionError('asked again')):
@@ -424,11 +426,11 @@ class StandaloneTests(F.F.ProfileCase):
         self.assertEqual(lib.load_app(self.root,F.F.PACKAGE)[1]['standalone_tool']['tool_id'],'other')
         # The assigned tool is removed: the user confirms a replacement, which is saved.
         (self.steam/'compatibilitytools.d/other.vdf').unlink()
-        def replace(requested=None,gui=False,capability=None,force=False):
-            picks.append(force);return standalone.resolve_id('game_runtime')
+        def replace(requested=None,gui=False,capability=None,force=False,ask_all=False):
+            picks.append((force,ask_all));return standalone.resolve_id('game_runtime')
         with patch.object(manager,'select_tool',replace):
             self.assertEqual(standalone.select(self.root,F.F.PACKAGE,config,remember=True)[0]['id'],'game_runtime')
-        self.assertEqual(picks[-1],True)
+        self.assertEqual(picks[-1],(True,True))
         self.assertEqual(lib.load_app(self.root,F.F.PACKAGE)[1]['standalone_tool']['tool_id'],'game_runtime')
 
 

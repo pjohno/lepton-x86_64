@@ -40,7 +40,6 @@ KEEP_PREVIOUS=false
 ALLOW_NON_AMD=false
 STEAM_COMPAT=false
 LOCAL=false
-DEFAULT_CHOICE=''      # make | keep: the default tool for new applications
 DISPATCHER_CHOICE=''   # yes | no: install or update the Leptron dispatcher
 PROMPTS=true
 TOOL_ONLY=false
@@ -74,9 +73,6 @@ Options:
                    the move has succeeded)
   --local          Install a new tool in the local user folder,
                    ~/.local/share/<dir> (the default without a terminal)
-  --make-default   Make the new tool the default for new applications
-  --keep-default   Keep the current default for new applications
-                   (applications you already have always keep their tool)
   --dispatcher     Install or update the Leptron dispatcher in Steam
   --no-dispatcher  Leave the Leptron dispatcher as it is
   --non-interactive  Ask nothing, even in a terminal
@@ -140,8 +136,6 @@ while (($#)); do
         --keep-previous) KEEP_PREVIOUS=true; shift ;;
         --steam-compat) STEAM_COMPAT=true; shift ;;
         --local) LOCAL=true; shift ;;
-        --make-default) DEFAULT_CHOICE=make; shift ;;
-        --keep-default) DEFAULT_CHOICE=keep; shift ;;
         --dispatcher) DISPATCHER_CHOICE=yes; shift ;;
         --no-dispatcher) DISPATCHER_CHOICE=no; shift ;;
         --non-interactive) PROMPTS=false; shift ;;
@@ -617,13 +611,6 @@ if pgrep -u "$(id -u)" -x 'steam|steam.sh|steamwebhelper' >/dev/null 2>&1; then
     STEAM_RUNNING=yes
     info 'Steam is running: it lists a new compatibility tool only after a restart (Steam menu > Exit, then start Steam again)'
 fi
-# The tool new applications start on before this install, so that keeping
-# the default (below) means the same tool afterwards.
-CHOICES="$TEMP/compat_tool/tools/lepton_install_choices.py"
-PREVIOUS_DEFAULT=''
-if [[ -f "$CHOICES" && "$MODE" == execute ]]; then
-    PREVIOUS_DEFAULT="$(python3 "$CHOICES" effective-default 2>/dev/null)" || PREVIOUS_DEFAULT=''
-fi
 
 # Stage next to the destination, so that putting the new copy in place is a
 # rename within one filesystem (Steam's folder may be on another drive). The
@@ -969,43 +956,9 @@ if [[ "$HAS_GAPPS" == true && "$STEAM_AVAILABLE" == true && -f "$DEST/compat_too
         fi
     fi
 fi
-# The default for new applications (leptron tools standalone-default).
-# Applications that already have data keep the tool it was made with.
+# Each game is given its Lepton compatibility tool when it is installed
+# (leptron install); there is no default tool to choose here.
 CHOICES="$DEST/compat_tool/tools/lepton_install_choices.py"
-if [[ -z "$INTO" && "$TOOL_ONLY" == false && -f "$CHOICES" ]]; then
-    others="$(python3 "$CHOICES" others "$TOOL_ID" 2>/dev/null)" || others=''
-    explicit="$(python3 "$CHOICES" explicit-default 2>/dev/null)" || explicit=''
-    if [[ "$others" == 0 ]]; then
-        # The first tool: new applications use it. An old setting naming a
-        # tool that is gone no longer applies.
-        if [[ -n "$explicit" && "$explicit" != "$TOOL_ID" ]]; then
-            python3 "$CHOICES" set-default "$TOOL_ID" || info 'Could not record the default for new applications'
-        fi
-        pass "$TOOL_ID is the default for new applications (the only Lepton compatibility tool)"
-    elif [[ -n "$others" ]]; then
-        choice="$DEFAULT_CHOICE"
-        if [[ -z "$choice" && "$TERMINAL" == true ]]; then
-            printf '\nNew applications currently start on %s.\n' "${PREVIOUS_DEFAULT:-the newest tool}"
-            printf 'Changing this does not move applications you already have: each keeps the\n'
-            printf 'Lepton compatibility tool its data was made with (its pinned runtime).\n'
-            ask "Make $TOOL_ID the default for new applications? [Y/n] " y
-            [[ "$REPLY" == [Yy]* ]] && choice=make || choice=keep
-        fi
-        if [[ "$choice" == make ]]; then
-            python3 "$CHOICES" set-default "$TOOL_ID" &&
-                pass "$TOOL_ID is now the default for new applications; existing applications keep their tool" ||
-                info "Could not make $TOOL_ID the default; later: leptron tools standalone-default $TOOL_ID"
-        elif [[ "$choice" == keep && -z "$explicit" && -n "$PREVIOUS_DEFAULT" && "$PREVIOUS_DEFAULT" != "$TOOL_ID" ]]; then
-            # No explicit default: new applications would follow the newest
-            # tool. Record the one they used so that "keep" holds.
-            python3 "$CHOICES" set-default "$PREVIOUS_DEFAULT" &&
-                pass "New applications keep starting on $PREVIOUS_DEFAULT" ||
-                info 'Could not record the default for new applications'
-        elif [[ "$choice" == keep ]]; then
-            pass 'The default for new applications is unchanged'
-        fi
-    fi
-fi
 # The Leptron dispatcher: one Steam tool that starts each game on the Lepton
 # compatibility tool its data needs. Installed once, in its own folder in
 # Steam's compatibility tools folder, wherever this tool was installed.

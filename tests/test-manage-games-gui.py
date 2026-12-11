@@ -56,7 +56,7 @@ class ManageGamesCase(profile_tests.ProfileCase):
 
 
 class ManageGamesTests(ManageGamesCase):
-    def test_standalone_assignment_and_global_default_controls(self):
+    def test_standalone_assignment_control_and_no_default(self):
         game_tests=load('manage_runtime_fixture',REPO/'tests/test-game-management.py')
         self.app();game_tests.GameTests.tool(self)
         self.leptron('add-to-menu',PACKAGE,'--tool-id','game_runtime')
@@ -69,10 +69,11 @@ class ManageGamesTests(ManageGamesCase):
                   {'kind':'list','match':'compatibility tool','output':'game_runtime'}])
         self.assertEqual(profile_tests.lib.load_app(self.root,PACKAGE)[1]['standalone_tool']['tool_id'],'game_runtime')
         self.assertEqual(desktop.read_bytes(),before)
-        self.gui([{'kind':'list','match':'What would you like','output':'standalone-default'},
-                  {'kind':'list','match':'Standalone default','output':'set'},
-                  {'kind':'list','match':'compatibility tool','output':'game_runtime'}])
-        self.assertEqual(self.leptron('tools','standalone-default').stdout.strip(),'game_runtime')
+        # There is no default tool to set: no such page or command.
+        self.gui([])  # the main menu, closed
+        menu=[item for item in self.dialogs if 'What would you like' in '\n'.join(item['args'])][-1]
+        self.assertNotIn('default','\n'.join(menu['args']).lower())
+        self.assertNotEqual(self.leptron('tools','standalone-default',check=False).returncode,0)
 
     def test_steam_assignment_control_keeps_profile_and_shortcut(self):
         game_tests=load('manage_steam_runtime_fixture',REPO/'tests/test-game-management.py')

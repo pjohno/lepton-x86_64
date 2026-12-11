@@ -217,8 +217,12 @@ CHANGED=''  # only a genuinely new import reaches the launcher workflow
 
 case "$relation" in
 new)
-    # ---- 5. Install it with leptron's managed installation ----
-    out="$(leptron install "$apk" --expect "$(field "$report" update_token)")" || fail_box "Installing into the Android Library failed:
+    # ---- 5. The game's Lepton compatibility tool (the only one, else the
+    # user picks from every installed tool; there is no default), then
+    # install it with leptron's managed installation ----
+    GAME_TOOL="$(python3 "$TOOLS/lepton-manage-installs" --choose-tool --dialog --every-tool)" ||
+        { show info 'No Lepton compatibility tool was chosen, so the game was not installed. Nothing was changed.'; exit 0; }
+    out="$(leptron install "$apk" --expect "$(field "$report" update_token)" --runtime "$GAME_TOOL")" || fail_box "Installing into the Android Library failed:
 
 $out
 
@@ -305,7 +309,8 @@ if [[ -n "$existing" ]]; then
     show info "\"$existing\" is already in Steam for $STEAM_ACCOUNT. No second shortcut was added."
     exit 0
 fi
-tool_id="$(python3 "$TOOLS/lepton-manage-installs" --choose-tool --dialog)" || not_in_steam
+# The Steam shortcut starts the game on the tool it was installed with.
+tool_id="$GAME_TOOL"
 steam_args=(add-to-steam "$package" --name "$name" --userdata "$STEAM_USERDATA" --tool-id "$tool_id")
 
 # Check before asking the user to close Steam (a dry run works while Steam runs).

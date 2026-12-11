@@ -449,8 +449,11 @@ def valid_installs(read_only=False):
     return [entry for entry in (discover(read_only=True) if read_only else discover()) if not validation(entry)]
 
 
-def select_tool(requested=None, gui=False, capability=None, force=False):
-    """Explicit choice even for one installation. Cancellation writes nothing."""
+def select_tool(requested=None, gui=False, capability=None, force=False, ask_all=False):
+    """Explicit choice even for one installation. Cancellation writes nothing.
+    ask_all (choosing a game's tool): the only tool without asking, else
+    always a choice from every installed tool; there is no default. With
+    force (a replacement for a removed tool) even one tool is confirmed."""
     entries = valid_installs()
     if capability:
         entries = [e for e in entries if e.get('capabilities', {}).get(capability) is True]
@@ -458,6 +461,9 @@ def select_tool(requested=None, gui=False, capability=None, force=False):
         return lookup(entries, requested)
     if not entries:
         fail('No valid compatibility tools found; repair or install a tool first')
+    if ask_all and len(entries) == 1 and not force:
+        return entries[0]
+    force = force or ask_all
     recommended = management_install(entries)
     if not force and (all(e.get('variant') == 'base' for e in entries) or
                       (len(entries) == 1 and entries[0].get('variant') == 'custom' and
@@ -466,7 +472,8 @@ def select_tool(requested=None, gui=False, capability=None, force=False):
     entries.sort(key=lambda e: (e is recommended, e.get('variant') == 'base',
                                   semantic_version(e.get('version') or e.get('bundle')), e['id']), reverse=True)
     if gui:
-        picked = choose(dialog_tool(), 'Select the compatibility tool. '
+        picked = choose(dialog_tool(), 'Choose the Lepton compatibility tool for this game. It keeps this tool; '
+                        'its data is made with it.' if ask_all else 'Select the compatibility tool. '
                         'The newest base is suggested where available; confirm your choice.',
                         [(e['id'], describe(e), i == 0) for i, e in enumerate(entries)],
                         'Compatibility tool', radio=True)
@@ -1377,6 +1384,8 @@ def main():
     action.add_argument('--gui-default', action='store_true', help='Refresh automatic base management selection in a window')
     action.add_argument('--choose-tool', action='store_true', help='Confirm a tool for a new Steam shortcut')
     parser.add_argument('--dialog', action='store_true', help='With --choose-tool: use a window')
+    parser.add_argument('--every-tool', action='store_true',
+                        help="With --choose-tool: a game's tool; the only one without asking, else always a choice")
     parser.add_argument('--capability', choices=('gapps', 'ndk', 'widevine'))
     action.add_argument("--remove", nargs="+", metavar="ID", help="Tool ID, directory or backup name")
     action.add_argument("--gui-manage", action="store_true", help="View tools, change default or remove installs")
@@ -1431,7 +1440,7 @@ def main():
         print('Management tool: ' + (default_tool() or 'none'))
         return 0
     if args.choose_tool or args.gui_default:
-        entry = management_install(valid_installs()) if args.gui_default else select_tool(gui=args.dialog, capability=args.capability)
+        entry = management_install(valid_installs()) if args.gui_default else select_tool(gui=args.dialog, capability=args.capability, ask_all=args.every_tool)
         if entry is None:
             return 1 if args.choose_tool else 0
         if args.gui_default:

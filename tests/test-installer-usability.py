@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """The bundle installer in a terminal: where a new tool goes (with the real
-paths), updating in place, the default tool for new applications, the
-Leptron dispatcher and the closing summary. Nothing is asked without a
+paths), updating in place, no default tool (each game is given its tool
+when it is installed), the Leptron dispatcher and the closing summary. Nothing is asked without a
 terminal or when options decide; scripts keep their behaviour.
 
 Uses the tiny bundle of test-install-profiles.py with the real installer,
@@ -26,7 +26,6 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 LOCATION = 'Where should the Lepton compatibility tool'
-DEFAULT_Q = 'the default for new applications? [Y/n]'
 DISPATCHER_Q = 'Install the Leptron dispatcher in Steam? [Y/n]'
 UPDATE_Q = 'Update it there?'
 
@@ -97,9 +96,9 @@ class InstallerUsability(fixture.InstallProfiles):
         self.pack()
         return self.home / '.local/share/lepton_test2'
 
-    def app_default(self):
-        path = self.config / 'standalone-tool.json'
-        return json.loads(path.read_text()).get('tool_id') if path.exists() else None
+    def no_default(self, out):
+        self.assertNotIn('default for new applications', out.lower())
+        self.assertFalse((self.config / 'standalone-tool.json').exists())
 
     # Location --------------------------------------------------------------
 
@@ -110,7 +109,7 @@ class InstallerUsability(fixture.InstallProfiles):
         self.assertIn(f"2. Steam's compatibility tools folder: {self.steam_tools / 'lepton_test'}", out)
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
         self.assertFalse(self.dest.exists())
-        self.assertIn('Default for new applications: yes', out)
+        self.no_default(out)
 
     def test_enter_chooses_the_local_folder(self):
         out = self.terminal(answers=[(r'Choose 1 or 2', ''), (r'dispatcher', 'n')])
@@ -154,7 +153,7 @@ class InstallerUsability(fixture.InstallProfiles):
         self.assertIn(f"is already installed in {self.steam_tools / 'lepton_test'}", out)
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
         self.assertFalse(self.dest.exists())
-        self.assertNotIn(DEFAULT_Q, out)  # not a new tool
+        self.no_default(out)
         # Declining changes nothing.
         out = self.terminal(answers=[(UPDATE_Q, 'n')], success=False)
         self.assertIn('nothing was changed', out)
@@ -163,37 +162,18 @@ class InstallerUsability(fixture.InstallProfiles):
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
         self.assertFalse(self.dest.exists())
 
-    # Default for new applications -----------------------------------------
+    # No default tool -------------------------------------------------------
 
-    def test_first_tool_is_the_default_and_a_second_is_offered(self):
-        out = self.install('--no-dispatcher')
-        self.assertIn('lepton_test is the default for new applications (the only Lepton compatibility tool)', out)
+    def test_a_second_tool_asks_nothing_about_defaults(self):
+        self.no_default(self.install('--no-dispatcher'))
         second = self.second_bundle()
-        out = self.terminal('--local', '--no-dispatcher', answers=[(DEFAULT_Q.replace('?', r'\?').replace('[', r'\[')
-                                                                      .replace(']', r'\]'), 'n')])
-        self.assertIn('New applications currently start on lepton_test.', out)
-        self.assertIn('does not move applications you already have', out)
-        self.assertEqual(self.app_default(), 'lepton_test', 'keeping the default holds after a newer tool')
-        self.assertIn('Default for new applications: no (lepton_test)', out)
+        out = self.terminal('--local', '--no-dispatcher')
+        self.no_default(out)
         self.assertTrue(second.is_dir())
-
-    def test_yes_makes_the_new_tool_the_default(self):
-        self.install('--no-dispatcher')
-        self.second_bundle()
-        out = self.terminal('--local', '--no-dispatcher', answers=[(r'default for new applications', '')])
-        self.assertEqual(self.app_default(), 'lepton_test2')
-        self.assertIn('existing applications keep their tool', out)
-        self.assertIn('Default for new applications: yes', out)
-
-    def test_scripts_choose_with_options_or_keep_behaviour(self):
-        self.install()
-        self.second_bundle()
-        out = self.install('--new')
-        self.assertIsNone(self.app_default(), 'no option, no terminal: unchanged as before')
-        self.assertNotIn(DEFAULT_Q, out)
-        shutil.rmtree(self.home / '.local/share/lepton_test2')
-        self.install('--new', '--make-default')
-        self.assertEqual(self.app_default(), 'lepton_test2')
+        shutil.rmtree(second)
+        self.no_default(self.install('--new'))
+        # The removed options are refused, not silently ignored.
+        self.install('--new', '--make-default', success=False)
 
     # Dispatcher ------------------------------------------------------------
 
@@ -228,11 +208,11 @@ class InstallerUsability(fixture.InstallProfiles):
         summary = out[out.index('Installed Lepton compatibility tool'):]
         for line in ('Tool ID:          lepton_test', f'Directory:        {self.dest}',
                      'Android build:    user;', 'ARM64 translator:', 'Optional parts:   none',
-                     'Default for new applications: yes',
                      f"Steam:            registered as lepton_test ({self.steam_tools / 'lepton_test.vdf'})",
                      'Leptron dispatcher: not installed (add it later with: leptron dispatcher install)',
                      'leptron install GAME.apk', 'leptron run PACKAGE', 'leptron add-to-steam PACKAGE'):
             self.assertIn(line, summary)
+        self.no_default(summary)
 
 
 # Only this file's tests: the fixture's own run in test-install-profiles.py.

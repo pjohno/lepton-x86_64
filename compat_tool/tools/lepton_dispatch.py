@@ -15,7 +15,7 @@ change: at each launch it
   2. chooses the runtime from the profile: the installed tool whose image
      matches the profile's pin (profile.json) or, for an older profile, its
      legacy fingerprint. A profile with no data yet uses the game's assigned
-     tool, then the standalone default, then the default management tool.
+     tool, then the default management tool (the newest base tool).
   3. replaces itself with that tool's normal entry point.
 
 The dispatcher folder holds a copy of this module and of the runtime
@@ -156,13 +156,14 @@ def tool_by_id(tool_id):
 
 def preferred_tools(package, root):
     """Install folders a new profile may use, best first: the game's assigned
-    standalone tool, the standalone default, the default management tool."""
+    tool, then the default management tool (the newest base tool), which a
+    Steam launch of a game without a tool falls back to; there is no
+    separate default tool."""
     found = []
     if package and root is not None:
         assigned = (read_json(root / package / "config.json") or {}).get("standalone_tool")
         if isinstance(assigned, dict):
             found.append(tool_by_id(assigned.get("tool_id")))
-    found.append(tool_by_id((read_json(config_home() / "standalone-tool.json") or {}).get("tool_id")))
     with contextlib.suppress(OSError):
         for line in (config_home() / "default.env").read_text().splitlines():
             key, _, value = line.partition("=")
@@ -190,8 +191,8 @@ def choose_runtime(profile, preferred, log=None):
     for path in preferred:
         if (Path(path) / "compat_tool/lepton-x86_64-entry").is_file():
             return Path(path), "default"
-    raise Refused("No Lepton tool is selected for new games. Install one, or choose one with "
-                  "leptron tools set-default TOOL_ID. Nothing was changed.")
+    raise Refused("No Lepton tool can start this game: none is assigned to it or installed. Install one, "
+                  "or assign one with: leptron config PACKAGE tool set TOOL_ID. Nothing was changed.")
 
 
 def resolve(argv, environ):
