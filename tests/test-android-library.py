@@ -1345,7 +1345,7 @@ class CommandTests(LibraryCase):
         self.addCleanup(install.cleanup)
         self.tools = Path(install.name) / "compat_tool/tools"
         self.tools.mkdir(parents=True)
-        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs", "lepton_runtime.py", "lepton_bundle_lib.py", "lepton_dispatch.py"):
+        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs", "lepton_runtime.py", "lepton_bundle_lib.py", "lepton_dispatch.py", "lepton_import.py"):
             (self.tools / name).write_bytes((tools / name).read_bytes())
             (self.tools / name).chmod(0o755)
         # lepton-play runs under bash and lepton-add-game under Python; both record their arguments.

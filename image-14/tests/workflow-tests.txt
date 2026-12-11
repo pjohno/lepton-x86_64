@@ -65,6 +65,7 @@ tests/test-keep-app-data.sh
 tests/test-runtime-identity.py
 tests/test-dispatcher.py
 tests/test-runtime-protection.py
+tests/test-profile-import.py
 tests/test-shared-folders.sh
 tests/test-android-library.py
 tests/test-install-existing.py

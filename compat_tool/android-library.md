@@ -555,6 +555,43 @@ runtime the same way: an existing profile follows its pin. A `--tool-id` or
   lists the profile. Reinstalling that bundle is enough; nothing has to be
   repaired.
 
+### Importing a v0.4.x profile into the library
+
+Before v0.5.0, a library game launched from Steam kept its Android data in
+Steam's `compatdata/<AppID>`, and `leptron run` in
+`~/.local/share/lepton-compat-data/PACKAGE`. To give a game the library's
+single profile, import one of those:
+
+```sh
+leptron profiles import PACKAGE --dry-run        # what would happen
+leptron profiles import PACKAGE --from steam     # or standalone, a profile ID, or a folder
+leptron profiles import PACKAGE --keep library   # the library's profile wins; others set aside
+leptron profiles import PACKAGE --from steam --replace-existing   # the library's profile becomes a backup
+```
+
+- Only a profile whose Android Library receipt names the game is imported,
+  and only while it is not running (its lock is held for the whole copy).
+- The copy is made with `cp -a` in Podman's user namespace into a folder
+  inside the locked target, and put in place when complete (`baked/` last).
+  The original is never changed: remove it with `leptron profiles remove`
+  when you no longer need it.
+- The copy's shared-storage link `data/media/0` points at
+  `/lepton/profile-external`. Profiles made by early versions linked their own
+  absolute host path, which breaks once the profile is elsewhere.
+- MediaProvider's `internal.db` (an index of the system image's own media,
+  which can hold the old host path) is left out; Android rebuilds it.
+- The copy is pinned to the runtime the profile already used. A profile with
+  only the legacy fingerprint needs a tool with that fingerprint installed.
+- There must be room for one copy plus 10 %.
+- Nothing is merged and nothing is chosen silently: several candidate
+  profiles, or a library profile that already holds data, stop the import
+  and show both (size, last change). The choice is recorded in the app's
+  `config.json` (`profile_sources`), and the Leptron tool follows it.
+- `--replace-existing` moves the library's profile to
+  `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`) first.
+- Steam shortcuts and artwork are not touched. To launch the imported
+  profile from Steam, switch the shortcut to the Leptron tool.
+
 ### Operations
 
 | Command | Deletes | Keeps |

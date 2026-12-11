@@ -496,6 +496,7 @@ def discovered_profiles():
     for item in android_profiles.discover(android_profiles.Environment(sizes=False, tools=False))[0]:
         library = item.get("library") if isinstance(item.get("library"), dict) else {}
         found.append(dict(path=item["path"], package=item.get("package"), name=item.get("name"),
+                          id=item.get("id"), location=item.get("location"),
                           library_root=library.get("path") if library.get("available", True) else None))
     return found
 

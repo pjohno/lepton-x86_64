@@ -790,8 +790,44 @@ def plan_options(action):
                         help="With --yes: go ahead only if the plan's digest is still DIGEST")
 
 
+def import_command(args):
+    """leptron profiles import: see lepton_import.py."""
+    import lepton_import
+    root = lib.library()
+    if root is None:
+        raise ValueError("No Android Library is configured")
+    result = lepton_import.plan(root, args.package, args.source, args.replace_existing, args.keep)
+    if args.json:
+        print(json.dumps(result, indent=4, default=str))
+    else:
+        print(lepton_import.summary(result))
+    if args.dry_run:
+        return 0
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise ValueError("Nothing was changed. Confirm with --yes.")
+        try:
+            answer = input("Go ahead? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in {"y", "yes"}:
+            raise ValueError("Cancelled; nothing was changed.")
+    target = lepton_import.carry_out(root, result)
+    if result["action"] == "import":
+        print(f"Imported into {target}. The original is unchanged at {result['source']}; remove it with "
+              "leptron profiles remove when you no longer need it.")
+        if result["source_location"] == "steam":
+            print("To launch it from Steam, choose the Leptron tool for its shortcut (leptron dispatcher install, "
+                  f"then leptron shortcuts set-tool APPID --tool-id lepton_leptron).")
+    else:
+        print("Recorded.")
+    return 0
+
+
 def profiles_command(args):
     import android_profiles as profiles
+    if args.action == "import":
+        return import_command(args)
     if args.action in {"list", "info"}:
         env = profiles.Environment(sizes=not getattr(args, "no_sizes", False))
         found, stale = profiles.discover(env)
@@ -1199,6 +1235,19 @@ def make_parser():
                                      "creates in it are deleted. Never one with Proton files, links where "
                                      "Lepton keeps a folder, or that cannot be read")
         plan_options(action)
+    action = actions.add_parser("import", help="Copy a game's Steam or older leptron run profile into the library; "
+                                               "the original is kept")
+    action.add_argument("package")
+    action.add_argument("--from", dest="source", metavar="steam|standalone|ID|FOLDER",
+                        help="Which profile: Steam's, the old leptron run folder, a profile ID from profiles list, "
+                             "or a folder (default: the only one there is)")
+    action.add_argument("--keep", choices=("library",),
+                        help="Keep the library's profile; set the others aside (nothing is copied or deleted)")
+    action.add_argument("--replace-existing", action="store_true",
+                        help="The library's profile has data: move it to a backup and import anyway")
+    action.add_argument("--dry-run", action="store_true", help="Show what would be done; change nothing")
+    action.add_argument("--yes", action="store_true", help="Go ahead without asking")
+    action.add_argument("--json", action="store_true", help="Print the plan as JSON")
     group = commands.add_parser("library", help="Reset or remove the Android Library itself")
     actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
     for name, text in {"reset": "Uninstall every app with its profiles and shortcuts; the empty library stays",

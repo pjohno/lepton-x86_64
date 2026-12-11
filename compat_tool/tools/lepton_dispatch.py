@@ -105,6 +105,15 @@ def has_data(profile):
     return baked.is_dir() and not baked.is_symlink()
 
 
+def settled(root, package, profile):
+    """The decision leptron profiles import recorded about PROFILE (imported
+    into the library's profile, or set aside), or None."""
+    config = read_json(root / package / "config.json") or {}
+    sources = config.get("profile_sources")
+    decision = sources.get(os.path.realpath(profile)) if isinstance(sources, dict) else None
+    return decision if isinstance(decision, dict) and decision.get("status") in ("imported", "set-aside") else None
+
+
 def choose_profile(steam_profile, package, root):
     """(profile, standalone, note). Raises Refused when the game has data in
     two profiles: that choice belongs to the player."""
@@ -115,6 +124,12 @@ def choose_profile(steam_profile, package, root):
         return library_profile, True, None
     steam_data = bool(steam_profile) and has_data(steam_profile)
     if has_data(library_profile):
+        decided = steam_data and settled(root, package, steam_profile)
+        if decided:
+            return library_profile, True, (
+                f"Using the Android Library's profile; this game's Steam profile {steam_profile} was "
+                f"{'imported into it' if decided['status'] == 'imported' else 'set aside'} on "
+                f"{str(decided.get('time', ''))[:10]} and is kept unchanged (leptron profiles remove deletes it).")
         if steam_data:
             raise Refused(
                 f"{package} has Android data in two profiles: Steam's ({steam_profile}) and the Android "
