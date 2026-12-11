@@ -615,6 +615,11 @@ def describe_profile(profile):
     lines.append(f"  Disk use:    {size}")
     lines.append(f"  Runtime:     {profile['tool'] or 'no installed tool'} "
                  f"(fingerprint {(profile['fingerprint'] or 'none')[:16]})")
+    if profile.get("profile_id"):
+        pin = profile.get("runtime_pin") or {}
+        lines.append(f"  Profile id:  {profile['profile_id']} ({profile.get('profile_state') or 'unknown'})")
+        lines.append(f"  Pinned to:   image {str(pin.get('image_id'))[:12]}, base {str(pin.get('base_id'))[:12]}"
+                     + (f", Android {pin['android_fingerprint']}" if pin.get('android_fingerprint') else ""))
     lines.append(f"  In use:      {profile['in_use']}" +
                  (f" ({'; '.join(profile['in_use_reasons'])})" if profile["in_use_reasons"] else ""))
     if profile.get("evidence"):

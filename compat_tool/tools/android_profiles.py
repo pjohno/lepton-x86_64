@@ -743,6 +743,9 @@ def describe(directory, location, steam_library, env, index, owners):
         "in_use": in_use, "in_use_reasons": reasons, "stopped_containers": env.stopped_containers(path),
         "mounted_only": mounted_only,
         "interrupted": found["trash"],
+        "profile_id": (found.get("metadata") or {}).get("profile_id"),
+        "profile_state": (found.get("metadata") or {}).get("state"),
+        "runtime_pin": (found.get("metadata") or {}).get("runtime"),
     }
     import lepton_retention
     try:

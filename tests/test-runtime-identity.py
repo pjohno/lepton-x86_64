@@ -310,5 +310,35 @@ class ProfileManagementTests(RuntimeCase):
         self.assertTrue((profile / "baked/data_overlay/save").exists())
 
 
+class ProfileListingTests(unittest.TestCase):
+    """leptron profiles list/info show each profile's id and runtime pin."""
+
+    def test_listing_shows_profile_id_and_pin(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("profile_fixtures", str(ROOT / "tests/test-profile-management.py"))
+        fixtures = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(fixtures)
+
+        class Case(fixtures.ProfileCase):
+            def runTest(inner):
+                inner.world()
+                pin = dict(image_id="1" * 64, base_id="2" * 64, legacy_fingerprint=fixtures.FINGERPRINT,
+                           android_fingerprint="Linux-PC/aosp/lepton:14/AP2A/eng.lepton.1:user/test-keys")
+                data = dict(schema=1, profile_id="a" * 32, created="2026-12-11T00:00:00+00:00", app={},
+                            runtime=pin, state="ready", history=[])
+                (inner.managed / "baked/profile.json").write_text(json.dumps(data))
+                found, _ = inner.listing()
+                row = found[f"steam-{inner.appid}"]
+                inner.assertEqual((row["profile_id"], row["profile_state"]), ("a" * 32, "ready"))
+                inner.assertEqual(row["runtime_pin"]["image_id"], "1" * 64)
+                text = inner.leptron("profiles", "info", f"steam-{inner.appid}").stdout
+                inner.assertIn("Profile id:  " + "a" * 32 + " (ready)", text)
+                inner.assertIn("Pinned to:   image 111111111111, base 222222222222", text)
+        result = unittest.TestResult()
+        Case().run(result)
+        self.assertFalse(result.errors or result.failures, result.errors + result.failures)
+
+
 if __name__ == "__main__":
     unittest.main()
