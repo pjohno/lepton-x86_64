@@ -33,6 +33,7 @@
   "lepton_games.py": "0644",
   "lepton_guided_install.py": "0644",
   "lepton_import.py": "0644",
+  "lepton_install_choices.py": "0644",
   "lepton_lifecycle.py": "0644",
   "lepton_menu.py": "0644",
   "lepton_migrate.py": "0644",

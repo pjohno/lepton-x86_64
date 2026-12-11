@@ -39,6 +39,10 @@ REMOVE_IDS=()
 KEEP_PREVIOUS=false
 ALLOW_NON_AMD=false
 STEAM_COMPAT=false
+LOCAL=false
+DEFAULT_CHOICE=''      # make | keep: the default tool for new applications
+DISPATCHER_CHOICE=''   # yes | no: install or update the Leptron dispatcher
+PROMPTS=true
 TOOL_ONLY=false
 ARCHIVE=''
 
@@ -68,6 +72,14 @@ Options:
                    moves a ~/.local/share install into Steam's folder (same tool
                    ID, shortcuts and saved profiles; the old copy is kept until
                    the move has succeeded)
+  --local          Install a new tool in the local user folder,
+                   ~/.local/share/<dir> (the default without a terminal)
+  --make-default   Make the new tool the default for new applications
+  --keep-default   Keep the current default for new applications
+                   (applications you already have always keep their tool)
+  --dispatcher     Install or update the Leptron dispatcher in Steam
+  --no-dispatcher  Leave the Leptron dispatcher as it is
+  --non-interactive  Ask nothing, even in a terminal
   --tool-only      Install and register a new self-contained Steam tool only.
                    Keep the current default, command links and desktop entries.
   --remove TOOL_ID Remove another install after a successful install (repeatable;
@@ -127,6 +139,12 @@ while (($#)); do
         --remove) REMOVE_IDS+=("${2:?--remove needs a tool ID}"); shift 2 ;;
         --keep-previous) KEEP_PREVIOUS=true; shift ;;
         --steam-compat) STEAM_COMPAT=true; shift ;;
+        --local) LOCAL=true; shift ;;
+        --make-default) DEFAULT_CHOICE=make; shift ;;
+        --keep-default) DEFAULT_CHOICE=keep; shift ;;
+        --dispatcher) DISPATCHER_CHOICE=yes; shift ;;
+        --no-dispatcher) DISPATCHER_CHOICE=no; shift ;;
+        --non-interactive) PROMPTS=false; shift ;;
         --tool-only) TOOL_ONLY=true; STEAM_COMPAT=true; NEW=true; shift ;;
         --allow-non-amd) ALLOW_NON_AMD=true; shift ;;
         --adb-zip) ADB_ZIP="${2:?--adb-zip needs a ZIP file}"; shift 2 ;;
@@ -136,6 +154,7 @@ while (($#)); do
         *) [[ -z "$ARCHIVE" ]] || fail 'Only one archive may be given'; ARCHIVE="$1"; shift ;;
     esac
 done
+[[ "$LOCAL" == false || "$STEAM_COMPAT" == false ]] || fail 'Choose only one of --local and --steam-compat'
 [[ "$NEW" == false || ( "$REPLACE" == false && -z "$INTO" ) ]] || fail '--new cannot be combined with --replace or --into'
 [[ "$TOOL_ONLY" == false || ${#REMOVE_IDS[@]} == 0 ]] || fail '--tool-only cannot be combined with --remove'
 
@@ -329,7 +348,7 @@ lookup_install() {
         *) fail "${out#ERROR: }" ;;
     esac
 }
-# Steam's compatibility-tool folder, from the shared resolver (~/.steam/root
+# Steam's compatibility tools folder, from the shared resolver (~/.steam/root
 # first; refuses missing, Flatpak-only, untrusted or ambiguous Steam folders).
 # Steam is optional: without a usable Steam folder the tool is installed in
 # Lepton's folder and found through its settings file; leptron run, the menu
@@ -378,6 +397,41 @@ if [[ "$INTERACTIVE" == true && -z "$INTO" && "$REPLACE" == false && "$NEW" == f
         [[ "$layout_choice" != steam-compat ]] || STEAM_COMPAT=true
     fi
 fi
+# In a terminal (and not already asked in a window): the same questions as
+# text. Nothing is asked when the command line already decides, or without
+# a terminal, so scripts behave as before.
+TERMINAL=false
+if [[ "$MODE" == execute && "$PROMPTS" == true && "$INTERACTIVE" == false && -t 0 && -t 1 ]]; then
+    TERMINAL=true
+fi
+ask() {   # ask PROMPT DEFAULT: the answer in REPLY (DEFAULT for Enter or end of input)
+    local answer=''
+    read -r -p "$1" answer || answer=''
+    REPLY="${answer:-$2}"
+}
+if [[ "$TERMINAL" == true && -z "$INTO" && "$REPLACE" == false && "$NEW" == false &&
+      "$STEAM_COMPAT" == false && "$LOCAL" == false ]]; then
+    if lookup_install "$TOOL_ID"; then
+        printf '\n%s (%s) is already installed in %s.\n' "$TOOL_NAME" "$TOOL_ID" "$FOUND_DIR"
+        ask 'Update it there? Its location, Steam shortcuts and game data are kept. [Y/n] ' y
+        [[ "$REPLY" == [Yy]* ]] || fail 'Installation cancelled; nothing was changed'
+        REPLACE=true
+    elif [[ "$STEAM_AVAILABLE" == true && -f "$TEMP/compat_tool/lepton-x86_64-entry" ]] &&
+         grep -Fq '/lepton-x86_64-entry %verb%' "$TEMP/compat_tool/toolmanifest.vdf" 2>/dev/null; then
+        printf '\nWhere should the Lepton compatibility tool %s be installed?\n' "$TOOL_NAME"
+        printf '  1. Local user folder (recommended): %s\n' "$DATA_HOME/$INSTALL_NAME"
+        printf "  2. Steam's compatibility tools folder: %s\n" "$STEAM_TOOLS/$INSTALL_NAME"
+        printf '  Steam finds the tool either way.\n'
+        while true; do
+            ask 'Choose 1 or 2 [1]: ' 1
+            case "$REPLY" in
+                1) LOCAL=true; break ;;
+                2) STEAM_COMPAT=true; break ;;
+                *) printf 'Please type 1 or 2.\n' ;;
+            esac
+        done
+    fi
+fi
 
 # Layouts: "legacy" (~/.local/share/<dir> + a standalone Steam .vdf) or
 # "steam-compat" (a self-contained <steam>/compatibilitytools.d/<dir>).
@@ -413,7 +467,7 @@ if [[ -n "$INTO" ]]; then
         DEST_LAYOUT=steam-compat
         DEST="$STEAM_TOOLS/$(basename -- "$TARGET_DIR")"
         [[ ! -e "$DEST" && ! -L "$DEST" ]] || fail "Cannot move $INTO into Steam's folder: $DEST already exists"
-        info "Moving $INTO into Steam's compatibility-tool folder (same tool ID; shortcuts and saved profiles are kept)"
+        info "Moving $INTO into Steam's compatibility tools folder (same tool ID; shortcuts and saved profiles are kept)"
     fi
     if [[ "$INTO" != "$TOOL_ID" ]]; then
         info "Overwriting install $INTO (its Steam shortcuts keep working)"
@@ -439,14 +493,14 @@ else
         fail "Steam tool ID $TOOL_ID is already installed at $FOUND_DIR. Use --replace to update it (it keeps its layout; add --steam-compat to move it into Steam's folder)."
     fi
 fi
-info "Tool: $TOOL_NAME ($TOOL_ID)"
+info "Lepton compatibility tool: $TOOL_NAME ($TOOL_ID)"
 info "Install directory: $DEST"
 if [[ "$DEST_LAYOUT" == steam-compat ]]; then
-    info "Layout: self-contained Steam compatibility tool (registered by $DEST/compatibilitytool.vdf)"
+    info "Location: Steam's compatibility tools folder, as a self-contained Steam compatibility tool (registered by $DEST/compatibilitytool.vdf)"
 elif [[ "$STEAM_AVAILABLE" == true ]]; then
-    info "Layout: Lepton folder (registered by $STEAM_TOOLS/$TOOL_ID.vdf)"
+    info "Location: local user folder (registered with Steam by $STEAM_TOOLS/$TOOL_ID.vdf)"
 else
-    info "Layout: Lepton folder (found through $CONFIG_DIR/$TOOL_ID.env; no Steam registration)"
+    info "Location: local user folder (found through $CONFIG_DIR/$TOOL_ID.env; no Steam registration)"
 fi
 for id in "${REMOVE_IDS[@]}"; do
     [[ "$id" != "$TOOL_ID" ]] || fail "--remove $id would remove the install being created"
@@ -558,8 +612,17 @@ SOURCE
 }
 provide_adb
 
+STEAM_RUNNING=no
 if pgrep -u "$(id -u)" -x 'steam|steam.sh|steamwebhelper' >/dev/null 2>&1; then
-    info 'Steam is running: it will only see the new tool after a restart'
+    STEAM_RUNNING=yes
+    info 'Steam is running: it lists a new compatibility tool only after a restart (Steam menu > Exit, then start Steam again)'
+fi
+# The tool new applications start on before this install, so that keeping
+# the default (below) means the same tool afterwards.
+CHOICES="$TEMP/compat_tool/tools/lepton_install_choices.py"
+PREVIOUS_DEFAULT=''
+if [[ -f "$CHOICES" && "$MODE" == execute ]]; then
+    PREVIOUS_DEFAULT="$(python3 "$CHOICES" effective-default 2>/dev/null)" || PREVIOUS_DEFAULT=''
 fi
 
 # Stage next to the destination, so that putting the new copy in place is a
@@ -746,7 +809,7 @@ cat > "$apps/lepton-x86_64-manage-installs.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Leptron: Manage Installs
-Comment=Refresh base management selection or remove Lepton installs and backups
+Comment=Refresh base management selection or remove Lepton compatibility tools and backups
 Exec="$private_bin/lepton-desktop-launch" "$private_bin/lepton-manage-installs" --gui-manage
 Icon=$icon_manage
 Terminal=false
@@ -868,7 +931,7 @@ if [[ -n "$BACKUP" ]]; then
             KEEP_PREVIOUS=true
             info "Previous copy kept at $BACKUP: saved games need its Android image, which this version does not have:"
             printf '%s\n' "$removal_output" | sed 's/^WARNING: //; s/^/[INFO]   /'
-            info 'They keep running on it through the Leptron tool and leptron run. Move them to this version with leptron migrate, or remove the copy with "Leptron: Manage Installs" when they are no longer needed.'
+            info 'They keep running on it through the Leptron dispatcher and leptron run. Move them to this version with leptron migrate, or remove the copy with "Leptron: Manage Installs" when they are no longer needed.'
         else
             info "Could not remove the previous copy at $BACKUP; use \"Leptron: Manage Installs\""
         fi
@@ -879,7 +942,7 @@ if ((${#REMOVE_IDS[@]})); then
         info 'Some installs were not removed; see above'
 elif [[ "$INTERACTIVE" == true ]]; then
     python3 "$installed_manage" --gui --quiet-if-empty --exclude "$TOOL_ID" \
-        --prompt "Installed $TOOL_NAME. Optionally remove older Lepton installs:" || true
+        --prompt "Installed $TOOL_NAME. Optionally remove older Lepton compatibility tools:" || true
 fi
 # GApps installs: offer the Google Play shortcut. Only in a window opened for
 # the user (desktop icon or Leptron: Tool Update) with dialogs available;
@@ -906,6 +969,82 @@ if [[ "$HAS_GAPPS" == true && "$STEAM_AVAILABLE" == true && -f "$DEST/compat_too
         fi
     fi
 fi
+# The default for new applications (leptron tools standalone-default).
+# Applications that already have data keep the tool it was made with.
+CHOICES="$DEST/compat_tool/tools/lepton_install_choices.py"
+if [[ -z "$INTO" && "$TOOL_ONLY" == false && -f "$CHOICES" ]]; then
+    others="$(python3 "$CHOICES" others "$TOOL_ID" 2>/dev/null)" || others=''
+    explicit="$(python3 "$CHOICES" explicit-default 2>/dev/null)" || explicit=''
+    if [[ "$others" == 0 ]]; then
+        # The first tool: new applications use it. An old setting naming a
+        # tool that is gone no longer applies.
+        if [[ -n "$explicit" && "$explicit" != "$TOOL_ID" ]]; then
+            python3 "$CHOICES" set-default "$TOOL_ID" || info 'Could not record the default for new applications'
+        fi
+        pass "$TOOL_ID is the default for new applications (the only Lepton compatibility tool)"
+    elif [[ -n "$others" ]]; then
+        choice="$DEFAULT_CHOICE"
+        if [[ -z "$choice" && "$TERMINAL" == true ]]; then
+            printf '\nNew applications currently start on %s.\n' "${PREVIOUS_DEFAULT:-the newest tool}"
+            printf 'Changing this does not move applications you already have: each keeps the\n'
+            printf 'Lepton compatibility tool its data was made with (its pinned runtime).\n'
+            ask "Make $TOOL_ID the default for new applications? [Y/n] " y
+            [[ "$REPLY" == [Yy]* ]] && choice=make || choice=keep
+        fi
+        if [[ "$choice" == make ]]; then
+            python3 "$CHOICES" set-default "$TOOL_ID" &&
+                pass "$TOOL_ID is now the default for new applications; existing applications keep their tool" ||
+                info "Could not make $TOOL_ID the default; later: leptron tools standalone-default $TOOL_ID"
+        elif [[ "$choice" == keep && -z "$explicit" && -n "$PREVIOUS_DEFAULT" && "$PREVIOUS_DEFAULT" != "$TOOL_ID" ]]; then
+            # No explicit default: new applications would follow the newest
+            # tool. Record the one they used so that "keep" holds.
+            python3 "$CHOICES" set-default "$PREVIOUS_DEFAULT" &&
+                pass "New applications keep starting on $PREVIOUS_DEFAULT" ||
+                info 'Could not record the default for new applications'
+        elif [[ "$choice" == keep ]]; then
+            pass 'The default for new applications is unchanged'
+        fi
+    fi
+fi
+# The Leptron dispatcher: one Steam tool that starts each game on the Lepton
+# compatibility tool its data needs. Installed once, in its own folder in
+# Steam's compatibility tools folder, wherever this tool was installed.
+DISPATCHER_NOTE=''
+if [[ "$STEAM_AVAILABLE" == true && "$TOOL_ONLY" == false && -f "$CHOICES" &&
+      -f "$DEST/compat_tool/tools/leptron" ]]; then
+    read -r state version < <(python3 "$CHOICES" dispatcher-state 2>/dev/null || echo unavailable) || true
+    case "$state" in
+        absent|older)
+            choice="$DISPATCHER_CHOICE"
+            if [[ -z "$choice" && "$TERMINAL" == true ]]; then
+                if [[ "$state" == absent ]]; then
+                    printf '\nThe Leptron dispatcher is a Steam compatibility tool that starts each game\n'
+                    printf 'on the Lepton compatibility tool its data needs, so shortcuts keep working\n'
+                    printf 'when tools are added or removed. leptron install uses it for Steam shortcuts.\n'
+                    ask 'Install the Leptron dispatcher in Steam? [Y/n] ' y
+                else
+                    ask "Update the Leptron dispatcher in Steam (version $version) to this tool's version? [Y/n] " y
+                fi
+                [[ "$REPLY" == [Yy]* ]] && choice=yes || choice=no
+            fi
+            if [[ "$choice" == yes ]]; then
+                if python3 "$DEST/compat_tool/tools/leptron" dispatcher install >/dev/null; then
+                    DISPATCHER_NOTE="$([[ "$state" == absent ]] && echo installed || echo updated)"
+                    [[ "$STEAM_RUNNING" == yes ]] && DISPATCHER_NOTE+='; restart Steam to see it' ||
+                        DISPATCHER_NOTE+='; Steam lists it as Leptron when it next starts'
+                    pass "Leptron dispatcher $DISPATCHER_NOTE"
+                else
+                    DISPATCHER_NOTE='not installed (failed; retry with: leptron dispatcher install)'
+                    info "Leptron dispatcher $DISPATCHER_NOTE; the tool itself is installed"
+                fi
+            elif [[ "$state" == absent ]]; then
+                DISPATCHER_NOTE='not installed (add it later with: leptron dispatcher install)'
+            else
+                DISPATCHER_NOTE="version $version kept (update with: leptron dispatcher install)"
+            fi ;;
+        current|newer) DISPATCHER_NOTE="already installed (version $version)" ;;
+    esac
+fi
 expected_driver='SwiftShader: software rendering'
 [[ "$amd" != true ]] || expected_driver=RADV
 [[ "$amd" == true || "$bundle_has_intel" != true ]] || expected_driver='Intel (ANV)'
@@ -920,10 +1059,7 @@ Next steps (desktop icons or application menu > Games; no typing needed)
      again once it reports success
   3. In the game's controller layout enable Touchscreen Native Support
   4. "Leptron: Tool Update": later versions, updates and repair
-In a terminal: leptron install GAME.apk, then (with Steam exited)
-              leptron add-to-steam PACKAGE; leptron --help lists the rest
 Graphics check in a terminal: $private_bin/lepton-run-apk --gpu-check --execute
-Installed in: $DEST ($DEST_LAYOUT layout)
 EOF
 else
 cat <<EOF
@@ -933,11 +1069,19 @@ Next steps without Steam (desktop icons or application menu > Games)
   2. "Leptron: Install Game": pick an APK or APKM; it is installed into
      your Android Library and gets a menu entry
   3. "Leptron: Tool Update": later versions, updates and repair
-In a terminal: leptron install GAME.apk, then leptron run PACKAGE;
-              leptron --help lists the rest
 Graphics check in a terminal: $private_bin/lepton-run-apk --gpu-check --execute
-Installed in: $DEST ($DEST_LAYOUT layout; not registered with Steam)
 EOF
+fi
+if [[ "$STEAM_AVAILABLE" == true && "$DEST_LAYOUT" == steam-compat ]]; then
+    registered_by="$DEST/compatibilitytool.vdf"
+else
+    registered_by="$registration"
+fi
+if [[ ! -f "$CHOICES" ]] ||
+   ! python3 "$CHOICES" summary "$TOOL_ID" --registration "$registered_by" \
+       --steam "$([[ "$STEAM_AVAILABLE" == true ]] && echo yes || echo no)" \
+       --steam-running "$STEAM_RUNNING" --dispatcher "$DISPATCHER_NOTE"; then
+    printf '\nInstalled in: %s (%s layout)\n' "$DEST" "$DEST_LAYOUT"
 fi
 if [[ "$GOOGLE_PLAY_HINT" == true ]]; then
     cat <<EOF

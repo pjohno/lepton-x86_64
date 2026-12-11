@@ -1052,7 +1052,7 @@ unavailable for automatic recovery and protected from ordinary cleanup.
 After a new install in a terminal, `leptron install` offers the rest of the
 setup, one question at a time. Each answer can be no:
 
-1. **Android runtime.** The default runtime is offered with its tool ID (the
+1. **Lepton compatibility tool.** The default tool is offered with its tool ID (the
    app's assigned tool, else the standalone default, else the default
    management tool). Declining lists the installed tools to choose from.
    The choice is stored as the app's runtime (`leptron config PACKAGE tool

@@ -130,7 +130,7 @@ def capability_text(entry):
 
 def tool_blocks(entries):
     if not entries:
-        return 'No Lepton installs found.'
+        return 'No Lepton compatibility tools found.'
     blocks = []
     for entry in entries:
         variant = entry.get('variant', 'unknown') + '; ' + capability_text(entry)
@@ -966,7 +966,7 @@ def import_command(args):
         print(f"Imported into {target}. The original is unchanged at {result['source']}; remove it with "
               "leptron profiles remove when you no longer need it.")
         if result["source_location"] == "steam":
-            print("To launch it from Steam, choose the Leptron tool for its shortcut (leptron dispatcher install, "
+            print("To launch it from Steam, choose the Leptron dispatcher for its shortcut (leptron dispatcher install, "
                   f"then leptron shortcuts set-tool APPID --tool-id lepton_leptron).")
     else:
         print("Recorded.")
@@ -1205,7 +1205,7 @@ def make_parser():
     actions.add_parser("default")
     actions.add_parser("auto-default", help="Refresh the newest valid base management tool (custom fallback if none remains)")
     actions.add_parser("set-default").add_argument("tool_id")
-    default = actions.add_parser('standalone-default', help='Show, set or clear the standalone execution default')
+    default = actions.add_parser('standalone-default', help='Show, set or clear the default Lepton compatibility tool for new applications')
     default.add_argument('tool_id', nargs='?', help='Installed tool ID, or clear')
     default.add_argument('--dry-run', action='store_true')
     actions.add_parser("choose").add_argument("--dialog", action="store_true")
@@ -1289,7 +1289,7 @@ def make_parser():
             "guided setup", "In a terminal, install then offers each step below; without one, only the steps "
                             "named here run. A step that fails never undoes the install. An existing runtime "
                             "assignment and existing shortcuts are always kept.")
-        guided.add_argument("--runtime", metavar="TOOL_ID", help="Android runtime for the app: a tool ID, or default")
+        guided.add_argument("--runtime", metavar="TOOL_ID", help="Lepton compatibility tool for the app: a tool ID, or default")
         guided.add_argument("--steam-shortcut", action=argparse.BooleanOptionalAction, default=None,
                             help="Add a Steam shortcut that runs through the Leptron dispatcher (needs Steam)")
         guided.add_argument("--menu-shortcut", action=argparse.BooleanOptionalAction, default=None,

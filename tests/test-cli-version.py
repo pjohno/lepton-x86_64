@@ -118,7 +118,7 @@ class ToolListTests(unittest.TestCase):
         self.assertEqual(out.count('[default management tool]'),1)
         for value in ('2 Steam shortcut(s)','1 saved app profile(s)','missing Steam registration','DUPLICATE TOOL ID','unregistered','v0.4.1-beta.1'):
             self.assertIn(value,out)
-        self.assertEqual(CLI.tool_blocks([]),'No Lepton installs found.')
+        self.assertEqual(CLI.tool_blocks([]),'No Lepton compatibility tools found.')
 
     def test_arm64_translation_names_the_translator(self):
         cases=((dict(translator='leptronator'),'yes (Leptronator)'),(dict(translator='ndk'),'yes (Google NDK)'),

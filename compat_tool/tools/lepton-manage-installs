@@ -1279,7 +1279,7 @@ def describe(entry):
     if entry["kind"] == "install":
         parts.append("%d Steam shortcut(s)" % entry["shortcuts"])
         if entry["layout"] == STEAM_COMPAT:
-            parts.append("Steam compatibility-tool folder")
+            parts.append("Steam's compatibility tools folder")
     if entry["profiles"]:
         parts.append("%d saved app profile(s), e.g. Google sign-in" % entry["profiles"])
     parts.append(entry["dir"])
@@ -1299,7 +1299,7 @@ def gui_remove(exclude, prompt, quiet_if_empty):
     candidates = [e for e in discover() if e["id"] not in exclude]
     if not candidates:
         if not quiet_if_empty:
-            dialog(ui, "info", "No other Lepton installs or backups were found.")
+            dialog(ui, "info", "No other Lepton compatibility tools or backups were found.")
         return 0
     snapshot = removal_snapshot(candidates)
     # Directories are unique even when two installs share a tool ID.
@@ -1348,14 +1348,18 @@ def gui_choose_target(new_id, new_name):
 
 
 def gui_choose_layout(new_name, directory):
-    """Ask where a new tool goes. Prints "legacy" or "steam-compat"."""
+    """Ask where a new tool goes, showing the real folders. Prints "legacy"
+    (the local user folder) or "steam-compat" (Steam's compatibility tools
+    folder). Steam finds the tool either way."""
     ui = dialog_tool()
-    tools = "~/.steam/root/compatibilitytools.d"
-    rows = [(LEGACY, "Lepton's folder: ~/.local/share/%s, registered with Steam by a small file "
-                     "(recommended; how earlier versions installed)" % directory, True),
-            (STEAM_COMPAT, "Steam's compatibility-tool folder: %s/%s, one self-contained folder "
-                           "like GE-Proton" % (tools, directory), False)]
-    picked = choose(ui, "Where should " + new_name + " be installed?", rows, "Choose one", radio=True)
+    try:
+        steam = compat_tools_dir() / directory
+    except (SystemExit, ValueError, OSError):
+        steam = Path("~/.steam/root/compatibilitytools.d").expanduser() / directory
+    rows = [(LEGACY, "Local user folder (recommended): %s" % (DATA / directory), True),
+            (STEAM_COMPAT, "Steam's compatibility tools folder: %s" % steam, False)]
+    picked = choose(ui, "Where should the Lepton compatibility tool " + new_name + " be installed? "
+                        "Steam finds it either way.", rows, "Choose one", radio=True)
     if not picked:
         return 1
     print(picked[0])
@@ -1386,7 +1390,7 @@ def main():
     action.add_argument("--gui-choose-target", action="store_true",
                         help="(installer) ask: install as new or replace an existing install")
     action.add_argument("--gui-choose-layout", action="store_true",
-                        help="(installer) ask: Lepton's folder or Steam's compatibility-tool folder")
+                        help="(installer) ask: the local user folder or Steam's compatibility tools folder")
     action.add_argument("--remove-obsolete-commands", action="store_true",
                         help="(installer) remove lepton-* commands earlier versions put in ~/.local/bin")
     parser.add_argument("--json", action="store_true", help="With --list: machine-readable output")
@@ -1394,7 +1398,7 @@ def main():
     parser.add_argument("--keep-if-needed", action="store_true",
                         help="With --remove: remove nothing (exit 3) if a profile would be left without its runtime")
     parser.add_argument("--exclude", action="append", default=[], help="With --gui: hide this tool ID")
-    parser.add_argument("--prompt", default="Select Lepton installs to remove:", help="With --gui")
+    parser.add_argument("--prompt", default="Select Lepton compatibility tools to remove:", help="With --gui")
     parser.add_argument("--quiet-if-empty", action="store_true", help="With --gui: no message if nothing found")
     parser.add_argument("--new-id", help="With --gui-choose-target")
     parser.add_argument("--new-name", help="With --gui-choose-target / --gui-choose-layout")
@@ -1441,7 +1445,7 @@ def main():
         if args.json:
             print(json.dumps(installs, indent=2))
         elif not installs:
-            print("No Lepton installs found.")
+            print("No Lepton compatibility tools found.")
         else:
             for entry in installs:
                 print(("* " if entry["default"] else "  ") + entry["id"] + "\n      " + describe(entry))

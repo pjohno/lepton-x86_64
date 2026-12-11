@@ -349,6 +349,7 @@ class DesktopTests(unittest.TestCase):
         subprocess.run([sys.executable,str(TOOLS/'lepton-manage-installs'),'--remove','lepton_test','--execute'],env=self.env,check=True,capture_output=True)
         (self.work/'ui.log').unlink()
         result=self.desktop(self.icon);self.assertEqual(result.returncode,0,result.stderr)
+        # (the old manager's own wording)
         self.assertIn('Select Lepton installs',(self.work/'ui.log').read_text())
         self.assertEqual((self.home/'.local/bin/leptron').resolve(),old/'compat_tool/tools/leptron')
         result=self.desktop(self.home/'Desktop/lepton-x86_64-manage-installs.desktop')

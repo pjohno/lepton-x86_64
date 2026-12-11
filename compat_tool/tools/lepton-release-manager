@@ -297,7 +297,7 @@ def installed_tools():
     if result.returncode != 0:
         # E.g. two different Steam folders: say why, rather than "no installs".
         message = result.stderr.strip()
-        raise ReleaseError("Could not list the Lepton installs: " +
+        raise ReleaseError("Could not list the Lepton compatibility tools: " +
                            (message[len("ERROR: "):] if message.startswith("ERROR: ") else message or "unknown error"))
     tools = []
     for entry in json.loads(result.stdout or "[]"):
@@ -324,7 +324,7 @@ def component_kind(meta):
     return " + ".join(names) or "base"
 
 
-LAYOUT_LABELS = {"legacy": "in Lepton's folder", "steam-compat": "in Steam's compatibility-tool folder"}
+LAYOUT_LABELS = {"legacy": "in the local user folder", "steam-compat": "in Steam's compatibility tools folder"}
 
 
 def describe_tool(tool):
@@ -347,13 +347,14 @@ def supports_steam_compat(installer):
 
 
 def choose_layout(ui, tag):
-    """Where a new tool goes. Returns "legacy", "steam-compat" or None (cancel)."""
+    """Where a new tool goes, showing the real folders. Returns "legacy" (the
+    local user folder), "steam-compat" or None (cancel)."""
+    steam = steam_folder()
+    tools = steam / "compatibilitytools.d" if steam else Path("~/.steam/root/compatibilitytools.d").expanduser()
     return ui.choose(
-        "Where should %s be installed?" % tag,
-        [("legacy", "Lepton's folder (~/.local/share), registered with Steam by a small file "
-                    "(how earlier versions installed)"),
-         ("steam-compat", "Steam's compatibility-tool folder (~/.steam/root/compatibilitytools.d), "
-                          "one self-contained folder like GE-Proton")])
+        "Where should Lepton compatibility tool %s be installed? Steam finds it either way." % tag,
+        [("legacy", "Local user folder (recommended): %s" % DATA),
+         ("steam-compat", "Steam's compatibility tools folder: %s" % tools)])
 
 
 def repair_target(tool, releases):
@@ -555,7 +556,7 @@ def install(release, target, ui, transport=None, directory=None, keys="auto", to
     verified = download_release(release, ui, transport, directory, keys)
     steam_capable = supports_steam_compat(verified.installer)
     if current is not None and current.get("layout") == "steam-compat" and not steam_capable:
-        raise ReleaseError("%s is installed in Steam's compatibility-tool folder, but the installer of %s "
+        raise ReleaseError("%s is installed in Steam's compatibility tools folder, but the installer of %s "
                            "predates that layout and cannot update it. Choose a newer release."
                            % (current["name"], release.tag))
     if target is None:
@@ -564,8 +565,8 @@ def install(release, target, ui, transport=None, directory=None, keys="auto", to
             if layout is None:
                 raise Cancelled()
         if layout == "steam-compat" and not steam_capable:
-            raise ReleaseError("The installer of %s cannot install into Steam's compatibility-tool folder; "
-                               "choose Lepton's folder or a newer release." % release.tag)
+            raise ReleaseError("The installer of %s cannot install into Steam's compatibility tools folder; "
+                               "choose the local user folder or a newer release." % release.tag)
     archive_size = verified.archive.stat().st_size
     # Free space where the install goes: beside the replaced copy, in Steam's
     # folder, or in Lepton's folder.
@@ -590,14 +591,14 @@ def install(release, target, ui, transport=None, directory=None, keys="auto", to
     if ok:
         keep = target or packaged_tool_id(release.tag)
         others = [t for t in installed_tools() if t["id"] != keep]
-        if others and ui.question("Installed %s. Remove older Lepton installs now? You choose which "
+        if others and ui.question("Installed %s. Remove older Lepton compatibility tools now? You choose which "
                                   "in the next window; nothing is removed otherwise." % release.tag,
                                   "Choose installs to remove"):
             manage = manage_installs()
             if manage:
                 subprocess.run([sys.executable, str(manage), "--gui", "--quiet-if-empty",
                                 "--exclude", keep, "--prompt",
-                                "Optionally remove older Lepton installs (game data is never deleted):"])
+                                "Optionally remove older Lepton compatibility tools (game data is never deleted):"])
     elif ok is False:
         ui.error("The installer did not complete; see its window. Existing installs were kept.")
     return ok
@@ -789,7 +790,7 @@ def flow_install(ui, release, transport=None):
 def flow_repair(ui, releases, transport=None):
     tools = installed_tools()
     if not tools:
-        ui.info("No Lepton installs were found.")
+        ui.info("No Lepton compatibility tools were found.")
         return None
     tag = ui.choose("Which install should be repaired? Its files are replaced by a fresh copy of "
                     "the same release; its Steam tool ID, shortcuts and game data are kept. "
@@ -854,7 +855,7 @@ def main_menu(ui, transport=None):
         return flow_repair(ui, releases, transport)
     manage = manage_installs()
     if manage is None:
-        ui.info("No Lepton installs were found.")
+        ui.info("No Lepton compatibility tools were found.")
         return None
     subprocess.run([sys.executable, str(manage), "--gui"])
     return None

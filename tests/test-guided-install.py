@@ -263,7 +263,7 @@ class NonInteractiveTests(GuideCase):
         self.add(label="Named")
         _, _, output = self.guide(Args(runtime="lepton_missing", menu_shortcut=True))
         self.assertIsNone(self.assigned())
-        self.assertIn("lepton_missing is not an installed Lepton tool", output)
+        self.assertIn("Lepton compatibility tool: lepton_missing is not installed", output)
         self.assertEqual(self.actions.kinds(), ["menu"])
 
     def test_steam_shortcut_needs_an_account_when_there_are_several(self):
@@ -368,7 +368,7 @@ class PartialFailureTests(GuideCase):
         self.add(label="Named")
         self.manager.entries = []
         _, _, output = self.guide(Args(runtime="default", steam_shortcut=True))
-        self.assertIn("no Lepton runtime is installed", output)
+        self.assertIn("no Lepton compatibility tool is installed", output)
         self.assertNotIn("steam", self.actions.kinds())
         # In a terminal, no launch is offered when nothing could run it.
         self.actions.calls.clear()
@@ -461,7 +461,7 @@ class RealCommandTests(library_tests.LibraryCase):
                               "--userdata", str(user), "--name", "Real Game")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("did not complete", result.stdout, result.stdout + result.stderr)
-        self.assertIn("Android runtime: lepton_test (default).", result.stdout)
+        self.assertIn("Lepton compatibility tool: lepton_test (default).", result.stdout)
         self.assertIn("running through the Leptron dispatcher", result.stdout)
         config = lib.load_app(lib.library(), PACKAGE)[1]
         self.assertEqual((config["name"], config["standalone_tool"]["tool_id"]), ("Real Game", "lepton_test"))
@@ -487,7 +487,7 @@ class RealCommandTests(library_tests.LibraryCase):
                               "--runtime", "lepton_test", "--menu-shortcut")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Application menu: not added. Retry with: leptron add-to-menu " + PACKAGE, result.stdout)
-        self.assertIn("Android runtime: lepton_test (chosen).", result.stdout)
+        self.assertIn("Lepton compatibility tool: lepton_test (chosen).", result.stdout)
 
 
 class CommandLineTests(library_tests.LibraryCase):

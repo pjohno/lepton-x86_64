@@ -106,7 +106,7 @@ class Guide:
         self.name = None
         self.tool_id = None
         self.appid = None
-        self.no_runtime = False  # no Lepton runtime installed: nothing can launch
+        self.no_runtime = False  # no Lepton compatibility tool installed: nothing can launch
 
     # Plumbing ------------------------------------------------------------
 
@@ -180,11 +180,11 @@ class Guide:
             note = ""
             if given and given not in {"default", self.tool_id}:
                 note = f" (--runtime {given} ignored: the app keeps its runtime; change it with {retry})"
-            self.done("runtime", f"Android runtime: {self.tool_id}, already assigned to {self.package}{note}.")
+            self.done("runtime", f"Lepton compatibility tool: {self.tool_id}, already assigned to {self.package}{note}.")
             return
         entry, problem = self.pinned()
         if problem:
-            self.failed("runtime", "Android runtime: " + problem)
+            self.failed("runtime", "Lepton compatibility tool: " + problem)
             return
         if entry:
             # Existing app data decides; recording it changes nothing.
@@ -193,53 +193,53 @@ class Guide:
         try:
             entries = self.installs()
         except (SystemExit, ValueError, OSError) as error:
-            self.failed("runtime", f"Android runtime: installed tools could not be read ({error}).", retry)
+            self.failed("runtime", f"Lepton compatibility tool: installed tools could not be read ({error}).", retry)
             return
         if not entries:
             self.no_runtime = True
-            self.failed("runtime", "Android runtime: no Lepton runtime is installed.", retry)
+            self.failed("runtime", "Lepton compatibility tool: none is installed.", retry)
             return
         default = self.default_tool(entries)
         given = getattr(self.args, "runtime", None)
         if given is not None:
             if given == "default":
                 if default is None:
-                    self.failed("runtime", "Android runtime: there is no default; choose one with --runtime TOOL_ID.",
+                    self.failed("runtime", "Lepton compatibility tool: there is no default; choose one with --runtime TOOL_ID.",
                                 retry)
                     return
                 self.store_runtime(default["id"], "default")
                 return
             if not any(e["id"] == given for e in entries):
-                self.failed("runtime", f"Android runtime: {given} is not an installed Lepton tool "
+                self.failed("runtime", f"Lepton compatibility tool: {given} is not installed "
                             "(see leptron tools list).", retry)
                 return
             self.store_runtime(given, "chosen")
             return
         if not self.interactive:
             return  # as before: the first launch chooses
-        if default is not None and self.yes(f"Use the default Android runtime, {default['id']}?"):
+        if default is not None and self.yes(f"Use the default Lepton compatibility tool, {default['id']}?"):
             self.store_runtime(default["id"], "default")
             return
         manager = lepton_steam.manage_module()
-        self.out("Installed Android runtimes:")
+        self.out("Installed Lepton compatibility tools:")
         for number, entry in enumerate(entries, 1):
             try:
                 text = manager.describe(entry)
             except Exception:  # noqa: BLE001 - a description is only cosmetic
                 text = entry["id"]
             self.out(f"  {number}. {text}")
-        answer = self.ask("Runtime number (Enter: decide at first launch): ")
+        answer = self.ask("Tool number (Enter: decide at first launch): ")
         if answer.isdigit() and 1 <= int(answer) <= len(entries):
             self.store_runtime(entries[int(answer) - 1]["id"], "chosen")
         else:
-            self.out("No runtime assigned; the first launch asks for one.")
+            self.out("No tool assigned; the first launch asks for one.")
 
     def store_runtime(self, tool_id, how):
         if self.actions.set_runtime(self.package, tool_id):
             self.tool_id = tool_id
-            self.done("runtime", f"Android runtime: {tool_id} ({how}).")
+            self.done("runtime", f"Lepton compatibility tool: {tool_id} ({how}).")
         else:
-            self.failed("runtime", f"Android runtime: {tool_id} could not be assigned.",
+            self.failed("runtime", f"Lepton compatibility tool: {tool_id} could not be assigned.",
                         f"leptron config {self.package} tool set {tool_id}")
 
     # Name ----------------------------------------------------------------
@@ -311,7 +311,7 @@ class Guide:
         name = self.shortcut_name()
         tool = self.tool_id or self.fallback_tool()
         if tool is None:
-            self.failed("steam", "Steam shortcut: no Android runtime is installed.", retry)
+            self.failed("steam", "Steam shortcut: no Lepton compatibility tool is installed.", retry)
             return
         user = self.steam_user(steam)
         if user is None:

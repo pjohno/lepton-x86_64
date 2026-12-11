@@ -73,6 +73,7 @@ tests/test-shared-folders.sh
 tests/test-android-library.py
 tests/test-install-existing.py
 tests/test-guided-install.py
+tests/test-installer-usability.py
 tests/test-profile-management.py
 tests/test-retained-data.py
 tests/test-game-management.py

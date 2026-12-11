@@ -45,7 +45,7 @@ package name (here `com.example.game`), which the other commands use; the
 file name doesn't matter.
 
 In a terminal, `leptron install` then offers the rest of the setup. It
-offers the Android runtime, a Steam shortcut (if Steam is installed), a
+offers the Lepton compatibility tool, a Steam shortcut (if Steam is installed), a
 desktop menu entry, and launching the game. Answer no to any of them and use
 the commands below instead. Scripts can choose with options such as
 `--steam-shortcut` or `--no-guide` (see `leptron install --help`).
@@ -128,12 +128,17 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
    ```bash
    cd ~/Downloads && bash lepton-x86_64-VERSION.install.sh
    ```
-   It checks the download and the Deck, installs into `~/.local/share` and
-   registers Lepton as a Steam compatibility tool, named with its version first
-   (**lepton VERSION x86_64 (community)**). If anything fails, nothing is
-   changed. Add `--steam-compat` to install it instead as a self-contained tool
-   in Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton
-   ([details](INSTALL-STEAM-DECK.md#installing-into-steams-compatibility-tool-folder-optional)).
+   It checks the download and the Deck, then asks a few questions
+   ([details](INSTALL-STEAM-DECK.md#what-the-installer-asks)):
+   - where to install: the local user folder `~/.local/share` (recommended), or
+     Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton;
+   - whether a second tool should become the default for new applications;
+   - whether to add the Leptron dispatcher to Steam.
+
+   It registers the Lepton compatibility tool with Steam, named with its version
+   first (**lepton VERSION x86_64 (community)**), and ends with a summary. If
+   anything fails, nothing is changed. Options such as `--local`,
+   `--steam-compat` or `--non-interactive` answer the questions in advance.
 4. **Check graphics:** double-tap **Leptron: Check Graphics** on the desktop. It
    should report the AMD (RADV) driver.
 
