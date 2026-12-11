@@ -407,6 +407,79 @@ class UpdateTests(GuideCase):
         self.assertIn("No installed tool has it", output)
 
 
+class RealCommandTests(library_tests.LibraryCase):
+    """The guide driving the real commands (config tool set, add-to-steam
+    through lepton-add-game, dispatcher install, shortcuts set-tool) against a
+    disposable Steam with two accounts and one fake registered tool."""
+
+    def setUp(self):
+        super().setUp()
+        import json
+        self.steam, install = self.home / "Steam", self.home / "tool"
+        for name in ("compat_tool/tools/lepton-gamescope-bridge", "compat_tool/lepton-x86_64-entry",
+                     "compat_tool/lepton", "compat_tool/liblepton/liblepton.sh", "compat_tool/tools/leptron",
+                     "compat_tool/tools/lepton-add-game", "compat_tool/images/rootfs/system/build.prop",
+                     "compat_tool/images/rootfs/vendor/build.prop",
+                     "compat_tool/images/rootfs/system/framework/services.jar",
+                     "compat_tool/sysbake/system/packages.xml"):
+            (install / name).parent.mkdir(parents=True, exist_ok=True)
+            (install / name).touch()
+        (install / "BUNDLE.json").write_text(json.dumps(dict(tool_id="lepton_test", gapps=False)))
+        # A self-contained (v0.5.0) tool: Steam launch options name no installation.
+        (install / "compat_tool/toolmanifest.vdf").write_text(
+            '"manifest"\n{\n  "commandline" "/lepton-x86_64-entry %verb%"\n}\n')
+        (self.steam / "compatibilitytools.d").mkdir(parents=True)
+        (self.steam / "compatibilitytools.d/lepton_test.vdf").write_text(
+            f'"compatibilitytools" {{ "compat_tools" {{ "lepton_test" {{ "install_path" "{install}/compat_tool" }} }} }}')
+        (self.steam / "config").mkdir()
+        (self.steam / "config/config.vdf").write_text('"CompatToolMapping"\n{\n}\n')
+        for user in ("123", "456"):
+            (self.steam / "userdata" / user / "config").mkdir(parents=True)
+        (self.home / "config/lepton-x86_64").mkdir(parents=True, exist_ok=True)
+        (self.home / "config/lepton-x86_64/default.env").write_text(
+            f"LEPTON_X86_TOOL_ID=lepton_test\nLEPTON_X86_INSTALL_DIR={install}\n")
+
+    def leptron(self, *args):
+        env = dict(os.environ, LEPTON_STEAM_ROOT=str(self.steam))
+        return subprocess.run([sys.executable, str(TOOLS / "leptron"), *args], text=True, capture_output=True,
+                              stdin=subprocess.DEVNULL, env=env, timeout=120)
+
+    def test_steam_shortcut_through_the_dispatcher(self):
+        apk = self.apk("real.apk", pkg=PACKAGE)  # no label: --name gives it
+        user = self.steam / "userdata/456"
+        result = self.leptron("install", str(apk), "--runtime", "default", "--steam-shortcut",
+                              "--userdata", str(user), "--name", "Real Game")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("did not complete", result.stdout, result.stdout + result.stderr)
+        self.assertIn("Android runtime: lepton_test (default).", result.stdout)
+        self.assertIn("running through the Leptron dispatcher", result.stdout)
+        config = lib.load_app(lib.library(), PACKAGE)[1]
+        self.assertEqual((config["name"], config["standalone_tool"]["tool_id"]), ("Real Game", "lepton_test"))
+        with patch.dict(os.environ, {"LEPTON_STEAM_ROOT": str(self.steam)}):
+            shortcuts = list(lepton_steam.shortcuts_for(lib.load_app(lib.library(), PACKAGE)[2]))
+            mappings, _ = lepton_steam.compatibility_assignments(self.steam)
+        self.assertEqual([(s["user"], s["name"]) for s in shortcuts], [("456", "Real Game")])
+        self.assertEqual([m["tool"] for m in mappings if m["appid"] == shortcuts[0]["appid"]], ["lepton_leptron"])
+        import lepton_dispatch
+        self.assertIsNotNone(lepton_dispatch.installed(self.steam / "compatibilitytools.d")[0])
+        self.assertFalse((self.steam / "userdata/123/config/shortcuts.vdf").exists())
+        # Again, as for a reinstall: nothing duplicated, the runtime kept.
+        again = self.leptron("install", str(apk), "--runtime", "lepton_other", "--steam-shortcut",
+                             "--userdata", str(user))
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("already in Steam", again.stdout)
+        with patch.dict(os.environ, {"LEPTON_STEAM_ROOT": str(self.steam)}):
+            self.assertEqual(len(list(lepton_steam.shortcuts_for(lib.load_app(lib.library(), PACKAGE)[2]))), 1)
+        self.assertEqual(lib.load_app(lib.library(), PACKAGE)[1]["standalone_tool"]["tool_id"], "lepton_test")
+
+    def test_a_missing_menu_dispatcher_is_a_reported_partial_failure(self):
+        result = self.leptron("install", str(self.apk("real.apk", pkg=PACKAGE, label="Menu Game")),
+                              "--runtime", "lepton_test", "--menu-shortcut")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Application menu: not added. Retry with: leptron add-to-menu " + PACKAGE, result.stdout)
+        self.assertIn("Android runtime: lepton_test (chosen).", result.stdout)
+
+
 class CommandLineTests(library_tests.LibraryCase):
     """The leptron command itself, without a terminal and without Steam."""
 
