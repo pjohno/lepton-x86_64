@@ -32,6 +32,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -103,8 +104,24 @@ def rule_translator(source, destination):
                 "prepared for NDK translation); keep the NDK tool, or start the game afresh on the new one")
 
 
+def build_stamp(fingerprint):
+    """The YYYYMMDD.HHMMSS build stamp of a Lepton build fingerprint's incremental
+    (…/eng.lepton.20261210.225933:user/…), or None for any other form."""
+    # brand/product/device:release/id/incremental:type/tags
+    incremental = (fingerprint or "").rsplit(":", 1)[0].rsplit("/", 1)[-1]
+    match = re.search(r"(?:^|\.)(\d{8}\.\d{6})$", incremental)
+    return match.group(1) if match else None
+
+
+def rule_build_age(source, destination):
+    old, new = build_stamp(source.get("android_fingerprint")), build_stamp(destination.get("android_fingerprint"))
+    if old and new and new < old:
+        return (f"the destination is an older build of Android ({new} < {old}); data is never moved back to an "
+                "older build. To go back, restore the backup an earlier migration kept (leptron profiles backups)")
+
+
 RULES = [rule_same_image, rule_gapps, rule_sdk, rule_security_patch, rule_build_tags, rule_translator,
-         rule_fingerprint_changes]
+         rule_build_age, rule_fingerprint_changes]
 
 
 def eligibility(source, destination):

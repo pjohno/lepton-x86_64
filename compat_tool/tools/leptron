@@ -821,12 +821,15 @@ def migrate_command(args):
         print(f"{args.package} uses image {pin['image_id'][:12]} (Android {pin.get('android_fingerprint')}).")
         for tool, ident, reasons in migrate.candidates(pin):
             name = lepton_runtime.tool_metadata(tool / "compat_tool")["tool_id"]
+            if ident and ident["image_id"] == pin["image_id"]:
+                reasons = reasons[:1]  # the profile's own image: the other rules add nothing
             print(f"  {name}: " + ("eligible" if not reasons else "; ".join(reasons)))
         if not args.runtime:
             print(f"Migrate with: leptron migrate {args.package} --runtime TOOL_ID")
         return 0
     result = migrate.plan(root, args.package, args.runtime)
-    print(migrate.summary(result))
+    # Flushed now: the validation boot's own output follows on the same stream.
+    print(migrate.summary(result), flush=True)
     if args.dry_run:
         return 0
     confirm(args)
@@ -1655,3 +1658,10 @@ if __name__ == "__main__":
         sys.exit(f"leptron: {exc}")
     except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         sys.exit(f"leptron: {exc}")
+    except Exception as exc:
+        # lepton_runtime is imported only by the commands that need it; its
+        # refusals (a busy profile, damaged metadata) are messages, not crashes.
+        runtime_module = sys.modules.get("lepton_runtime")
+        if runtime_module and isinstance(exc, runtime_module.RuntimeError_):
+            sys.exit(f"leptron: {exc}")
+        raise

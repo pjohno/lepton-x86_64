@@ -619,9 +619,12 @@ Steam profile first. A migration:
    the base store or in an installed tool; there is room for a full backup
    copy plus 10 %; and the destination is eligible. Refused: the same image;
    adding or removing Google services; an older Android version or security
-   patch; a different signing (`release-keys` / `test-keys`); and an image
-   reporting the same Android build fingerprint as the current one, since
-   Android would not run its update path. Every reason is listed.
+   patch; an older Lepton build of the same Android (its build stamp, such
+   as `20261203.195102`, is earlier: to go back, restore the backup instead);
+   a different signing (`release-keys` / `test-keys`); losing the ARM64
+   translator, or moving from NDK translation to another (not yet proven);
+   and an image reporting the same Android build fingerprint as the current
+   one, since Android would not run its update path. Every reason is listed.
 2. under the profile's lock: stores the base, copies the whole profile to
    `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`), and marks the
    profile `migrating`, pinned to the new image on its own base.

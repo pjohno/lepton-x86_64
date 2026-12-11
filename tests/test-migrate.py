@@ -198,6 +198,16 @@ class EligibilityTests(MigrateCase):
             reasons = migrate.eligibility(dict(source, translator=old), dict(destination, translator=new))
             self.assertEqual(len(reasons), 1, reasons)
             self.assertIn(reason, reasons[0])
+        # Lepton build stamps: never back to an older build; other forms are not compared.
+        stamp = "Linux-PC/aosp_lepton_x86_64/lepton_x86_64:14/AP2A/eng.lepton.%s:user/test-keys"
+        older, newer = stamp % "20261203.195102", stamp % "20261210.225933"
+        self.assertEqual(migrate.eligibility(dict(source, android_fingerprint=older),
+                                             dict(destination, android_fingerprint=newer)), [])
+        reasons = migrate.eligibility(dict(source, android_fingerprint=newer),
+                                      dict(destination, android_fingerprint=older))
+        self.assertEqual(len(reasons), 1, reasons)
+        self.assertIn("older build", reasons[0])
+        self.assertIsNone(migrate.build_stamp("Linux-PC/aosp/lepton:14/AP2A/eng.lepton.2:user/test-keys"))
         self.refused("missing_tool", "No installed Lepton tool")
 
     def test_running_profile_space_and_missing_base_are_refused(self):
@@ -228,6 +238,16 @@ class EligibilityTests(MigrateCase):
         self.assertIn("nothing to migrate", refused.stderr)
         self.assertIn("No backups.", self.leptron("profiles", "backups").stdout)
         self.assertIn("nothing to recover", self.leptron("profiles", "recover", PACKAGE).stdout)
+        # A profile in use is refused with a message, not a traceback.
+        data = runtime.read_profile(self.target)
+        runtime.write_profile(self.target, dict(data, state="migrating",
+                                                operation=dict(kind="migrate", token="t", pid=2 ** 22 + 1)))
+        with runtime.profile_lock(self.target):
+            busy = self.leptron("profiles", "recover", PACKAGE, check=False)
+        self.assertEqual(busy.returncode, 1, busy.stdout + busy.stderr)
+        self.assertIn("leptron:", busy.stderr)
+        self.assertIn("in use", busy.stderr)
+        self.assertNotIn("Traceback", busy.stderr)
 
 
 if __name__ == "__main__":
