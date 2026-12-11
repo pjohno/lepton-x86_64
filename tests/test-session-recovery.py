@@ -18,6 +18,7 @@ from unittest.mock import Mock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'compat_tool/tools'))
 import lepton_session_recovery as recovery
+recovery._other_users_unpatched=recovery.other_users  # setUp patches other_users out
 import android_profiles as profiles
 
 
@@ -72,6 +73,21 @@ class RecoveryTests(unittest.TestCase):
             self.assertIn('Metrolist',str(error.exception))
             self.assertIn('leptron containers stop lepton-steamlaunch-123',str(error.exception))
             self.assertIn('Leptron: Manage Games',str(error.exception));stop.assert_not_called()
+
+    def test_profile_used_by_another_container_names_only_that_container(self):
+        # leptron run (context 4084590530) while a Steam launch (AppID 3000000001) of the same profile runs.
+        rows=[dict(name='lepton-steamlaunch-3000000001',data='/profile')]
+        snapshot=dict(self.snapshot,name='lepton-steamlaunch-4084590530',kind='absent')
+        argv=['lepton_session_recovery.py','--name','lepton-steamlaunch-4084590530','--data','/profile','--check']
+        stderr=io.StringIO()
+        with patch.object(recovery,'other_users',recovery.__dict__['_other_users_unpatched']), \
+                patch.object(recovery,'probe',return_value=snapshot), \
+                patch.object(recovery.containers,'inventory',return_value=rows), \
+                patch.object(sys,'argv',argv), contextlib.redirect_stderr(stderr):
+            self.assertEqual(recovery.main(),1)
+        text=stderr.getvalue()
+        self.assertIn('leptron containers stop lepton-steamlaunch-3000000001',text)
+        self.assertNotIn('4084590530',text)
 
     def test_exited_container_requires_no_confirmation_or_stop(self):
         with patch.object(recovery.containers,'stop') as stop:

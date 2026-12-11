@@ -180,7 +180,9 @@ def main():
         return 2
     except (OSError,ValueError,subprocess.TimeoutExpired,KeyboardInterrupt) as exc:
         text=str(exc) or 'Recovery cancelled'
-        if 'leptron containers stop '+shlex.quote(args.name) not in text:
+        # Guidance for this launch's own container, unless the message already
+        # names the container to stop (another entry point's, for example).
+        if 'leptron containers stop ' not in text:
             text+='\n\n'+guidance(args.name,application)
         print(text,file=sys.stderr);write_message(text)
         return 1
