@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Shared standalone runtime policy; app data is never modified here."""
+import os
 import sys
 from pathlib import Path
 import android_library as lib
@@ -45,16 +46,60 @@ def saved(root, package, config):
     return None
 
 
-def select(root, package, config, tool_id=None, tool=None, remember=False):
+def pinned(profile, preferred=()):
+    """(entry, None) for the installed tool that can run PROFILE's data,
+    (None, None) when the profile has none yet, (None, message) when no
+    installed tool can run it. Uses the runtime pin in profile.json, or the
+    legacy fingerprint of an older profile."""
+    try:
+        import lepton_runtime
+    except ImportError:
+        # A menu launcher copied by an older manager: the launcher's own
+        # profile check still refuses a runtime that does not match.
+        return None, None
+    result = lepton_runtime.profile_runtime(profile, preferred)
+    if result['status'] == 'new':
+        return None, None
+    if result['status'] != 'found':
+        return None, result['message']
+    order = {}
+    for path in [result['tool']] + result['matches']:
+        order.setdefault(os.path.realpath(path), len(order))
+    valid = [entry for entry in lepton_steam.manage_module().valid_installs(read_only=True)
+             if os.path.realpath(entry['dir']) in order]
+    if valid:
+        return min(valid, key=lambda entry: order[os.path.realpath(entry['dir'])]), None
+    return None, ('The installed tool with the runtime of this profile (' + result['tool'] +
+                  ') is not a valid Lepton install. Reinstall it; app data is kept.')
+
+
+def select(root, package, config, tool_id=None, tool=None, remember=False, profile=None):
     """Pick the runtime for run/apply.
 
-    --tool-id/--tool apply to this launch only. Otherwise the app's assigned
-    tool is used, then the global default. When neither is set, or the one set
-    is no longer installed, the user picks a tool; with remember=True and more
+    A profile that already holds Android data runs on the runtime it is
+    pinned to (profile.json, or the legacy fingerprint): the installed tool
+    with that image, preferring the app's assigned tool and then the global
+    default when several match. --tool-id/--tool apply to this launch only
+    and must have that runtime. Otherwise the app's assigned tool is used,
+    then the global default. When neither is set, or the one set is no
+    longer installed, the user picks a tool; with remember=True and more
     than one tool installed, that pick becomes the app's assigned tool.
     """
     if tool_id and tool:
         raise ValueError('Choose only one of --tool-id and --tool')
+    if profile is not None and not tool_id and not tool:
+        preferred = []
+        for candidate in ((saved(root, package, config) or {}).get('tool_id'), global_tool()):
+            if candidate:
+                try:
+                    preferred.append(resolve_id(candidate)['dir'])
+                except ValueError:
+                    pass
+        entry, problem = pinned(profile, [os.path.realpath(path) for path in preferred])
+        if problem:
+            raise ValueError(problem)
+        if entry:
+            return entry, 'profile'
     if tool:
         candidate = Path(tool).expanduser()
         if candidate.is_dir():

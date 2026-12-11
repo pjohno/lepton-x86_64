@@ -321,6 +321,63 @@ def tools_for(image_id=None, base_id=None, legacy=None, log=None):
     return found
 
 
+
+def profile_runtime(profile, preferred=(), log=None):
+    """Which installed tool can run PROFILE's existing Android data.
+
+    Returns {"status", "tool", "message", "pin"}: status "new" (no Android
+    data yet, any tool may create it), "found" (tool is the install folder of
+    a tool whose image matches the profile's pin, or whose legacy fingerprint
+    matches an unpinned profile), "missing" (no installed tool matches) or
+    "damaged" (profile.json cannot be read). PREFERRED install folders win
+    among matching tools, then a tool with the pinned base, so a choice is
+    deterministic. Never changes anything."""
+    profile = Path(profile)
+    baked = profile / "baked"
+    if not baked.is_dir() or baked.is_symlink():
+        return dict(status="new", tool=None, message=None, pin=None)
+    try:
+        data = read_profile(profile)
+    except RuntimeError_ as exc:
+        return dict(status="damaged", tool=None, message=str(exc), pin=None)
+    legacy_path = baked / FINGERPRINT
+    legacy = ""
+    with contextlib.suppress(OSError):
+        if legacy_path.is_file() and not legacy_path.is_symlink():
+            legacy = legacy_path.read_text().strip()
+    if data:
+        pin = data["runtime"]
+        candidates = tools_for(image_id=pin["image_id"], log=log)
+        hint = (data.get("tool_hint") or {})
+        creator = hint.get("display_name") or hint.get("tool_id") or "the tool that created it"
+        manifest = pin.get("android_fingerprint")
+        wanted = f"image {pin['image_id'][:12]}" + (f" (Android {manifest})" if manifest else "")
+    elif legacy:
+        pin = dict(legacy_fingerprint=legacy)
+        candidates = tools_for(legacy=legacy, log=log)
+        creator = "the tool that created it"
+        wanted = f"runtime fingerprint {legacy[:12]}"
+    else:
+        return dict(status="new", tool=None, message=None, pin=None)
+    if not candidates:
+        return dict(status="missing", tool=None, pin=pin,
+                    message=(f"The Android data of this game needs {wanted}, made by {creator}, and no installed "
+                             "Lepton tool has it. Reinstall that tool (leptron tools list shows what is installed). "
+                             "The data is kept."))
+    order = [str(Path(path)) for path in preferred if path]
+
+    def rank(entry):
+        path = entry["path"]
+        position = order.index(path) if path in order else len(order)
+        same_base = entry["identity"]["base_id"] == pin.get("base_id", entry["identity"]["base_id"])
+        return (not same_base, position, path)
+
+    chosen = sorted(candidates, key=rank)[0]
+    return dict(status="found", tool=chosen["path"], tool_id=chosen["tool_id"],
+                display_name=chosen["display_name"], message=None, pin=pin,
+                matches=[entry["path"] for entry in candidates])
+
+
 # ---------------------------------------------------------------- base store
 
 def base_store(library_root=None):
@@ -708,6 +765,9 @@ def main(argv=None):
     p.add_argument("--library-root")
     p = sub.add_parser("show")
     p.add_argument("profile")
+    p = sub.add_parser("resolve", help="the installed tool that can run a profile's data")
+    p.add_argument("profile")
+    p.add_argument("--prefer", action="append", default=[])
     args = parser.parse_args(argv)
     log = lambda message: print(message, file=sys.stderr)  # noqa: E731
     try:
@@ -732,6 +792,10 @@ def main(argv=None):
             print(store_base(args.compat_tool, args.library_root, log=log))
         elif args.command == "show":
             print(json.dumps(read_profile(args.profile), indent=2, sort_keys=True))
+        elif args.command == "resolve":
+            result = profile_runtime(args.profile, args.prefer, log=log)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0 if result["status"] in ("new", "found") else 4
     except RuntimeError_ as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

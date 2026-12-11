@@ -453,6 +453,80 @@ ambiguous profiles, links and other files in it are kept. The shader cache
 (`~/.cache/lepton-shadercache/PACKAGE`) is shared by every `leptron run`
 profile of a package, so it is deleted only with the last of them.
 
+### Runtime identity and `profile.json` (v0.5.0)
+
+A profile's Android data belongs to one Android image and one sysbake (the
+base its overlay sits on). `lepton_runtime.py` identifies both by content:
+
+- **image ID**: the digest of `compat_tool/images/rootfs` (names, types,
+  modes, link targets and file contents, the same tree digest bundle
+  validation uses). Tool name, version, host-side scripts and
+  `rootfs_overlay` are not part of it, so the same image in two releases has
+  the same ID, and any change Android could see gives a different one.
+- **base ID**: the digest of `compat_tool/sysbake` and `sysbake.xattrs`.
+
+Both are cached in `~/.cache/lepton/runtime-identity/`, keyed by the tool's
+folders and validated by a stat stamp of every file (size, mtime, inode,
+mode), so a routine launch reads metadata only; a changed file is hashed
+again. The old four-file fingerprint (`lepton-runtime-fingerprint`) is still
+written and checked, so earlier releases recognise their profiles.
+
+Each profile records its pin in `baked/profile.json`: schema, profile ID,
+package and library, the image and base IDs, the legacy fingerprint, the
+Android build fingerprint, SDK, security patch, build tags, GApps and
+translator, a state (`ready`, or an operation in progress), and a short
+history. A profile without one (made by v0.4.x) is adopted on its first
+launch with a matching runtime. A launch is refused, and nothing is mounted
+or changed, when `profile.json` is damaged or from a newer Lepton, when the
+profile is in the middle of an operation, or when the image differs. When
+only the base differs, the launch uses the profile's own base, kept in the
+base store (`ROOT/.lepton/bases/<base ID>` for library profiles, otherwise
+`~/.local/share/lepton/bases`), if it is there. A different tool selected in
+Steam therefore never discards or recreates a game's data.
+
+Every launch and every management operation on a profile takes an exclusive
+lock on its folder (`flock`), held until the container exits, whichever
+route the profile was reached by. A second launch, or a reset or removal
+of a running profile, is refused with a message; nothing is changed. `leptron profiles list` and `info` show the profile ID and pin.
+
+### One profile for Steam, the menu and `leptron run`: the Leptron tool
+
+Versioned tools decide the runtime from what Steam has selected. The
+**Leptron** compatibility tool (Steam tool ID `lepton_leptron`) is installed
+once and decides from the game's data instead:
+
+```sh
+leptron dispatcher install      # into Steam's compatibilitytools.d/Leptron; restart Steam
+leptron dispatcher status
+leptron shortcuts set-tool APPID --tool-id lepton_leptron   # switch a library shortcut (Steam closed)
+leptron dispatcher explain PACKAGE [--steam-profile DIR]   # what a launch would choose
+leptron dispatcher remove       # games keep their data
+```
+
+On each launch it:
+
+1. chooses the profile. For an Android Library game, that is
+   `ROOT/compatdata/PACKAGE`, the same one `leptron run` and the menu use. A
+   Steam profile (`compatdata/<AppID>`) that already holds data is still
+   used while the library's has none, with a notice. When both hold data,
+   the launch stops: it never chooses between two copies of a game's data.
+   Other games (Google Play, Add Google game, anything outside the library)
+   keep their Steam profile.
+2. chooses the runtime. A profile with data runs on an installed tool whose
+   image ID matches its pin (or, for an older profile, its legacy
+   fingerprint), preferring one with the same base, then the game's
+   assigned tool, then the standalone default. If none is installed, the
+   launch stops and names the tool that made the data. A new profile uses
+   the game's assigned tool, then `leptron tools standalone-default`, then
+   the default management tool.
+3. starts that tool's normal entry point.
+
+The folder holds its own copy of the dispatcher and identity code, so
+removing or replacing any versioned tool never breaks it; `leptron
+dispatcher install` refreshes it. `leptron run` and `apply` choose the
+runtime the same way: an existing profile follows its pin. A `--tool-id` or
+`--tool` with another image is refused by the launch's profile check.
+
 ### Operations
 
 | Command | Deletes | Keeps |

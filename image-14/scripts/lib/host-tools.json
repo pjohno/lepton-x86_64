@@ -29,6 +29,7 @@
   "lepton_clean_slate.py": "0644",
   "lepton_customize_inject.py": "0644",
   "lepton_customize_package.py": "0644",
+  "lepton_dispatch.py": "0644",
   "lepton_games.py": "0644",
   "lepton_lifecycle.py": "0644",
   "lepton_menu.py": "0644",
