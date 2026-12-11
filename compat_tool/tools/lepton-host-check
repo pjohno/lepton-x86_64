@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Check that this computer can run Lepton x86_64 games from Steam. Read-only:
+# Check that this computer can run Lepton x86_64 games (Steam optional). Read-only:
 # it never installs packages, loads kernel modules or changes settings.
 #   lepton-host-check            report; exit 1 if anything required is missing
 # Used by the bundle installer and install-local.sh; also useful on its own.
@@ -60,22 +60,24 @@ else
     need 'Neither zenity nor kdialog is installed: the Lepton menu entries need one of them'
 fi
 
-# Steam: the native package/installer (~/.steam/root, usually the same folder
-# as ~/.local/share/Steam), found by the same resolver the installer uses.
+# Steam is optional: installing, leptron run, the desktop menu and the
+# management commands work without it. With the native Steam package
+# (~/.steam/root, usually the same folder as ~/.local/share/Steam, found by the
+# resolver the installer uses) the tool is also registered with Steam.
 # Flatpak Steam cannot start Podman containers on the host.
 manage="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/lepton-manage-installs"
 if have python3 && [[ -f "$manage" ]]; then
     if steam_dir="$(python3 "$manage" --steam-root 2>&1)"; then
         pass "Steam ($steam_dir)"
     else
-        need "${steam_dir#ERROR: }"
+        warn "Steam integration unavailable: ${steam_dir#ERROR: } Lepton installs and runs without it (leptron run, the desktop menu)."
     fi
 elif [[ -d "$HOME/.local/share/Steam" ]]; then
     pass "Steam ($HOME/.local/share/Steam)"
 elif [[ -d "$HOME/.var/app/com.valvesoftware.Steam" ]]; then
-    need 'Only Flatpak Steam was found; Lepton needs the native Steam package'
+    warn 'Only Flatpak Steam was found, which cannot start Lepton games; Lepton installs and runs without Steam'
 else
-    need 'Steam not found: install Steam and start it once'
+    warn 'Steam not found: Lepton installs and runs without it (leptron run, the desktop menu)'
 fi
 
 # Graphics: AMD is supported; Intel requires an Intel-enabled bundle.

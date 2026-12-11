@@ -144,6 +144,33 @@ class InstallProfiles(unittest.TestCase):
                 self.assertNotIn('[PASS] Gamescope', out)
                 self.assert_profile('local-desktop')
 
+    def test_install_without_steam_and_register_once_steam_is_there(self):
+        shutil.rmtree(self.home / '.local/share/Steam')
+        out = self.install()
+        self.assertIn('[WARN] Steam integration unavailable: Steam not found', out)
+        self.assertIn('Installing without Steam', out)
+        self.assertIn('Not registered with Steam', out)
+        self.assertIn('Next steps without Steam', out)
+        self.assertNotIn('add-to-steam', out)
+        self.assert_profile('local-desktop')
+        env = self.home / '.config/lepton-x86_64/lepton_test.env'
+        self.assertIn(f"LEPTON_X86_INSTALL_DIR={self.dest}", env.read_text())
+        self.assertFalse((self.home / '.local/share/Steam').exists(), 'no Steam folder is made up')
+        self.assertFalse((self.home / '.steam').exists())
+        listing = subprocess.run(['python3', str(self.dest / 'compat_tool/tools/lepton-manage-installs'), '--list'],
+                                 env=self.env, capture_output=True, text=True)
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertIn('lepton_test', listing.stdout)
+        # Steam's own folder needs Steam.
+        out = self.install('--replace', '--steam-compat', success=False)
+        self.assertIn('--steam-compat installs into Steam', out)
+        # Steam installed later: --replace registers the same install.
+        (self.home / '.local/share/Steam').mkdir(parents=True)
+        out = self.install('--replace')
+        self.assertIn('[PASS] Steam', out)
+        registration = self.home / '.local/share/Steam/compatibilitytools.d/lepton_test.vdf'
+        self.assertIn(str(self.dest / 'compat_tool'), registration.read_text())
+
     def test_steamos_gaming_and_desktop(self):
         self.steam_os()
         for session, desktop in (('x11', 'gamescope'), ('wayland', 'KDE')):
