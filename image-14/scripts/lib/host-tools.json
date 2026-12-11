@@ -34,6 +34,7 @@
   "lepton_import.py": "0644",
   "lepton_lifecycle.py": "0644",
   "lepton_menu.py": "0644",
+  "lepton_migrate.py": "0644",
   "lepton_retention.py": "0644",
   "lepton_runtime.py": "0644",
   "lepton_session_recovery.py": "0644",

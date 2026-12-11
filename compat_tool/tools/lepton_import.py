@@ -59,6 +59,12 @@ def in_namespace(argv):
         raise ValueError(f"{' '.join(argv[:2])} failed: {result.stderr.strip() or result.returncode}")
 
 
+def remove_in_namespace(path):
+    """Delete PATH and everything in it, including Android's read-only and
+    mode-000 folders (as lepton-manage-installs removes an install)."""
+    in_namespace(["sh", "-c", 'chmod -R u+rwX -- "$1" && rm -rf --one-file-system -- "$1"', "sh", str(path)])
+
+
 # ---------------------------------------------------------------- decisions
 
 def decisions(config):
@@ -288,7 +294,7 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
             raise ValueError(f"{target} got Android data meanwhile; nothing was changed.")
         stage = target / STAGE
         if os.path.lexists(stage):
-            in_namespace(["rm", "-rf", "--one-file-system", "--", str(stage)])
+            remove_in_namespace(stage)
         if result.get("backup"):
             backup = Path(result["backup"])
             backup.parent.mkdir(parents=True, exist_ok=True)
@@ -312,7 +318,7 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
             stage.rmdir()
         except BaseException:
             with contextlib.suppress(ValueError, OSError):
-                in_namespace(["rm", "-rf", "--one-file-system", "--", str(stage)])
+                remove_in_namespace(stage)
             raise
         record(root, package, config, {os.path.realpath(source): dict(
             status="imported", time=runtime.now(), into=str(target))})

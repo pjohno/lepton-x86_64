@@ -790,6 +790,98 @@ def plan_options(action):
                         help="With --yes: go ahead only if the plan's digest is still DIGEST")
 
 
+def confirm(args, question="Go ahead? [y/N] "):
+    if args.yes:
+        return
+    if not sys.stdin.isatty():
+        raise ValueError("Nothing was changed. Confirm with --yes.")
+    try:
+        answer = input(question)
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in {"y", "yes"}:
+        raise ValueError("Cancelled; nothing was changed.")
+
+
+def migrate_command(args):
+    """leptron migrate: see lepton_migrate.py."""
+    import lepton_migrate as migrate
+    import lepton_runtime
+    root = lib.library()
+    if root is None:
+        raise ValueError("No Android Library is configured")
+    if args.list or not args.runtime:
+        profile = migrate.profile_of(root, args.package)
+        try:
+            pin = lepton_runtime.profile_pin(profile)
+        except lepton_runtime.RuntimeError_ as exc:
+            raise ValueError(str(exc)) from None
+        if not pin or "image_id" not in pin:
+            raise ValueError(f"{profile} has no runtime pin yet; launch it once (or import it) first")
+        print(f"{args.package} uses image {pin['image_id'][:12]} (Android {pin.get('android_fingerprint')}).")
+        for tool, ident, reasons in migrate.candidates(pin):
+            name = lepton_runtime.tool_metadata(tool / "compat_tool")["tool_id"]
+            print(f"  {name}: " + ("eligible" if not reasons else "; ".join(reasons)))
+        if not args.runtime:
+            print(f"Migrate with: leptron migrate {args.package} --runtime TOOL_ID")
+        return 0
+    result = migrate.plan(root, args.package, args.runtime)
+    print(migrate.summary(result))
+    if args.dry_run:
+        return 0
+    confirm(args)
+    backup = migrate.carry_out(root, result)
+    print(f"{args.package} now runs on {result['destination_name']} (image {result['destination']['image_id'][:12]}). "
+          f"The previous profile is kept as backup {backup.parent.name}/{backup.name}: leptron profiles restore "
+          f"{backup.parent.name}/{backup.name} brings it back; leptron profiles discard-backup deletes it.")
+    return 0
+
+
+def backup_command(args):
+    import lepton_migrate as migrate
+    root = lib.library()
+    if root is None:
+        raise ValueError("No Android Library is configured")
+    if args.action == "backups":
+        found = migrate.backups(root, args.package)
+        if args.json:
+            print(json.dumps(found, indent=4))
+        elif not found:
+            print("No backups.")
+        for item in [] if args.json else found:
+            size = lepton_profiles_size(item["path"])
+            image = ((item.get("runtime") or {}).get("image_id") or "")[:12]
+            print(f"{item['id']}  {item.get('reason', '')}, {str(item.get('time', ''))[:16]}, {size}"
+                  + (f", image {image}" if image else ""))
+        return 0
+    if args.action == "recover":
+        print(migrate.recover(root, args.package))
+        return 0
+    item = migrate.find_backup(root, args.backup)
+    if args.action == "restore":
+        print(f"Restore {item['id']} ({item.get('reason', '')}, {item.get('time', '')}) as the profile of "
+              f"{item['package']}. Everything played since then is not lost: the current profile becomes a backup.")
+        if args.dry_run:
+            return 0
+        confirm(args)
+        current = migrate.restore(root, args.backup)
+        print(f"Restored. The previous profile is kept as backup {current.parent.name}/{current.name}.")
+        return 0
+    print(f"Delete backup {item['id']} ({item.get('reason', '')}, {item.get('time', '')}, "
+          f"{lepton_profiles_size(item['path'])}). This cannot be undone.")
+    if args.dry_run:
+        return 0
+    confirm(args)
+    migrate.discard(root, args.backup)
+    print("Deleted.")
+    return 0
+
+
+def lepton_profiles_size(path):
+    import android_profiles as profiles
+    return profiles.human(profiles.disk_usage(path)[0])
+
+
 def import_command(args):
     """leptron profiles import: see lepton_import.py."""
     import lepton_import
@@ -828,6 +920,8 @@ def profiles_command(args):
     import android_profiles as profiles
     if args.action == "import":
         return import_command(args)
+    if args.action in {"backups", "restore", "discard-backup", "recover"}:
+        return backup_command(args)
     if args.action in {"list", "info"}:
         env = profiles.Environment(sizes=not getattr(args, "no_sizes", False))
         found, stale = profiles.discover(env)
@@ -1012,7 +1106,7 @@ CATEGORIES={
  'Game management':('install','list','info','run','update','apply','reset','uninstall','reinstall','discard','recover','restore-apk'),
  'Steam integration':('add-to-steam','remove-from-steam','shortcuts','dispatcher'),
  'Application menu integration':('add-to-menu','remove-from-menu'),
- 'App data and advanced Android profile management':('retained','profiles'),
+ 'App data and advanced Android profile management':('retained','profiles','migrate'),
  'Library and storage management':('init','status','forget','library','containers'),
  'Compatibility tool management':('tools',),
  'Configuration and diagnostics':('config','inspect','version')}
@@ -1248,6 +1342,23 @@ def make_parser():
     action.add_argument("--dry-run", action="store_true", help="Show what would be done; change nothing")
     action.add_argument("--yes", action="store_true", help="Go ahead without asking")
     action.add_argument("--json", action="store_true", help="Print the plan as JSON")
+    action = actions.add_parser("backups", help="Backups made by migrate, import and restore")
+    action.add_argument("package", nargs="?")
+    action.add_argument("--json", action="store_true")
+    for name, text in (("restore", "Make a backup the game's profile again; the current profile becomes a backup"),
+                       ("discard-backup", "Delete a backup")):
+        action = actions.add_parser(name, help=text)
+        action.add_argument("backup", help="Backup ID from profiles backups")
+        action.add_argument("--dry-run", action="store_true")
+        action.add_argument("--yes", action="store_true")
+    actions.add_parser("recover", help="Undo an interrupted migration (puts its backup back)").add_argument("package")
+    migrate = commands.add_parser("migrate", help="Move a game's Android data to another Android image; a backup "
+                                                  "is kept")
+    migrate.add_argument("package")
+    migrate.add_argument("--runtime", metavar="TOOL", help="Installed tool ID or folder with the new image")
+    migrate.add_argument("--list", action="store_true", help="Show every installed tool and whether it is eligible")
+    migrate.add_argument("--dry-run", action="store_true", help="Check and show the plan; change nothing")
+    migrate.add_argument("--yes", action="store_true", help="Go ahead without asking")
     group = commands.add_parser("library", help="Reset or remove the Android Library itself")
     actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
     for name, text in {"reset": "Uninstall every app with its profiles and shortcuts; the empty library stays",
@@ -1295,6 +1406,8 @@ def main(argv=None):
         return resources.clean(args.dry_run, args.yes)
     if cmd == "dispatcher":
         return dispatcher_command(args)
+    if cmd == "migrate":
+        return migrate_command(args)
     if cmd == "shortcuts":
         import lepton_tool_health as health
         if args.action == "list":

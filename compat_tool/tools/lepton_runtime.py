@@ -881,7 +881,11 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
         return dict(status="refused", reason="fingerprint", stored=stored,
                     message="The profile's runtime fingerprint does not match this tool")
     pin = data["runtime"]
-    if data["state"] != "ready":
+    operation = data.get("operation") if isinstance(data.get("operation"), dict) else {}
+    # leptron migrate's validation boot is the one launch a migrating profile allows.
+    migration_boot = data["state"] == "migrating" and operation.get("token") and \
+        os.environ.get("LEPTON_MIGRATION") == operation["token"]
+    if data["state"] != "ready" and not migration_boot:
         return dict(status="refused", reason="state", state=data["state"],
                     message=f"The profile is marked '{data['state']}' (an interrupted migration, import or "
                             "restore). Run: leptron profiles recover. Nothing was changed.")

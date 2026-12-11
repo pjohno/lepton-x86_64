@@ -592,6 +592,51 @@ leptron profiles import PACKAGE --from steam --replace-existing   # the library'
 - Steam shortcuts and artwork are not touched. To launch the imported
   profile from Steam, switch the shortcut to the Leptron tool.
 
+### Moving a game to another Android image: `leptron migrate`
+
+A game's data never moves to another Android image by itself. To move it:
+
+```sh
+leptron migrate PACKAGE --list               # installed tools, and why each is or is not eligible
+leptron migrate PACKAGE --runtime TOOL --dry-run
+leptron migrate PACKAGE --runtime TOOL       # asks first; --yes for scripts
+leptron profiles backups [PACKAGE]
+leptron profiles restore BACKUP_ID           # the current profile becomes a backup
+leptron profiles discard-backup BACKUP_ID
+leptron profiles recover PACKAGE             # undo an interrupted migration
+```
+
+Only the library's profile (`ROOT/compatdata/PACKAGE`) is migrated; import a
+Steam profile first. A migration:
+
+1. checks, changing nothing: the profile has data, is not running and is not
+   in the middle of another operation; its runtime is known (an older profile
+   is adopted through the installed tool with its fingerprint); its base is in
+   the base store or in an installed tool; there is room for a full backup
+   copy plus 10 %; and the destination is eligible. Refused: the same image;
+   adding or removing Google services; an older Android version or security
+   patch; a different signing (`release-keys` / `test-keys`); and an image
+   reporting the same Android build fingerprint as the current one, since
+   Android would not run its update path. Every reason is listed.
+2. under the profile's lock: stores the base, copies the whole profile to
+   `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`), and marks the
+   profile `migrating`, pinned to the new image on its own base.
+3. starts Android once on the new image through the destination tool, in
+   `leptron apply`'s mode: no game is started; Android boots, runs its update
+   path, and the library's package is reconciled and verified; then it shuts
+   down. Only this start may use the `migrating` profile (a one-time token).
+4. on success marks the profile `ready` and keeps the backup. If Android does
+   not finish, or the command is interrupted, the backup is put back and the
+   profile is exactly as it was.
+
+If the machine stops during step 3, every launch refuses the profile and
+says to run `leptron profiles recover PACKAGE`, which puts the backup back.
+`leptron profiles restore` brings back any backup later; whatever was played
+since is not lost, because the profile it replaces becomes a backup too.
+
+Not checked automatically in this release: Google accounts and GMS state, and
+keystore upgrade errors in the log. Google-services migration is not offered.
+
 ### Operations
 
 | Command | Deletes | Keeps |
