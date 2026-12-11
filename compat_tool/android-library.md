@@ -524,10 +524,10 @@ On each launch it:
 2. chooses the runtime. A profile with data runs on an installed tool whose
    image ID matches its pin (or, for an older profile, its legacy
    fingerprint), preferring one with the same base, then the game's
-   assigned tool, then the standalone default. If none is installed, the
-   launch stops and names the tool that made the data. A new profile uses
-   the game's assigned tool, then `leptron tools standalone-default`, then
-   the default management tool.
+   assigned tool. If none is installed, the launch stops and names the tool
+   that made the data. A new profile uses the game's assigned tool; a game
+   without one (installed before v0.5.0, or added to Steam by hand) uses the
+   default management tool, the newest base tool.
 3. starts that tool's normal entry point.
 
 The folder holds its own copy of the dispatcher and identity code, so
@@ -1052,13 +1052,12 @@ unavailable for automatic recovery and protected from ordinary cleanup.
 After a new install in a terminal, `leptron install` offers the rest of the
 setup, one question at a time. Each answer can be no:
 
-1. **Lepton compatibility tool.** The default tool is offered with its tool ID (the
-   app's assigned tool, else the standalone default, else the default
-   management tool). Declining lists the installed tools to choose from.
-   The choice is stored as the app's runtime (`leptron config PACKAGE tool
-   set`), so `leptron run`, the menu entry and a new Steam profile through the
-   dispatcher all start on it. App data that already exists keeps the
-   runtime it was made with.
+1. **Lepton compatibility tool.** Every new game gets one; there is no default
+   tool. With one tool installed it is used. Otherwise the guide lists every
+   installed tool and you choose by number. The choice is stored as the
+   game's tool (`leptron config PACKAGE tool set`), so `leptron run`, the
+   menu entry and a new Steam profile through the dispatcher all start on
+   it. App data that already exists keeps the tool it was made with.
 2. **Steam shortcut,** only when Steam is installed and usable. The shortcut
    runs through the stable Leptron dispatcher (`lepton_leptron`), installed
    if it is missing. Steam must be closed: the guide waits for you to exit it,
@@ -1069,20 +1068,27 @@ setup, one question at a time. Each answer can be no:
 The shortcut name is the app's name from the APK. When the APK has none, the
 guide asks once and stores the answer as the app's name for every shortcut.
 
-Without a terminal nothing is asked. Each step runs only if its option is
-given, so scripts and Install Game behave as before:
+Without a terminal nothing is asked. The game still gets its tool: the only
+one installed, or the one `--runtime` names. With several tools installed and
+no `--runtime`, `leptron install` refuses and installs nothing. Install Game
+asks for the tool in a window before installing. The other steps run only if
+their option is given:
 
 ```bash
-leptron install game.apk --runtime default --steam-shortcut --menu-shortcut --launch no
+leptron install game.apk --runtime lepton_x86_64_v0_5_0 --steam-shortcut --menu-shortcut --launch no
 leptron install game.apk --runtime lepton_x86_64_v0_5_0 --no-steam-shortcut --name "My Game"
-leptron install game.apk --no-guide      # in a terminal: ask nothing
+leptron install game.apk --no-guide --runtime TOOL_ID   # in a terminal: ask nothing
 ```
 
 `--userdata DIR` chooses the Steam account when there are several. After an
 update or a repeated install, too, only the steps named by options run:
 launchers you removed stay removed.
 
-The guide never changes an existing runtime assignment (a different `--runtime`
+A game that runs without a tool (installed before v0.5.0) gets one on its
+first `leptron run`: the only tool installed, or the one you choose in a
+terminal; it is then recorded.
+
+The guide never changes an existing tool assignment (a different `--runtime`
 is ignored, with a note) and never duplicates a shortcut. An existing Steam
 shortcut or menu entry is reported and kept as it is. The steps reuse the
 individual commands, each of which still works on its own. A step that fails

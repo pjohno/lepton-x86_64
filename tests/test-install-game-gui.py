@@ -100,7 +100,7 @@ class InstallGameTests(unittest.TestCase):
         for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_steam.py", "lepton-manage-installs",
                      "lepton-steam-account.sh", "lepton-add-game-gui", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py",
                      "lepton_retention.py", "leptron_completion.py", "lepton-desktop-launch", "lepton_runtime.py",
-                     "lepton_bundle_lib.py"):
+                     "lepton_bundle_lib.py", "lepton_guided_install.py"):
             shutil.copy2(TOOLS / name, self.tools / name)
         shutil.copy2(TOOLS / "lepton-add-game", self.tools / "lepton-add-game.real")
         library_tests.script(self.tools / "lepton-add-game", SHIM)
@@ -240,6 +240,36 @@ class InstallGameTests(unittest.TestCase):
         self.assertEqual(self.shortcuts(self.users[0]),shortcut)
         self.assertEqual(desktop.read_bytes(),before)
         self.assertEqual(lib.load_candidate(self.library/PACKAGE,lib.load_app(self.library,PACKAGE)[1])['config']['version_code'],2)
+
+    def second_tool(self, tool_id="lepton_second"):
+        other = self.base / "tool2"
+        shutil.copytree(self.install_root, other, symlinks=True)
+        (other / "BUNDLE.json").write_text(json.dumps({"tool_id": tool_id, "gapps": False, "ndk": False, "widevine": False}))
+        (self.steam / "compatibilitytools.d" / f"{tool_id}.vdf").write_text(
+            f'"compatibilitytools" {{ "compat_tools" {{ "{tool_id}" {{ "install_path" "{other}/compat_tool" }} }} }}')
+        return tool_id
+
+    def test_with_several_tools_the_game_tool_is_chosen_before_installing(self):
+        second = self.second_tool()
+        download = self.apk("Example Game.apk")
+        # Cancelling the tool choice installs nothing.
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)},
+                                   {"kind": "list", "match": "Android Library folder", "output": "default"},
+                                   {"kind": "list", "match": "for this game", "rc": 1}]), 0)
+        self.assertIn("No Lepton compatibility tool was chosen", self.text("info"))
+        self.assertFalse(self.library_apk().exists())
+        chooser = next(d for d in self.dialogs if d["kind"] == "list" and "for this game" in "\n".join(d["args"]))["args"]
+        self.assertIn(TOOL_ID, chooser)
+        self.assertIn(second, chooser)
+        # Chosen: the game keeps it, and its Steam shortcut uses it.
+        self.assertEqual(self.gui([{"kind": "file", "output": str(download)},
+                                   {"kind": "list", "match": "for this game", "output": second},
+                                   {"kind": "entry", "output": "My Game"}, question("Steam is closed")]), 0,
+                         self.text("error"))
+        self.assertEqual(lib.load_app(self.library, PACKAGE)[1]["standalone_tool"]["tool_id"], second)
+        self.assertIn(f'"{second}"', (self.steam / "config/config.vdf").read_text())
+        self.assertEqual(sum(d["kind"] == "list" and "compatibility tool" in "\n".join(d["args"])
+                             for d in self.dialogs), 1, "asked once, not again for Steam")
 
     def test_first_install_creates_the_default_library_and_a_library_shortcut(self):
         download = self.apk("Example Game.apk")

@@ -412,23 +412,20 @@ decided. It shows the real paths it will use:
    skipped and the tool goes in the local user folder.
    If this tool is already installed, the installer offers to update it where
    it is, keeping its location, Steam shortcuts and game data.
-2. **The default for new applications.**
-   - The first Lepton compatibility tool you install becomes the default.
-   - When you install another one, you are asked whether new applications
-     should use it.
-   - Changing the default never moves applications you already have: each
-     keeps the tool its data was made with (its pinned runtime).
-   - Change it later with `leptron tools standalone-default TOOL_ID`.
-3. **The Leptron dispatcher,** if Steam is set up and the dispatcher is missing
+2. **The Leptron dispatcher,** if Steam is set up and the dispatcher is missing
    or older. It is one Steam compatibility tool, **Leptron**, that starts each
    game on the Lepton compatibility tool its data needs. It always lives in its
    own folder in Steam's compatibility tools folder, wherever the tool itself
    went, and installing it again updates that one copy.
 
+There is no default tool. Each game is given its Lepton compatibility tool
+when you install the game: the only one installed, or the one you choose
+(`leptron install` asks; Install Game shows a list). A game keeps that tool,
+so installing another tool never changes what your games run on.
+
 At the end the installer shows a summary:
 - the tool ID, version, directory and Android build (user or userdebug);
 - the ARM64 translator and the optional parts (Google Play services, Widevine);
-- whether the tool is the default for new applications;
 - its Steam registration, and whether Steam needs restarting to show it;
 - the commands to install and run applications.
 
@@ -437,14 +434,12 @@ The same choices as options:
 | Question | Options |
 |---|---|
 | Location | `--local`, `--steam-compat` (also `--replace`, `--into`, `--new`, which keep or decide the location) |
-| Default for new applications | `--make-default`, `--keep-default` |
 | Leptron dispatcher | `--dispatcher`, `--no-dispatcher` |
 | Everything | `--non-interactive`: ask nothing |
 
 Nothing is asked without a terminal. A script that names no option behaves
 as before:
 - a new tool goes to the local user folder;
-- the default for new applications is left as it is;
 - the dispatcher is not touched.
 
 ## Installing into Steam's compatibility-tool folder (optional)

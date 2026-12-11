@@ -1,16 +1,19 @@
 # SPDX-License-Identifier: MIT
-"""Guided setup after leptron install: runtime, Steam shortcut, menu entry, launch.
+"""Guided setup after leptron install: the game's tool, Steam shortcut, menu entry, launch.
 
 Runs once the APK is safely in the Android Library. Every step reuses the
 command that already does that job (leptron config tool set, add-to-steam,
 shortcuts set-tool, add-to-menu, run), so a step here behaves exactly as the
 same step typed by hand.
 
-After a new install in a terminal each step is offered as a question.
-Without a terminal, and after an update or a repeated install, nothing is
-asked: a step runs only when its option says so (--runtime, --steam-shortcut,
---menu-shortcut, --launch), and is otherwise left alone, as before guided
-install existed; launchers the user removed stay removed.
+A new game always gets its Lepton compatibility tool: the only one
+installed, else the one the user picks from every installed tool (there is
+no default), or --runtime; leptron install refuses, before installing, a new
+game without a terminal when several tools are installed and --runtime names
+none. After a new install in a terminal the other steps are offered as
+questions. Without a terminal, and after an update or a repeated install,
+they run only when their option says so (--steam-shortcut, --menu-shortcut,
+--launch); launchers the user removed stay removed.
 
 A step that fails is reported with the command that retries it; the install
 itself is never undone. An update or reinstall keeps the app's runtime and
@@ -37,11 +40,12 @@ def requested(args):
                for name in ("runtime", "steam_shortcut", "menu_shortcut", "launch", "shortcut_name"))
 
 
-def wanted(args, interactive):
-    """Whether the guided steps run after this install at all."""
-    if getattr(args, "dry_run", False) or getattr(args, "no_guide", False):
+def wanted(args, interactive, new=False):
+    """Whether the guided steps run after this install at all. A new game
+    always gets its tool; the other steps need a terminal or an option."""
+    if getattr(args, "dry_run", False):
         return False
-    return interactive or requested(args)
+    return new or interactive or requested(args)
 
 
 def terminal():
@@ -106,7 +110,7 @@ class Guide:
         self.name = None
         self.tool_id = None
         self.appid = None
-        self.no_runtime = False  # no Lepton compatibility tool installed: nothing can launch
+        self.no_runtime = False  # the game has no Lepton compatibility tool: nothing can launch
 
     # Plumbing ------------------------------------------------------------
 
@@ -145,18 +149,21 @@ class Guide:
     def installs(self):
         return lepton_steam.manage_module().valid_installs(read_only=True)
 
-    def default_tool(self, entries):
-        import lepton_dispatch
-        by_dir = {os.path.realpath(e["dir"]): e for e in entries}
-        for path in lepton_dispatch.preferred_tools(self.package, self.root):
-            entry = by_dir.get(os.path.realpath(path))
-            if entry:
-                return entry
-        if len(entries) == 1:
-            return entries[0]
-        with contextlib.suppress(Exception):
-            return lepton_steam.manage_module().management_install(entries)
-        return None
+    def ordered(self, entries):
+        """Every installed tool, newest base version first (a stable order to
+        choose from; nothing is preselected)."""
+        manager = lepton_steam.manage_module()
+        def key(entry):
+            try:
+                version = manager.semantic_version(entry.get("version") or entry.get("bundle"))
+            except Exception:  # noqa: BLE001 - order only
+                version = ()
+            return (entry.get("variant") == "base", version)
+        entries = sorted(entries, key=lambda e: e["id"])
+        try:
+            return sorted(entries, key=key, reverse=True)  # stable: same version stays by ID
+        except TypeError:
+            return entries
 
     def pinned(self):
         """(tool entry, None) of a standalone profile of this app that already
@@ -178,7 +185,7 @@ class Guide:
             self.tool_id = assigned["tool_id"]
             given = getattr(self.args, "runtime", None)
             note = ""
-            if given and given not in {"default", self.tool_id}:
+            if given and given != self.tool_id:
                 note = f" (--runtime {given} ignored: the app keeps its runtime; change it with {retry})"
             self.done("runtime", f"Lepton compatibility tool: {self.tool_id}, already assigned to {self.package}{note}.")
             return
@@ -199,40 +206,41 @@ class Guide:
             self.no_runtime = True
             self.failed("runtime", "Lepton compatibility tool: none is installed.", retry)
             return
-        default = self.default_tool(entries)
         given = getattr(self.args, "runtime", None)
         if given is not None:
-            if given == "default":
-                if default is None:
-                    self.failed("runtime", "Lepton compatibility tool: there is no default; choose one with --runtime TOOL_ID.",
-                                retry)
-                    return
-                self.store_runtime(default["id"], "default")
-                return
             if not any(e["id"] == given for e in entries):
                 self.failed("runtime", f"Lepton compatibility tool: {given} is not installed "
                             "(see leptron tools list).", retry)
                 return
             self.store_runtime(given, "chosen")
             return
-        if not self.interactive:
-            return  # as before: the first launch chooses
-        if default is not None and self.yes(f"Use the default Lepton compatibility tool, {default['id']}?"):
-            self.store_runtime(default["id"], "default")
+        if len(entries) == 1:
+            self.store_runtime(entries[0]["id"], "the only Lepton compatibility tool")
             return
+        if not self.interactive:
+            # leptron install refuses this before installing; kept for callers.
+            self.failed("runtime", "Lepton compatibility tool: several are installed; none was chosen.", retry)
+            return
+        entries = self.ordered(entries)
         manager = lepton_steam.manage_module()
-        self.out("Installed Lepton compatibility tools:")
+        self.out(f"Which Lepton compatibility tool should {self.package} use? It keeps this tool: "
+                 "its data is made with it.")
         for number, entry in enumerate(entries, 1):
             try:
                 text = manager.describe(entry)
             except Exception:  # noqa: BLE001 - a description is only cosmetic
                 text = entry["id"]
             self.out(f"  {number}. {text}")
-        answer = self.ask("Tool number (Enter: decide at first launch): ")
-        if answer.isdigit() and 1 <= int(answer) <= len(entries):
-            self.store_runtime(entries[int(answer) - 1]["id"], "chosen")
-        else:
-            self.out("No tool assigned; the first launch asks for one.")
+        for _ in range(3):
+            try:
+                answer = self.ask_input(f"Tool number (1-{len(entries)}): ").strip()
+            except EOFError:
+                break
+            if answer.isdigit() and 1 <= int(answer) <= len(entries):
+                self.store_runtime(entries[int(answer) - 1]["id"], "chosen")
+                return
+            self.out(f"Please type a number from 1 to {len(entries)}.")
+        self.failed("runtime", "Lepton compatibility tool: none was chosen; the first launch asks again.", retry)
 
     def store_runtime(self, tool_id, how):
         if self.actions.set_runtime(self.package, tool_id):
@@ -309,9 +317,10 @@ class Guide:
         if not self.choice("steam_shortcut", "Add a Steam shortcut? It runs through the Leptron dispatcher."):
             return
         name = self.shortcut_name()
-        tool = self.tool_id or self.fallback_tool()
+        tool = self.tool_id
         if tool is None:
-            self.failed("steam", "Steam shortcut: no Lepton compatibility tool is installed.", retry)
+            self.failed("steam", "Steam shortcut: the game has no Lepton compatibility tool.",
+                        f"leptron config {self.package} tool set TOOL_ID, then {retry}")
             return
         user = self.steam_user(steam)
         if user is None:
@@ -346,12 +355,6 @@ class Guide:
             return
         self.done("steam", f"Steam shortcut: added as {name}, running through the Leptron dispatcher "
                   "(restart Steam to see it).")
-
-    def fallback_tool(self):
-        with contextlib.suppress(SystemExit, ValueError, OSError):
-            entry = self.default_tool(self.installs())
-            return entry and entry["id"]
-        return None
 
     def steam_user(self, steam):
         given = getattr(self.args, "userdata", None)
@@ -426,6 +429,8 @@ class Guide:
             except (Exception, SystemExit) as error:  # noqa: BLE001 - one step never undoes the install
                 self.failed(step.__name__.replace("_", " "), f"{step.__name__.replace('_', ' ').capitalize()}: "
                             f"{error or type(error).__name__}.")
+            if step == self.runtime and self.tool_id is None:
+                self.no_runtime = True  # no shortcut or launch is offered without a tool
         problems = [r for r in self.results if not r[1]]
         if problems:
             self.out(f"{self.package} is installed. {len(problems)} optional step(s) did not complete:")
@@ -434,8 +439,32 @@ class Guide:
         return 0
 
 
-def guide(root, package, args, interactive=None, actions=None, ask=input, out=None):
-    interactive = terminal() if interactive is None else interactive
-    if not wanted(args, interactive):
+def interactive_for(args):
+    return terminal() and not getattr(args, "no_guide", False)
+
+
+def tool_needed(args, interactive):
+    """For a new game installed without a terminal: the refusal when several
+    tools are installed and --runtime names none, else None."""
+    if interactive or getattr(args, "runtime", None):
         return None
-    return Guide(root, package, args, interactive, actions, ask, out).run()
+    try:
+        count = len(lepton_steam.manage_module().valid_installs(read_only=True))
+    except (SystemExit, ValueError, OSError):
+        return None
+    if count > 1:
+        return ("Several Lepton compatibility tools are installed: choose the one this game uses with "
+                "--runtime TOOL_ID (see leptron tools list). Nothing was changed.")
+    return None
+
+
+def guide(root, package, args, interactive=None, actions=None, ask=input, out=None, new=False):
+    interactive = interactive_for(args) if interactive is None else interactive
+    interactive = interactive and not getattr(args, "no_guide", False)
+    if not wanted(args, interactive, new):
+        return None
+    guide = Guide(root, package, args, interactive, actions, ask, out)
+    if not interactive and not requested(args):
+        guide.runtime()  # a new game without a terminal: its tool only
+        return 0
+    return guide.run()

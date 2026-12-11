@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: MIT
 """What the bundle installer asks and reports after installing a Lepton
-compatibility tool: the default tool for new applications, the Leptron
-dispatcher, and the closing summary.
+compatibility tool: the Leptron dispatcher and the closing summary. (A game's
+tool is chosen when the game is installed; there is no default tool.)
 
-Every answer reuses the existing settings: the default for new applications
-is lepton_standalone's global default (leptron tools standalone-default), the
-dispatcher is lepton_dispatch's, installs come from lepton-manage-installs.
+The dispatcher is lepton_dispatch's; installs come from lepton-manage-installs.
 Run by the installer with this file's folder (the new install) on sys.path.
 """
 import argparse
@@ -25,36 +23,6 @@ def manager():
 
 def installs():
     return [e for e in manager().discover(read_only=True) if e.get("kind") == "install"]
-
-
-def valid():
-    return manager().valid_installs(read_only=True)
-
-
-def effective_default():
-    """The tool a new application starts on: the default for new
-    applications if one is set and installed, else the management default."""
-    import lepton_dispatch
-    by_dir = {os.path.realpath(e["dir"]): e["id"] for e in valid()}
-    for path in lepton_dispatch.preferred_tools(None, None):
-        found = by_dir.get(os.path.realpath(path))
-        if found:
-            return found
-    return ""
-
-
-def others(tool_id):
-    return [e for e in valid() if e["id"] != tool_id]
-
-
-def set_default(tool_id):
-    import lepton_standalone
-    lepton_standalone.set_global(tool_id)
-
-
-def explicit_default():
-    import lepton_standalone
-    return lepton_standalone.global_tool() or ""
 
 
 def dispatcher_state():
@@ -93,7 +61,6 @@ def summary(tool_id, registration, steam, steam_running, dispatcher_note):
     kind = build_type(entry["dir"])
     build = kind + (" (debuggable development build)" if kind in ("userdebug", "eng") else "")
     extras = [name for key, name in (("gapps", "Google Play services"), ("widevine", "Widevine DRM")) if caps.get(key)]
-    default = effective_default() == tool_id
     if steam != "yes":
         steam_text = "not registered (Steam is not available; install again with --replace once it is)"
     else:
@@ -109,13 +76,13 @@ def summary(tool_id, registration, steam, steam_running, dispatcher_note):
         f"  Android build:    {build}; {entry.get('variant', 'unknown')} image",
         f"  ARM64 translator: {m.translation_text(entry)}",
         f"  Optional parts:   {', '.join(extras) if extras else 'none'}",
-        f"  Default for new applications: {'yes' if default else 'no (' + effective_default() + ')'}",
         f"  Steam:            {steam_text}",
     ]
     if dispatcher_note:
         lines.append(f"  Leptron dispatcher: {dispatcher_note}")
     lines += ["", "Install and run applications:",
-              "  leptron install GAME.apk       (in a terminal it then offers shortcuts and a launch)",
+              "  leptron install GAME.apk       (choose its Lepton compatibility tool; in a terminal it",
+              "                                 then offers shortcuts and a launch)",
               "  leptron run PACKAGE"]
     if steam == "yes":
         lines.append("  leptron add-to-steam PACKAGE   (with Steam exited)")
@@ -126,10 +93,6 @@ def summary(tool_id, registration, steam, steam_running, dispatcher_note):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("effective-default")
-    commands.add_parser("explicit-default")
-    commands.add_parser("others").add_argument("tool_id")
-    commands.add_parser("set-default").add_argument("tool_id")
     commands.add_parser("dispatcher-state")
     show = commands.add_parser("summary")
     show.add_argument("tool_id")
@@ -138,15 +101,7 @@ def main(argv=None):
     show.add_argument("--steam-running", choices=("yes", "no"), default="no")
     show.add_argument("--dispatcher", default="")
     args = parser.parse_args(argv)
-    if args.command == "effective-default":
-        print(effective_default())
-    elif args.command == "explicit-default":
-        print(explicit_default())
-    elif args.command == "others":
-        print(len(others(args.tool_id)))
-    elif args.command == "set-default":
-        set_default(args.tool_id)
-    elif args.command == "dispatcher-state":
+    if args.command == "dispatcher-state":
         print(dispatcher_state())
     else:
         print(summary(args.tool_id, args.registration, args.steam, args.steam_running, args.dispatcher))

@@ -69,7 +69,9 @@ class DispatchCase(unittest.TestCase):
         return profile
 
     def default(self, tool_id):
-        (self.config / "standalone-tool.json").write_text(json.dumps(dict(schema_version=1, tool_id=tool_id)))
+        # The management default (the newest base tool): a Steam launch of a
+        # game without a tool falls back to it. There is no other default.
+        (self.config / "default.env").write_text(f"LEPTON_X86_TOOL_ID={tool_id}\n")
 
 
 class ProfileRuntimeTests(DispatchCase):
@@ -165,7 +167,7 @@ class ChooseProfileTests(DispatchCase):
 
 
 class ResolveTests(DispatchCase):
-    def test_new_library_game_uses_the_standalone_default(self):
+    def test_unassigned_library_game_uses_the_management_default(self):
         root = self.library()
         self.tool("tool_a")
         b = self.tool("tool_b")

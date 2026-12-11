@@ -422,7 +422,7 @@ def runtime_choice():
 
 
 def game_rows(app):
-    rows=[('details','View game details'), ('run','Run standalone'), ('standalone-tool','Change standalone compatibility tool'), ('standalone-clear','Use global standalone default')]
+    rows=[('details','View game details'), ('run','Run standalone'), ('standalone-tool','Change Lepton compatibility tool (standalone and menu)')]
     if app['steam_shortcuts']:rows.append(('steam-tool','Change Steam compatibility tool'))
     if app['steam_shortcuts']:rows.append(('remove-shortcut','Remove from Steam'))
     if not app['steam_shortcuts'] or set(app.get('steam_accounts',[]))-{str(s['user']) for s in app['steam_shortcuts']}:rows.append(('add-steam','Add to Steam'))
@@ -451,11 +451,10 @@ def game_menu(app,game_profiles=None):
         elif choice == 'run':
             status,output,error=leptron('run',package)
             if status:show('error',error or output)
-        elif choice in ('standalone-tool','standalone-clear'):
-            tool=runtime_choice() if choice=='standalone-tool' else None
-            if choice=='standalone-tool' and not tool:continue
-            args=['config',package,'tool','set',tool] if tool else ['config',package,'tool','clear']
-            status,output,error=leptron(*args)
+        elif choice == 'standalone-tool':
+            tool=runtime_choice()
+            if not tool:continue
+            status,output,error=leptron('config',package,'tool','set',tool)
             show('error' if status else 'info',error or output)
         elif choice == 'steam-tool':
             shortcuts=current['steam_shortcuts']
@@ -619,17 +618,6 @@ def library_page():
             choose_location(status)
 
 
-def standalone_default_page():
-    status,current,error=leptron('tools','standalone-default')
-    if status:show('error',error);return
-    picked=choose('Standalone default: '+current.strip(), [('set','Choose default compatibility tool'), ('clear','Use automatic runtime selection')])
-    if not picked:return
-    tool=runtime_choice() if picked=='set' else 'clear'
-    if tool:
-        status,output,error=leptron('tools','standalone-default',tool)
-        show('error' if status else 'info',error or output)
-
-
 def containers_page():
     while True:
         rows=report('containers','list')
@@ -661,10 +649,10 @@ def containers_page():
 def main():
     global UI
     UI = dialog_tool()
-    pages = {"games": games_page, "profiles": profiles_page, "library": library_page,"retained":retained_page,"containers":containers_page,"standalone-default":standalone_default_page}
+    pages = {"games": games_page, "profiles": profiles_page, "library": library_page,"retained":retained_page,"containers":containers_page}
     while True:
         choice = choose("What would you like to manage?",
-                        [("games", "Installed games"), ("containers", "Running games and containers"), ("standalone-default", "Default standalone compatibility tool"), ("retained","Retained app data"), ("profiles", "Android profiles (game data and saves)"),
+                        [("games", "Installed games"), ("containers", "Running games and containers"), ("retained","Retained app data"), ("profiles", "Android profiles (game data and saves)"),
                          ("library", "Android Library location and storage")], ok="Open")
         if choice is None:
             return 0

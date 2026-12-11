@@ -132,7 +132,6 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
    ([details](INSTALL-STEAM-DECK.md#what-the-installer-asks)):
    - where to install: the local user folder `~/.local/share` (recommended), or
      Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton;
-   - whether a second tool should become the default for new applications;
    - whether to add the Leptron dispatcher to Steam.
 
    It registers the Lepton compatibility tool with Steam, named with its version

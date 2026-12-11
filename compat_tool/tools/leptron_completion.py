@@ -139,7 +139,6 @@ def candidates(make_parser,words):
     elif dest in ('tool_id','tool'):
         import lepton_steam
         values=[t['id'] for t in lepton_steam.manage_module().valid_installs(read_only=True)]
-        if command=='tools' and 'standalone-default' in tokens:values.append('clear')
     elif dest=='profile':values=profile_ids(next((t for t in tokens[1:] if lib.PACKAGE.fullmatch(t)),None) if command=='reset' else None)
     elif dest=='id' and command=='containers':
         import lepton_stale_resources
