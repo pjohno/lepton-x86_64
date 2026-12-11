@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Exercise services staging against synthetic ext4 images, without Android boot."""
 import io
+import json
 import gzip
 import os
 from pathlib import Path
@@ -141,10 +142,10 @@ cp -a "$source" "$stage/compat_tool/images/rootfs"
         deploy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(actual / 'image-14/scripts/internal/deploy-compat-x86_64.sh', deploy)
         shutil.copyfile(actual / 'image-14/scripts/lib/workspace.sh', repo / 'image-14/scripts/lib/workspace.sh')
-        # The deployer overlays the shared host-tool manifest onto the stage.
-        shutil.copyfile(actual / 'image-14/scripts/internal/package-host-tools.py',
-                        repo / 'image-14/scripts/internal/package-host-tools.py')
-        shutil.copyfile(actual / 'image-14/scripts/lib/host-tools.json', repo / 'image-14/scripts/lib/host-tools.json')
+        # The real deployer validates and overlays the shared host-tool payload.
+        # Use its actual manifest and sources, just like the rootfs-source fixture.
+        for name in ('internal/package-host-tools.py', 'lib/host-tools.json'):
+            shutil.copyfile(actual / 'image-14/scripts' / name, repo / 'image-14/scripts' / name)
         shutil.copytree(actual / 'compat_tool/tools', repo / 'compat_tool/tools',
                         ignore=shutil.ignore_patterns('__pycache__'), symlinks=True)
         runtime = repo / 'compat_tool/liblepton/ndk_auxv/runtime.sh'
@@ -187,7 +188,9 @@ cp -a "$source" "$stage/compat_tool/images/rootfs"
         env = {**os.environ, 'PATH': str(bindir) + ':' + os.environ['PATH']}
         rejected = subprocess.run(args, capture_output=True, text=True, env=env)
         self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("Framework lacks required GApps/VIEW fix:", rejected.stdout + rejected.stderr)
         self.assertFalse(self.stage.exists())
+        self.assertFalse(list(self.stage.parent.glob(".lepton-deck-stage.*")))
         result = subprocess.run(args + ['--services-jar', str(override)], capture_output=True, text=True, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         staged = self.stage / 'compat_tool/images/rootfs'
@@ -197,6 +200,12 @@ cp -a "$source" "$stage/compat_tool/images/rootfs"
         self.assertTrue((rootfs / 'system/framework/oat/x86_64/services.odex').is_file())
         self.assertFalse(list(rootfs.rglob('*.apk')))
         self.assertTrue((self.stage / 'compat_tool/provenance/gapps/SOURCE-IMAGES.sha256').is_file())
+        modes = json.loads((repo / 'image-14/scripts/lib/host-tools.json').read_text())
+        for name, mode in modes.items():
+            tool = self.stage / 'compat_tool/tools' / name
+            self.assertEqual(tool.read_bytes(), (actual / 'compat_tool/tools' / name).read_bytes())
+            self.assertEqual(tool.stat().st_mode & 0o777, int(mode, 8))
+        self.assertFalse(list(self.stage.parent.glob('.lepton-deck-stage.*')))
 
     def test_store_is_only_included_when_requested(self):
         result = self.run_script("--execute", "--with-play-store")

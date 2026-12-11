@@ -143,6 +143,26 @@ For fast host-side regression tests without booting Android or using the network
 bash image-14/tests/run-workflow-tests.sh
 ```
 
+The runner uses the complete selection in `image-14/tests/workflow-tests.txt`.
+It gives each suite a separate session, stdin from `/dev/null` and a temporary directory;
+terminal-specific tests create private PTYs. It continues after failures and
+returns non-zero if any suite fails, times out, stops or is interrupted. The
+final summary counts passed, failed and skipped suites, skipped unittest cases,
+and suites not run after interruption. Real Podman/user-service cases remain a
+separate opt-in test run; this offline runner clears `LEPTON_REAL_PODMAN` and
+blocks host Podman except the read-only `unshare cat` fixture operation.
+
+Full output (including expected negative-test diagnostics) is saved per suite.
+A passing suite's diagnostics are not presented as workflow failures; failed
+suite output is printed in full with its filename and status. Logs and
+`summary.json` remain in the printed `/tmp/lepton-workflow-logs-*` directory.
+Choose a persistent location with `--logs /path/to/logs`; `--timeout 600` sets
+the per-suite limit in seconds. Fixture resources and descendant processes,
+including children that create new sessions, are cleaned on completion,
+failure, timeout, SIGINT, SIGTERM or SIGHUP. Retained logs can be removed after
+review. Run `python3 -B tests/test-workflow-runner.py -v` to exercise these
+failure and terminal-handling paths directly.
+
 ## Internal browser and app-link launches
 
 Lepton now leaves Android VIEW intents inside Android by default. The legacy
