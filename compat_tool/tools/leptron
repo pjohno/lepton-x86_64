@@ -819,11 +819,18 @@ def migrate_command(args):
         if not pin or "image_id" not in pin:
             raise ValueError(f"{profile} has no runtime pin yet; launch it once (or import it) first")
         print(f"{args.package} uses image {pin['image_id'][:12]} (Android {pin.get('android_fingerprint')}).")
-        for tool, ident, reasons in migrate.candidates(pin):
+        for tool, ident, assessment in migrate.candidates(pin):
             name = lepton_runtime.tool_metadata(tool / "compat_tool")["tool_id"]
+            reasons = assessment["incompatible"]
             if ident and ident["image_id"] == pin["image_id"]:
                 reasons = reasons[:1]  # the profile's own image: the other rules add nothing
-            print(f"  {name}: " + ("eligible" if not reasons else "; ".join(reasons)))
+            if reasons:
+                print(f"  {name}: refused: " + "; ".join(reasons))
+            elif assessment["classification"] == migrate.UNVERIFIED:
+                print(f"  {name}: eligible, unverified (needs --accept-unverified): " +
+                      "; ".join(assessment["unverified"]))
+            else:
+                print(f"  {name}: eligible, verified ({assessment['basis']})")
         if not args.runtime:
             print(f"Migrate with: leptron migrate {args.package} --runtime TOOL_ID")
         return 0
@@ -832,8 +839,15 @@ def migrate_command(args):
     print(migrate.summary(result), flush=True)
     if args.dry_run:
         return 0
-    confirm(args)
-    backup = migrate.carry_out(root, result)
+    if result["classification"] == migrate.UNVERIFIED and not args.accept_unverified:
+        if args.yes or not sys.stdin.isatty():
+            raise ValueError("This migration is unverified (see the warnings above). Nothing was changed. To go "
+                             "ahead anyway, add --accept-unverified.")
+        confirm(args, "This migration is unverified (see the warnings above). Accept the risk? A backup is kept "
+                      "either way. [y/N] ")
+    else:
+        confirm(args)
+    backup = migrate.carry_out(root, result, accept_unverified=True)
     print(f"{args.package} now runs on {result['destination_name']} (image {result['destination']['image_id'][:12]}). "
           f"The previous profile is kept as backup {backup.parent.name}/{backup.name}: leptron profiles restore "
           f"{backup.parent.name}/{backup.name} brings it back; leptron profiles discard-backup deletes it.")
@@ -1362,6 +1376,9 @@ def make_parser():
     migrate.add_argument("--list", action="store_true", help="Show every installed tool and whether it is eligible")
     migrate.add_argument("--dry-run", action="store_true", help="Check and show the plan; change nothing")
     migrate.add_argument("--yes", action="store_true", help="Go ahead without asking")
+    migrate.add_argument("--accept-unverified", action="store_true",
+                         help="Go ahead with a transition that is not verified (a translator, build variant or "
+                              "Keystore change, or an older build); a backup is kept either way")
     group = commands.add_parser("library", help="Reset or remove the Android Library itself")
     actions = group.add_subparsers(dest="action", required=True, metavar="ACTION")
     for name, text in {"reset": "Uninstall every app with its profiles and shortcuts; the empty library stays",

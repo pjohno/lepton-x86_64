@@ -25,7 +25,9 @@ discovery, reset and removal keep their rules). Writes are atomic.
 
 The profile lock is flock(2) on the profile folder itself: every path to the
 profile (symlinks, renamed parents) reaches the same lock, and a rename keeps
-it. Launches hold it through a helper (hold-lock) that ends with the
+it. A folder renamed into the profile's place (restore, rollback) is locked
+before the rename, and a lock is only granted on the folder the path still
+names. Launches hold it through a helper (hold-lock) that ends with the
 launcher, so containers never inherit it.
 """
 import argparse
@@ -221,7 +223,144 @@ def image_manifest(rootfs):
         "partition_fingerprints": fingerprints,
         "gapps": bool(components.get("gapps")),
         "translator": translator,
+        "platform_certificate": platform_certificate(rootfs),
+        "keymint": keymint_hals(rootfs),
     }
+
+
+MANIFEST_KEYS = ("platform_certificate", "keymint")  # added after the first v0.5.0 builds
+
+
+# ---------------------------------------------------------------- signing and keystore
+
+APK_SIGNATURE_SCHEMES = (0xF05368C0, 0x7109871A)  # v3, v2
+APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+
+
+def _der(data, pos):
+    """(tag, value start, value end) of the DER element at POS."""
+    tag, length = data[pos], data[pos + 1]
+    pos += 2
+    if length & 0x80:
+        count = length & 0x7F
+        length = int.from_bytes(data[pos:pos + count], "big")
+        pos += count
+    if pos + length > len(data):
+        raise ValueError("truncated DER element")
+    return tag, pos, pos + length
+
+
+def pkcs7_first_certificate(data):
+    """DER of the first certificate in a PKCS#7 SignedData (a v1 APK signature file)."""
+    _, start, _ = _der(data, 0)                       # ContentInfo
+    _, oid_start, oid_end = _der(data, start)         # contentType
+    _, explicit, _ = _der(data, oid_end)              # [0] EXPLICIT
+    _, signed, signed_end = _der(data, explicit)      # SignedData
+    pos = signed
+    while pos < signed_end:
+        tag, value, end = _der(data, pos)
+        if tag == 0xA0:                               # [0] IMPLICIT certificates
+            _, _, cert_end = _der(data, value)
+            return data[value:cert_end]
+        pos = end
+    raise ValueError("no certificate in the signature")
+
+
+def _u32(data, pos):
+    return int.from_bytes(data[pos:pos + 4], "little")
+
+
+def _prefixed(data, pos):
+    length = _u32(data, pos)
+    if pos + 4 + length > len(data):
+        raise ValueError("truncated length-prefixed field")
+    return data[pos + 4:pos + 4 + length], pos + 4 + length
+
+
+def apk_signing_block_certificate(path):
+    """DER of the first signer's certificate in an APK Signature Scheme v3/v2 block, or None."""
+    with open(path, "rb") as stream:
+        stream.seek(0, os.SEEK_END)
+        size = stream.tell()
+        tail_size = min(size, 65535 + 22)
+        stream.seek(size - tail_size)
+        tail = stream.read()
+        eocd = tail.rfind(b"PK\x05\x06")
+        if eocd < 0:
+            return None
+        central = _u32(tail, eocd + 16)
+        if central < 32:
+            return None
+        stream.seek(central - 24)
+        footer = stream.read(24)
+        if footer[8:] != APK_SIG_BLOCK_MAGIC:
+            return None
+        block_size = int.from_bytes(footer[:8], "little")
+        if block_size > central:
+            return None
+        stream.seek(central - block_size - 8)
+        block = stream.read(block_size + 8 - 24)
+    pairs = {}
+    pos = 8
+    while pos + 12 <= len(block):
+        length = int.from_bytes(block[pos:pos + 8], "little")
+        pairs.setdefault(_u32(block, pos + 8), block[pos + 12:pos + 8 + length])
+        pos += 8 + length
+    for scheme in APK_SIGNATURE_SCHEMES:
+        if scheme in pairs:
+            signers, _ = _prefixed(pairs[scheme], 0)
+            signer, _ = _prefixed(signers, 0)
+            signed_data, _ = _prefixed(signer, 0)
+            _, after_digests = _prefixed(signed_data, 0)
+            certificates, _ = _prefixed(signed_data, after_digests)
+            certificate, _ = _prefixed(certificates, 0)
+            return certificate
+    return None
+
+
+def apk_certificate(path):
+    """SHA-256 of the DER certificate an APK is signed with (v3/v2 block, else
+    v1 META-INF), or None when it cannot be read."""
+    import zipfile
+    try:
+        certificate = apk_signing_block_certificate(path)
+        if certificate is None:
+            with zipfile.ZipFile(path) as archive:
+                names = sorted(name for name in archive.namelist()
+                               if re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", name, re.I))
+                if not names:
+                    return None
+                certificate = pkcs7_first_certificate(archive.read(names[0]))
+    except (OSError, ValueError, IndexError, zipfile.BadZipFile):
+        return None
+    return hashlib.sha256(certificate).hexdigest()
+
+
+def platform_certificate(rootfs):
+    """The platform signing certificate (framework-res.apk's): the key system
+    apps, shared UIDs and signature permissions of the image's data depend on."""
+    path = Path(rootfs) / "system/framework/framework-res.apk"
+    return apk_certificate(path) if path.is_file() else None
+
+
+def keymint_hals(rootfs):
+    """Sorted "name@version/fqname" of the KeyMint and Keymaster HALs the image
+    declares: app keys in Android Keystore are blobs only that implementation
+    reads. None when the image declares none (fixtures, very old images)."""
+    found = set()
+    for folder in ("vendor/etc/vintf/manifest", "vendor/etc/vintf", "odm/etc/vintf/manifest"):
+        for path in sorted((Path(rootfs) / folder).glob("*.xml")):
+            with contextlib.suppress(OSError):
+                text = path.read_text(errors="replace")
+                for hal in re.findall(r"<hal\b[^>]*>(.*?)</hal>", text, re.S):
+                    name = re.search(r"<name>\s*([^<\s]+)\s*</name>", hal)
+                    if not name or not re.search(r"keymint|keymaster", name.group(1)):
+                        continue
+                    version = re.search(r"<version>\s*([^<\s]+)\s*</version>", hal)
+                    names = re.findall(r"<fqname>\s*([^<\s]+)\s*</fqname>", hal) or [""]
+                    for fqname in names:
+                        found.add(f"{name.group(1)}@{version.group(1) if version else '?'}/{fqname}")
+    return sorted(found) or None
 
 
 # ---------------------------------------------------------------- tool identity
@@ -261,6 +400,13 @@ def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=Non
             if (isinstance(cached, dict) and cached.get("schema") == IDENTITY_SCHEMA and
                     cached.get("paths") == where and cached.get("stamps") == stamps and
                     HEX64.fullmatch(str(cached.get("image_id"))) and HEX64.fullmatch(str(cached.get("base_id")))):
+                manifest = cached.get("manifest")
+                if isinstance(manifest, dict) and not all(key in manifest for key in MANIFEST_KEYS):
+                    # Cached by an earlier v0.5.0 build: the ids still hold (the
+                    # stamps match); only the manifest gains the newer facts.
+                    cached["manifest"] = image_manifest(paths["rootfs"])
+                    with contextlib.suppress(OSError):
+                        atomic_json(cache, cached)
                 return cached
     if log:
         log("Computing the Android image and base identity of this tool (first use or files changed)")
@@ -725,7 +871,9 @@ def runtime_pin(ident):
     return dict(image_id=ident["image_id"], base_id=ident["base_id"], legacy_fingerprint=ident["legacy_fingerprint"],
                 android_fingerprint=manifest.get("android_fingerprint"), sdk=manifest.get("sdk"),
                 security_patch=manifest.get("security_patch"), build_tags=manifest.get("build_tags"),
-                gapps=manifest.get("gapps"), translator=manifest.get("translator"))
+                build_type=manifest.get("build_type"), gapps=manifest.get("gapps"),
+                translator=manifest.get("translator"), platform_certificate=manifest.get("platform_certificate"),
+                keymint=manifest.get("keymint"))
 
 
 def write_profile(profile, data, event=None, **details):
@@ -749,29 +897,81 @@ def new_profile(ident, tool, package=None, library_id=None, profile_id=None, eve
 
 # ---------------------------------------------------------------- locks
 
+class ProfileLock:
+    """The descriptors a profile_lock holds: the profile folder's, and any
+    folder about to replace it (also())."""
+
+    def __init__(self, path, fd):
+        self.path = Path(path)
+        self.fds = [fd]
+
+    @property
+    def fd(self):
+        return self.fds[0]
+
+    def also(self, folder):
+        """Lock FOLDER too, before it is renamed into the profile's place: a
+        launch that opens the profile path afterwards finds it locked. FOLDER
+        is new to the caller (a backup), so nothing else may hold it."""
+        fd = _open_folder(folder)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise Busy(f"{folder} is in use by another Lepton operation; nothing was changed.") from None
+        self.fds.append(fd)
+
+    def close(self):
+        while self.fds:
+            os.close(self.fds.pop())
+
+
+def _open_folder(path):
+    try:
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError as exc:
+        raise RuntimeError_(f"Cannot open profile {path}: {exc.strerror}") from None
+
+
 @contextlib.contextmanager
 def profile_lock(profile, wait=0.0):
     """Exclusive lock on the profile folder; Busy if another launch or
-    operation holds it. The descriptor is not inherited by child processes."""
+    operation holds it. The descriptor is not inherited by child processes.
+
+    The lock belongs to the folder the path names when it is granted: if the
+    folder was replaced meanwhile (a restore or rollback renames a backup into
+    its place), the new folder is opened and locked instead, so a waiting
+    launch never ends up holding a folder that is no longer the profile."""
     profile = Path(profile)
-    try:
-        fd = os.open(profile, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    except OSError as exc:
-        raise RuntimeError_(f"Cannot open profile {profile}: {exc.strerror}") from None
-    try:
-        deadline = time.monotonic() + wait
-        while True:
+    deadline = time.monotonic() + wait
+    while True:
+        fd = _open_folder(profile)
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise Busy(f"{profile} is in use by a running app or another Lepton operation. "
+                                   "Quit the app or wait for the operation to finish; nothing was changed.") from None
+                    time.sleep(0.2)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise Busy(f"{profile} is in use by a running app or another Lepton operation. "
-                               "Quit the app or wait for the operation to finish; nothing was changed.") from None
-                time.sleep(0.2)
-        yield fd
+                current = os.stat(profile)
+            except FileNotFoundError:
+                raise RuntimeError_(f"{profile} was removed while waiting for it; nothing was changed.") from None
+            held = os.fstat(fd)
+        except BaseException:
+            os.close(fd)
+            raise
+        if (current.st_dev, current.st_ino) == (held.st_dev, held.st_ino):
+            break
+        os.close(fd)  # replaced while waiting: lock what the path names now
+    lock = ProfileLock(profile, fd)
+    try:
+        yield lock
     finally:
-        os.close(fd)
+        lock.close()
 
 
 def containers_using(profile, own_name=None):

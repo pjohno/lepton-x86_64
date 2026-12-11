@@ -7,6 +7,7 @@ the stand-in sees of the profile is checked. No Android starts.
 
 These are host simulations. A real transition between two Android images
 is a separate runtime test."""
+import contextlib
 import importlib.util
 import json
 import os
@@ -189,24 +190,29 @@ class EligibilityTests(MigrateCase):
             self.assertEqual(len(reasons), 1, reasons)
             self.assertIn("Google services", reasons[0])
         self.assertEqual(migrate.eligibility(source, destination), [])
-        # ARM64 translators: native to Leptronator is the v0.4.x upgrade; the others are refused.
+        # ARM64 translators: native to Leptronator is the v0.4.x upgrade; losing one or an
+        # unknown one is refused; NDK and Leptronator either way are unverified.
         self.assertEqual((source["translator"], destination["translator"]), ("none", "none"))
         self.assertEqual(migrate.eligibility(dict(source, translator="none"),
                                              dict(destination, translator="leptronator")), [])
-        for old, new, reason in (("leptronator", "none", "no ARM64 translator"), ("ndk", "leptronator", "not yet proven"),
-                                 (None, "none", "unknown")):
+        for old, new, reason in (("leptronator", "none", "no ARM64 translator"), (None, "none", "unknown")):
             reasons = migrate.eligibility(dict(source, translator=old), dict(destination, translator=new))
             self.assertEqual(len(reasons), 1, reasons)
             self.assertIn(reason, reasons[0])
-        # Lepton build stamps: never back to an older build; other forms are not compared.
+        for old, new in (("ndk", "leptronator"), ("leptronator", "ndk")):
+            result = migrate.assess(dict(source, translator=old), dict(destination, translator=new), registry=[])
+            self.assertEqual((result["classification"], result["incompatible"]), ("unverified", []))
+            self.assertIn(f"translator changes ({old} → {new})", result["unverified"][0])
+        # Lepton build stamps: an older build of the same Android is unverified, not refused.
         stamp = "Linux-PC/aosp_lepton_x86_64/lepton_x86_64:14/AP2A/eng.lepton.%s:user/test-keys"
         older, newer = stamp % "20261203.195102", stamp % "20261210.225933"
-        self.assertEqual(migrate.eligibility(dict(source, android_fingerprint=older),
-                                             dict(destination, android_fingerprint=newer)), [])
-        reasons = migrate.eligibility(dict(source, android_fingerprint=newer),
-                                      dict(destination, android_fingerprint=older))
-        self.assertEqual(len(reasons), 1, reasons)
-        self.assertIn("older build", reasons[0])
+        self.assertEqual(migrate.assess(dict(source, android_fingerprint=older),
+                                        dict(destination, android_fingerprint=newer), registry=[])["classification"],
+                         "verified")
+        result = migrate.assess(dict(source, android_fingerprint=newer), dict(destination, android_fingerprint=older),
+                                registry=[])
+        self.assertEqual(result["classification"], "unverified")
+        self.assertIn("older build", result["unverified"][0])
         self.assertIsNone(migrate.build_stamp("Linux-PC/aosp/lepton:14/AP2A/eng.lepton.2:user/test-keys"))
         self.refused("missing_tool", "No installed Lepton tool")
 
@@ -228,8 +234,8 @@ class EligibilityTests(MigrateCase):
 
     def test_command_line(self):
         listing = self.leptron("migrate", PACKAGE, "--list")
-        self.assertIn("tool_b: eligible", listing.stdout)
-        self.assertIn("tool_a: the profile already uses this Android image", listing.stdout)
+        self.assertIn("tool_b: eligible, verified", listing.stdout)
+        self.assertIn("tool_a: refused: the profile already uses this Android image", listing.stdout)
         dry = self.leptron("migrate", PACKAGE, "--runtime", "tool_b", "--dry-run")
         self.assertIn("Migrate org.example.game", dry.stdout)
         self.assertEqual(management.tree(self.target), self.before)
@@ -248,6 +254,165 @@ class EligibilityTests(MigrateCase):
         self.assertIn("leptron:", busy.stderr)
         self.assertIn("in use", busy.stderr)
         self.assertNotIn("Traceback", busy.stderr)
+
+
+
+class TransitionClassTests(MigrateCase):
+    """Verified / unverified / known-incompatible transitions (user decisions 2026-12-11)."""
+
+    def pins(self):
+        source = runtime.read_profile(self.target)["runtime"]
+        destination = runtime.runtime_pin(runtime.identity(self.new / "compat_tool"))
+        return source, destination
+
+    def test_build_variant_is_unverified_both_ways_with_a_security_note_towards_debuggable(self):
+        source, destination = self.pins()
+        user = "Linux-PC/aosp/lepton:14/AP2A/eng.lepton.%s:user/test-keys"
+        userdebug = user.replace(":user/", ":userdebug/")
+        result = migrate.assess(dict(source, android_fingerprint=user % 1, build_type=None),
+                                dict(destination, android_fingerprint=userdebug % 2, build_type=None), registry=[])
+        self.assertEqual(result["classification"], "unverified")
+        self.assertIn("user → userdebug", result["unverified"][0])
+        self.assertIn("Security", result["unverified"][0])
+        result = migrate.assess(dict(source, android_fingerprint=userdebug % 1, build_type="userdebug"),
+                                dict(destination, android_fingerprint=user % 2, build_type="user"), registry=[])
+        self.assertEqual(result["classification"], "unverified")
+        self.assertNotIn("Security", result["unverified"][0])
+
+    def test_platform_certificate_decides_signing_when_both_pins_have_it(self):
+        source, destination = self.pins()
+        a, b = "a" * 64, "b" * 64
+        reasons = migrate.eligibility(dict(source, platform_certificate=a), dict(destination, platform_certificate=b))
+        self.assertEqual(len(reasons), 1, reasons)
+        self.assertIn("different platform keys", reasons[0])
+        # Same certificate: build tags are not consulted.
+        self.assertEqual(migrate.eligibility(dict(source, platform_certificate=a, build_tags="release-keys"),
+                                             dict(destination, platform_certificate=a, build_tags="test-keys")), [])
+        # Older pins without a certificate: the tags decide, as before.
+        reasons = migrate.eligibility(dict(source, platform_certificate=None, build_tags="release-keys"),
+                                      dict(destination, platform_certificate=a, build_tags="test-keys"))
+        self.assertIn("signed differently", reasons[0])
+
+    def test_keymint_change_is_unverified(self):
+        source, destination = self.pins()
+        old = ["android.hardware.security.keymint@3/IKeyMintDevice/default"]
+        new = ["android.hardware.security.keymint@4/IKeyMintDevice/default"]
+        result = migrate.assess(dict(source, keymint=old), dict(destination, keymint=new), registry=[])
+        self.assertEqual(result["classification"], "unverified")
+        self.assertIn("Keystore", result["unverified"][0])
+        self.assertEqual(migrate.assess(dict(source, keymint=old), dict(destination, keymint=None),
+                                        registry=[])["classification"], "verified")
+
+    def test_registry_promotes_or_refuses_a_pair_but_never_relaxes_a_refusal(self):
+        source, destination = self.pins()
+        ndk = (dict(source, translator="ndk"), dict(destination, translator="leptronator"))
+        pair = dict(source=source["image_id"], destination=destination["image_id"])
+        config = self.home / "config"
+        registry = config / "lepton/image-transitions.json"
+        registry.parent.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
+            registry.write_text(json.dumps(dict(schema=1, transitions=[
+                {"from": pair["source"], "to": pair["destination"], "status": "verified", "evidence": "deck run 3"},
+                {"from": "x", "to": pair["destination"], "status": "verified"},          # malformed: ignored
+            ])))
+            result = migrate.assess(*ndk)
+            self.assertEqual((result["classification"], result["unverified"]), ("verified", []))
+            self.assertIn("deck run 3", result["basis"])
+            # A verified record does not lift a known incompatibility.
+            self.assertEqual(migrate.assess(ndk[0], dict(ndk[1], sdk=33))["classification"], "incompatible")
+            registry.write_text(json.dumps(dict(schema=1, transitions=[
+                {"from": pair["source"], "to": pair["destination"], "status": "verified"},
+                {"from": pair["source"], "to": pair["destination"], "status": "incompatible",
+                 "evidence": "saves lost"}])))
+            result = migrate.assess(source, destination)
+            self.assertEqual(result["classification"], "incompatible")
+            self.assertIn("saves lost", result["incompatible"][0])
+            registry.write_text("{not json")
+            self.assertEqual(migrate.assess(source, destination)["classification"], "verified")
+
+    def unverified_plan(self):
+        self.make("tool_ndk", NEW_PROPS.replace(":user/", ":userdebug/").replace("type=user", "type=userdebug"),
+                  image="image-7")
+        result = self.plan("tool_ndk")
+        self.assertEqual(result["classification"], "unverified")
+        return result
+
+    def test_unverified_migration_needs_explicit_acceptance(self):
+        result = self.unverified_plan()
+        self.assertIn("WARNING: the build variant changes", migrate.summary(result))
+        with self.assertRaisesRegex(migrate.Refused, "--accept-unverified"):
+            migrate.carry_out(self.root, result, log=lambda _: None, boot=self.boot())
+        self.assertEqual(management.tree(self.target), self.before)
+        self.assertEqual(self.boots, [])
+        migrate.carry_out(self.root, result, log=lambda _: None, boot=self.boot(), accept_unverified=True)
+        data = runtime.read_profile(self.target)
+        self.assertEqual((data["state"], data["history"][-1]["classification"],
+                          data["history"][-1]["accepted_unverified"]), ("ready", "unverified", True))
+
+    def test_command_line_unverified(self):
+        self.unverified_plan()
+        listing = self.leptron("migrate", PACKAGE, "--list")
+        self.assertIn("tool_ndk: eligible, unverified (needs --accept-unverified)", listing.stdout)
+        refused = self.leptron("migrate", PACKAGE, "--runtime", "tool_ndk", "--yes", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("add --accept-unverified", refused.stderr)
+        self.assertIn("WARNING: the build variant changes", refused.stdout)
+        self.assertEqual(management.tree(self.target), self.before)
+
+
+class LockAcrossReplacementTests(MigrateCase):
+    """The profile lock follows the profile path when a folder is renamed into its place."""
+
+    WAITER = ("import os, sys, json; sys.path.insert(0, sys.argv[1]); import lepton_runtime as r\n"
+              "print('waiting', flush=True)\n"
+              "with r.profile_lock(sys.argv[2], wait=20) as lock:\n"
+              "    print(json.dumps(os.fstat(lock.fd).st_ino), flush=True)\n")
+
+    def waiter(self):
+        process = subprocess.Popen([sys.executable, "-c", self.WAITER, str(TOOLS), str(self.target)],
+                                   stdout=subprocess.PIPE, text=True)
+        self.assertEqual(process.stdout.readline().strip(), "waiting")
+        return process
+
+    def test_a_waiting_launch_locks_the_folder_restore_put_in_place(self):
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        backup_inode = os.stat(backup).st_ino
+        with runtime.profile_lock(self.target) as lock:
+            waiting = self.waiter()
+            import time
+            time.sleep(0.5)  # the waiter now blocks on the current folder
+            migrate.swap_in(self.target, backup, keep_current=self.root / "kept", lock=lock)
+            # While the restore holds its lock, the new folder is locked too.
+            with self.assertRaises(runtime.Busy):
+                with runtime.profile_lock(self.target):
+                    pass
+        out, _ = waiting.communicate(timeout=30)
+        self.assertEqual(waiting.returncode, 0)
+        self.assertEqual(int(out.strip()), backup_inode, "the waiter must hold the folder now at the profile path")
+        self.assertEqual(os.stat(self.target).st_ino, backup_inode)
+
+    def test_restore_and_recover_take_the_lock(self):
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        with runtime.profile_lock(self.target):
+            with self.assertRaises(runtime.Busy):
+                migrate.restore(self.root, f"{PACKAGE}/{backup.name}", log=lambda _: None)
+        self.assertTrue(backup.is_dir())
+
+    def test_failed_boot_rolls_back_under_the_lock_or_leaves_it_for_recover(self):
+        result = self.plan()
+        holder = {}
+
+        def boot_then_keep_holding(result, token, log):
+            # The validation boot's launcher has not let the profile go yet.
+            holder["lock"] = contextlib.ExitStack()
+            holder["lock"].enter_context(runtime.profile_lock(self.target))
+            return False, "stand-in failure"
+        with mock.patch.object(migrate, "ROLLBACK_WAIT", 0.3), self.assertRaises(runtime.Busy):
+            migrate.carry_out(self.root, result, log=lambda _: None, boot=boot_then_keep_holding)
+        self.assertEqual(runtime.read_profile(self.target)["state"], "migrating")
+        holder["lock"].close()
+        self.assertIn("undone", migrate.recover(self.root, PACKAGE, log=lambda _: None))
+        self.assertEqual(management.tree(self.target), self.before)
 
 
 if __name__ == "__main__":

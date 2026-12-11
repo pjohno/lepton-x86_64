@@ -132,6 +132,101 @@ class IdentityTests(RuntimeCase):
             runtime.identity(tool)
 
 
+def der(tag, value):
+    length = len(value)
+    if length < 0x80:
+        head = bytes([length])
+    else:
+        raw = length.to_bytes((length.bit_length() + 7) // 8, "big")
+        head = bytes([0x80 | len(raw)]) + raw
+    return bytes([tag]) + head + value
+
+
+def fake_pkcs7(certificate):
+    """ContentInfo { signedData, [0] SignedData { version, digests, content, [0] certificates } }."""
+    signed = der(0x30, der(0x02, b"\x01") + der(0x31, b"") + der(0x30, der(0x06, b"\x2a\x86\x48")) +
+                 der(0xA0, certificate))
+    return der(0x30, der(0x06, b"\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02") + der(0xA0, signed))
+
+
+def prefixed(*parts):
+    value = b"".join(parts)
+    return len(value).to_bytes(4, "little") + value
+
+
+def with_signing_block(apk, certificate, scheme=0x7109871A):
+    """APK bytes with an APK Signing Block (v2/v3 layout) before the central directory."""
+    data = Path(apk).read_bytes()
+    eocd = data.rfind(b"PK\x05\x06")
+    central = int.from_bytes(data[eocd + 16:eocd + 20], "little")
+    signed_data = prefixed(b"") + prefixed(prefixed(certificate))  # digests, certificates
+    value = prefixed(prefixed(prefixed(signed_data) + prefixed(b"") + prefixed(b"")))
+    pair = (len(value) + 4).to_bytes(8, "little") + scheme.to_bytes(4, "little") + value
+    size = len(pair) + 8 + 16
+    block = size.to_bytes(8, "little") + pair + size.to_bytes(8, "little") + b"APK Sig Block 42"
+    eocd_bytes = bytearray(data[eocd:])
+    eocd_bytes[16:20] = (central + len(block)).to_bytes(4, "little")
+    Path(apk).write_bytes(data[:central] + block + data[central:eocd] + bytes(eocd_bytes))
+
+
+class SigningAndKeystoreTests(RuntimeCase):
+    def apk(self, name, members):
+        import zipfile
+        path = self.work / name
+        with zipfile.ZipFile(path, "w") as archive:
+            for member, content in members.items():
+                archive.writestr(member, content)
+        return path
+
+    def test_v1_and_v2_certificates_are_read(self):
+        import hashlib
+        certificate = der(0x30, b"certificate one")
+        v1 = self.apk("v1.apk", {"AndroidManifest.xml": b"x", "META-INF/CERT.RSA": fake_pkcs7(certificate)})
+        self.assertEqual(runtime.apk_certificate(v1), hashlib.sha256(certificate).hexdigest())
+        other = der(0x30, b"certificate two")
+        with_signing_block(v1, other)  # the v2 block wins over META-INF
+        self.assertEqual(runtime.apk_certificate(v1), hashlib.sha256(other).hexdigest())
+        self.assertIsNone(runtime.apk_certificate(self.apk("unsigned.apk", {"a": b"b"})))
+        broken = self.apk("broken.apk", {"META-INF/CERT.RSA": b"\x30\x05ab"})
+        self.assertIsNone(runtime.apk_certificate(broken))
+
+    def test_manifest_records_platform_certificate_and_keymint(self):
+        tool = make_tool(self.work, name="signed")
+        rootfs = tool / "images/rootfs"
+        certificate = der(0x30, b"platform")
+        import zipfile
+        with zipfile.ZipFile(rootfs / "system/framework/framework-res.apk", "w") as archive:
+            archive.writestr("META-INF/CERT.RSA", fake_pkcs7(certificate))
+        vintf = rootfs / "vendor/etc/vintf/manifest"
+        vintf.mkdir(parents=True)
+        (vintf / "keymint.xml").write_text(
+            '<manifest version="8.0" type="device"><hal format="aidl"><name>android.hardware.security.keymint'
+            '</name><version>3</version><fqname>IKeyMintDevice/default</fqname></hal><hal format="aidl">'
+            '<name>android.hardware.graphics.composer3</name><fqname>IComposer/default</fqname></hal></manifest>')
+        ident = runtime.identity(tool)
+        import hashlib
+        self.assertEqual(ident["manifest"]["platform_certificate"], hashlib.sha256(certificate).hexdigest())
+        self.assertEqual(ident["manifest"]["keymint"],
+                         ["android.hardware.security.keymint@3/IKeyMintDevice/default"])
+        pin = runtime.runtime_pin(ident)
+        self.assertEqual((pin["platform_certificate"], pin["keymint"], pin["build_type"]),
+                         (ident["manifest"]["platform_certificate"], ident["manifest"]["keymint"], "user"))
+
+    def test_identity_cached_by_an_earlier_build_gains_the_new_manifest_facts(self):
+        tool = make_tool(self.work)
+        ident = runtime.identity(tool)
+        cache = runtime.identity_cache(runtime.tool_paths(tool))
+        cached = json.loads(cache.read_text())
+        for key in runtime.MANIFEST_KEYS:
+            del cached["manifest"][key]
+        cache.write_text(json.dumps(cached))
+        with mock.patch.object(runtime, "content_digest", side_effect=AssertionError("re-hashed")):
+            again = runtime.identity(tool)
+        self.assertEqual(again["image_id"], ident["image_id"])
+        self.assertTrue(all(key in again["manifest"] for key in runtime.MANIFEST_KEYS))
+        self.assertTrue(all(key in json.loads(cache.read_text())["manifest"] for key in runtime.MANIFEST_KEYS))
+
+
 class ProfileTests(RuntimeCase):
     def test_new_adopted_and_matching_profiles(self):
         tool = make_tool(self.work)

@@ -46,6 +46,7 @@ import lepton_runtime as runtime
 SPACE_MARGIN = 1.1
 SPACE_RESERVE = 64 << 20
 TOKEN_VARIABLE = "LEPTON_MIGRATION"
+ROLLBACK_WAIT = 30  # seconds for the validation boot's launcher to let the profile go
 
 
 class Refused(ValueError):
@@ -53,55 +54,111 @@ class Refused(ValueError):
 
 
 # ---------------------------------------------------------------- eligibility
+#
+# Every move between two images is classed (notes: image transitions):
+#
+#   verified      Android's own update path (same signing keys, build variant
+#                 and translator; a newer build of the same or a newer
+#                 Android), or a pair recorded as verified in a registry.
+#   unverified    not known to break, not proven either: allowed only with an
+#                 explicit acknowledgement (--accept-unverified), with a warning
+#                 per reason.
+#   incompatible  known to lose or break data: refused.
+#
+# A rule returns None, or (class, reason). Rules about the profile's state
+# (running, interrupted, no base, no space) are checked in plan(), never
+# relaxed by a registry.
+
+VERIFIED, UNVERIFIED, INCOMPATIBLE = "verified", "unverified", "incompatible"
+DEBUGGABLE_TYPES = ("userdebug", "eng")
+REGISTRY_FILE = "image-transitions.json"
+REGISTRY_SCHEMA = 1
+
 
 def rule_same_image(source, destination):
     if source["image_id"] == destination["image_id"]:
-        return "the profile already uses this Android image; there is nothing to migrate"
+        return INCOMPATIBLE, "the profile already uses this Android image; there is nothing to migrate"
 
 
 def rule_gapps(source, destination):
     if bool(source.get("gapps")) != bool(destination.get("gapps")):
-        return ("migrating between an image with Google services and one without is not supported in this "
-                "release (Google sign-ins, GMS data and Play-installed apps cannot follow)")
+        return INCOMPATIBLE, ("migrating between an image with Google services and one without is not supported in "
+                              "this release (Google sign-ins, GMS data and Play-installed apps cannot follow)")
 
 
 def rule_sdk(source, destination):
     if not isinstance(source.get("sdk"), int) or not isinstance(destination.get("sdk"), int):
-        return "the Android version of one of the images is unknown, so the move cannot be checked"
+        return INCOMPATIBLE, "the Android version of one of the images is unknown, so the move cannot be checked"
     if destination["sdk"] < source["sdk"]:
-        return (f"the destination has an older Android (API {destination['sdk']} < {source['sdk']}); Android "
-                "data cannot be downgraded")
+        return INCOMPATIBLE, (f"the destination has an older Android (API {destination['sdk']} < {source['sdk']}); "
+                              "Android data cannot be downgraded")
 
 
 def rule_security_patch(source, destination):
     old, new = source.get("security_patch"), destination.get("security_patch")
     if old and new and new < old:
-        return f"the destination has an older security patch ({new} < {old}); Android data cannot be downgraded"
+        return INCOMPATIBLE, (f"the destination has an older security patch ({new} < {old}); Android data cannot be "
+                              "downgraded, and keys in Android Keystore, already upgraded to the newer patch level, "
+                              "would be unusable")
 
 
-def rule_build_tags(source, destination):
-    if source.get("build_tags") and destination.get("build_tags") and \
-            source["build_tags"] != destination["build_tags"]:
-        return (f"the images are signed differently ({source['build_tags']} / {destination['build_tags']}): system "
-                "apps would not keep their data")
+def fingerprint_parts(fingerprint):
+    """(build type, build tags) of brand/product/device:release/id/incremental:type/tags, or (None, None)."""
+    tail = (fingerprint or "").rsplit(":", 1)
+    if len(tail) != 2 or "/" not in tail[1]:
+        return None, None
+    build_type, tags = tail[1].split("/", 1)
+    return build_type or None, tags or None
 
 
-def rule_fingerprint_changes(source, destination):
-    if source.get("android_fingerprint") and source["android_fingerprint"] == destination.get("android_fingerprint"):
-        return ("both images report the same Android build fingerprint "
-                f"({source['android_fingerprint']}), so Android would not run its update path on the new image; "
-                "the destination image must be rebuilt with a new build number")
+def build_type(pin):
+    return pin.get("build_type") or fingerprint_parts(pin.get("android_fingerprint"))[0]
+
+
+def build_tags(pin):
+    return pin.get("build_tags") or fingerprint_parts(pin.get("android_fingerprint"))[1]
+
+
+def rule_signing(source, destination):
+    """The platform certificate (framework-res.apk) when both pins have it,
+    else the build tags (release-keys / test-keys) as before."""
+    old, new = source.get("platform_certificate"), destination.get("platform_certificate")
+    if old and new:
+        if old != new:
+            return INCOMPATIBLE, (f"the images are signed with different platform keys ({old[:12]} / {new[:12]}): "
+                                  "system apps, shared user IDs and signature permissions recorded in the profile "
+                                  "would not match")
+        return None
+    old, new = build_tags(source), build_tags(destination)
+    if old and new and old != new:
+        return INCOMPATIBLE, (f"the images are signed differently ({old} / {new}): system apps would not keep their "
+                              "data")
+
+
+def rule_build_variant(source, destination):
+    old, new = build_type(source), build_type(destination)
+    if not old or not new or old == new:
+        return None
+    reason = (f"the build variant changes ({old} → {new}); Android supports updates within one variant, and a "
+              "move between variants has not been verified for this pair")
+    if new in DEBUGGABLE_TYPES and old not in DEBUGGABLE_TYPES:
+        reason += (f". Security: a {new} image is debuggable (adb root, debuggable apps and services), so the "
+                   "game's private data is readable by anything with adb access to it")
+    return UNVERIFIED, reason
 
 
 def rule_translator(source, destination):
     old, new = source.get("translator"), destination.get("translator")
     if old is None or new is None:
-        return "the ARM64 translator of one of the images is unknown, so the move cannot be checked"
+        return INCOMPATIBLE, "the ARM64 translator of one of the images is unknown, so the move cannot be checked"
     if old != "none" and new == "none":
-        return f"the destination has no ARM64 translator ({old} now): ARM64 apps in the profile would stop working"
-    if old == "ndk" and new != "ndk":
-        return ("moving from NDK translation to another translator is not yet proven on real profiles (apps "
-                "prepared for NDK translation); keep the NDK tool, or start the game afresh on the new one")
+        return INCOMPATIBLE, (f"the destination has no ARM64 translator ({old} now): ARM64 apps in the profile would "
+                              "stop working")
+    if old != "none" and old != new:
+        return UNVERIFIED, (f"the ARM64 translator changes ({old} → {new}). ARM64 apps keep their files and "
+                            "settings, and Android recompiles their code on the first start; the profile keeps no "
+                            "translator cache, but a translated app's own behaviour on the new translator is not "
+                            "verified")
 
 
 def build_stamp(fingerprint):
@@ -116,17 +173,90 @@ def build_stamp(fingerprint):
 def rule_build_age(source, destination):
     old, new = build_stamp(source.get("android_fingerprint")), build_stamp(destination.get("android_fingerprint"))
     if old and new and new < old:
-        return (f"the destination is an older build of Android ({new} < {old}); data is never moved back to an "
-                "older build. To go back, restore the backup an earlier migration kept (leptron profiles backups)")
+        return UNVERIFIED, (f"the destination is an older build of the same Android ({new} < {old}). Android does "
+                            "not support moving data back to an older build; system apps whose data was upgraded "
+                            "may not read it. If an earlier migration kept a backup for that image, restoring it "
+                            "(leptron profiles backups) is the safer way back")
 
 
-RULES = [rule_same_image, rule_gapps, rule_sdk, rule_security_patch, rule_build_tags, rule_translator,
-         rule_build_age, rule_fingerprint_changes]
+def rule_keymint(source, destination):
+    old, new = source.get("keymint"), destination.get("keymint")
+    if old and new and old != new:
+        return UNVERIFIED, ("the Android Keystore implementation changes (" + ", ".join(old) + " → " +
+                            ", ".join(new) + "); keys apps stored in Android Keystore may not be usable, and an "
+                            "app that depends on them may ask to sign in again or lose encrypted settings")
 
 
-def eligibility(source, destination):
-    """Reasons the move from runtime SOURCE to DESTINATION (pin-like dicts) is refused; [] when eligible."""
-    return [reason for reason in (rule(source, destination) for rule in RULES) if reason]
+def rule_fingerprint_changes(source, destination):
+    if source.get("android_fingerprint") and source["android_fingerprint"] == destination.get("android_fingerprint"):
+        return INCOMPATIBLE, ("both images report the same Android build fingerprint "
+                              f"({source['android_fingerprint']}), so Android would not run its update path on the "
+                              "new image; the destination image must be rebuilt with a new build number")
+
+
+RULES = [rule_same_image, rule_gapps, rule_sdk, rule_security_patch, rule_signing, rule_build_variant,
+         rule_translator, rule_build_age, rule_keymint, rule_fingerprint_changes]
+
+
+def registry_paths(tool_roots=None):
+    """Registries of validated transitions: one shipped in each installed tool
+    (compat_tool/image-transitions.json) and the user's own
+    ($XDG_CONFIG_HOME/lepton/image-transitions.json)."""
+    roots = runtime.installed_tool_roots() if tool_roots is None else tool_roots
+    paths = [Path(root) / "compat_tool" / REGISTRY_FILE for root in roots]
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    paths.append(config / "lepton" / REGISTRY_FILE)
+    return paths
+
+
+def read_registry(paths=None):
+    """[{from, to, status, evidence, source}] of every readable registry; malformed entries are skipped."""
+    entries = []
+    for path in registry_paths() if paths is None else paths:
+        with contextlib.suppress(OSError, ValueError):
+            data = json.loads(Path(path).read_text())
+            if not isinstance(data, dict) or data.get("schema") != REGISTRY_SCHEMA:
+                continue
+            for item in data.get("transitions") or []:
+                if (isinstance(item, dict) and item.get("status") in (VERIFIED, INCOMPATIBLE) and
+                        runtime.HEX64.fullmatch(str(item.get("from"))) and
+                        runtime.HEX64.fullmatch(str(item.get("to")))):
+                    entries.append(dict(item, source=str(path)))
+    return entries
+
+
+def registry_entry(source, destination, entries):
+    """The entry for the image pair; an incompatible record wins over a verified one."""
+    found = [item for item in entries if item["from"] == source["image_id"] and item["to"] == destination["image_id"]]
+    found.sort(key=lambda item: item["status"] != INCOMPATIBLE)
+    return found[0] if found else None
+
+
+def assess(source, destination, registry=None):
+    """Class of the move from runtime SOURCE to DESTINATION (pin-like dicts):
+    {classification, incompatible: [reasons], unverified: [reasons], basis, registry}."""
+    findings = [finding for finding in (rule(source, destination) for rule in RULES) if finding]
+    incompatible = [reason for kind, reason in findings if kind == INCOMPATIBLE]
+    unverified = [reason for kind, reason in findings if kind == UNVERIFIED]
+    entry = registry_entry(source, destination, read_registry() if registry is None else registry)
+    basis = "Android's standard update path (same signing keys, build variant and translator; a newer build)"
+    if entry and entry["status"] == INCOMPATIBLE:
+        incompatible.append("this pair of images is recorded as incompatible"
+                            + (f": {entry['evidence']}" if entry.get("evidence") else "") + f" ({entry['source']})")
+    elif entry and not incompatible:
+        basis = ("recorded as verified" + (f": {entry['evidence']}" if entry.get("evidence") else "")
+                 + f" ({entry['source']})")
+        unverified = []
+    classification = INCOMPATIBLE if incompatible else UNVERIFIED if unverified else VERIFIED
+    if classification == UNVERIFIED:
+        basis = "not verified: " + "; ".join(unverified)
+    return dict(classification=classification, incompatible=incompatible, unverified=unverified, basis=basis,
+                registry=entry)
+
+
+def eligibility(source, destination, registry=None):
+    """Reasons the move is refused (known-incompatible); [] when it may go ahead, verified or not."""
+    return assess(source, destination, registry)["incompatible"]
 
 
 # ---------------------------------------------------------------- tools
@@ -145,15 +275,17 @@ def find_tool(key):
 
 
 def candidates(source_pin):
-    """[(install folder, identity, reasons)] for every installed tool."""
+    """[(install folder, identity, assessment)] for every installed tool."""
     found = []
+    registry = read_registry()
     for root in runtime.installed_tool_roots():
         try:
             ident = runtime.identity(root / "compat_tool")
         except runtime.RuntimeError_ as exc:
-            found.append((root, None, [str(exc)]))
+            found.append((root, None, dict(classification=INCOMPATIBLE, incompatible=[str(exc)], unverified=[],
+                                           basis=str(exc), registry=None)))
             continue
-        found.append((root, ident, eligibility(source_pin, runtime.runtime_pin(ident))))
+        found.append((root, ident, assess(source_pin, runtime.runtime_pin(ident), registry)))
     return found
 
 
@@ -189,7 +321,8 @@ def plan(root, package, runtime_key):
     destination_root = find_tool(runtime_key)
     destination = runtime.identity(destination_root / "compat_tool")
     destination_pin = runtime.runtime_pin(destination)
-    reasons = eligibility(source_pin, destination_pin)
+    assessment = assess(source_pin, destination_pin)
+    reasons = list(assessment["incompatible"])
     base = runtime.stored_base(source_pin["base_id"], root)
     base_source = None
     if base is None:
@@ -221,7 +354,9 @@ def plan(root, package, runtime_key):
                 source=source_pin, destination=new_pin, destination_tool=str(destination_root),
                 destination_name=runtime.tool_metadata(destination_root / "compat_tool")["display_name"],
                 base_stored=base is not None, base_source=base_source,
-                adopt=adopt["path"] if adopt else None, profile_id=(data or {}).get("profile_id"))
+                adopt=adopt["path"] if adopt else None, profile_id=(data or {}).get("profile_id"),
+                classification=assessment["classification"], warnings=assessment["unverified"],
+                basis=assessment["basis"])
 
 
 def summary(result):
@@ -235,7 +370,10 @@ def summary(result):
         ("" if result["base_stored"] else f" (stored first, from {result['base_source']})"),
         f"  backup: a full copy ({result['size'] / 1e6:.0f} MB; {result['free'] / 1e6:.0f} MB free), kept afterwards",
         "  then Android starts once on the new image, without the game, to update and verify the data;",
-        "  if it does not, the profile is put back exactly as it was."])
+        "  if it does not, the profile is put back exactly as it was.",
+        f"  transition: {result.get('classification', VERIFIED)}" +
+        ("" if result.get("warnings") else f" ({result.get('basis', '')})")] +
+        [f"  WARNING: {warning}" for warning in result.get("warnings") or []])
 
 
 # ---------------------------------------------------------------- carry out
@@ -251,8 +389,15 @@ def boot(result, token, log):
     return status == 0, f"exit status {status}"
 
 
-def carry_out(root, result, log=lambda message: print(message, file=sys.stderr), boot=boot):
+def carry_out(root, result, log=lambda message: print(message, file=sys.stderr), boot=boot,
+              accept_unverified=False):
     root = Path(root)
+    if result.get("classification", VERIFIED) == UNVERIFIED and not accept_unverified:
+        raise Refused("This migration is unverified:\n" + "\n".join("  - " + warning for warning in
+                                                                     result.get("warnings") or []) +
+                      "\nIt goes ahead only when accepted explicitly (--accept-unverified). Nothing was changed.")
+    if result.get("classification", VERIFIED) == INCOMPATIBLE:
+        raise Refused("This migration is known to be incompatible. Nothing was changed.")
     profile = Path(result["profile"])
     token = uuid.uuid4().hex
     backup = lepton_import.backup_folder(root, result["package"])
@@ -275,7 +420,9 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         make_backup(profile, backup, dict(reason="before migration", runtime=result["source"],
                                           migrated_to=result["destination"], profile_id=data["profile_id"]))
         operation = dict(kind="migrate", token=token, backup=str(backup), pid=os.getpid(), started=runtime.now(),
-                         source=result["source"], destination=result["destination"])
+                         source=result["source"], destination=result["destination"],
+                         classification=result.get("classification", VERIFIED),
+                         warnings=list(result.get("warnings") or []))
         data = dict(data, state="migrating", operation=operation, runtime=result["destination"],
                     tool_hint=dict(tool_id=runtime.tool_metadata(Path(result["destination_tool"]) / "compat_tool")
                                    ["tool_id"], display_name=result["destination_name"]))
@@ -285,10 +432,10 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         ok, detail = boot(result, token, log)
     except BaseException:
         log("Interrupted: putting the profile back from the backup")
-        rollback(profile, log)
+        locked_rollback(profile, result["package"], log)
         raise
     if not ok:
-        rollback(profile, log)
+        locked_rollback(profile, result["package"], log)
         raise Refused(f"Android did not finish starting or verifying {result['package']} on the new image "
                       f"({detail}). The profile was put back as it was; nothing else changed. The game keeps its "
                       "previous runtime.")
@@ -299,7 +446,9 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
                           "leptron profiles info.")
         data = dict(data, state="ready", operation=None)
         runtime.write_profile(profile, data, "migrated", source=result["source"]["image_id"],
-                              destination=result["destination"]["image_id"], backup=str(backup))
+                              destination=result["destination"]["image_id"], backup=str(backup),
+                              classification=result.get("classification", VERIFIED),
+                              accepted_unverified=bool(result.get("warnings")))
     return backup
 
 
@@ -327,10 +476,14 @@ def make_backup(profile, backup, record):
         raise
 
 
-def swap_in(profile, backup, keep_current=None, log=lambda message: None):
+def swap_in(profile, backup, keep_current=None, log=lambda message: None, lock=None):
     """Put BACKUP in PROFILE's place. The current profile is moved to
-    KEEP_CURRENT (a new backup) when given, else deleted."""
+    KEEP_CURRENT (a new backup) when given, else deleted. LOCK, the caller's
+    profile lock, takes BACKUP's lock first, so the profile path never names
+    an unlocked folder while the caller holds it."""
     profile, backup = Path(profile), Path(backup)
+    if lock is not None:
+        lock.also(backup)
     aside = profile.with_name(f".{profile.name}.replaced-{uuid.uuid4().hex[:8]}")
     os.rename(profile, aside)
     try:
@@ -347,7 +500,19 @@ def swap_in(profile, backup, keep_current=None, log=lambda message: None):
         lepton_import.remove_in_namespace(aside)
 
 
-def rollback(profile, log=lambda message: None):
+def locked_rollback(profile, package, log):
+    """rollback() under the profile's lock, once the validation boot's launcher
+    has let it go. If it cannot be taken, the profile stays 'migrating' (every
+    launch refuses it) for leptron profiles recover."""
+    try:
+        with runtime.profile_lock(profile, wait=ROLLBACK_WAIT) as lock:
+            return rollback(profile, log, lock)
+    except runtime.Busy:
+        log(f"The profile is still in use; it stays as it is until: leptron profiles recover {package}")
+        raise
+
+
+def rollback(profile, log=lambda message: None, lock=None):
     """Put the backup of an unfinished migration back. The failed copy is deleted:
     it holds nothing but the migration's own boot."""
     profile = Path(profile)
@@ -357,7 +522,7 @@ def rollback(profile, log=lambda message: None):
     if not backup or not Path(backup, "backup.json").is_file():
         raise Refused(f"The backup of {profile} is missing ({backup}); the profile was left as it is. Nothing was "
                       "changed.")
-    swap_in(profile, backup)
+    swap_in(profile, backup, lock=lock)
     log(f"Put back {profile} from {backup}")
     return Path(backup)
 
@@ -381,10 +546,10 @@ def recover(root, package, log=lambda message: print(message, file=sys.stderr)):
     if data["state"] != "migrating" or operation.get("kind") != "migrate":
         raise Refused(f"{package}: state '{data['state']}' is not one this version can recover. Nothing was "
                       "changed.")
-    with runtime.profile_lock(profile):
+    with runtime.profile_lock(profile) as lock:
         if runtime.containers_using(profile):
             raise Refused(f"{package}: a container still uses the profile; stop it first. Nothing was changed.")
-        backup = rollback(profile, log)
+        backup = rollback(profile, log, lock)
     return f"{package}: the interrupted migration was undone; the profile is back as it was before ({backup} used)."
 
 
@@ -428,7 +593,7 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr)):
     current = lepton_import.backup_folder(root, item["package"])
     if not profile.exists():
         profile.mkdir(mode=0o700, parents=True)
-    with runtime.profile_lock(profile):
+    with runtime.profile_lock(profile) as lock:
         if runtime.containers_using(profile):
             raise Refused("The game is running; stop it first. Nothing was changed.")
         data = runtime.read_profile(profile)
@@ -439,15 +604,15 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr)):
                                                           restored=item["id"],
                                                           runtime=(data or {}).get("runtime")))
         try:
-            swap_in(profile, item["path"], keep_current=current)
+            swap_in(profile, item["path"], keep_current=current, lock=lock)
         except BaseException:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(profile / "backup.json")
             raise
-    restored = runtime.read_profile(profile)
-    if restored:
-        runtime.write_profile(profile, dict(restored, state="ready", operation=None), "restored", backup=item["id"],
-                              replaced=str(current))
+        restored = runtime.read_profile(profile)
+        if restored:
+            runtime.write_profile(profile, dict(restored, state="ready", operation=None), "restored",
+                                  backup=item["id"], replaced=str(current))
     return current
 
 
