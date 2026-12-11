@@ -297,6 +297,9 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
             remove_in_namespace(stage)
         if result.get("backup"):
             backup = Path(result["backup"])
+            replaced = None  # its pin, for leptron profiles backups (as migration backups record it)
+            with contextlib.suppress(runtime.RuntimeError_, OSError, ValueError):
+                replaced = runtime.read_profile(target)
             backup.parent.mkdir(parents=True, exist_ok=True)
             backup.mkdir(mode=0o700)
             for entry in sorted(os.listdir(target), key=lambda name: name == "baked", reverse=True):
@@ -304,7 +307,8 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
                     os.rename(target / entry, backup / entry)
             runtime.atomic_json(backup / "backup.json", dict(
                 schema=1, package=package, reason="replaced by import", replaced_by=str(source),
-                time=runtime.now(), original=str(target)))
+                time=runtime.now(), original=str(target),
+                **(dict(profile_id=replaced["profile_id"], runtime=replaced["runtime"]) if replaced else {})))
             log(f"The library's previous profile is kept in {backup}")
         stage.mkdir(mode=0o700)
         try:

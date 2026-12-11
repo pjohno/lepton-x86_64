@@ -133,12 +133,16 @@ class ImportTests(ImportCase):
     def test_replace_existing_keeps_the_library_profile_as_a_backup(self):
         library_profile = self.legacy_profile(self.target)
         (library_profile / "external/Documents/note.txt").write_text("library note")
+        pinned = runtime.record_new(library_profile, self.tool / "compat_tool", package=PACKAGE)
         result = self.plan(source="steam", replace_existing=True)
         lepton_import.carry_out(self.root, result, log=lambda _: None)
         backup = Path(result["backup"])
         self.assertEqual((backup / "external/Documents/note.txt").read_text(), "library note")
         self.assertTrue((backup / "baked/data_overlay").is_dir())
-        self.assertEqual(json.loads((backup / "backup.json").read_text())["reason"], "replaced by import")
+        record = json.loads((backup / "backup.json").read_text())
+        self.assertEqual(record["reason"], "replaced by import")
+        # The replaced profile's pin is recorded, as migration backups do (leptron profiles backups shows it).
+        self.assertEqual((record["profile_id"], record["runtime"]), (pinned["profile_id"], pinned["runtime"]))
         self.assertEqual((self.target / "external/Documents/note.txt").read_text(), "my note")
 
     def test_refusals_change_nothing(self):
