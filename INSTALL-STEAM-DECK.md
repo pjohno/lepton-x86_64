@@ -583,8 +583,12 @@ and physical touch need further testing before making it the desktop default.
 See [testing a bridge change](FEDORA-DEBUGGING.md#testing-the-steam-gamescope-bridge)
 to try repository code with an existing installed Android runtime.
 
-ARM64-only games (with an NDK bundle) are prepared for the translator's faster
-mode from their second launch, which removes most stutter; if one misbehaves,
+ARM64-only games run through Leptronator, the open-source translator in the
+standard bundle from v0.5.0. Google's NDK translation is deprecated: it remains
+only in development comparison bundles built with `--with-ndk`, and will be
+removed once Leptronator has replaced it ([details](image-14/docs/leptronator.md#ndk-translation-is-deprecated)).
+In such a bundle, ARM64-only games are prepared for the translator's faster
+mode from their second launch; if one misbehaves,
 `LEPTON_NDK_TRANSLATION_MODE=light-translate-or-interpret %command%` forces the
 slower, most compatible mode (see `compat_tool/liblepton/ndk_auxv/README.md`).
 

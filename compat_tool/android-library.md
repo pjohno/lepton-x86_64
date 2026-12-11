@@ -171,6 +171,10 @@ a real NDK bundle.
 
 ## Native code and NDK translation
 
+NDK translation is deprecated (standard bundles use Leptronator; see
+`image-14/docs/leptronator.md`). This section describes how the launcher
+prepares ARM64 code in the development bundles that still include it.
+
 The legacy route prepares ARM64 games in `ndk_prepare_installed_app` after
 installing into the app overlay. Managed apps bypass that, so the runtime
 reports Android's installed code directory and an identity of the installed
