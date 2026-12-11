@@ -165,6 +165,16 @@ class MigrateTests(MigrateCase):
         migrate.discard(self.root, f"{PACKAGE}/{current.name}")
         self.assertEqual(migrate.backups(self.root), [])
 
+    def test_list_adopts_a_legacy_profile_through_the_tool_with_its_fingerprint(self):
+        (self.target / "baked/profile.json").unlink()
+        listing = self.leptron("migrate", PACKAGE, "--list")
+        self.assertIn("v0.4.x profile, made with tool_a", listing.stdout)
+        self.assertIn("tool_b: eligible, verified", listing.stdout)
+        self.assertIn("tool_a: refused: the profile already uses this Android image", listing.stdout)
+        os.rename(self.tool, self.home / "moved-away")
+        refused = self.leptron("migrate", PACKAGE, "--list", check=False)
+        self.assertIn("no installed tool has its fingerprint", refused.stderr)
+
     def test_legacy_profile_is_adopted_and_its_backup_stays_legacy(self):
         (self.target / "baked/profile.json").unlink()
         self.before = management.tree(self.target)

@@ -816,6 +816,14 @@ def migrate_command(args):
             pin = lepton_runtime.profile_pin(profile)
         except lepton_runtime.RuntimeError_ as exc:
             raise ValueError(str(exc)) from None
+        if pin and "image_id" not in pin and pin.get("legacy_fingerprint"):
+            # A v0.4.x profile: migrate adopts it through the tool with its fingerprint.
+            tools = lepton_runtime.tools_for(legacy=pin["legacy_fingerprint"])
+            if not tools:
+                raise ValueError(f"{profile} is a v0.4.x profile and no installed tool has its fingerprint "
+                                 f"({pin['legacy_fingerprint'][:12]}); install that tool again to migrate it")
+            pin = lepton_runtime.runtime_pin(tools[0]["identity"])
+            print(f"{args.package} has a v0.4.x profile, made with {tools[0]['tool_id']}; migrate records its pin.")
         if not pin or "image_id" not in pin:
             raise ValueError(f"{profile} has no runtime pin yet; launch it once (or import it) first")
         print(f"{args.package} uses image {pin['image_id'][:12]} (Android {pin.get('android_fingerprint')}).")
