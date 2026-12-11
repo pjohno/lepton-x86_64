@@ -156,9 +156,11 @@ def rule_translator(source, destination):
                               "stop working")
     if old != "none" and old != new:
         return UNVERIFIED, (f"the ARM64 translator changes ({old} → {new}). ARM64 apps keep their files and "
-                            "settings, and Android recompiles their code on the first start; the profile keeps no "
-                            "translator cache, but a translated app's own behaviour on the new translator is not "
-                            "verified")
+                            "settings, and Android recompiles their code for this computer on the first start. "
+                            "Nothing in the profile needs regenerating: Leptronator's extracted copies of an app's "
+                            "own libraries (cache/berberis_extract) are valid on any image and NDK translation "
+                            "ignores them; Lepton's NDK mode setting is kept for a move back. A translated app's own "
+                            "behaviour on the new translator is not verified")
 
 
 def build_stamp(fingerprint):
