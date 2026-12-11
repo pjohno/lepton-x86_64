@@ -119,6 +119,8 @@ class GuideCase(library_tests.LibraryCase):
         self.running = []
         self.steam_dir = self.home / "Steam"
         (self.steam_dir / "userdata/123").mkdir(parents=True)
+        (self.steam_dir / "config").mkdir()
+        (self.steam_dir / "config/config.vdf").write_text('"CompatToolMapping"\n{\n}\n')
         self.users = [(self.steam_dir / "userdata/123", "Player")]
         self.has_steam = True
         self.entries = [TOOL_A, TOOL_B]
@@ -307,6 +309,14 @@ class WithoutSteamTests(GuideCase):
         self.assertIn("2 optional step(s) did not complete", output)
         self.assertIn("Steam shortcut: not created; Steam is not installed. Retry with: leptron add-to-steam "
                       + PACKAGE, output)
+
+    def test_a_steam_folder_that_was_never_set_up_is_not_offered(self):
+        self.has_steam = True
+        (self.steam_dir / "config/config.vdf").unlink()
+        self.add(label="Named")
+        _, questions, output = self.guide(answers=["", "n", "n"])
+        self.assertFalse(any("Steam" in q for q in questions))
+        self.assertIn("Steam has not been set up yet", output)
 
     def test_unusable_steam_is_reported_not_raised(self):
         self.add(label="Named")

@@ -56,11 +56,14 @@ class Actions:
     def __init__(self, leptron=LEPTRON):
         self.leptron = [sys.executable, str(leptron)]
 
-    def call(self, *argv, stdin=None):
-        return subprocess.call(self.leptron + [str(a) for a in argv], stdin=stdin)
+    def call(self, *argv, stdin=None, quiet=False):
+        # quiet: the command's report on stdout repeats what the guide says;
+        # its errors still reach stderr.
+        return subprocess.call(self.leptron + [str(a) for a in argv], stdin=stdin,
+                               stdout=subprocess.DEVNULL if quiet else None)
 
     def set_runtime(self, package, tool_id):
-        return self.call("config", package, "tool", "set", tool_id, stdin=subprocess.DEVNULL) == 0
+        return self.call("config", package, "tool", "set", tool_id, stdin=subprocess.DEVNULL, quiet=True) == 0
 
     def add_to_steam(self, package, tool_id, name, userdata):
         argv = ["add-to-steam", package, "--tool-id", tool_id, "--name", name]
@@ -71,10 +74,10 @@ class Actions:
     def use_dispatcher(self, appid, user):
         import lepton_dispatch
         return self.call("shortcuts", "set-tool", appid, "--tool-id", lepton_dispatch.TOOL_ID,
-                         "--userdata", user, "--yes", stdin=subprocess.DEVNULL) == 0
+                         "--userdata", user, "--yes", stdin=subprocess.DEVNULL, quiet=True) == 0
 
     def install_dispatcher(self):
-        return self.call("dispatcher", "install", stdin=subprocess.DEVNULL) == 0
+        return self.call("dispatcher", "install", stdin=subprocess.DEVNULL, quiet=True) == 0
 
     def add_to_menu(self, package):
         return self.call("add-to-menu", package, stdin=subprocess.DEVNULL) == 0
@@ -269,7 +272,12 @@ class Guide:
             steam = lepton_steam.steam_root(required=False)
         except (ValueError, SystemExit) as error:
             return None, str(error)
-        return (steam, None) if steam else (None, "Steam is not installed")
+        if not steam:
+            return None, "Steam is not installed"
+        if not (Path(steam) / "config/config.vdf").is_file():
+            # A leftover folder, or Steam never started: no shortcut can be added.
+            return None, "Steam has not been set up yet (start it once and sign in)"
+        return steam, None
 
     def apk(self):
         _, config, apk = lib.load_app(self.root, self.package)
