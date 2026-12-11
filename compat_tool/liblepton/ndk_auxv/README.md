@@ -1,5 +1,10 @@
 # Experimental Google API 34 NDK compatibility shim
 
+> **Deprecated with NDK translation.** From v0.5.0 the standard bundles use
+> Leptronator; this shim matters only to development comparison bundles built
+> with `--with-ndk`, and will be removed with NDK support
+> ([details](../../../image-14/docs/leptronator.md#ndk-translation-is-deprecated)).
+
 This shim is now part of standard Lepton startup for the matching bridge.
 No per-game preload settings are required in new deployments/bundles.
 `LEPTON_NDK_COMPAT=false` disables it for comparisons. Native rootfs builds and

@@ -20,6 +20,7 @@ import lepton_runtime as runtime  # noqa: E402
 
 HELPER = ROOT / "compat_tool/tools/lepton_runtime.py"
 PROPS = ("ro.build.version.sdk=34\nro.build.version.security_patch=2024-08-05\nro.build.type=user\n"
+         "ro.dalvik.vm.native.bridge=0\n"
          "ro.system.build.fingerprint=Linux-PC/aosp/lepton:14/AP2A/eng.lepton.1:user/test-keys\n")
 
 

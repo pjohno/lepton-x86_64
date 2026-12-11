@@ -425,7 +425,8 @@ build that Android uses elsewhere saturates decoded peaks above full scale into
 flat tops, heard as crackle on loud music; the float build soft-clips them.
 Apps that bundle their own Opus decoder only for ARM (Metrolist ships
 `libopusV2JNI.so` for arm64/armv7 only) use Android's decoder on x86_64 unless
-the bundle includes NDK translation.
+the bundle includes an ARM64 translator (Leptronator in the standard bundles;
+NDK translation, deprecated, in development comparison bundles).
 
 `LEPTON_CODEC2=false` forces `off`. `LEPTON_CODEC2=true` forces experimental
 `blob` on Android 14 x86_64, bypassing the safety probe, and can crash older AMD

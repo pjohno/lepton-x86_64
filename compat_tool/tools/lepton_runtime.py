@@ -378,6 +378,217 @@ def profile_runtime(profile, preferred=(), log=None):
                 matches=[entry["path"] for entry in candidates])
 
 
+
+
+# ---------------------------------------------------------------- install seal
+
+SEAL = ".lepton-runtime-seal.json"
+
+
+def seal(compat_tool, log=None):
+    """Record the tool's image and base IDs as installed (lepton-install-bundle
+    runs this), hashing everything afresh; it also fills the identity cache.
+    A bundle that declares its rootfs digest (customised bundles) must match it."""
+    compat_tool = Path(compat_tool)
+    ident = identity(compat_tool, refresh=True, log=log)
+    declared = None
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        declared = json.loads((compat_tool.parent / "BUNDLE.json").read_text()).get("android", {}).get(
+            "rootfs_tree_sha256")
+    if declared and declared != ident["image_id"]:
+        raise RuntimeError_(f"The installed Android image ({ident['image_id'][:12]}) is not the one this bundle "
+                            f"declares ({declared[:12]}); the installation is damaged. Install it again.")
+    record = dict(schema=1, image_id=ident["image_id"], base_id=ident["base_id"],
+                  legacy_fingerprint=ident["legacy_fingerprint"], sealed=now())
+    atomic_json(compat_tool / SEAL, record)
+    return record
+
+
+def seal_changes(compat_tool, ident=None, log=None):
+    """None when the tool has no seal (installed before v0.5.0), else the
+    parts that changed since installation: [] or a subset of ["image", "base"]."""
+    path = Path(compat_tool) / SEAL
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    ident = ident or identity(compat_tool, log=log)
+    return [part for part in ("image", "base") if record.get(f"{part}_id") != ident[f"{part}_id"]]
+
+
+def runtime_report(profiles=None, log=None):
+    """Installed runtimes (with their seal state) and the profiles whose
+    runtime is not installed, with what to reinstall."""
+    tools = []
+    for root in installed_tool_roots():
+        entry = dict(tool_metadata(root / "compat_tool"))
+        try:
+            ident = identity(root / "compat_tool", log=log)
+            entry.update(image_id=ident["image_id"], base_id=ident["base_id"],
+                         android=(ident.get("manifest") or {}).get("android_fingerprint"),
+                         changed=seal_changes(root / "compat_tool", ident))
+        except RuntimeError_ as exc:
+            entry.update(error=str(exc))
+        tools.append(entry)
+    images = {t.get("image_id") for t in tools}
+    legacies = set()
+    missing = []
+    for item in discovered_profiles() if profiles is None else profiles:
+        try:
+            pin = profile_pin(item["path"])
+        except RuntimeError_ as exc:
+            missing.append(dict(item, problem=str(exc)))
+            continue
+        if not pin:
+            continue
+        if "image_id" in pin:
+            if pin["image_id"] in images:
+                continue
+        else:
+            if not legacies:
+                legacies = {t["legacy"] for t in installed_runtimes(log=log)} or {None}
+            if pin["legacy_fingerprint"] in legacies:
+                continue
+        missing.append(dict(item, pin=pin))
+    return dict(tools=tools, missing=missing)
+
+
+# ---------------------------------------------------------------- dependents
+
+def installed_runtimes(roots=None, log=None):
+    """[{path, tool_id, display_name, image_id, base_id, legacy}] of installed tools (readable ones)."""
+    found = []
+    for root in installed_tool_roots() if roots is None else roots:
+        root = Path(root)
+        try:
+            ident = identity(root / "compat_tool", log=log)
+        except RuntimeError_:
+            continue
+        found.append(dict(tool_metadata(root / "compat_tool"), image_id=ident["image_id"], base_id=ident["base_id"],
+                          legacy=ident["legacy_fingerprint"]))
+    return found
+
+
+def profile_pin(profile):
+    """The runtime PROFILE's data needs: its profile.json pin, {"legacy_fingerprint"} for an
+    older profile, None when it has no Android data yet. RuntimeError_ when damaged."""
+    profile = Path(profile)
+    if not (profile / "baked").is_dir() or (profile / "baked").is_symlink():
+        return None
+    data = read_profile(profile)
+    if data:
+        return dict(data["runtime"], tool_hint=data.get("tool_hint"), profile_id=data["profile_id"])
+    legacy = profile / "baked" / FINGERPRINT
+    with contextlib.suppress(OSError):
+        if legacy.is_file() and not legacy.is_symlink():
+            value = legacy.read_text().strip()
+            if HEX64.fullmatch(value):
+                return dict(legacy_fingerprint=value)
+    return None
+
+
+def discovered_profiles():
+    """[{path, package, library_root}] of every Lepton profile android_profiles finds."""
+    import android_profiles
+    found = []
+    for item in android_profiles.discover(android_profiles.Environment(sizes=False, tools=False))[0]:
+        library = item.get("library") if isinstance(item.get("library"), dict) else {}
+        found.append(dict(path=item["path"], package=item.get("package"), name=item.get("name"),
+                          id=item.get("id"), location=item.get("location"),
+                          library_root=library.get("path") if library.get("available", True) else None))
+    return found
+
+
+def dependents(removing, profiles, installed=None, log=None):
+    """What removing the tools at REMOVING (install folders) means for each
+    of PROFILES ({path, package, library_root}) that one of them can run.
+
+    status "kept": another installed tool has the same image and base;
+    "base": another tool has the image, and the profile's base must be (or
+    already is) in the base store; "stranded": no other installed tool has
+    the image (or the legacy fingerprint); "damaged": profile.json cannot be
+    read, so nothing can be promised. Profiles none of them can run are not
+    listed."""
+    installed = installed_runtimes(log=log) if installed is None else installed
+    removing = {os.path.realpath(path) for path in removing}
+    going = [tool for tool in installed if os.path.realpath(tool["path"]) in removing]
+    staying = [tool for tool in installed if os.path.realpath(tool["path"]) not in removing]
+    results = []
+    for item in profiles:
+        try:
+            pin = profile_pin(item["path"])
+        except RuntimeError_ as exc:
+            if going:
+                results.append(dict(item, status="damaged", message=str(exc)))
+            continue
+        if not pin:
+            continue
+        if "image_id" in pin:
+            served = [t for t in going if t["image_id"] == pin["image_id"]]
+            after = [t for t in staying if t["image_id"] == pin["image_id"]]
+        else:
+            served = [t for t in going if t["legacy"] == pin["legacy_fingerprint"]]
+            after = [t for t in staying if t["legacy"] == pin["legacy_fingerprint"]]
+        if not served:
+            continue
+        entry = dict(item, pin=pin, tools=[t["path"] for t in served])
+        if not after:
+            entry["status"] = "stranded"
+        elif "image_id" not in pin or any(t["base_id"] == pin["base_id"] for t in after):
+            entry["status"] = "kept"
+        else:
+            source = [t for t in served if t["base_id"] == pin["base_id"]]
+            stored = stored_base(pin["base_id"], item.get("library_root"))
+            entry.update(status="base", stored=bool(stored), base_source=source[0]["path"] if source else None)
+        results.append(entry)
+    return results
+
+
+def describe_dependent(entry):
+    who = entry.get("name") or entry.get("package") or entry["path"]
+    pin = entry.get("pin") or {}
+    if entry["status"] == "stranded":
+        hint = (pin.get("tool_hint") or {}).get("display_name") or "the tool being removed"
+        image = f"image {pin['image_id'][:12]}" if pin.get("image_id") else \
+            f"runtime fingerprint {pin['legacy_fingerprint'][:12]}"
+        return (f"{who}: no other installed tool has its Android {image} ({hint}). Its data is kept but cannot "
+                f"run until a tool with that image is installed again. Profile: {entry['path']}")
+    if entry["status"] == "base":
+        state = "already stored" if entry["stored"] else (
+            "stored before removal" if entry["base_source"] else "NOT available: no tool being removed has it")
+        return f"{who}: runs on another tool with the same image; its Android base {pin['base_id'][:12]} is {state}."
+    if entry["status"] == "damaged":
+        return f"{who}: {entry['message']} Its runtime cannot be checked. Profile: {entry['path']}"
+    return f"{who}: another installed tool has the same image and base."
+
+
+def protect(entries, log=None):
+    """Store the base of every "base" entry that is not stored yet, from a
+    tool that is still installed. Returns the entries whose base could not be
+    stored (with "error")."""
+    failed = []
+    done = set()
+    for entry in entries:
+        if entry["status"] != "base" or entry["stored"]:
+            continue
+        key = (entry["pin"]["base_id"], entry.get("library_root"))
+        if key in done:
+            entry["stored"] = True
+            continue
+        if not entry["base_source"]:
+            failed.append(dict(entry, error="no tool being removed has the base"))
+            continue
+        try:
+            store_base(Path(entry["base_source"]) / "compat_tool", entry.get("library_root"), log=log)
+            entry["stored"] = True
+            done.add(key)
+        except (RuntimeError_, OSError) as exc:
+            failed.append(dict(entry, error=str(exc)))
+    return failed
+
+
 # ---------------------------------------------------------------- base store
 
 def base_store(library_root=None):
@@ -670,16 +881,23 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
         return dict(status="refused", reason="fingerprint", stored=stored,
                     message="The profile's runtime fingerprint does not match this tool")
     pin = data["runtime"]
-    if data["state"] != "ready":
+    operation = data.get("operation") if isinstance(data.get("operation"), dict) else {}
+    # leptron migrate's validation boot is the one launch a migrating profile allows.
+    migration_boot = data["state"] == "migrating" and operation.get("token") and \
+        os.environ.get("LEPTON_MIGRATION") == operation["token"]
+    if data["state"] != "ready" and not migration_boot:
         return dict(status="refused", reason="state", state=data["state"],
                     message=f"The profile is marked '{data['state']}' (an interrupted migration, import or "
                             "restore). Run: leptron profiles recover. Nothing was changed.")
     if pin["image_id"] != ident["image_id"]:
+        changed = seal_changes(paths["compat_tool"], ident) if compat_tool else None
+        modified = (" This tool's Android image was changed after it was installed; install it again."
+                    if changed and "image" in changed else "")
         return dict(status="refused", reason="image", stored=pin.get("legacy_fingerprint"),
                     pinned_image=pin["image_id"],
                     message=f"The profile needs Android image {pin['image_id'][:12]}; this tool has "
-                            f"{ident['image_id'][:12]}. Select a tool with that image, or migrate the app "
-                            "explicitly (leptron migrate). Nothing was changed.")
+                            f"{ident['image_id'][:12]}. Select a tool with that image (the Leptron tool does this by "
+                            "itself), or migrate the app explicitly (leptron migrate). Nothing was changed." + modified)
     base = own_base
     if pin["base_id"] != ident["base_id"]:
         found = stored_base(pin["base_id"], library_root)
@@ -765,6 +983,12 @@ def main(argv=None):
     p.add_argument("--library-root")
     p = sub.add_parser("show")
     p.add_argument("profile")
+    p = sub.add_parser("seal", help="record a tool's image and base as installed")
+    p.add_argument("compat_tool")
+    p = sub.add_parser("report", help="installed runtimes and profiles whose runtime is missing (JSON)")
+    p = sub.add_parser("dependents", help="what removing tools means for every profile (JSON)")
+    p.add_argument("tools", nargs="+", help="install folders about to be removed or replaced")
+    p.add_argument("--protect", action="store_true", help="store the bases profiles will need")
     p = sub.add_parser("resolve", help="the installed tool that can run a profile's data")
     p.add_argument("profile")
     p.add_argument("--prefer", action="append", default=[])
@@ -792,6 +1016,15 @@ def main(argv=None):
             print(store_base(args.compat_tool, args.library_root, log=log))
         elif args.command == "show":
             print(json.dumps(read_profile(args.profile), indent=2, sort_keys=True))
+        elif args.command == "seal":
+            print(json.dumps(seal(args.compat_tool, log=log), indent=2, sort_keys=True))
+        elif args.command == "report":
+            print(json.dumps(runtime_report(log=log), indent=2, sort_keys=True, default=str))
+        elif args.command == "dependents":
+            entries = dependents(args.tools, discovered_profiles(), log=log)
+            failed = protect(entries, log=log) if args.protect else []
+            print(json.dumps(dict(profiles=entries, failed=failed), indent=2, sort_keys=True, default=str))
+            return 4 if failed else 0
         elif args.command == "resolve":
             result = profile_runtime(args.profile, args.prefer, log=log)
             print(json.dumps(result, indent=2, sort_keys=True))

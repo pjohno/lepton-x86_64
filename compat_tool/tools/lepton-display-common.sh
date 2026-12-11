@@ -83,8 +83,13 @@ show_launch_message() {
         title="Lepton: game data was reset"
         text="$(tail -n +2 "$message_file")"
     fi
+    # The folder Lepton logs to (liblepton/utils.sh): Steam's, or without Steam
+    # the user's state folder.
+    local logs="$HOME/.steam/steam/logs"
+    [[ -d "$HOME/.steam/steam" ]] || logs="${XDG_STATE_HOME:-$HOME/.local/state}/lepton/logs"
+    [[ "$logs" != "$HOME"/* ]] || logs="~/${logs#"$HOME"/}"
     lepton_dialog "$title" "$text
-Details: ~/.steam/steam/logs/lepton-steamlaunch-$app_id.log" 180s
+Details: $logs/lepton-steamlaunch-$app_id.log" 180s
 }
 cleanup_message_file() { [[ -z "$message_file" ]] || rm -f -- "$message_file"; }
 

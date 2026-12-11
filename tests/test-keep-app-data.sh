@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"; [[ -z "${LEPTON_PREFIX:-}" ]] || rm -rf -- "$LEPTON_PRE
 for fn in profile_has_no_mounts should_keep_app_data remove_baked_workdirs lepton_runtime_fingerprint existing_app_profile check_kept_app_data \
           lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base \
           remove_prefix remove_prefix_dir remove_owned_prefix clear_baked_app_data prepare_baked_data_for_removal data_mount_path data_workdir app_workdir app_datadir cleanup_container install_app \
-          lepton_tool_for_fingerprint lepton_profile_refused lepton_reset_notice; do
+          lepton_tool_for_fingerprint lepton_tool_for_profile lepton_profile_refused lepton_reset_notice; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
 for fn in get_baked_app_data_dir app_install_complete_path app_apk_set_matches is_app_baked app_install_needed; do
@@ -199,6 +199,22 @@ msg refuses
 grep -q 'different Lepton Android build, which is not' "$work/dialog"
 if grep -q 'another Lepton tool' "$work/dialog"; then echo 'FAIL: uninstalled tool named'; exit 1; fi
 grep -q 'permanently deletes' "$work/dialog"
+# After leptron migrate the stored fingerprint names no single tool: the tool
+# with the profile's pinned image is named instead (lepton_runtime.py resolve).
+cat > "$work/resolve-helper" <<EOF_HELPER
+#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:2] == ["resolve"]:
+    assert sys.argv[2] == "$(dirname -- "$baked")", sys.argv
+    print(json.dumps(dict(status="found", display_name="Lepton v0.5.0 (migrated)", tool="/nowhere")))
+    sys.exit(0)
+os.execv(sys.executable, [sys.executable, "-E", "$repo/compat_tool/tools/lepton_runtime.py", *sys.argv[1:]])
+EOF_HELPER
+LEPTON_RUNTIME_HELPER="$work/resolve-helper" msg refuses
+grep -qx 'Lepton v0.5.0 (migrated)' "$work/dialog"
+grep -q 'or the Leptron tool' "$work/dialog"
+grep -q "Profile's Android image is in installed tool: Lepton v0.5.0 (migrated)" "$work/messages"
+[[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
 # Only a regular file is written, never through a symlink.
 ln -s "$work/elsewhere" "$work/dialog-link"
 LEPTON_MESSAGE_FILE="$work/dialog-link" refuses; [[ ! -e "$work/elsewhere" ]]; rm "$work/dialog-link"

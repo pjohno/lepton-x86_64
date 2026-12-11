@@ -120,7 +120,9 @@ inst() {   # inst BUNDLE_ID [installer options...]
 manage() { env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$home" python3 "$repo/compat_tool/tools/lepton-manage-installs" "$@"; }
 # Every path, type, mode, size, file time and link target. Directory times are
 # left out: --check extracts into a temporary folder inside ~/.local/share.
-snapshot() { (cd "$home" && find . \( -type d -printf '%p d %m\n' \) -o -printf '%p %y %m %s %T@ %l\n' | LC_ALL=C sort); }
+# The runtime identity cache (filled when a tool is installed, keyed by that
+# tool's own folders) is derived data, not a shared Lepton file.
+snapshot() { (cd "$home" && find . -path ./.cache/lepton/runtime-identity -prune -o \( -type d -printf '%p d %m\n' \) -o -printf '%p %y %m %s %T@ %l\n' | LC_ALL=C sort); }
 # shellcheck source=/dev/null
 envval() { (source "$config/$1.env"; printf '%s' "${!2}"); }
 registered_name() { sed -n 's/.*"display_name" "\(.*\)"/\1/p' "$1"; }

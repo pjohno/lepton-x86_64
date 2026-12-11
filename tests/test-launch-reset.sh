@@ -25,7 +25,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 source "$LEPTON_DIR/utils.sh"
 source "$LEPTON_DIR/android_library.sh"
 for fn in profile_has_no_mounts clear_baked_app_data lepton_reset_notice lepton_runtime_fingerprint \
-          existing_app_profile check_kept_app_data lepton_tool_for_fingerprint lepton_profile_refused \
+          existing_app_profile check_kept_app_data lepton_tool_for_fingerprint lepton_tool_for_profile lepton_profile_refused \
           lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/liblepton.sh")"
 done

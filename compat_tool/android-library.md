@@ -171,6 +171,10 @@ a real NDK bundle.
 
 ## Native code and NDK translation
 
+NDK translation is deprecated (standard bundles use Leptronator; see
+`image-14/docs/leptronator.md`). This section describes how the launcher
+prepares ARM64 code in the development bundles that still include it.
+
 The legacy route prepares ARM64 games in `ndk_prepare_installed_app` after
 installing into the app overlay. Managed apps bypass that, so the runtime
 reports Android's installed code directory and an identity of the installed
@@ -526,6 +530,119 @@ removing or replacing any versioned tool never breaks it; `leptron
 dispatcher install` refreshes it. `leptron run` and `apply` choose the
 runtime the same way: an existing profile follows its pin. A `--tool-id` or
 `--tool` with another image is refused by the launch's profile check.
+
+### Installing, replacing and removing tools never strands a profile
+
+- **Install** records the tool's image and base IDs
+  (`compat_tool/.lepton-runtime-seal.json`; reading the whole image once also
+  fills the identity cache). A customised bundle whose image does not match
+  the digest it declares is not installed. `leptron tools runtimes` shows each
+  tool's image, base and Android build, whether it still matches what was
+  installed (a changed image is reported, and named when a launch is
+  refused), and every profile whose runtime is no longer installed, with
+  what made it.
+- **Replace** (`--replace`, or choosing to replace in the installer): before the previous
+  copy is deleted, every profile it can run is checked. A profile whose image
+  the new version also has, but on another base, gets its base stored first.
+  A profile whose image the new version does not have keeps the previous
+  copy: the installer says which games need it and keeps it as
+  `<folder>.previous-<date>`. The Leptron tool and `leptron run` use it by
+  themselves.
+- **Remove** (`leptron tools remove`, Manage Installs): the preview lists the
+  profiles that would be left without a runtime, and those whose base will be
+  stored. Bases are stored before anything is deleted; if one cannot be, the
+  removal stops and nothing is removed. Removing the last tool with a
+  profile's image is still allowed after the warning, because the data stays
+  and installing the same bundle again brings it back.
+- A tool deleted by hand: launches through the Leptron tool, and `leptron
+  run`, stop with the name of the tool the data needs, and `tools runtimes`
+  lists the profile. Reinstalling that bundle is enough; nothing has to be
+  repaired.
+
+### Importing a v0.4.x profile into the library
+
+Before v0.5.0, a library game launched from Steam kept its Android data in
+Steam's `compatdata/<AppID>`, and `leptron run` in
+`~/.local/share/lepton-compat-data/PACKAGE`. To give a game the library's
+single profile, import one of those:
+
+```sh
+leptron profiles import PACKAGE --dry-run        # what would happen
+leptron profiles import PACKAGE --from steam     # or standalone, a profile ID, or a folder
+leptron profiles import PACKAGE --keep library   # the library's profile wins; others set aside
+leptron profiles import PACKAGE --from steam --replace-existing   # the library's profile becomes a backup
+```
+
+- Only a profile whose Android Library receipt names the game is imported,
+  and only while it is not running (its lock is held for the whole copy).
+- The copy is made with `cp -a` in Podman's user namespace into a folder
+  inside the locked target, and put in place when complete (`baked/` last).
+  The original is never changed: remove it with `leptron profiles remove`
+  when you no longer need it.
+- The copy's shared-storage link `data/media/0` points at
+  `/lepton/profile-external`. Profiles made by early versions linked their own
+  absolute host path, which breaks once the profile is elsewhere.
+- MediaProvider's `internal.db` (an index of the system image's own media,
+  which can hold the old host path) is left out; Android rebuilds it.
+- The copy is pinned to the runtime the profile already used. A profile with
+  only the legacy fingerprint needs a tool with that fingerprint installed.
+- There must be room for one copy plus 10 %.
+- Nothing is merged and nothing is chosen silently: several candidate
+  profiles, or a library profile that already holds data, stop the import
+  and show both (size, last change). The choice is recorded in the app's
+  `config.json` (`profile_sources`), and the Leptron tool follows it.
+- `--replace-existing` moves the library's profile to
+  `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`) first.
+- Steam shortcuts and artwork are not touched. To launch the imported
+  profile from Steam, switch the shortcut to the Leptron tool.
+
+### Moving a game to another Android image: `leptron migrate`
+
+A game's data never moves to another Android image by itself. To move it:
+
+```sh
+leptron migrate PACKAGE --list               # installed tools, and why each is or is not eligible
+leptron migrate PACKAGE --runtime TOOL --dry-run
+leptron migrate PACKAGE --runtime TOOL       # asks first; --yes for scripts
+leptron profiles backups [PACKAGE]
+leptron profiles restore BACKUP_ID           # the current profile becomes a backup
+leptron profiles discard-backup BACKUP_ID
+leptron profiles recover PACKAGE             # undo an interrupted migration
+```
+
+Only the library's profile (`ROOT/compatdata/PACKAGE`) is migrated; import a
+Steam profile first. A migration:
+
+1. checks, changing nothing: the profile has data, is not running and is not
+   in the middle of another operation; its runtime is known (an older profile
+   is adopted through the installed tool with its fingerprint); its base is in
+   the base store or in an installed tool; there is room for a full backup
+   copy plus 10 %; and the destination is eligible. Refused: the same image;
+   adding or removing Google services; an older Android version or security
+   patch; an older Lepton build of the same Android (its build stamp, such
+   as `20261203.195102`, is earlier: to go back, restore the backup instead);
+   a different signing (`release-keys` / `test-keys`); losing the ARM64
+   translator, or moving from NDK translation to another (not yet proven);
+   and an image reporting the same Android build fingerprint as the current
+   one, since Android would not run its update path. Every reason is listed.
+2. under the profile's lock: stores the base, copies the whole profile to
+   `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`), and marks the
+   profile `migrating`, pinned to the new image on its own base.
+3. starts Android once on the new image through the destination tool, in
+   `leptron apply`'s mode: no game is started; Android boots, runs its update
+   path, and the library's package is reconciled and verified; then it shuts
+   down. Only this start may use the `migrating` profile (a one-time token).
+4. on success marks the profile `ready` and keeps the backup. If Android does
+   not finish, or the command is interrupted, the backup is put back and the
+   profile is exactly as it was.
+
+If the machine stops during step 3, every launch refuses the profile and
+says to run `leptron profiles recover PACKAGE`, which puts the backup back.
+`leptron profiles restore` brings back any backup later; whatever was played
+since is not lost, because the profile it replaces becomes a backup too.
+
+Not checked automatically in this release: Google accounts and GMS state, and
+keystore upgrade errors in the log. Google-services migration is not offered.
 
 ### Operations
 

@@ -387,7 +387,7 @@ Properties > Launch Options, followed by `%command%`:
 | `LEPTON_GAMEPAD_HOTPLUG=true` | Experimental: connect and disconnect controllers while the game runs (see [limitations](#known-limitations)) |
 | `LEPTON_GAMEPAD_PASSTHROUGH=false` | Don't pass controllers to Android |
 | `LEPTON_STOP_SAVE_WAIT=<s>`, `LEPTON_STOP_SHUTDOWN_WAIT=<s>` | Time given to the game to save at Stop (default 3 s) and to Android to shut down (default 5 s); `0` and `0` stop instantly |
-| `LEPTON_NDK_TRANSLATION_MODE=light-translate-or-interpret` | ARM64 games on an NDK bundle: slower, most compatible translation |
+| `LEPTON_NDK_TRANSLATION_MODE=light-translate-or-interpret` | Deprecated: only for development bundles built with Google's NDK translation (`--with-ndk`); slower, most compatible translation. Standard bundles use Leptronator and ignore it |
 | `LEPTON_DESKTOP_FULLSCREEN=1` | Desktop Mode: fill the screen instead of a movable window ([Desktop Mode](INSTALL-STEAM-DECK.md#desktop-mode-and-gaming-mode)) |
 | `LEPTON_DESKTOP_TOUCH_MODE=1` | Desktop Mode: `1` mouse and single-touch emulation (default, no native multitouch), `0` pointer-only compatibility, `4` native multitouch with a known mouse-motion issue ([modes and caveats](INSTALL-STEAM-DECK.md#desktop-mode-and-gaming-mode)) |
 | `LEPTON_GAMING_TOUCH_MODE=1` | Gaming Mode touch override: `0` hover, `1` touch as left-click, `4` passthrough. Default is automatic: `4` on the built-in screen, `1` on an external display (TV or monitor), so a mouse or trackpad works there; [hardware testing and caveats](INSTALL-STEAM-DECK.md#gaming-mode-touch-experiments) |

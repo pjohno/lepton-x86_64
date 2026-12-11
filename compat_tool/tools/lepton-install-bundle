@@ -618,6 +618,14 @@ TEMP=''
 PROMOTED=true
 pass "Installed to $DEST"
 
+# Record the Android image and base as installed: later launches use the
+# cached identity, and a changed install can be told from the original.
+if [[ -f "$DEST/compat_tool/tools/lepton_runtime.py" ]]; then
+    info 'Recording the Android runtime identity (reads the whole image once)'
+    python3 -E "$DEST/compat_tool/tools/lepton_runtime.py" seal "$DEST/compat_tool" >/dev/null ||
+        rollback 'The installed Android image could not be verified'
+fi
+
 register_args=(--execute)
 [[ -z "$INTO" ]] || register_args+=(--replace)
 python3 "$DEST/compat_tool/tools/lepton-register-tool" "${register_args[@]}" ||
@@ -825,10 +833,23 @@ if [[ -n "$BACKUP" ]]; then
         KEEP_PREVIOUS=true
         info "Previous copy kept at $BACKUP: it contains saved app profiles (e.g. Google sign-in)."
         info 'Remove it with "Leptron: Manage Installs" once they are no longer needed.'
-    elif python3 "$installed_manage" --remove "$(basename -- "$BACKUP")" --execute >/dev/null; then
-        pass 'Previous copy removed'
     else
-        info "Could not remove the previous copy at $BACKUP; use \"Leptron: Manage Installs\""
+        # Never strand saved games: keep the previous copy while a profile
+        # needs its Android image (exit 3). Bases shared with the new copy
+        # are stored first.
+        removal_status=0
+        removal_output="$(python3 "$installed_manage" --remove "$(basename -- "$BACKUP")" --execute \
+            --keep-if-needed 2>&1)" || removal_status=$?
+        if ((removal_status == 0)); then
+            pass 'Previous copy removed'
+        elif ((removal_status == 3)); then
+            KEEP_PREVIOUS=true
+            info "Previous copy kept at $BACKUP: saved games need its Android image, which this version does not have:"
+            printf '%s\n' "$removal_output" | sed 's/^WARNING: //; s/^/[INFO]   /'
+            info 'They keep running on it through the Leptron tool and leptron run. Move them to this version with leptron migrate, or remove the copy with "Leptron: Manage Installs" when they are no longer needed.'
+        else
+            info "Could not remove the previous copy at $BACKUP; use \"Leptron: Manage Installs\""
+        fi
     fi
 fi
 if ((${#REMOVE_IDS[@]})); then
