@@ -986,6 +986,49 @@ Keep it until the data has been explicitly dealt with; a surviving registry alon
 would not protect data inside a removed directory. Unidentified data remains
 unavailable for automatic recovery and protected from ordinary cleanup.
 
+### Guided install (v0.5.0)
+
+After a new install in a terminal, `leptron install` offers the rest of the
+setup, one question at a time. Each answer can be no:
+
+1. **Android runtime.** The default runtime is offered with its tool ID (the
+   app's assigned tool, else the standalone default, else the default
+   management tool). Declining lists the installed tools to choose from.
+   The choice is stored as the app's runtime (`leptron config PACKAGE tool
+   set`), so `leptron run`, the menu entry and a new Steam profile through the
+   dispatcher all start on it. App data that already exists keeps the
+   runtime it was made with.
+2. **Steam shortcut,** only when Steam is installed and usable. The shortcut
+   runs through the stable Leptron dispatcher (`lepton_leptron`), installed
+   if it is missing. Steam must be closed: the guide waits for you to exit it,
+   or skips this step.
+3. **Application menu entry** (`leptron add-to-menu`).
+4. **Launch now,** through Steam (when it has a shortcut) or standalone.
+
+The shortcut name is the app's name from the APK. When the APK has none, the
+guide asks once and stores the answer as the app's name for every shortcut.
+
+Without a terminal nothing is asked. Each step runs only if its option is
+given, so scripts and Install Game behave as before:
+
+```bash
+leptron install game.apk --runtime default --steam-shortcut --menu-shortcut --launch no
+leptron install game.apk --runtime lepton_x86_64_v0_5_0 --no-steam-shortcut --name "My Game"
+leptron install game.apk --no-guide      # in a terminal: ask nothing
+```
+
+`--userdata DIR` chooses the Steam account when there are several. After an
+update or a repeated install, too, only the steps named by options run:
+launchers you removed stay removed.
+
+The guide never changes an existing runtime assignment (a different `--runtime`
+is ignored, with a note) and never duplicates a shortcut. An existing Steam
+shortcut or menu entry is reported and kept as it is. The steps reuse the
+individual commands, each of which still works on its own. A step that fails
+(Steam running, no Steam, a shortcut that cannot be written) is reported at
+the end with the command that retries it. The app stays installed, and
+`leptron install` still exits 0.
+
 ### Installing an application that is already in the library
 
 `leptron install FILE` reads the actual APK/APKM package and version metadata.
