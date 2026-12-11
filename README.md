@@ -44,6 +44,12 @@ then choose **either** option. `leptron install` prints the game's Android
 package name (here `com.example.game`), which the other commands use; the
 file name doesn't matter.
 
+In a terminal, `leptron install` then offers the rest of the setup. It
+offers the Android runtime, a Steam shortcut (if Steam is installed), a
+desktop menu entry, and launching the game. Answer no to any of them and use
+the commands below instead. Scripts can choose with options such as
+`--steam-shortcut` or `--no-guide` (see `leptron install --help`).
+
 ### Option 1: play through Steam
 
 ```bash

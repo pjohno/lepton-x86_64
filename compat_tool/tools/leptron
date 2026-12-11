@@ -1096,7 +1096,7 @@ def install_proposal(args):
         state='already installed in the Android Library' if kind=='installed' else 'already prepared for update'
         print(report['package']+' '+str(report['version_name'] or report['version_code'])+' is '+state+'.')
         print('Existing launchers and app data were kept.')
-        return None
+        return 'present',report['package']
     if kind in lib.REFUSALS:
         raise ValueError(str(report['refusal'])+'. Existing application, launchers and app data are unchanged.')
     if kind=='newer':
@@ -1285,6 +1285,20 @@ def make_parser():
             action.add_argument("--yes", action="store_true",
                                 help="On first use, set up the default library even if that directory "
                                      "already holds other files (they are kept)")
+        guided = action.add_argument_group(
+            "guided setup", "In a terminal, install then offers each step below; without one, only the steps "
+                            "named here run. A step that fails never undoes the install. An existing runtime "
+                            "assignment and existing shortcuts are always kept.")
+        guided.add_argument("--runtime", metavar="TOOL_ID", help="Android runtime for the app: a tool ID, or default")
+        guided.add_argument("--steam-shortcut", action=argparse.BooleanOptionalAction, default=None,
+                            help="Add a Steam shortcut that runs through the Leptron dispatcher (needs Steam)")
+        guided.add_argument("--menu-shortcut", action=argparse.BooleanOptionalAction, default=None,
+                            help="Add the app to the desktop application menu")
+        guided.add_argument("--name", dest="shortcut_name", metavar="NAME",
+                            help="Name for the shortcuts when the APK has none")
+        guided.add_argument("--userdata", type=Path, help="Steam userdata/<id> folder, when there are several accounts")
+        guided.add_argument("--launch", choices=("steam", "standalone", "no"), help="Launch the app afterwards")
+        guided.add_argument("--no-guide", action="store_true", help="Ask nothing after installing, even in a terminal")
     for name, description in {
         "info": "Show versions, launchers, Steam/standalone app data and storage",
         "run": "Launch with separate standalone app data",
@@ -1585,9 +1599,17 @@ def main(argv=None):
             raise ValueError("No Android Library is configured. Install an APK, or run leptron init.")
     if cmd in {"install", "update"}:
         mode='update';expected=getattr(args,'expect',None)
+        try:
+            import lepton_guided_install as guided
+        except ImportError:  # an older copy of this command lacks it: install as before
+            guided=None
         if cmd=='install':
             proposal=install_proposal(args)
-            if proposal is None:return 0
+            if proposal[0]=='present':
+                # Already installed: only steps named by options run; launchers
+                # the user removed stay removed.
+                if guided:guided.guide(root,proposal[1],args,interactive=False)
+                return 0
             mode,expected=proposal
         directory, config, apk, staged = lib.import_app(
             root, args.file, mode=mode,expected=expected,
@@ -1601,10 +1623,14 @@ def main(argv=None):
             print(f"{package} {version(config)} is already installed; launchers and app data were kept.")
         else:
             print(f"{'Would store' if dry_run else 'Library APK'} {apk} ({version(config)})")
-            if config["name"] == package:
-                print("The app's display name could not be read; add-to-steam uses the package name unless "
-                      "you pass --name.")
-            print(f"Next: leptron add-to-steam {package}, or leptron run {package}")
+            if dry_run or not guided or not guided.wanted(args,guided.terminal()):
+                if config["name"] == package:
+                    print("The app's display name could not be read; add-to-steam uses the package name unless "
+                          "you pass --name.")
+                print(f"Next: leptron add-to-steam {package}, or leptron run {package}")
+        if not dry_run and guided:
+            # Questions only after a new install: an update keeps launchers as they are.
+            guided.guide(root,package,args,interactive=None if mode=='import' and not staged else False)
         return 0
     if cmd == "reset":
         return reset_command(args,root)

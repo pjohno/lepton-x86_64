@@ -911,7 +911,7 @@ def refresh_desktop_dispatcher(entry):
                                  (Path(__file__).resolve().with_name('lepton_steam.py'), 'lepton_steam.py', b'Steam shortcut discovery shared by lepton-add-game'),
                                  (Path(__file__).resolve().with_name('leptron'),'leptron-library-cli',b'LEPTRON_LIBRARY_CLI_SOURCE=1'),
                                  *[(Path(__file__).resolve().with_name(n),n,b'SPDX-License-Identifier: MIT') for n in ('android_library.py','android_profiles.py','lepton_retention.py','lepton_menu.py','lepton_standalone.py','lepton_games.py','leptron_completion.py',
-                                                                                                                   'lepton_runtime.py','lepton_bundle_lib.py','lepton_dispatch.py','lepton_import.py','lepton_migrate.py','lepton_storage.py')]):
+                                                                                                                   'lepton_runtime.py','lepton_bundle_lib.py','lepton_dispatch.py','lepton_import.py','lepton_migrate.py','lepton_storage.py','lepton_guided_install.py')]):
         target = PRIVATE_BIN / name
         if not source.is_file():
             continue
