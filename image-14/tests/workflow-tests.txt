@@ -54,6 +54,7 @@ tests/test-version-paths.sh
 tests/test-debug-port-exposure.sh
 tests/test-adb-keys.sh
 tests/test-steam-mounts-readonly.sh
+tests/test-standalone-without-steam.sh
 tests/test-launcher-prefix-cleanup.sh
 tests/test-host-check.sh
 tests/test-gpu-selection.sh

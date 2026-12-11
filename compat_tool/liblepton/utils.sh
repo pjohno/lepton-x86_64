@@ -146,8 +146,15 @@ function wait_for_container_file()
     fi
 }
 
-STEAM_LOG_PATH="$HOME/.steam/steam/logs"
-# x86_64: ensure the log directory exists on hosts without SteamVR.
+# Lepton's logs sit beside Steam's when Steam is installed. Without Steam
+# (or with a dangling ~/.steam/steam after Steam was removed) they go to a
+# Lepton folder: creating ~/.steam/steam/logs would put a fake Steam folder
+# where Steam installs itself.
+if [[ -d "$HOME/.steam/steam" ]]; then
+    STEAM_LOG_PATH="$HOME/.steam/steam/logs"
+else
+    STEAM_LOG_PATH="${XDG_STATE_HOME:-$HOME/.local/state}/lepton/logs"
+fi
 mkdir -p "${STEAM_LOG_PATH}"
 
 function lepton_version()

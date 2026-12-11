@@ -1365,7 +1365,8 @@ function determine_app()
 
     # If STEAM_COMPAT_CLIENT_INSTALL_PATH is still unset, "guess" it now, to
     # make sure we mount libsteamclient.so if the guessed path is right.
-    if [[ -z "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" ]]; then
+    # Only where Steam is installed: standalone launches work without Steam.
+    if [[ -z "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" && -d "${STEAM_PATH}" ]]; then
         export STEAM_COMPAT_CLIENT_INSTALL_PATH="${STEAM_PATH}"
     fi
 

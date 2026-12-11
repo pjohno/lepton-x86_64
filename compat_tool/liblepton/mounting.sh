@@ -777,13 +777,24 @@ function setup_mounts()
         # game's own external storage below stays writable.
         local STEAM_MOUNT_MODE
         STEAM_MOUNT_MODE="$(lepton_steam_mount_mode)"
+        # Steam folders are mounted only where they exist: a standalone launch
+        # on a host without Steam has none, and Podman refuses missing sources.
         if [[ -n "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" ]]; then
-            podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_MOUNT_MODE}"
+            if [[ -d "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" ]]; then
+                podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_MOUNT_MODE}"
+            else
+                println "Steam client folder not found, not mounted: ${STEAM_COMPAT_CLIENT_INSTALL_PATH}"
+            fi
         fi
 
         # Now mount the apps library paths
         IFS=: read -ra library_paths <<< "${STEAM_COMPAT_LIBRARY_PATHS:-}"
         for library_path in "${library_paths[@]}"; do
+            [[ -n "${library_path}" ]] || continue
+            if [[ ! -d "${library_path}" ]]; then
+                println "Steam library folder not found, not mounted: ${library_path}"
+                continue
+            fi
             podman_mount_entry "${library_path}" "${library_path}" "${STEAM_MOUNT_MODE}"
         done
 
@@ -878,7 +889,8 @@ function setup_mounts()
         podman_mount_entry "${LEPTON_MOUNT_OBB_DIR}" "/${APP_MOUNT_TARGET}/obb" ro
     fi
 
-    podman_mount_entry "${HOME}/.steam/steam.pipe" "/lepton/steam.pipe" rw
+    # Steam's pipe exists only while Steam runs; standalone launches have none.
+    podman_mount_entry_optional "${HOME}/.steam/steam.pipe" "/lepton/steam.pipe" rw
 }
 
 # Give podman some of its boilerplate information
