@@ -140,6 +140,22 @@ class RuntimeProtection(unittest.TestCase):
         self.assertEqual(json.loads(self.runtime('resolve', str(self.profile)).stdout)['tool'], str(self.dest))
         self.assertEqual((self.profile / 'baked/data_overlay/data/save').read_text(), 'progress')
 
+    def test_image_deleted_by_hand_is_reported_and_refused(self):
+        self.install()
+        pin = self.pin_profile()
+        before = sorted(str(p.relative_to(self.profile)) for p in self.profile.rglob('*'))
+        fixture.shutil.rmtree(self.dest / 'compat_tool/images/rootfs')
+        report = json.loads(self.runtime('report').stdout)
+        self.assertIn('error', report['tools'][0])
+        [missing] = report['missing']
+        self.assertEqual(missing['pin']['image_id'], pin['image_id'])
+        check = self.runtime('launch-check', str(self.profile), '--tool', str(self.dest / 'compat_tool'))
+        self.assertIn('status=refused', check.stdout)
+        self.assertIn('reason=tool', check.stdout)
+        self.assertIn('no rootfs folder', check.stdout)
+        self.assertEqual(sorted(str(p.relative_to(self.profile)) for p in self.profile.rglob('*')), before)
+        self.assertEqual(json.loads((self.profile / 'baked/profile.json').read_text())['runtime'], pin)
+
 
 if __name__ == '__main__':
     unittest.main()
