@@ -18,6 +18,8 @@ export LEPTON_DIR="$work/tool/liblepton" LEPTON_CONTEXT=steamlaunch-3000000001 S
 export STEAM_COMPAT_DATA_PATH="$work/compatdata/3000000001"
 export STEAM_COMPAT_INSTALL_PATH="$work/launcher"
 export LEPTON_TEST_ROOTFS="$work/rootfs"
+# The real runtime identity helper (profile.json, image identity cache).
+export LEPTON_RUNTIME_HELPER="$repo/compat_tool/tools/lepton_runtime.py" XDG_CACHE_HOME="$work/cache"
 mkdir -p "$LEPTON_DIR" "$STEAM_COMPAT_DATA_PATH" "$STEAM_COMPAT_INSTALL_PATH"
 source "$repo/compat_tool/liblepton/utils.sh"
 source "$repo/compat_tool/liblepton/app_metadata.sh"
@@ -29,7 +31,8 @@ not google_play_mode
 for fn in get_baked_app_data_dir app_install_complete_path is_app_baked app_install_needed; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/baking.sh")"
 done
-for fn in lepton_runtime_fingerprint existing_app_profile check_kept_app_data lepton_profile_refused lepton_tool_for_fingerprint; do
+for fn in lepton_runtime_fingerprint existing_app_profile check_kept_app_data lepton_profile_refused lepton_tool_for_fingerprint \
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
 eval "$(sed -n '/^function generate_app_launch_rc()/,/^}/p' "$repo/compat_tool/liblepton/mounting.sh")"
