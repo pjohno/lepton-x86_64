@@ -230,14 +230,21 @@ function colon_path_list()
 }
 
 # lock_lepton is defined by the launcher alongside its initial acquisition.
+# A background subshell that called uninherit_lepton_lock has no descriptor
+# left to unlock (helpers such as logcat_container unlock before long
+# commands): nothing to do there, rather than "flock: N: Bad file descriptor".
 function unlock_lepton()
 {
+    [[ -n "${LEPTON_LOCKFD:-}" ]] || return 0
     flock -u "${LEPTON_LOCKFD}"
 }
 
 function uninherit_lepton_lock()
 {
-    exec {LEPTON_LOCKFD}>&-
+    if [[ -n "${LEPTON_LOCKFD:-}" ]]; then
+        exec {LEPTON_LOCKFD}>&-
+        LEPTON_LOCKFD=
+    fi
     if [[ -n "${LEPTON_LIBRARY_LOCKFD:-}" ]]; then
         exec {LEPTON_LIBRARY_LOCKFD}>&-
         LEPTON_LIBRARY_LOCKFD=
