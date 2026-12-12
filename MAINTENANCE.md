@@ -131,9 +131,9 @@ legacy `--tool ID|DIR`) wins for one launch and never saves the choice; then the
 saved app assignment. A game without one (installed before v0.5.0, or after
 `tool clear`) uses the only installed tool, or the first launch in a terminal
 asks from every installed tool and saves the answer. A missing explicitly
-selected tool or changed saved runtime identity is an error. A Steam launch
-through the Leptron dispatcher of a game without a tool falls back to the
-management default (the newest base tool).
+selected tool or changed saved runtime identity is an error. A Steam launch uses its explicitly selected versioned tool, validates the shared
+Library profile and records the compatible selection for subsequent launches.
+Management preferences never supply an application runtime.
 
 Existing menu receipts supply their selected runtime until an assignment is
 explicitly changed or cleared. This lazy migration writes nothing during reads
@@ -144,7 +144,7 @@ compatibility; release numbers never do. Older tools retain their original CLI
 feature sets; run the current manager to use these selection controls.
 
 Manage Games exposes both tool assignments, Steam shortcut/account selection,
-standalone/global selection, and a separate **Running games and containers**
+per-app standalone selection, and a separate **Running games and containers**
 page. Steam mappings are shared by AppID across local accounts, so identical
 AppIDs share the mapping even when shown as separate shortcuts.
 

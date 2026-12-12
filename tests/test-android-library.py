@@ -1333,7 +1333,7 @@ with open(os.environ["RECORD"], "a") as log:
 '''
 COMMANDS = {"version", "tools", "shortcuts", "containers", "init", "status", "inspect", "list", "forget", "install", "update", "info", "run", "apply", "add-to-steam",
             "discard", "recover", "restore-apk", "reinstall", "uninstall", "config", "profiles", "library",
-            "remove-from-steam", "retained", "reset", "add-to-menu", "remove-from-menu", "dispatcher", "migrate", "storage"}
+            "remove-from-steam", "retained", "reset", "add-to-menu", "remove-from-menu", "migrate", "storage"}
 
 
 class CommandTests(LibraryCase):
@@ -1345,7 +1345,7 @@ class CommandTests(LibraryCase):
         self.addCleanup(install.cleanup)
         self.tools = Path(install.name) / "compat_tool/tools"
         self.tools.mkdir(parents=True)
-        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs", "lepton_runtime.py", "lepton_bundle_lib.py", "lepton_dispatch.py", "lepton_import.py", "lepton_migrate.py", "lepton_storage.py", "lepton_guided_install.py"):
+        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs", "lepton_runtime.py", "lepton_bundle_lib.py", "lepton_launch.py", "lepton_legacy_tools.py", "lepton_import.py", "lepton_migrate.py", "lepton_storage.py", "lepton_guided_install.py"):
             (self.tools / name).write_bytes((tools / name).read_bytes())
             (self.tools / name).chmod(0o755)
         # lepton-play runs under bash and lepton-add-game under Python; both record their arguments.
@@ -1430,46 +1430,21 @@ class CommandTests(LibraryCase):
         self.assertEqual(self.data_roots()[:2], (new_root, new_root))
         # An explicit --data-root always wins.
         self.assertEqual(self.data_roots("--data-root", "/elsewhere")[:2], ("/elsewhere", "/elsewhere"))
-        # An earlier profile that positively belongs to this library and app
-        # keeps being used, in place; nothing is moved.
+        # An older profile must be explicitly imported, never silently reused.
         old = self.old_profile(dict(schema_version=1, package=package, installed=None, pending=None,
                                     library={"id": library_id, "path": str(self.root)}))
-        run_root, apply_root, run = self.data_roots()
-        self.assertEqual((run_root, apply_root), (old_root, old_root))
-        self.assertIn("Using the existing profile", run.stderr)
-        self.assertEqual((old / "baked/save").read_text(), "old save")
+        _, _, run = self.data_roots(check=False)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('profiles import', run.stderr)
+        self.assertIn('--from standalone', run.stderr)
+        self.assertFalse(self.record.exists())
+        self.assertEqual((old / 'baked/save').read_text(), 'old save')
         self.assertFalse((self.root / lib.PROFILES).exists())
-        # Made before receipts named their library: this library's receipt names it.
-        lib.atomic_json(old / "baked/lepton-managed.json", dict(schema_version=1, package=package,
-                                                                installed=None, pending=None))
-        index = self.root / package / ".profiles"
-        index.mkdir(exist_ok=True)
-        lib.atomic_json(index / "x.json", dict(schema_version=1, profile=str(old), kind="standalone"))
-        self.assertEqual(self.data_roots()[:2], (old_root, old_root))
-        (index / "x.json").unlink()
-        # Uncertain: stops with the two choices; nothing is launched or changed.
-        for receipt in (None, dict(schema_version=1, package=package, installed=None, pending=None)):
-            if receipt is None:
-                (old / "baked/lepton-managed.json").unlink()
-            _, _, run = self.data_roots(check=False)
-            self.assertNotEqual(run.returncode, 0)
-            self.assertIn("cannot tell whether it belongs", run.stderr)
-            self.assertIn(f"--data-root '{old_root}'", run.stderr)
-            self.assertIn(f"--data-root '{new_root}'", run.stderr)
-            self.assertFalse(self.record.exists())
-            self.assertEqual((old / "baked/save").read_text(), "old save")
-        self.assertEqual(self.data_roots("--data-root", old_root)[:2], (old_root, old_root))
-        # Another library's profile is left alone; this library gets its own.
-        lib.atomic_json(old / "baked/lepton-managed.json", dict(schema_version=1, package=package, installed=None,
-                                                                pending=None, library={"id": "other"}))
-        run_root, _, run = self.data_roots()
-        self.assertEqual(run_root, new_root)
-        self.assertIn("belongs to another Android Library", run.stderr)
-        # Once the library has a profile, it is used.
-        (self.root / lib.PROFILES / package).mkdir(parents=True)
-        (old / "baked/lepton-managed.json").unlink()
+        # Another library's profile is left alone.
+        lib.atomic_json(old / 'baked/lepton-managed.json', dict(schema_version=1, package=package,
+                                                                library={"id": "other"}))
         self.assertEqual(self.data_roots()[:2], (new_root, new_root))
-        self.assertEqual((old / "baked/save").read_text(), "old save")
+        self.assertEqual((old / 'baked/save').read_text(), 'old save')
 
     def test_uninstall_keeps_profiles_and_container_storage(self):
         self.leptron("install", str(self.apk("game.apk")))

@@ -131,8 +131,15 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
    It checks the download and the Deck, then asks a few questions
    ([details](INSTALL-STEAM-DECK.md#what-the-installer-asks)):
    - where to install: the local user folder `~/.local/share` (recommended), or
-     Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton;
-   - whether to add the Leptron dispatcher to Steam.
+     Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton.
+
+   Select a versioned Lepton tool in each game’s Properties > Compatibility.
+   A validated selection is recorded in the Android Library for desktop and CLI
+   launches. Runtime changes may require a confirmed migration with a backup;
+   incompatible choices preserve existing data. There is no default app runtime.
+
+   The installer retires obsolete development dispatcher registrations, preserving
+   shortcuts and data. See [cleanup and reassignment](INSTALL-STEAM-DECK.md#retiring-development-dispatcher-tools).
 
    It registers the Lepton compatibility tool with Steam, named with its version
    first (**lepton VERSION x86_64 (community)**), and ends with a summary. If

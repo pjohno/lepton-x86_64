@@ -4,7 +4,7 @@
 Before v0.5.0 a library game launched from Steam kept its Android data in
 Steam's compatdata/<AppID>, and leptron run in ~/.local/share/lepton-compat-data.
 v0.5.0 keeps one profile per game in the library (ROOT/compatdata/PACKAGE),
-shared by Steam (through the Leptron tool), the menu and leptron run.
+shared by Steam's versioned launcher, the menu and leptron run.
 
 An import copies a profile there and leaves the original exactly as it was,
 so it can always be used again or removed later (leptron profiles remove).
@@ -254,7 +254,7 @@ def summary(result):
         if not result["set_aside"]:
             return "\n".join(result["notes"])
         return ("The library's profile stays the game's profile:\n  " + result["target"] +
-                "\nThese profiles are set aside (kept, no longer used by the Leptron tool):\n" +
+                "\nThese profiles are set aside (kept, no longer used by Library launches):\n" +
                 "\n".join("  " + path for path in result["set_aside"]))
     lines = [f"Import {result['source']}", f"  into {result['target']}",
              f"  copy of {result['size'] / 1e6:.0f} MB ({result['free'] / 1e6:.0f} MB free); the original is kept "

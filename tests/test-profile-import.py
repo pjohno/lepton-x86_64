@@ -29,7 +29,7 @@ def load(name, path):
 management = load("profile_management_tests", REPO / "tests/test-profile-management.py")
 runtime_tests = load("runtime_identity_tests", REPO / "tests/test-runtime-identity.py")
 import android_library as lib  # noqa: E402
-import lepton_dispatch as dispatch  # noqa: E402
+import lepton_launch as dispatch  # noqa: E402
 import lepton_import  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
@@ -94,7 +94,7 @@ class ImportTests(ImportCase):
         # The launch check accepts the copy with the tool it came from.
         check = runtime.launch_check(self.target, self.tool / "compat_tool", PACKAGE, log=lambda _: None)
         self.assertEqual(check["status"], "ok", check)
-        # The decision is recorded, so the Leptron tool uses the library's profile.
+        # The decision is recorded, so versioned launchers use the Library profile.
         decision = self.config()["profile_sources"][os.path.realpath(self.steam_profile)]
         self.assertEqual((decision["status"], decision["into"]), ("imported", str(self.target)))
         profile, standalone, note = dispatch.choose_profile(self.steam_profile, PACKAGE, self.root)
@@ -189,7 +189,7 @@ class ImportTests(ImportCase):
         self.assertIn("Confirm with --yes", refused.stderr)
         done = self.leptron("profiles", "import", PACKAGE, "--from", "steam", "--yes")
         self.assertIn("Imported into", done.stdout)
-        self.assertIn("leptron shortcuts set-tool", done.stdout)
+        self.assertIn("Properties > Compatibility", done.stdout)
         self.assertTrue((self.target / "baked/profile.json").is_file())
         again = self.leptron("profiles", "import", PACKAGE, "--from", "steam", "--dry-run", check=False)
         self.assertIn("never merges", again.stderr)

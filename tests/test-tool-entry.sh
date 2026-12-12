@@ -49,6 +49,11 @@ grep -qx 'FLAT=true' "$work/log"
 grep -qx "PATH0=$root/tools/bin" "$work/log"
 grep -qx 'BRIDGE=1' "$work/log"
 
+# Steam's alternate launch verb uses the same game-start contract.
+run "$entry" run -- /games/My\ Game.apk
+[[ "$(head -1 "$work/log")" == bridge ]]
+grep -qx 'lepton waitforexitandrun -- /games/My Game.apk' "$work/log"
+
 # Other verbs never start a bridge.
 run "$entry" getcompatpath /x
 not grep -qx bridge "$work/log"

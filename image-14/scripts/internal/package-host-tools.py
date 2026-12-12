@@ -22,6 +22,13 @@ def main():
             ast.parse(data, filename=str(path), feature_version=(3, 9))
     if sys.argv[2] != '--check':
         target = Path(sys.argv[2]) / 'compat_tool/tools'
+        # A reused development stage can still contain the removed installer.
+        # Do not ship a callable path that can register the retired Steam tool.
+        retired = target / 'lepton_dispatch.py'
+        if retired.is_file() or retired.is_symlink():
+            retired.unlink()
+        elif retired.exists():
+            raise ValueError('Unexpected directory at retired host tool: ' + str(retired))
         for name, mode in modes.items():
             destination = target / name
             destination.parent.mkdir(parents=True, exist_ok=True)

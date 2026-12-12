@@ -1042,7 +1042,7 @@ def hold_lock(profile, pid, own_container=None, check_containers=True, out=sys.s
 # ---------------------------------------------------------------- launch check
 
 def launch_check(profile, compat_tool=None, package=None, library_root=None, library_id=None, existing=True,
-                 log=lambda message: print(message, file=sys.stderr), rootfs=None, sysbake=None, xattrs=None):
+                 log=lambda message: print(message, file=sys.stderr), rootfs=None, sysbake=None, xattrs=None, adopt=True):
     """Decide whether the launcher may mount PROFILE with this tool.
 
     Returns {"status": "ok"|"new"|"refused", "reason", "message", "base"}.
@@ -1072,11 +1072,13 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
         if stored and stored == ident["legacy_fingerprint"]:
             data = new_profile(ident, tool, package, library_id, event="adopted")
             try:
-                data = write_profile(profile, data, "adopted", tool=tool.get("tool_id"),
-                                     note="existing profile recognised by its runtime fingerprint")
+                if adopt:
+                    data = write_profile(profile, data, "adopted", tool=tool.get("tool_id"),
+                                         note="existing profile recognised by its runtime fingerprint")
             except OSError as exc:
                 return dict(status="refused", reason="metadata", message=f"Cannot record profile.json: {exc}")
-            log(f"Profile adopted: id {data['profile_id']}; image {ident['image_id'][:12]}; base {ident['base_id'][:12]}")
+            if adopt:
+                log(f"Profile adopted: id {data['profile_id']}; image {ident['image_id'][:12]}; base {ident['base_id'][:12]}")
             return dict(status="ok", base=own_base, profile_id=data["profile_id"])
         return dict(status="refused", reason="fingerprint", stored=stored,
                     message="The profile's runtime fingerprint does not match this tool")
@@ -1096,8 +1098,7 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
         return dict(status="refused", reason="image", stored=pin.get("legacy_fingerprint"),
                     pinned_image=pin["image_id"],
                     message=f"The profile needs Android image {pin['image_id'][:12]}; this tool has "
-                            f"{ident['image_id'][:12]}. Select a tool with that image (the Leptron tool does this by "
-                            "itself), or migrate the app explicitly (leptron migrate). Nothing was changed." + modified)
+                            f"{ident['image_id'][:12]}. Select a tool with that image, or migrate the app explicitly (leptron migrate). Nothing was changed." + modified)
     base = own_base
     if pin["base_id"] != ident["base_id"]:
         found = stored_base(pin["base_id"], library_root)

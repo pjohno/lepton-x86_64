@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 """Shared standalone runtime policy; app data is never modified here."""
-import os
 import sys
 from pathlib import Path
 import android_library as lib
@@ -27,61 +26,10 @@ def saved(root, package, config):
     return None
 
 
-def pinned(profile, preferred=()):
-    """(entry, None) for the installed tool that can run PROFILE's data,
-    (None, None) when the profile has none yet, (None, message) when no
-    installed tool can run it. Uses the runtime pin in profile.json, or the
-    legacy fingerprint of an older profile."""
-    try:
-        import lepton_runtime
-    except ImportError:
-        # A menu launcher copied by an older manager: the launcher's own
-        # profile check still refuses a runtime that does not match.
-        return None, None
-    result = lepton_runtime.profile_runtime(profile, preferred)
-    if result['status'] == 'new':
-        return None, None
-    if result['status'] != 'found':
-        return None, result['message']
-    order = {}
-    for path in [result['tool']] + result['matches']:
-        order.setdefault(os.path.realpath(path), len(order))
-    valid = [entry for entry in lepton_steam.manage_module().valid_installs(read_only=True)
-             if os.path.realpath(entry['dir']) in order]
-    if valid:
-        return min(valid, key=lambda entry: order[os.path.realpath(entry['dir'])]), None
-    return None, ('The installed tool with the runtime of this profile (' + result['tool'] +
-                  ') is not a valid Lepton install. Reinstall it; app data is kept.')
-
-
-def select(root, package, config, tool_id=None, tool=None, remember=False, profile=None):
-    """Pick the runtime for run/apply.
-
-    A profile that already holds Android data runs on the runtime it is
-    pinned to (profile.json, or the legacy fingerprint): the installed tool
-    with that image, preferring the app's assigned tool when several match.
-    --tool-id/--tool apply to this launch only and must have that runtime.
-    Otherwise the app's assigned tool is used. There is no default tool: a
-    game without one (installed before tools were assigned at install, or
-    whose tool was removed) uses the only installed tool, or the user
-    chooses from every installed tool; with remember=True that becomes the
-    app's assigned tool.
-    """
+def _select(root, package, config, tool_id=None, tool=None):
+    """Choose an explicit/recorded tool, or ask; never infer an app runtime from a pin."""
     if tool_id and tool:
         raise ValueError('Choose only one of --tool-id and --tool')
-    if profile is not None and not tool_id and not tool:
-        preferred = []
-        for candidate in ((saved(root, package, config) or {}).get('tool_id'),):
-            if candidate:
-                try:
-                    preferred.append(resolve_id(candidate)['dir'])
-                except ValueError:
-                    pass
-        entry, problem = pinned(profile, [os.path.realpath(path) for path in preferred])
-        if problem:
-            raise ValueError(problem)
-        if entry:
-            return entry, 'profile'
     if tool:
         candidate = Path(tool).expanduser()
         if candidate.is_dir():
@@ -118,16 +66,21 @@ def select(root, package, config, tool_id=None, tool=None, remember=False, profi
     entry = manager.select_tool(force=bool(missing), ask_all=True)
     if entry is None:
         raise ValueError('No Lepton compatibility tool selected; nothing was started')
-    if remember:
-        set_app(root, package, config, entry['id'])
-        print(f'{package} now uses {entry["id"]}. Change it with: leptron config {package} tool set TOOL_ID '
-              '(or --tool-id TOOL_ID for one launch).', file=sys.stderr)
-        return entry, 'application'
     return entry, 'automatic'
 
 
 def set_app(root, package, config, tool_id, dry_run=False):
     entry = resolve_id(tool_id) if tool_id else None
+    if entry:
+        import lepton_runtime as runtime
+        profile = root / lib.PROFILES / package
+        if (profile / 'baked').is_symlink():
+            raise ValueError('The Android data folder is a symbolic link. Nothing was changed.')
+        if (profile / 'baked').exists():
+            result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
+                                          str(root), lib.marker_id(root), adopt=False)
+            if result['status'] not in ('ok', 'new'):
+                raise ValueError(result['message'] + f' Review migration with: leptron migrate {package} --runtime {tool_id}')
     value = dict(tool_id=tool_id, runtime_fingerprint=profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')) if entry else None
     if not dry_run:
         # Also persists legacy menu assignments on the first explicit change.
@@ -160,3 +113,19 @@ def report(root, package, config):
         except (ValueError, OSError) as exc:
             result.update(available=False, error=str(exc))
     return result
+
+
+def select(root, package, config, tool_id=None, tool=None, remember=False, profile=None):
+    """Use the explicit or recorded assignment; management preferences never apply."""
+    entry, source = _select(root, package, config, tool_id, tool)
+    if profile is not None and (Path(profile) / 'baked').exists():
+        import lepton_runtime as runtime
+        # Selection is read-only; the actual launcher adopts a matching legacy profile.
+        result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
+                                      str(root), lib.marker_id(root), adopt=False)
+        if result['status'] not in ('ok', 'new'):
+            raise ValueError(result['message'] + f' Review migration with: leptron migrate {package} --runtime {entry["id"]}')
+    if remember and source == 'automatic':
+        set_app(root, package, config, entry['id'])
+        source = 'application'
+    return entry, source

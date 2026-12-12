@@ -63,7 +63,7 @@ tests/test-deck-clean-slate.sh
 tests/test-steamlaunch-install-route.sh
 tests/test-keep-app-data.sh
 tests/test-runtime-identity.py
-tests/test-dispatcher.py
+tests/test-versioned-launch.py
 tests/test-runtime-protection.py
 tests/test-profile-import.py
 tests/test-migrate.py

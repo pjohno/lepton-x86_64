@@ -307,17 +307,17 @@ class ListingTests(F.F.ProfileCase):
         self.assertIn('missing_tool', games.describe(app))
 
     def test_detail_tool_sources_and_warnings(self):
-        for source, label in (('application', 'application assignment'), ('global default', 'global default')):
+        for source, label in (('application', 'application assignment'), ('automatic', 'selected automatically')):
             text = games.tool_text(dict(tool_id='chosen', source=source, error='Incompatible runtime'))
             self.assertEqual(text, 'chosen (' + label + ') — Incompatible runtime')
         manager = types.SimpleNamespace(
             valid_installs=lambda **kwargs: [dict(id='effective', variant='base')],
             management_install=lambda entries: entries[0])
         with patch.object(games.lepton_steam, 'manage_module', return_value=manager):
-            self.assertEqual(games.tool_text({}), 'effective (selected automatically)')
+            self.assertEqual(games.tool_text({}), 'unassigned (choose a tool)')
         manager.valid_installs = lambda **kwargs: []
         with patch.object(games.lepton_steam, 'manage_module', return_value=manager):
-            self.assertEqual(games.tool_text({}), 'automatic')
+            self.assertEqual(games.tool_text({}), 'unassigned (choose a tool)')
 
     def test_details_heading_accounts_and_info(self):
         self.world()

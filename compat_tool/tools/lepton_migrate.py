@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 """leptron migrate: move a game's Android data to another Android image, explicitly.
 
-Nothing migrates by itself: selecting another tool never changes a profile
-(the launch is refused, and the Leptron tool keeps using the pinned image).
+Selecting another tool never migrates a profile without confirmation. The
+versioned launcher offers the assessed migration, or refuses incompatibility.
 `leptron migrate PACKAGE --runtime TOOL` does it on request:
 
   1. Checks (nothing changes): the library's profile of PACKAGE has data and
@@ -29,6 +29,7 @@ backup back. Rules are a list of functions, so later releases can add
 eligibility checks (and the GApps migration v0.5.0 does not offer).
 """
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -366,6 +367,14 @@ def plan(root, package, runtime_key):
                 adopt=adopt["path"] if adopt else None, profile_id=(data or {}).get("profile_id"),
                 classification=assessment["classification"], warnings=assessment["unverified"],
                 basis=assessment["basis"])
+
+
+def plan_digest(result):
+    """Bind a front end's confirmation to its profile, runtime and warnings."""
+    keys = ('package', 'profile', 'profile_id', 'apk', 'source', 'destination',
+            'destination_tool', 'classification', 'warnings', 'basis')
+    return hashlib.sha256(json.dumps({key: result.get(key) for key in keys},
+                                    sort_keys=True).encode()).hexdigest()
 
 
 def summary(result):

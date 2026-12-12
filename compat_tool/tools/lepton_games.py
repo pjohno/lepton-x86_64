@@ -46,24 +46,12 @@ def inventory(root):
     return dict(schema_version=1,library=str(root),apps=apps,warnings=env.warnings)
 
 def tool_text(tool):
-    source = tool.get('source', 'automatic')
+    source = tool.get('source', 'unassigned')
     tool_id = tool.get('tool_id')
     error = tool.get('error')
-    if not tool_id and source == 'automatic':
-        # Mirror the noninteractive automatic choice using read-only discovery.
-        # Never prompt or repair registrations while displaying details.
-        manager = lepton_steam.manage_module()
-        try:
-            entries = manager.valid_installs(read_only=True)
-            if entries and (all(e.get('variant') == 'base' for e in entries) or
-                            (len(entries) == 1 and entries[0].get('variant') == 'custom' and
-                             all(type(v) is bool for v in entries[0]['capabilities'].values()))):
-                tool_id = manager.management_install(entries)['id']
-        except (ValueError, OSError) as exc:
-            error = error or str(exc)
-    labels = {'application': 'application assignment', 'global default': 'global default',
+    labels = {'application': 'application assignment',
               'automatic': 'selected automatically'}
-    text = str(tool_id) + ' (' + labels.get(source, source) + ')' if tool_id else 'automatic'
+    text = str(tool_id) + ' (' + labels.get(source, source) + ')' if tool_id else 'unassigned (choose a tool)'
     return text + (' — ' + error if error else '')
 
 

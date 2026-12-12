@@ -673,7 +673,11 @@ python3 /path/to/lepton-add-game /absolute/path/to/game.apk --unmanaged \
 
 Remove `--dry-run` to create the shortcut. The selected compatibility tool must
 already be registered; the helper checks that its VDF install path matches.
-Default tool selection remains `lepton_x86_64_dev`.
+This is a historical development example. v0.5.0 uses versioned tools selected
+per application, with no default app runtime. Install the app into the Android
+Library and use `leptron add-to-steam PACKAGE --tool-id TOOL_ID`, or select the
+versioned tool in Steam. Obsolete unversioned checkout registrations are retired
+by the updated installer; genuine versioned tools and app data are preserved.
 
 ## Validation on 2 November 2026
 

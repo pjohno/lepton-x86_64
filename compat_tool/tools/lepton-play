@@ -27,8 +27,8 @@ applies verified managed updates on launch. Unmanaged APKs use the original
 installation checks. Nothing is added to Steam.
 
 Options:
-  --tool ID|DIR      Lepton install to use (default: the install containing
-                     this command, else ~/.config/lepton-x86_64/default.env)
+  --tool ID|DIR      Explicit Lepton install to use (required).
+                     Use leptron run PACKAGE for the app's recorded assignment.
   --data-root DIR    Parent of the per-game folders
                      (default: ~/.local/share/lepton-compat-data; leptron run
                      and apply pass the Android Library's compatdata)
@@ -108,20 +108,7 @@ if [[ -n "$TOOL_ARG" ]]; then
     fi
     [[ -n "$TOOL" ]] || fail "no Lepton install found for --tool $TOOL_ARG"
 else
-    self="$(realpath -e -- "${BASH_SOURCE[0]}")"
-    own="$(dirname -- "$(dirname -- "$self")")"          # .../compat_tool
-    if [[ -x "$own/lepton-x86_64-entry" && -d "$own/images/rootfs" ]]; then
-        TOOL="$own"
-    else
-        env_file="${XDG_CONFIG_HOME:-$HOME/.config}/lepton-x86_64/default.env"
-        [[ -r "$env_file" ]] || fail "no default Lepton install ($env_file missing); use --tool"
-        # Read data, never shell code.
-        install_dir="$(sed -n 's/^LEPTON_X86_INSTALL_DIR=//p' "$env_file" | tail -1)"
-        install_dir="${install_dir//\\ / }"
-        [[ -n "$install_dir" ]] || fail "$env_file names no LEPTON_X86_INSTALL_DIR"
-        TOOL="$(tool_from_install "$install_dir" || true)"
-        [[ -n "$TOOL" ]] || fail "default install is incomplete: $install_dir"
-    fi
+    fail "no application tool selected; use leptron run PACKAGE or pass --tool TOOL_ID"
 fi
 INSTALL_ROOT="$(dirname -- "$TOOL")"
 

@@ -3,7 +3,7 @@
 
 Runs once the APK is safely in the Android Library. Every step reuses the
 command that already does that job (leptron config tool set, add-to-steam,
-shortcuts set-tool, add-to-menu, run), so a step here behaves exactly as the
+add-to-menu, run), so a step here behaves exactly as the
 same step typed by hand.
 
 A new game always gets its Lepton compatibility tool: the only one
@@ -74,14 +74,6 @@ class Actions:
         if userdata:
             argv += ["--userdata", userdata]
         return self.call(*argv, stdin=subprocess.DEVNULL) == 0
-
-    def use_dispatcher(self, appid, user):
-        import lepton_dispatch
-        return self.call("shortcuts", "set-tool", appid, "--tool-id", lepton_dispatch.TOOL_ID,
-                         "--userdata", user, "--yes", stdin=subprocess.DEVNULL, quiet=True) == 0
-
-    def install_dispatcher(self):
-        return self.call("dispatcher", "install", stdin=subprocess.DEVNULL, quiet=True) == 0
 
     def add_to_menu(self, package):
         return self.call("add-to-menu", package, stdin=subprocess.DEVNULL) == 0
@@ -165,23 +157,17 @@ class Guide:
         except TypeError:
             return entries
 
-    def pinned(self):
-        """(tool entry, None) of a standalone profile of this app that already
-        holds data, (None, message) when no installed tool can run it, or
-        (None, None) when there is no such profile."""
-        import android_profiles as profiles
-        import lepton_standalone as standalone
-        for folder in (self.root / lib.PROFILES / self.package, profiles.standalone_root() / self.package):
-            entry, problem = standalone.pinned(folder)
-            if entry or problem:
-                return entry, problem
-        return None, None
-
     def runtime(self):
         import lepton_standalone as standalone
         retry = f"leptron config {self.package} tool set TOOL_ID"
         assigned = standalone.saved(self.root, self.package, self.config())
-        if assigned and assigned.get("tool_id"):
+        try:
+            entries = self.installs()
+        except (SystemExit, ValueError, OSError) as error:
+            self.failed("runtime", f"Lepton compatibility tool: installed tools could not be read ({error}).", retry)
+            return
+        missing = assigned and assigned.get('tool_id') and not any(e['id'] == assigned['tool_id'] for e in entries)
+        if assigned and assigned.get("tool_id") and not missing:
             self.tool_id = assigned["tool_id"]
             given = getattr(self.args, "runtime", None)
             note = ""
@@ -189,19 +175,8 @@ class Guide:
                 note = f" (--runtime {given} ignored: the app keeps its runtime; change it with {retry})"
             self.done("runtime", f"Lepton compatibility tool: {self.tool_id}, already assigned to {self.package}{note}.")
             return
-        entry, problem = self.pinned()
-        if problem:
-            self.failed("runtime", "Lepton compatibility tool: " + problem)
-            return
-        if entry:
-            # Existing app data decides; recording it changes nothing.
-            self.store_runtime(entry["id"], "the runtime its existing app data was made with")
-            return
-        try:
-            entries = self.installs()
-        except (SystemExit, ValueError, OSError) as error:
-            self.failed("runtime", f"Lepton compatibility tool: installed tools could not be read ({error}).", retry)
-            return
+        if missing:
+            self.out(f"The assigned compatibility tool {assigned['tool_id']} is missing; choose a replacement. App data is kept.")
         if not entries:
             self.no_runtime = True
             self.failed("runtime", "Lepton compatibility tool: none is installed.", retry)
@@ -214,12 +189,13 @@ class Guide:
                 return
             self.store_runtime(given, "chosen")
             return
-        if len(entries) == 1:
+        if len(entries) == 1 and not missing:
             self.store_runtime(entries[0]["id"], "the only Lepton compatibility tool")
             return
         if not self.interactive:
             # leptron install refuses this before installing; kept for callers.
-            self.failed("runtime", "Lepton compatibility tool: several are installed; none was chosen.", retry)
+            self.failed("runtime", "Lepton compatibility tool: no replacement was chosen." if missing else
+                        "Lepton compatibility tool: several are installed; none was chosen.", retry)
             return
         entries = self.ordered(entries)
         manager = lepton_steam.manage_module()
@@ -314,7 +290,7 @@ class Guide:
                 names = ", ".join(str(s["name"]) for s in existing)
                 self.done("steam", f"Steam shortcut: already in Steam ({names}); kept as it is.")
             return
-        if not self.choice("steam_shortcut", "Add a Steam shortcut? It runs through the Leptron dispatcher."):
+        if not self.choice("steam_shortcut", "Add a Steam shortcut using the selected Lepton tool?"):
             return
         name = self.shortcut_name()
         tool = self.tool_id
@@ -331,11 +307,6 @@ class Guide:
                 self.failed("steam", "Steam shortcut: not created while Steam is running.",
                             f"exit Steam, then {retry}")
                 return
-        from lepton_dispatch import installed
-        tools_dir = lepton_steam.manage_module().compat_tools_dir(create=False)
-        dispatcher = installed(tools_dir)[0] is not None
-        if not dispatcher:
-            dispatcher = self.actions.install_dispatcher()
         if not self.actions.add_to_steam(self.package, tool, name, str(user)):
             self.failed("steam", "Steam shortcut: not created.", retry)
             return
@@ -344,17 +315,7 @@ class Guide:
             self.failed("steam", "Steam shortcut: Steam's shortcuts do not show the new shortcut.", retry)
             return
         self.appid = made[0]["appid"]
-        switch = f"leptron shortcuts set-tool {self.appid} --tool-id lepton_leptron --userdata {user.name}"
-        if not dispatcher:
-            self.failed("steam", f"Steam shortcut: added with {tool}; the Leptron dispatcher could not be installed.",
-                        f"leptron dispatcher install, then {switch}")
-            return
-        if not self.actions.use_dispatcher(self.appid, user.name):
-            self.failed("steam", f"Steam shortcut: added with {tool}, but could not be switched to the "
-                        "Leptron dispatcher.", switch)
-            return
-        self.done("steam", f"Steam shortcut: added as {name}, running through the Leptron dispatcher "
-                  "(restart Steam to see it).")
+        self.done("steam", f"Steam shortcut: added as {name}, using {tool} (restart Steam to see it).")
 
     def steam_user(self, steam):
         given = getattr(self.args, "userdata", None)

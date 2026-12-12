@@ -777,7 +777,17 @@ def main():
         return
 
     if args.tool_id is None and not (args.runtime_profile or args.unmanaged or args.print_appid or args.artwork_only):
-        selected = manage_module().select_tool(capability='gapps' if args.google_play else None)
+        if args.apk and library_apk(args.apk.expanduser().resolve(strict=True)):
+            import android_library as lib
+            import lepton_standalone as standalone
+            root = lib.library()
+            package = args.apk.parent.name
+            with lib.lock(root, False), lib.lock(root / package, True):
+                _, config, _ = lib.load_app(root, package)
+                selected, _ = standalone.select(root, package, config, remember=not args.dry_run,
+                                                 profile=root / lib.PROFILES / package)
+        else:
+            selected = manage_module().select_tool(capability='gapps' if args.google_play else None, ask_all=True)
         if selected is None:
             print('Cancelled; Steam configuration was not changed.')
             return

@@ -412,26 +412,18 @@ from, so nothing is deleted if the mount is still there. Otherwise the
 refusal suggests restarting the Deck, which clears leftover mounts. Nothing
 is ever unmounted by force.
 
-### leptron run's profiles in the library
+### Shared Library profiles
 
-Steam launches keep their profile in Steam's `compatdata/<AppID>`.
-`leptron run` and `leptron apply` pass `lepton-play --data-root
-ROOT/compatdata` (`standalone_data_root` in `leptron`), so their profile is
-`ROOT/compatdata/PACKAGE`. Both choose the same way:
+Steam, the desktop menu, `leptron run` and `leptron apply` use
+`ROOT/compatdata/PACKAGE`. The versioned launcher resolves this profile before
+Android starts. An explicit CLI `--data-root` remains an advanced override;
+normal launches use the authoritative Library profile.
 
-1. `--data-root DIR` given: `DIR`, as before.
-2. `ROOT/compatdata/PACKAGE` exists: the library's.
-3. Otherwise, a profile in the old default
-   `~/.local/share/lepton-compat-data/PACKAGE` is looked at, and never moved:
-   - its receipt (`baked/lepton-managed.json`) names this package and this
-     library's ID, or this library's `.profiles/` receipt names that folder:
-     it is used where it is, and the launch says so;
-   - its receipt names another library: the library's own new profile is
-     used, and the old one is left alone;
-   - anything else (no receipt, a damaged one, no library recorded):
-     `leptron run` and `apply` stop, change nothing, and print the two
-     `--data-root` choices.
-4. No profile anywhere: the library's.
+Old Steam or CLI data is preserved. If it has not been imported or explicitly set
+aside, launching stops with the appropriate `leptron profiles import` procedure;
+two profiles with data are never silently merged or chosen. Old CLI data that
+positively belongs to another Library is left alone. Import copies data into the
+Library with confirmation and retains its source.
 
 `lepton-play` creates `ROOT/compatdata` (mode 0700, no inherited ACL) and
 refuses it if it is a link or not the user's. The launcher normally refuses a
@@ -498,43 +490,20 @@ the profile's place: the backup is locked before it is renamed in, and a
 lock is only granted on the folder the profile path names at that moment, so
 a launch waiting meanwhile never runs on the folder that was replaced. `leptron profiles list` and `info` show the profile ID and pin.
 
-### One profile for Steam, the menu and `leptron run`: the Leptron tool
+### One profile for Steam, the menu and `leptron run`
 
-Versioned tools decide the runtime from what Steam has selected. The
-**Leptron** compatibility tool (Steam tool ID `lepton_leptron`) is installed
-once and decides from the game's data instead:
+Select a versioned Lepton tool in Steam's Properties > Compatibility, as with
+Proton. Its shared launcher resolves the Library profile, validates the selected
+runtime and records a compatible assignment for menu and CLI launches. It never
+substitutes the management utilities' preferred tool. Incompatible choices stop
+safely and offer the existing confirmed migration procedure with backups.
+Existing Steam profiles must be imported before the Library profile is used;
+conflicting data requires an explicit decision.
 
-```sh
-leptron dispatcher install      # into Steam's compatibilitytools.d/Leptron; restart Steam
-leptron dispatcher status
-leptron shortcuts set-tool APPID --tool-id lepton_leptron   # switch a library shortcut (Steam closed)
-leptron dispatcher explain PACKAGE [--steam-profile DIR]   # what a launch would choose
-leptron dispatcher remove       # games keep their data
-```
-
-On each launch it:
-
-1. chooses the profile. For an Android Library game, that is
-   `ROOT/compatdata/PACKAGE`, the same one `leptron run` and the menu use. A
-   Steam profile (`compatdata/<AppID>`) that already holds data is still
-   used while the library's has none, with a notice. When both hold data,
-   the launch stops: it never chooses between two copies of a game's data.
-   Other games (Google Play, Add Google game, anything outside the library)
-   keep their Steam profile.
-2. chooses the runtime. A profile with data runs on an installed tool whose
-   image ID matches its pin (or, for an older profile, its legacy
-   fingerprint), preferring one with the same base, then the game's
-   assigned tool. If none is installed, the launch stops and names the tool
-   that made the data. A new profile uses the game's assigned tool; a game
-   without one (installed before v0.5.0, or added to Steam by hand) uses the
-   default management tool, the newest base tool.
-3. starts that tool's normal entry point.
-
-The folder holds its own copy of the dispatcher and identity code, so
-removing or replacing any versioned tool never breaks it; `leptron
-dispatcher install` refreshes it. `leptron run` and `apply` choose the
-runtime the same way: an existing profile follows its pin. A `--tool-id` or
-`--tool` with another image is refused by the launch's profile check.
+The separate development Steam dispatcher has been retired. See the
+[cleanup and reassignment guide](../INSTALL-STEAM-DECK.md#retiring-development-dispatcher-tools).
+Desktop launchers continue to resolve the app's recorded tool through the shared
+launcher infrastructure; they are not additional Steam compatibility tools.
 
 ### Installing, replacing and removing tools never strands a profile
 
@@ -551,18 +520,18 @@ runtime the same way: an existing profile follows its pin. A `--tool-id` or
   the new version also has, but on another base, gets its base stored first.
   A profile whose image the new version does not have keeps the previous
   copy: the installer says which games need it and keeps it as
-  `<folder>.previous-<date>`. The Leptron tool and `leptron run` use it by
-  themselves.
+  `<folder>.previous-<date>`. Launches refuse an incompatible replacement;
+  restore or reinstall a compatible versioned tool, or confirm a migration.
 - **Remove** (`leptron tools remove`, Manage Installs): the preview lists the
   profiles that would be left without a runtime, and those whose base will be
   stored. Bases are stored before anything is deleted; if one cannot be, the
   removal stops and nothing is removed. Removing the last tool with a
   profile's image is still allowed after the warning, because the data stays
   and installing the same bundle again brings it back.
-- A tool deleted by hand: launches through the Leptron tool, and `leptron
-  run`, stop with the name of the tool the data needs, and `tools runtimes`
-  lists the profile. Reinstalling that bundle is enough; nothing has to be
-  repaired.
+- A tool deleted by hand: desktop and CLI launches require a replacement
+  choice and validate it against the profile. In Steam, select an installed
+  versioned tool. `tools runtimes` lists profiles whose runtime is missing;
+  reinstalling a compatible bundle preserves their data.
 
 ### Importing a v0.4.x profile into the library
 
@@ -595,11 +564,11 @@ leptron profiles import PACKAGE --from steam --replace-existing   # the library'
 - Nothing is merged and nothing is chosen silently: several candidate
   profiles, or a library profile that already holds data, stop the import
   and show both (size, last change). The choice is recorded in the app's
-  `config.json` (`profile_sources`), and the Leptron tool follows it.
+  `config.json` (`profile_sources`), and the shared versioned launcher follows it.
 - `--replace-existing` moves the library's profile to
   `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`) first.
 - Steam shortcuts and artwork are not touched. To launch the imported
-  profile from Steam, switch the shortcut to the Leptron tool.
+  profile from Steam, select a compatible versioned tool for the existing shortcut.
 
 ### Moving a game to another Android image: `leptron migrate`
 
@@ -781,8 +750,14 @@ add-game tools), and the launcher's own reset stays the explicit
 `LEPTON_RESET_APP_DATA=true %command%` in a game's Steam launch options
 resets the profile that launch uses, in Gaming Mode and Desktop Mode alike,
 for library apps, APK shortcuts made before the library, Steam games and
-Google Play (whose profile holds every game installed through it). It is the
-same reset as `profiles reset`: `check_kept_app_data` calls
+Google Play (whose profile holds every game installed through it). An explicit
+reset can start afresh on another Android image: the versioned entry
+routes to the shared profile without requiring its old runtime to match.
+The reset still checks that the profile is safe to delete. Its saved tool
+assignment is updated on the next normal Steam launch after the reset option
+is removed, so a refused reset does not change the assignment.
+
+It uses the same reset as `profiles reset`: `check_kept_app_data` calls
 `clear_baked_app_data`, which calls `android-library-runtime reset-profile`,
 which calls `android_profiles.launch_reset`. That function uses
 `reset_actions` and `carry_out`, which `profiles reset` uses too. Only the
@@ -1056,11 +1031,10 @@ setup, one question at a time. Each answer can be no:
    tool. With one tool installed it is used. Otherwise the guide lists every
    installed tool and you choose by number. The choice is stored as the
    game's tool (`leptron config PACKAGE tool set`), so `leptron run`, the
-   menu entry and a new Steam profile through the dispatcher all start on
+   menu entry and Steam all start on
    it. App data that already exists keeps the tool it was made with.
 2. **Steam shortcut,** only when Steam is installed and usable. The shortcut
-   runs through the stable Leptron dispatcher (`lepton_leptron`), installed
-   if it is missing. Steam must be closed: the guide waits for you to exit it,
+   uses the selected versioned tool directly. Steam must be closed: the guide waits for you to exit it,
    or skips this step.
 3. **Application menu entry** (`leptron add-to-menu`).
 4. **Launch now,** through Steam (when it has a shortcut) or standalone.

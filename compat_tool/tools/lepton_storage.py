@@ -231,7 +231,7 @@ def text(result):
     for item in result["profiles"]:
         if item["superseded"]:
             how = "imported into the library" if item["superseded"]["status"] == "imported" else "set aside"
-            lines.append(f"  {item['path']}: {human(item['size'])}, {how}; no longer used by the Leptron tool. "
+            lines.append(f"  {item['path']}: {human(item['size'])}, {how}; no longer used by Library launches. "
                          f"Remove it with: {item['superseded']['remove']}")
     lines.append(f"Backups: {human(totals['backups'])} in {len(result['backups'])}")
     for item in result["backups"]:

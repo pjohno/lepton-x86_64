@@ -361,8 +361,8 @@ $RESET"
 Its Android data uses the Android image of another Lepton tool:
 $TOOL
 
-To keep your data, select that tool, or the Leptron tool (which picks it by
-itself), in the game's Properties > Compatibility.
+To keep your data, select that versioned tool in the game's Properties > Compatibility.
+To change Android images, review the migration procedure with leptron migrate.
 
 $RESET"
             else

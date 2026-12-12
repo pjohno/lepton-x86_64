@@ -16,6 +16,21 @@ set -euo pipefail
 TOOL="$(cd -- "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 ROOT="$(dirname -- "$TOOL")"
 
+# Steam can request either launch verb; Lepton's game-start command is
+# waitforexitandrun. Keep the manifest's -- separator and APK arguments intact.
+if [[ "${1:-}" == run ]]; then
+    shift
+    set -- waitforexitandrun "$@"
+fi
+
+# Steam's selected version owns this launch. Resolve the shared Library
+# profile before any Android or display process starts.
+if [[ "${LEPTON_VERSIONED_LAUNCH_READY:-}" != "$TOOL" && -f "$TOOL/tools/lepton_launch.py" ]]; then
+    exec python3 -E "$TOOL/tools/lepton_launch.py" "$TOOL" "$@"
+fi
+unset LEPTON_VERSIONED_LAUNCH_READY
+
+
 if [[ -z "${LEPTON_ADB:-}" && -x "$ROOT/tools/platform-tools/adb" ]]; then
     export LEPTON_ADB="$ROOT/tools/platform-tools/adb"
 fi

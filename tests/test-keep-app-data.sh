@@ -212,7 +212,8 @@ os.execv(sys.executable, [sys.executable, "-E", "$repo/compat_tool/tools/lepton_
 EOF_HELPER
 LEPTON_RUNTIME_HELPER="$work/resolve-helper" msg refuses
 grep -qx 'Lepton v0.5.0 (migrated)' "$work/dialog"
-grep -q 'or the Leptron tool' "$work/dialog"
+grep -q 'select that versioned tool' "$work/dialog"
+grep -q 'leptron migrate' "$work/dialog"
 grep -q "Profile's Android image is in installed tool: Lepton v0.5.0 (migrated)" "$work/messages"
 [[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
 # Only a regular file is written, never through a symlink.

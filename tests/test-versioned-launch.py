@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Shared versioned launcher profile resolution and runtime validation
+(lepton_runtime.profile_runtime, lepton_standalone.select), on disposable
+fixture tools, profiles and a fixture Android Library. No Steam, Podman or
+Android: the tools' entry points only record what they were given."""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "compat_tool/tools"
+sys.path.insert(0, str(TOOLS))
+import lepton_launch as dispatch  # noqa: E402
+import lepton_runtime as runtime  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("runtime_tests", ROOT / "tests/test-runtime-identity.py")
+runtime_tests = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runtime_tests)
+
+RECORDING_ENTRY = """#!/usr/bin/env bash
+printf '%s\\n' "$(basename -- "$(dirname -- "$(dirname -- "$0")")")" "$STEAM_COMPAT_DATA_PATH" \\
+    "${LEPTON_STANDALONE_PROFILE:-}" "$*" > "$RECORD"
+"""
+
+
+class DispatchCase(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.env = {"XDG_CACHE_HOME": str(self.work / "cache"), "XDG_DATA_HOME": str(self.work / "data"),
+                    "XDG_CONFIG_HOME": str(self.work / "config"), "HOME": str(self.work / "home"),
+                    "RECORD": str(self.work / "record")}
+        patch = mock.patch.dict(os.environ, self.env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("STEAM_COMPAT_DATA_PATH", None)
+        (self.work / "home").mkdir()
+        self.config = self.work / "config/lepton-x86_64"
+        self.config.mkdir(parents=True)
+
+    def tool(self, name, image="image-1", base="base-1"):
+        compat = runtime_tests.make_tool(self.work / "data", image=image, base=base, name=name)
+        entry = compat / "lepton-x86_64-entry"
+        entry.write_text(RECORDING_ENTRY)
+        entry.chmod(0o755)
+        return compat.parent
+
+    def library(self, package="org.example.game"):
+        root = self.work / "Android_Library"
+        (root / package).mkdir(parents=True)
+        (root / package / "game.apk").write_text("apk")
+        (root / ".lepton-library.json").write_text(json.dumps(dict(schema_version=1, id="lib-1")))
+        (self.config / "android-library.json").write_text(json.dumps(dict(schema_version=1, path=str(root),
+                                                                           id="lib-1")))
+        return root
+
+    def pinned_profile(self, profile, tool):
+        (profile / "baked/data_overlay").mkdir(parents=True)
+        (profile / "baked/data_overlay/save").write_text("progress")
+        runtime.record_new(profile, tool / "compat_tool", package="org.example.game")
+        return profile
+
+class ProfileRuntimeTests(DispatchCase):
+    def test_new_profile_has_no_runtime(self):
+        self.tool("tool_a")
+        self.assertEqual(runtime.profile_runtime(self.work / "none")["status"], "new")
+
+    def test_pinned_profile_uses_a_tool_with_its_image_preferring_the_given_one(self):
+        a, b = self.tool("tool_a"), self.tool("tool_b")
+        other = self.tool("tool_c", image="image-2")
+        profile = self.pinned_profile(self.work / "p", other)
+        result = runtime.profile_runtime(profile)
+        self.assertEqual((result["status"], result["tool"]), ("found", str(other)))
+        profile = self.pinned_profile(self.work / "q", a)
+        self.assertEqual(runtime.profile_runtime(profile)["tool"], str(a))  # deterministic: by path
+        self.assertEqual(runtime.profile_runtime(profile, [str(b)])["tool"], str(b))
+        self.assertEqual(sorted(runtime.profile_runtime(profile)["matches"]), [str(a), str(b)])
+
+    def test_same_base_wins_over_preference(self):
+        a = self.tool("tool_a")
+        b = self.tool("tool_b", base="base-2")
+        profile = self.pinned_profile(self.work / "p", a)
+        self.assertEqual(runtime.profile_runtime(profile, [str(b)])["tool"], str(a))
+
+    def test_missing_runtime_is_explained_and_nothing_changes(self):
+        a = self.tool("tool_a")
+        profile = self.pinned_profile(self.work / "p", a)
+        before = (profile / "baked/profile.json").read_bytes()
+        shutil.rmtree(a)
+        self.tool("tool_b", image="image-2")
+        result = runtime.profile_runtime(profile)
+        self.assertEqual(result["status"], "missing")
+        self.assertIn("Lepton tool_a", result["message"])
+        self.assertIn("data is kept", result["message"])
+        self.assertEqual((profile / "baked/profile.json").read_bytes(), before)
+
+    def test_legacy_profile_is_matched_by_its_fingerprint(self):
+        a = self.tool("tool_a")
+        self.tool("tool_b", image="image-2")
+        profile = self.work / "legacy"
+        (profile / "baked/data_overlay").mkdir(parents=True)
+        (profile / "baked/lepton-runtime-fingerprint").write_text(
+            runtime.identity(a / "compat_tool")["legacy_fingerprint"] + "\n")
+        result = runtime.profile_runtime(profile)
+        self.assertEqual((result["status"], result["tool"]), ("found", str(a)))
+        self.assertFalse((profile / "baked/profile.json").exists(), "resolving must not adopt")
+
+    def test_damaged_metadata_is_refused(self):
+        self.tool("tool_a")
+        profile = self.work / "p"
+        (profile / "baked").mkdir(parents=True)
+        (profile / "baked/profile.json").write_text("{")
+        self.assertEqual(runtime.profile_runtime(profile)["status"], "damaged")
+
+
+class ChooseProfileTests(DispatchCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.library()
+        self.steam = self.work / "steam/compatdata/3000000100"
+        self.steam.mkdir(parents=True)
+        self.shared = self.root / "compatdata/org.example.game"
+
+    def test_new_game_uses_the_library_profile(self):
+        self.assertEqual(dispatch.choose_profile(self.steam, "org.example.game", self.root),
+                         (self.shared, True, None))
+
+    def test_library_profile_with_data_wins(self):
+        (self.shared / "baked").mkdir(parents=True)
+        self.assertEqual(dispatch.choose_profile(self.steam, "org.example.game", self.root)[:2], (self.shared, True))
+
+    def test_existing_steam_data_is_kept_with_a_notice(self):
+        (self.steam / "baked").mkdir()
+        profile, standalone, note = dispatch.choose_profile(self.steam, "org.example.game", self.root)
+        self.assertEqual((profile, standalone), (self.steam, False))
+        self.assertIn("leptron profiles import org.example.game", note)
+
+    def test_two_profiles_with_data_are_never_chosen_between(self):
+        (self.steam / "baked").mkdir()
+        (self.shared / "baked").mkdir(parents=True)
+        with self.assertRaisesRegex(dispatch.Refused, "will not choose"):
+            dispatch.choose_profile(self.steam, "org.example.game", self.root)
+
+    def test_non_library_games_keep_their_steam_profile(self):
+        self.assertEqual(dispatch.choose_profile(self.steam, None, self.root), (self.steam, False, None))
+        self.assertIsNone(dispatch.library_package(str(self.work / "elsewhere/x/game.apk"), self.root))
+        self.assertEqual(dispatch.library_package(str(self.root / "org.example.game/game.apk"), self.root),
+                         "org.example.game")
+
+    def test_disconnected_library_is_not_used(self):
+        (self.root / ".lepton-library.json").write_text(json.dumps(dict(schema_version=1, id="other")))
+        self.assertIsNone(dispatch.library_root())
+
+
+class StandaloneSelectTests(DispatchCase):
+    """leptron run/apply: an existing profile runs on its pinned runtime."""
+
+    def manager(self, *roots):
+        installs = [dict(id=root.name, dir=str(root), capabilities={}) for root in roots]
+        manager = mock.Mock()
+        manager.valid_installs.return_value = installs
+        manager.select_tool.side_effect = AssertionError("must not prompt")
+        return mock.patch("lepton_steam.manage_module", return_value=manager)
+
+    def test_incompatible_assignment_is_refused_instead_of_overridden(self):
+        import lepton_standalone as standalone
+        root = self.library()
+        a = self.tool("tool_a")
+        b = self.tool("tool_b", image="image-2")
+        profile = self.pinned_profile(root / "compatdata/org.example.game", a)
+        config = dict(standalone_tool=dict(tool_id="tool_b"))
+        before = (profile / 'baked/profile.json').read_bytes()
+        with self.manager(a, b), self.assertRaisesRegex(ValueError, 'migrate'):
+            standalone.select(root, "org.example.game", config, profile=profile)
+        self.assertEqual((profile / 'baked/profile.json').read_bytes(), before)
+
+    def test_new_profile_keeps_the_existing_policy(self):
+        import lepton_standalone as standalone
+        root = self.library()
+        b = self.tool("tool_b")
+        with self.manager(b):
+            entry, source = standalone.select(root, "org.example.game", dict(standalone_tool=dict(tool_id="tool_b")),
+                                              profile=root / "compatdata/org.example.game")
+        self.assertEqual((entry["dir"], source), (str(b), "application"))
+
+
+
+spec = importlib.util.spec_from_file_location('library_tests', ROOT / 'tests/test-android-library.py')
+library_tests = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(library_tests)
+
+
+class VersionedLaunchTests(library_tests.LibraryCase):
+    def setUp(self):
+        super().setUp()
+        self.package = 'org.example.game'
+        self.install(self.apk('game.apk'))
+        self.target = self.root / self.package / (self.package + '.apk')
+        self.a = runtime_tests.make_tool(self.home / 'data', name='lepton_a')
+        self.b = runtime_tests.make_tool(self.home / 'data', name='lepton_b')
+        self.entries = [dict(id=t.parent.name, dir=str(t.parent)) for t in (self.a, self.b)]
+        manager = mock.Mock()
+        manager.valid_installs.return_value = self.entries
+        patch = mock.patch('lepton_steam.manage_module', return_value=manager)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.profile = self.root / 'compatdata' / self.package
+        self.argv = ['waitforexitandrun', '--', str(self.target)]
+
+    def prepare(self, tool=None, **environment):
+        return dispatch.prepare(self.argv, tool or self.b, dict(os.environ, **environment))
+
+    def config_bytes(self):
+        return (self.root / self.package / 'config.json').read_bytes()
+
+    def pin(self, tool=None):
+        (self.profile / 'baked/data_overlay').mkdir(parents=True)
+        (self.profile / 'baked/data_overlay/save').write_bytes(b'precious progress')
+        runtime.record_new(self.profile, tool or self.a, package=self.package,
+                           library_id=library_tests.lib.marker_id(self.root))
+
+    def test_steam_selection_records_validated_version_and_uses_shared_profile(self):
+        self.pin()
+        env = self.prepare(STEAM_COMPAT_DATA_PATH=str(self.home / 'steam-profile'))
+        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        self.assertEqual(env['LEPTON_STANDALONE_PROFILE'], '1')
+        lib = library_tests.lib
+        config = lib.load_app(self.root, self.package)[1]
+        self.assertEqual(config['standalone_tool']['tool_id'], 'lepton_b')
+        import lepton_standalone
+        entry, source = lepton_standalone.select(self.root, self.package, config, profile=self.profile)
+        self.assertEqual((entry['id'], source), ('lepton_b', 'application'))
+        self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
+
+    def test_explicit_steam_tool_wins_over_application_assignment(self):
+        import lepton_standalone
+        lib = library_tests.lib
+        config = lib.load_app(self.root, self.package)[1]
+        lepton_standalone.set_app(self.root, self.package, config, 'lepton_a')
+        # Management preferences cannot replace Steam's explicit choice.
+        (self.home / 'config/lepton-x86_64/default.env').write_text('LEPTON_X86_TOOL_ID=lepton_a\n')
+        self.prepare()
+        self.assertEqual(lib.load_app(self.root, self.package)[1]['standalone_tool']['tool_id'], 'lepton_b')
+
+    def test_trailing_launch_arguments_keep_shared_profile_and_assignment(self):
+        self.pin()
+        self.argv += ['--extra-option', '/elsewhere/another.apk']
+        env = self.prepare(STEAM_COMPAT_DATA_PATH=str(self.home / 'steam-profile'))
+        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        self.assertEqual(env['LEPTON_STANDALONE_PROFILE'], '1')
+        config = library_tests.lib.load_app(self.root, self.package)[1]
+        self.assertEqual(config['standalone_tool']['tool_id'], 'lepton_b')
+        self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
+
+    def test_unmanaged_target_is_not_routed_by_a_trailing_library_path(self):
+        self.argv = ['waitforexitandrun', '--', '/elsewhere/game.apk', str(self.target)]
+        env = {'STEAM_COMPAT_DATA_PATH': '/old/profile'}
+        self.assertEqual(dispatch.prepare(self.argv, self.b, env), env)
+        self.assertFalse(self.profile.exists())
+
+    def test_explicit_reset_can_reach_launcher_with_an_incompatible_runtime(self):
+        self.pin()
+        self.prepare(self.a)
+        before = self.config_bytes()
+        profile_before = {str(p): p.read_bytes() for p in self.profile.rglob('*') if p.is_file()}
+        other = runtime_tests.make_tool(self.home / 'data', name='lepton_other', image='incompatible')
+        self.entries.append(dict(id='lepton_other', dir=str(other.parent)))
+        env = self.prepare(other, LEPTON_RESET_APP_DATA='true',
+                           STEAM_COMPAT_DATA_PATH=str(self.home / 'steam-profile'))
+        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        self.assertEqual(env['LEPTON_RESET_APP_DATA'], 'true')
+        self.assertEqual(env['LEPTON_STANDALONE_PROFILE'], '1')
+        # Preparation neither deletes data nor saves a choice before the real
+        # launcher has had a chance to refuse an unsafe reset.
+        self.assertEqual(self.config_bytes(), before)
+        self.assertEqual({str(p): p.read_bytes() for p in self.profile.rglob('*') if p.is_file()}, profile_before)
+        with self.assertRaises(dispatch.Refused):
+            self.prepare(other, LEPTON_RESET_APP_DATA='false')
+
+    def test_explicit_reset_still_refuses_a_busy_profile(self):
+        self.pin()
+        before = self.config_bytes()
+        with runtime.profile_lock(self.profile), self.assertRaises(runtime.Busy):
+            self.prepare(LEPTON_RESET_APP_DATA='true')
+        self.assertEqual(self.config_bytes(), before)
+        self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
+
+    def test_explicit_reset_still_refuses_symlinked_data(self):
+        outside = self.home / 'outside-data'
+        outside.mkdir()
+        self.profile.mkdir(parents=True)
+        (self.profile / 'baked').symlink_to(outside, target_is_directory=True)
+        before = self.config_bytes()
+        with self.assertRaisesRegex(dispatch.Refused, 'symbolic link'):
+            self.prepare(LEPTON_RESET_APP_DATA='true')
+        self.assertEqual(self.config_bytes(), before)
+        self.assertTrue((self.profile / 'baked').is_symlink())
+
+    def test_multiple_tools_require_a_choice_despite_management_preferences(self):
+        import lepton_standalone
+        (self.home / 'config/lepton-x86_64/default.env').write_text('LEPTON_X86_TOOL_ID=lepton_a\n')
+        config = library_tests.lib.load_app(self.root, self.package)[1]
+        before = self.config_bytes()
+        with mock.patch.object(sys.stdin, 'isatty', return_value=False), self.assertRaisesRegex(ValueError, 'several'):
+            lepton_standalone.select(self.root, self.package, config, remember=True, profile=self.profile)
+        self.assertEqual(self.config_bytes(), before)
+
+    def test_missing_assigned_tool_requires_replacement_choice_and_validation(self):
+        import lepton_standalone
+        self.pin()
+        config = library_tests.lib.load_app(self.root, self.package)[1]
+        config['standalone_tool'] = dict(tool_id='missing_tool')
+        library_tests.lib.atomic_json(self.root / self.package / 'config.json', config)
+        manager = lepton_standalone.lepton_steam.manage_module()
+        manager.select_tool.return_value = self.entries[1]
+        entry, source = lepton_standalone.select(self.root, self.package, config, remember=True,
+                                                 profile=self.profile)
+        manager.select_tool.assert_called_once_with(force=True, ask_all=True)
+        self.assertEqual((entry['id'], source), ('lepton_b', 'application'))
+        saved = library_tests.lib.load_app(self.root, self.package)[1]
+        self.assertEqual(saved['standalone_tool']['tool_id'], 'lepton_b')
+
+    def test_standalone_override_does_not_change_recorded_assignment(self):
+        self.prepare(self.a)
+        before = self.config_bytes()
+        self.prepare(self.b, LEPTON_STANDALONE_PROFILE='1', STEAM_COMPAT_DATA_PATH=str(self.profile))
+        self.assertEqual(self.config_bytes(), before)
+
+    def test_explicit_cli_data_root_is_preserved_without_changing_assignment(self):
+        supplied = self.home / 'explicit-profile'
+        before = self.config_bytes()
+        env = self.prepare(LEPTON_STANDALONE_PROFILE='1', STEAM_COMPAT_DATA_PATH=str(supplied))
+        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(supplied))
+        self.assertEqual(self.config_bytes(), before)
+        self.assertFalse(self.profile.exists())
+
+    def test_internal_play_never_uses_its_management_install_as_an_app_default(self):
+        tools = self.b / 'tools'
+        tools.mkdir()
+        shutil.copy2(TOOLS / 'lepton-play', tools / 'lepton-play')
+        (self.b / 'lepton-x86_64-entry').write_text('#!/bin/sh\nexit 0\n')
+        (self.b / 'lepton-x86_64-entry').chmod(0o755)
+        result = subprocess.run(['bash', str(tools / 'lepton-play'), str(self.target)],
+                                env=dict(os.environ), capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('no application tool selected', result.stderr)
+        self.assertFalse(self.profile.exists())
+
+    def test_incompatible_change_preserves_profile_and_assignment(self):
+        self.pin()
+        self.prepare(self.a)
+        other = runtime_tests.make_tool(self.home / 'data', name='lepton_other', image='incompatible')
+        self.entries.append(dict(id='lepton_other', dir=str(other.parent)))
+        before = {str(p): p.read_bytes() for p in self.profile.rglob('*') if p.is_file()}
+        config_before = self.config_bytes()
+        with self.assertRaises(dispatch.Refused):
+            self.prepare(other)
+        self.assertEqual(self.config_bytes(), config_before)
+        self.assertEqual({str(p): p.read_bytes() for p in self.profile.rglob('*') if p.is_file()}, before)
+
+    def test_disconnected_library_changes_nothing(self):
+        marker = self.root / '.lepton-library.json'
+        marker.rename(marker.with_suffix('.offline'))
+        before = self.config_bytes()
+        with self.assertRaisesRegex(dispatch.Refused, 'unavailable'):
+            self.prepare()
+        self.assertEqual(self.config_bytes(), before)
+        self.assertFalse(self.profile.exists())
+
+    def test_existing_steam_data_requires_explicit_import(self):
+        steam = self.home / 'steam-profile'
+        (steam / 'baked/data_overlay').mkdir(parents=True)
+        save = steam / 'baked/data_overlay/save'
+        save.write_bytes(b'old save')
+        with self.assertRaisesRegex(dispatch.Refused, 'profiles import'):
+            self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        self.assertEqual(save.read_bytes(), b'old save')
+        self.assertFalse(self.profile.exists())
+
+    def test_non_launch_verbs_and_unmanaged_targets_are_passed_through(self):
+        env = {'STEAM_COMPAT_DATA_PATH': '/old/profile'}
+        for argv in (['getcompatpath'], ['run', '/elsewhere/game.apk']):
+            self.assertEqual(dispatch.prepare(argv, self.b, env), env)
+        self.assertFalse(self.profile.exists())
+
+    def test_profile_lock_prevents_selection_change(self):
+        self.pin()
+        before = self.config_bytes()
+        with runtime.profile_lock(self.profile), self.assertRaises(runtime.Busy):
+            self.prepare()
+        self.assertEqual(self.config_bytes(), before)
+
+    def test_cancelled_migration_does_not_invoke_cli(self):
+        import lepton_migrate
+        request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
+                                               dict(classification=lepton_migrate.UNVERIFIED))
+        with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
+             mock.patch.object(dispatch.shutil, 'which', return_value='/fake/zenity'), \
+             mock.patch.object(dispatch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as run:
+            self.assertFalse(dispatch.offer_migration(request, self.b))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args[0][0][0], 'zenity')
+
+    def test_unverified_migration_requires_second_risk_confirmation(self):
+        import lepton_migrate
+        request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
+                                               dict(classification=lepton_migrate.UNVERIFIED))
+        with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
+             mock.patch.object(dispatch.shutil, 'which', return_value='/fake/zenity'), \
+             mock.patch.object(dispatch.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 0),
+                                                                       subprocess.CompletedProcess([], 1)]) as run:
+            self.assertFalse(dispatch.offer_migration(request, self.b))
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(all(call[0][0][0] == 'zenity' for call in run.call_args_list))
+
+    def test_accepted_unverified_migration_runs_the_selected_version_cli(self):
+        import lepton_migrate
+        request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
+                                               dict(classification=lepton_migrate.UNVERIFIED))
+        with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
+             mock.patch.object(dispatch.shutil, 'which', return_value='/fake/zenity'), \
+             mock.patch.object(dispatch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0,
+                                                                                                   stdout='', stderr='')) as run:
+            self.assertTrue(dispatch.offer_migration(request, self.b))
+        self.assertEqual(run.call_count, 3)
+        command = run.call_args_list[-1][0][0]
+        self.assertEqual(command, [sys.executable, str(self.b / 'tools/leptron'), 'migrate', self.package,
+                                   '--runtime', str(self.b.parent), '--yes', '--expect',
+                                   lepton_migrate.plan_digest(request.plan), '--accept-unverified'])
+
+
+    def test_real_versioned_entry_routes_and_records_before_starting_game(self):
+        steam = self.home / 'Steam'
+        registrations = steam / 'compatibilitytools.d'
+        registrations.mkdir(parents=True)
+        for tool in (self.a, self.b):
+            (tool / 'tools').symlink_to(TOOLS, target_is_directory=True)
+            (tool / 'liblepton').mkdir()
+            shutil.copy2(ROOT / 'compat_tool/lepton-x86_64-entry', tool / 'lepton-x86_64-entry')
+            program = tool / 'lepton'
+            program.write_text('#!/usr/bin/env python3\nimport os,json\n'
+                               'from pathlib import Path\n'
+                               'Path(os.environ["ENTRY_RECORD"]).write_text(json.dumps(dict(os.environ)))\n')
+            program.chmod(0o755)
+            (registrations / (tool.parent.name + '.vdf')).write_text(
+                '"compatibilitytools" { "compat_tools" { "' + tool.parent.name +
+                '" { "install_path" "' + str(tool) + '" } } }')
+        record = self.home / 'entry-record.json'
+        env = dict(os.environ, LEPTON_STEAM_ROOT=str(steam), LEPTON_NO_BRIDGE='true',
+                   ENTRY_RECORD=str(record), STEAM_COMPAT_DATA_PATH=str(steam / 'steamapps/compatdata/123'))
+        result = subprocess.run([str(self.b / 'lepton-x86_64-entry'), *self.argv],
+                                env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = json.loads(record.read_text())
+        self.assertEqual(actual['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        self.assertEqual(actual['LEPTON_STANDALONE_PROFILE'], '1')
+        config = library_tests.lib.load_app(self.root, self.package)[1]
+        self.assertEqual(config['standalone_tool']['tool_id'], 'lepton_b')
+
+    def test_steam_refuses_to_create_a_profile_beside_unimported_cli_data(self):
+        import android_profiles
+        old = android_profiles.standalone_root() / self.package
+        (old / 'baked').mkdir(parents=True)
+        (old / 'baked/save').write_bytes(b'legacy data')
+        before = self.config_bytes()
+        with self.assertRaisesRegex(dispatch.Refused, '--from standalone'):
+            self.prepare()
+        self.assertEqual(self.config_bytes(), before)
+        self.assertFalse(self.profile.exists())
+        self.assertEqual((old / 'baked/save').read_bytes(), b'legacy data')
+
+
+class RetireRegistrationTests(unittest.TestCase):
+    def test_duplicates_retire_without_touching_versioned_bundles_or_unknown_files(self):
+        import lepton_legacy_tools as legacy
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            def registration(path, tool):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('"compatibilitytools" { "compat_tools" { "' + tool +
+                                '" { "install_path" "." "display_name" "test" } } }')
+            for name in ('Leptron', 'Leptron-copy'):
+                registration(tools / name / 'compatibilitytool.vdf', 'lepton_leptron')
+                (tools / name / 'unknown-save').write_bytes(b'keep')
+            registration(tools / 'old.vdf', 'lepton_leptron')
+            (tools / 'old.vdf.retired').symlink_to(tools / 'missing-unknown-file')
+            registration(tools / 'development.vdf', 'lepton_x86_64_dev')
+            registration(tools / 'version/compatibilitytool.vdf', 'lepton_version')
+            (tools / 'version/BUNDLE.json').write_text('{}')
+            registration(tools / 'ambiguous/compatibilitytool.vdf', 'lepton_leptron')
+            (tools / 'ambiguous/BUNDLE.json').write_text('{}')
+            (tools / 'linked').symlink_to(tools / 'version', target_is_directory=True)
+            self.assertEqual(len(legacy.cleanup(tools)), 4)
+            self.assertEqual(legacy.cleanup(tools), [])
+            self.assertTrue((tools / 'old.vdf.retired').is_symlink())
+            self.assertTrue((tools / 'old.vdf.retired.1').is_file())
+            self.assertTrue((tools / 'version/compatibilitytool.vdf').is_file())
+            self.assertTrue((tools / 'ambiguous/compatibilitytool.vdf').is_file())
+            self.assertTrue((tools / 'linked').is_symlink())
+            for name in ('Leptron', 'Leptron-copy'):
+                self.assertFalse((tools / name / 'compatibilitytool.vdf').exists())
+                self.assertTrue((tools / name / 'compatibilitytool.vdf.retired').exists())
+                self.assertEqual((tools / name / 'unknown-save').read_bytes(), b'keep')
+
+
+if __name__ == "__main__":
+    unittest.main()

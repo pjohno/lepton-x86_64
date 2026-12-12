@@ -40,7 +40,6 @@ KEEP_PREVIOUS=false
 ALLOW_NON_AMD=false
 STEAM_COMPAT=false
 LOCAL=false
-DISPATCHER_CHOICE=''   # yes | no: install or update the Leptron dispatcher
 PROMPTS=true
 TOOL_ONLY=false
 ARCHIVE=''
@@ -73,8 +72,6 @@ Options:
                    the move has succeeded)
   --local          Install a new tool in the local user folder,
                    ~/.local/share/<dir> (the default without a terminal)
-  --dispatcher     Install or update the Leptron dispatcher in Steam
-  --no-dispatcher  Leave the Leptron dispatcher as it is
   --non-interactive  Ask nothing, even in a terminal
   --tool-only      Install and register a new self-contained Steam tool only.
                    Keep the current default, command links and desktop entries.
@@ -136,8 +133,6 @@ while (($#)); do
         --keep-previous) KEEP_PREVIOUS=true; shift ;;
         --steam-compat) STEAM_COMPAT=true; shift ;;
         --local) LOCAL=true; shift ;;
-        --dispatcher) DISPATCHER_CHOICE=yes; shift ;;
-        --no-dispatcher) DISPATCHER_CHOICE=no; shift ;;
         --non-interactive) PROMPTS=false; shift ;;
         --tool-only) TOOL_ONLY=true; STEAM_COMPAT=true; NEW=true; shift ;;
         --allow-non-amd) ALLOW_NON_AMD=true; shift ;;
@@ -918,7 +913,7 @@ if [[ -n "$BACKUP" ]]; then
             KEEP_PREVIOUS=true
             info "Previous copy kept at $BACKUP: saved games need its Android image, which this version does not have:"
             printf '%s\n' "$removal_output" | sed 's/^WARNING: //; s/^/[INFO]   /'
-            info 'They keep running on it through the Leptron dispatcher and leptron run. Move them to this version with leptron migrate, or remove the copy with "Leptron: Manage Installs" when they are no longer needed.'
+            info 'Their data and previous runtime are retained. Restore or reinstall a compatible versioned tool, or review leptron migrate before moving them to this version. Manage retained copies with "Leptron: Manage Installs".'
         else
             info "Could not remove the previous copy at $BACKUP; use \"Leptron: Manage Installs\""
         fi
@@ -959,44 +954,10 @@ fi
 # Each game is given its Lepton compatibility tool when it is installed
 # (leptron install); there is no default tool to choose here.
 CHOICES="$DEST/compat_tool/tools/lepton_install_choices.py"
-# The Leptron dispatcher: one Steam tool that starts each game on the Lepton
-# compatibility tool its data needs. Installed once, in its own folder in
-# Steam's compatibility tools folder, wherever this tool was installed.
-DISPATCHER_NOTE=''
-if [[ "$STEAM_AVAILABLE" == true && "$TOOL_ONLY" == false && -f "$CHOICES" &&
-      -f "$DEST/compat_tool/tools/leptron" ]]; then
-    read -r state version < <(python3 "$CHOICES" dispatcher-state 2>/dev/null || echo unavailable) || true
-    case "$state" in
-        absent|older)
-            choice="$DISPATCHER_CHOICE"
-            if [[ -z "$choice" && "$TERMINAL" == true ]]; then
-                if [[ "$state" == absent ]]; then
-                    printf '\nThe Leptron dispatcher is a Steam compatibility tool that starts each game\n'
-                    printf 'on the Lepton compatibility tool its data needs, so shortcuts keep working\n'
-                    printf 'when tools are added or removed. leptron install uses it for Steam shortcuts.\n'
-                    ask 'Install the Leptron dispatcher in Steam? [Y/n] ' y
-                else
-                    ask "Update the Leptron dispatcher in Steam (version $version) to this tool's version? [Y/n] " y
-                fi
-                [[ "$REPLY" == [Yy]* ]] && choice=yes || choice=no
-            fi
-            if [[ "$choice" == yes ]]; then
-                if python3 "$DEST/compat_tool/tools/leptron" dispatcher install >/dev/null; then
-                    DISPATCHER_NOTE="$([[ "$state" == absent ]] && echo installed || echo updated)"
-                    [[ "$STEAM_RUNNING" == yes ]] && DISPATCHER_NOTE+='; restart Steam to see it' ||
-                        DISPATCHER_NOTE+='; Steam lists it as Leptron when it next starts'
-                    pass "Leptron dispatcher $DISPATCHER_NOTE"
-                else
-                    DISPATCHER_NOTE='not installed (failed; retry with: leptron dispatcher install)'
-                    info "Leptron dispatcher $DISPATCHER_NOTE; the tool itself is installed"
-                fi
-            elif [[ "$state" == absent ]]; then
-                DISPATCHER_NOTE='not installed (add it later with: leptron dispatcher install)'
-            else
-                DISPATCHER_NOTE="version $version kept (update with: leptron dispatcher install)"
-            fi ;;
-        current|newer) DISPATCHER_NOTE="already installed (version $version)" ;;
-    esac
+# Retire obsolete development registrations, including duplicate copies.
+# No shortcuts or compatibility assignments are rewritten here.
+if [[ "$STEAM_AVAILABLE" == true ]]; then
+    python3 "$DEST/compat_tool/tools/lepton_legacy_tools.py" || fail 'Could not retire obsolete Steam registrations'
 fi
 expected_driver='SwiftShader: software rendering'
 [[ "$amd" != true ]] || expected_driver=RADV
@@ -1033,7 +994,7 @@ fi
 if [[ ! -f "$CHOICES" ]] ||
    ! python3 "$CHOICES" summary "$TOOL_ID" --registration "$registered_by" \
        --steam "$([[ "$STEAM_AVAILABLE" == true ]] && echo yes || echo no)" \
-       --steam-running "$STEAM_RUNNING" --dispatcher "$DISPATCHER_NOTE"; then
+       --steam-running "$STEAM_RUNNING"; then
     printf '\nInstalled in: %s (%s layout)\n' "$DEST" "$DEST_LAYOUT"
 fi
 if [[ "$GOOGLE_PLAY_HINT" == true ]]; then

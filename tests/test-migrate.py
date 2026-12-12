@@ -263,6 +263,11 @@ class EligibilityTests(MigrateCase):
         dry = self.leptron("migrate", PACKAGE, "--runtime", "tool_b", "--dry-run")
         self.assertIn("Migrate org.example.game", dry.stdout)
         self.assertEqual(management.tree(self.target), self.before)
+        changed = self.leptron("migrate", PACKAGE, "--runtime", "tool_b", "--yes",
+                               "--expect", "a-previously-reviewed-plan", check=False)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn('plan changed after confirmation', changed.stderr)
+        self.assertEqual(management.tree(self.target), self.before)
         refused = self.leptron("migrate", PACKAGE, "--runtime", "tool_a", check=False)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("nothing to migrate", refused.stderr)

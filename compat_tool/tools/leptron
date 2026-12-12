@@ -577,98 +577,14 @@ def runtimes_text(report):
     return "\n".join(lines)
 
 
-def dispatcher_command(args):
-    """leptron dispatcher: install, refresh, inspect or remove the Leptron Steam tool."""
-    import lepton_dispatch as dispatch
-    import lepton_steam
-    manager = lepton_steam.manage_module()
-    if args.action == "explain":
-        root = lib.library()
-        if root is None:
-            raise ValueError("No Android Library is configured")
-        apps = [path for path in (root / args.package).glob("*") if path.suffix.lower() in lib.FORMATS]
-        target = str(apps[0]) if apps else str(root / args.package / (args.package + ".apk"))
-        environment = dict(os.environ)
-        environment.pop("STEAM_COMPAT_DATA_PATH", None)
-        if args.steam_profile:
-            environment["STEAM_COMPAT_DATA_PATH"] = args.steam_profile
-        try:
-            print(json.dumps(dispatch.resolve(["waitforexitandrun", target], environment), indent=2, sort_keys=True))
-        except dispatch.Refused as exc:
-            print(f"Refused: {exc}")
-            return 4
-        return 0
-    tools_dir = manager.compat_tools_dir(create=args.action == "install" and not args.dry_run)
-    folder, version = dispatch.installed(tools_dir)
-    if args.action == "status":
-        if folder is None:
-            print(f"Not installed in {tools_dir}. Install it with: leptron dispatcher install")
-        else:
-            current = "" if version == dispatch.VERSION else f" (version {dispatch.VERSION} is available; " \
-                "refresh with leptron dispatcher install)"
-            print(f"Installed: {folder}, version {version}{current}. Steam tool ID {dispatch.TOOL_ID}.")
-        return 0
-    if args.action == "install":
-        target = dispatch.install(tools_dir, dry_run=args.dry_run)
-        print(f"{'Would install' if args.dry_run else 'Installed'} {dispatch.DISPLAY_NAME} in {target}.")
-        if not args.dry_run:
-            print("Restart Steam to see it. Choose it in a game's Properties > Compatibility, or switch an "
-                  f"existing shortcut with: leptron shortcuts set-tool APPID --tool-id {dispatch.TOOL_ID}")
-        return 0
-    if folder is None:
-        print("The Leptron dispatcher is not installed; nothing to remove.")
-        return 0
-    users = manager.shortcut_count(dispatch.TOOL_ID, manager.steam_root(required=False))
-    dispatch.remove(tools_dir, dry_run=args.dry_run)
-    print(f"{'Would remove' if args.dry_run else 'Removed'} {folder}. Games that used it keep their data"
-          + (f"; {users} Steam game(s) use it: choose another tool for them in Steam." if users else "."))
-    return 0
-
-
 def standalone_data_root(root, package):
-    """The --data-root for leptron run and apply: ROOT/compatdata, so the
-    profile is ROOT/compatdata/PACKAGE. A profile made before, in the old
-    default ~/.local/share/lepton-compat-data/PACKAGE, is used instead while
-    the library has none, if it positively belongs to this library and app;
-    one that belongs elsewhere is left alone; an uncertain one stops with
-    the choices. Nothing is moved or deleted. Returns (data root, note)."""
-    import android_profiles as profiles
-    library_root = root / lib.PROFILES
-    if os.path.lexists(library_root / package):
-        return library_root, None
-    old_root = profiles.standalone_root()
-    old = old_root / package
-    if not os.path.lexists(old):
-        return library_root, None
-    library_id = lib.marker_id(root)
-    reason = None
+    """Use the authoritative Library profile; old data requires explicit import."""
+    import lepton_launch
     try:
-        receipt = lib.read_json(old / "baked" / profiles.RECEIPT)
-        if receipt.get("package") != package:
-            reason = f"its Android Library receipt names {receipt.get('package')}"
-        else:
-            recorded = (receipt.get("library") or {}).get("id") if isinstance(receipt.get("library"), dict) else None
-            if recorded and recorded == library_id:
-                return old_root, (f"Using the existing profile {old}, made before leptron run kept profiles in the "
-                                  "library. Its saves stay there; nothing was moved.")
-            if recorded:
-                return library_root, (f"Note: the profile {old} belongs to another Android Library and is kept. "
-                                      f"This library's profile is {library_root / package}.")
-            named = {item.get("profile") for item in lib.profile_receipts(root / package)}
-            if str(Path(os.path.realpath(old))) in named or str(old) in named:
-                return old_root, (f"Using the existing profile {old}, made before leptron run kept profiles in the "
-                                  "library. Its saves stay there; nothing was moved.")
-            reason = "it does not record which Android Library it belongs to"
-    except FileNotFoundError:
-        reason = "it was not made by the Android Library (no receipt)"
-    except (OSError, ValueError) as exc:
-        reason = f"its receipt cannot be read ({exc})"
-    raise ValueError(
-        f"An earlier leptron run profile of {package} is at {old}, but Leptron cannot tell whether it belongs "
-        f"to this library: {reason}. Nothing was changed.\n"
-        f"  To keep using it:            leptron run {package} --data-root '{old_root}'\n"
-        f"  To start afresh in the library: leptron run {package} --data-root '{library_root}'\n"
-        "Starting afresh keeps the old profile; Leptron: Manage Games can delete it later.")
+        profile, note = lepton_launch.standalone_profile(root, package)
+    except lepton_launch.Refused as exc:
+        raise ValueError(str(exc)) from None
+    return profile.parent, note
 
 
 def describe_profile(profile):
@@ -843,6 +759,8 @@ def migrate_command(args):
             print(f"Migrate with: leptron migrate {args.package} --runtime TOOL_ID")
         return 0
     result = migrate.plan(root, args.package, args.runtime)
+    if getattr(args, 'expect', None) and args.expect != migrate.plan_digest(result):
+        raise ValueError('The migration plan changed after confirmation. Review it again; nothing was changed.')
     # Flushed now: the validation boot's own output follows on the same stream.
     print(migrate.summary(result), flush=True)
     if args.dry_run:
@@ -856,6 +774,11 @@ def migrate_command(args):
     else:
         confirm(args)
     backup = migrate.carry_out(root, result, accept_unverified=True)
+    import lepton_standalone
+    with lib.lock(root, False), lib.lock(root / args.package, True):
+        _, config, _ = lib.load_app(root, args.package)
+        selected_id = lepton_runtime.tool_metadata(Path(result['destination_tool']) / 'compat_tool')['tool_id']
+        lepton_standalone.set_app(root, args.package, config, selected_id)
     print(f"{args.package} now runs on {result['destination_name']} (image {result['destination']['image_id'][:12]}). "
           f"The previous profile is kept as backup {backup.parent.name}/{backup.name}: leptron profiles restore "
           f"{backup.parent.name}/{backup.name} brings it back; leptron profiles discard-backup deletes it.")
@@ -966,8 +889,7 @@ def import_command(args):
         print(f"Imported into {target}. The original is unchanged at {result['source']}; remove it with "
               "leptron profiles remove when you no longer need it.")
         if result["source_location"] == "steam":
-            print("To launch it from Steam, choose the Leptron dispatcher for its shortcut (leptron dispatcher install, "
-                  f"then leptron shortcuts set-tool APPID --tool-id lepton_leptron).")
+            print("To launch it from Steam, select a versioned Lepton tool in Properties > Compatibility.")
     else:
         print("Recorded.")
     return 0
@@ -1161,7 +1083,7 @@ def menu_command(args):
 
 CATEGORIES={
  'Game management':('install','list','info','run','update','apply','reset','uninstall','reinstall','discard','recover','restore-apk'),
- 'Steam integration':('add-to-steam','remove-from-steam','shortcuts','dispatcher'),
+ 'Steam integration':('add-to-steam','remove-from-steam','shortcuts'),
  'Application menu integration':('add-to-menu','remove-from-menu'),
  'App data and advanced Android profile management':('retained','profiles','migrate','storage'),
  'Library and storage management':('init','status','forget','library','containers'),
@@ -1220,16 +1142,6 @@ def make_parser():
     clean = actions.add_parser("clean")
     clean.add_argument("--dry-run", action="store_true")
     clean.add_argument("--yes", action="store_true")
-    dispatcher = commands.add_parser("dispatcher", help="The Leptron Steam tool, which runs each game on the runtime "
-                                     "its data needs")
-    actions = dispatcher.add_subparsers(dest="action", required=True)
-    actions.add_parser("status", help="Is it installed, and from where")
-    for name, text in (("install", "Install or refresh it in Steam's compatibility tools"),
-                       ("remove", "Remove it; games keep their data")):
-        actions.add_parser(name, help=text).add_argument("--dry-run", action="store_true")
-    explain = actions.add_parser("explain", help="What a Steam launch through it would choose for a library game")
-    explain.add_argument("package")
-    explain.add_argument("--steam-profile", help="The game's Steam compatdata folder, if it has one")
     shortcuts = commands.add_parser("shortcuts", help="Repair unavailable tools on existing Lepton shortcuts")
     actions = shortcuts.add_subparsers(dest="action", required=True)
     actions.add_parser("list")
@@ -1292,7 +1204,7 @@ def make_parser():
                             help="The Lepton compatibility tool this game uses (needed without a terminal when "
                                  "several are installed)")
         guided.add_argument("--steam-shortcut", action=argparse.BooleanOptionalAction, default=None,
-                            help="Add a Steam shortcut that runs through the Leptron dispatcher (needs Steam)")
+                            help="Add a Steam shortcut using a versioned Lepton tool (needs Steam)")
         guided.add_argument("--menu-shortcut", action=argparse.BooleanOptionalAction, default=None,
                             help="Add the app to the desktop application menu")
         guided.add_argument("--name", dest="shortcut_name", metavar="NAME",
@@ -1341,8 +1253,7 @@ def make_parser():
             action.add_argument("--library-id",help=argparse.SUPPRESS)
             action.add_argument("--data-root", type=Path,
                                 help="Folder holding the app's profile folder (default: the library's "
-                                     "compatdata, or an earlier profile of this library in "
-                                     "~/.local/share/lepton-compat-data)")
+                                     "compatdata)")
             action.add_argument("--shared-folders")
         if name == "add-to-steam":
             action.add_argument("--name")
@@ -1438,6 +1349,7 @@ def make_parser():
     migrate.add_argument("--runtime", metavar="TOOL", help="Installed tool ID or folder with the new image")
     migrate.add_argument("--list", action="store_true", help="Show every installed tool and whether it is eligible")
     migrate.add_argument("--dry-run", action="store_true", help="Check and show the plan; change nothing")
+    migrate.add_argument("--expect", help=argparse.SUPPRESS)
     migrate.add_argument("--yes", action="store_true", help="Go ahead without asking")
     migrate.add_argument("--accept-unverified", action="store_true",
                          help="Go ahead with a transition that is not verified (a translator, build variant or "
@@ -1487,8 +1399,6 @@ def main(argv=None):
         if args.action in ('shell', 'logs'):
             return resources.diagnostics(args.id, shell=args.action == 'shell')
         return resources.clean(args.dry_run, args.yes)
-    if cmd == "dispatcher":
-        return dispatcher_command(args)
     if cmd == "migrate":
         return migrate_command(args)
     if cmd == "storage":
@@ -1723,11 +1633,13 @@ def main(argv=None):
             tool = lib.TOOLS / ("lepton-play" if cmd in {"apply", "run"} else "lepton-add-game")
             if cmd in {'run','apply'}:
                 import lepton_standalone as standalone
-                entry, source = standalone.select(root, args.package, config, args.tool_id, args.tool, remember=not dry_run,
-                                                  profile=Path(args.data_root) / args.package)
+                with lib.lock(directory, True):
+                    _, config, _ = lib.load_app(root, args.package)
+                    entry, source = standalone.select(root, args.package, config, args.tool_id, args.tool, remember=not dry_run,
+                                                      profile=Path(args.data_root) / args.package)
                 tool = Path(entry['dir']) / 'compat_tool/tools/lepton-play'
                 args.tool = entry['dir']
-                args.tool_id = None  # old runtime helpers understand --tool DIR
+                args.tool_id = None  # lepton-play accepts the selected install directory
             interpreter = sys.executable if cmd == "add-to-steam" else "bash"
             argv = [interpreter, str(tool), str(apk)]
             for option in ("tool", "data_root", "tool_id", "userdata", "name", "shared_folders"):

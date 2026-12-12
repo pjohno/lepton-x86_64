@@ -412,12 +412,6 @@ decided. It shows the real paths it will use:
    skipped and the tool goes in the local user folder.
    If this tool is already installed, the installer offers to update it where
    it is, keeping its location, Steam shortcuts and game data.
-2. **The Leptron dispatcher,** if Steam is set up and the dispatcher is missing
-   or older. It is one Steam compatibility tool, **Leptron**, that starts each
-   game on the Lepton compatibility tool its data needs. It always lives in its
-   own folder in Steam's compatibility tools folder, wherever the tool itself
-   went, and installing it again updates that one copy.
-
 There is no default tool. Each game is given its Lepton compatibility tool
 when you install the game: the only one installed, or the one you choose
 (`leptron install` asks; Install Game shows a list). A game keeps that tool,
@@ -434,13 +428,12 @@ The same choices as options:
 | Question | Options |
 |---|---|
 | Location | `--local`, `--steam-compat` (also `--replace`, `--into`, `--new`, which keep or decide the location) |
-| Leptron dispatcher | `--dispatcher`, `--no-dispatcher` |
 | Everything | `--non-interactive`: ask nothing |
 
 Nothing is asked without a terminal. A script that names no option behaves
 as before:
 - a new tool goes to the local user folder;
-- the dispatcher is not touched.
+- obsolete dispatcher registrations are retired automatically.
 
 ## Installing into Steam's compatibility-tool folder (optional)
 
@@ -1019,3 +1012,39 @@ Bash needs bash-completion (or manual sourcing); Zsh may need the installed dire
 added to `fpath` before `compinit -i`, which skips insecure completion directories.
 Completion includes APK/APKM/XAPK paths and follows the current management CLI;
 per-game runtime choices do not pin the management CLI. See the [game-management and completion guide](compat_tool/android-library.md#game-management-and-app-data-v041).
+
+## Retiring development dispatcher tools
+
+v0.5.0 registers only versioned Lepton tools. Updated bundle installation retires
+all positively identified `lepton_leptron` registrations, including duplicate
+folder copies and standalone VDF registrations. The historical unversioned
+`lepton_x86_64_dev` checkout registration is also retired, unless it points to a
+genuine bundle. It renames their registration
+files to `.vdf.retired` (adding a number if necessary). Steam no longer reads
+them after restarting. Code and unknown files are retained; genuine bundles,
+symlinks, desktop launchers, profiles, saves and shortcuts are preserved.
+
+For an existing shortcut assigned to **Leptron (each game's own Android runtime)**,
+keep the shortcut and select a versioned tool under **Properties > Compatibility**.
+This preserves its AppID, artwork and controller settings. With Steam exited,
+`leptron shortcuts set-tool APPID --tool-id TOOL_ID --yes` also changes just the
+compatibility assignment, retaining a backup of Steam's config.
+
+Steam's explicit choice is validated against the authoritative profile at
+`Android_Library/compatdata/PACKAGE`. A compatible choice is recorded for later
+menu and `leptron run` launches. Existing Steam data must first be imported with
+`leptron profiles import PACKAGE --from steam`; conflicting profiles require an
+explicit choice. Import preserves the source. A disconnected Library stops launch.
+
+A runtime mismatch stops before Android starts. A desktop dialog offers the migration
+procedure (`leptron migrate PACKAGE --runtime TOOL_ID`), including its assessment,
+warnings and confirmation. Migration retains a backup and validates the new
+runtime; incompatible migrations refuse without changing the profile. v0.4.3
+import/migration remains supported; v0.5.0 is the launcher baseline.
+
+There is no default application runtime. One eligible installed tool can be
+assigned automatically; with several tools or a missing assignment's tool, choose
+one. Management utilities' internal tool choice never sets an app's runtime.
+
+See the [investigation and architecture record](compat_tool/steam-tool-investigation.md)
+for registration IDs, failure conditions and preserved functionality.

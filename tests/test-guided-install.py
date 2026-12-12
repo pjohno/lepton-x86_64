@@ -77,20 +77,12 @@ class FakeActions:
                         dict(config, standalone_tool=dict(tool_id=tool_id, runtime_fingerprint=None)))
         return True
 
-    def install_dispatcher(self):
-        self.calls.append(("dispatcher",))
-        return "dispatcher" not in self.fail
-
     def add_to_steam(self, package, tool_id, name, userdata):
         self.calls.append(("steam", tool_id, name, userdata))
         if "steam" in self.fail:
             return False
         self.case.shortcuts.append(dict(user=Path(userdata).name, appid=3000000001, name=name, launch_options=""))
         return True
-
-    def use_dispatcher(self, appid, user):
-        self.calls.append(("dispatch", appid, user))
-        return "dispatch" not in self.fail
 
     def add_to_menu(self, package):
         self.calls.append(("menu", lib.load_app(self.case.root, package)[1]["name"]))
@@ -132,8 +124,6 @@ class GuideCase(library_tests.LibraryCase):
                 ("lepton_steam.steam_running", lambda: bool(self.running) and self.running.pop(0)),
                 ("lepton_steam.steam_users", lambda steam: list(self.users)),
                 ("lepton_steam.shortcuts_for", lambda target: iter(list(self.shortcuts))),
-                ("lepton_dispatch.preferred_tools", lambda package, root: list(self.default_dirs)),
-                ("lepton_dispatch.installed", lambda tools_dir: (None, None)),
                 ("lepton_menu.lookup", lambda library, package: {"id": package} if self.menu else None)):
             patcher = patch(target, value)
             patcher.start()
@@ -180,9 +170,9 @@ class InteractiveTests(GuideCase):
         self.assertEqual(sum("Name for its shortcuts" in q for q in questions), 1)
         self.assertEqual(self.assigned(), "lepton_a")
         self.assertEqual(self.actions.calls, [
-            ("runtime", "lepton_a"), ("dispatcher",),
+            ("runtime", "lepton_a"),
             ("steam", "lepton_a", "Space Game", str(self.users[0][0])),
-            ("dispatch", 3000000001, "123"), ("menu", "Space Game"), ("launch-steam", 3000000001)])
+            ("menu", "Space Game"), ("launch-steam", 3000000001)])
         self.assertEqual(lib.load_app(self.root, PACKAGE)[1]["name"], "Space Game")
         self.assertNotIn("did not complete", output)
 
@@ -212,6 +202,19 @@ class InteractiveTests(GuideCase):
         self.assertFalse(any(q.startswith("Tool number") for q in questions))
         self.assertEqual(self.assigned(), "lepton_b")
         self.assertIn("the only Lepton compatibility tool", output)
+
+    def test_a_missing_assignment_requires_a_replacement_choice_even_with_one_tool(self):
+        self.add(label='Named')
+        self.guide(Args(runtime='lepton_a'))
+        self.actions.calls.clear()
+        self.manager.entries = [TOOL_B]
+        _, _, output = self.guide(Args(launch='no'))
+        self.assertEqual(self.assigned(), 'lepton_a')
+        self.assertEqual(self.actions.calls, [])
+        self.assertIn('choose a replacement', output)
+        _, questions, _ = self.guide(answers=['1', 'n', 'n', 'n'])
+        self.assertIn('Tool number (1-1): ', questions)
+        self.assertEqual(self.assigned(), 'lepton_b')
 
     def test_standalone_launch_without_steam_shortcut(self):
         self.add(label="Named")
@@ -257,8 +260,8 @@ class NonInteractiveTests(GuideCase):
         result, _, output = self.guide(args)
         self.assertEqual(result, 0)
         self.assertEqual(self.actions.kinds(),
-                         ["runtime", "dispatcher", "steam", "dispatch", "menu", "launch-standalone"])
-        self.assertEqual(self.actions.calls[2][1:3], ("lepton_b", "Given Name"))
+                         ["runtime", "steam", "menu", "launch-standalone"])
+        self.assertEqual(self.actions.calls[1][1:3], ("lepton_b", "Given Name"))
         self.assertEqual(self.assigned(), "lepton_b")
 
     def test_only_named_steps_run(self):
@@ -361,23 +364,9 @@ class PartialFailureTests(GuideCase):
         self.actions.fail = {"steam"}
         result, _, output = self.guide(Args(runtime="lepton_a", steam_shortcut=True, menu_shortcut=True))
         self.assertEqual(result, 0)
-        self.assertEqual(self.actions.kinds(), ["runtime", "dispatcher", "steam", "menu"])
+        self.assertEqual(self.actions.kinds(), ["runtime", "steam", "menu"])
         self.assertTrue((self.root / PACKAGE / "config.json").is_file())
         self.assertIn("Steam shortcut: not created. Retry with: leptron add-to-steam " + PACKAGE, output)
-
-    def test_dispatcher_switch_failure_names_the_exact_retry(self):
-        self.add(label="Named")
-        self.actions.fail = {"dispatch"}
-        _, _, output = self.guide(Args(runtime="lepton_a", steam_shortcut=True))
-        self.assertIn("added with lepton_a, but could not be switched", output)
-        self.assertIn("leptron shortcuts set-tool 3000000001 --tool-id lepton_leptron --userdata 123", output)
-
-    def test_dispatcher_install_failure_keeps_the_versioned_shortcut(self):
-        self.add(label="Named")
-        self.actions.fail = {"dispatcher"}
-        _, _, output = self.guide(Args(runtime="lepton_a", steam_shortcut=True))
-        self.assertNotIn("dispatch", self.actions.kinds())
-        self.assertIn("leptron dispatcher install, then leptron shortcuts set-tool", output)
 
     def test_an_unexpected_error_in_one_step_does_not_stop_the_rest(self):
         self.add(label="Named")
@@ -430,25 +419,11 @@ class UpdateTests(GuideCase):
         self.assertIn("Launch now?", questions[0])
         self.assertEqual(self.actions.calls, [])
 
-    def test_existing_app_data_decides_the_runtime(self):
-        self.add(label="Named")
-        with patch("lepton_standalone.pinned",
-                   lambda folder, preferred=(): (TOOL_B, None) if folder.name == PACKAGE else (None, None)):
-            _, _, output = self.guide(Args(runtime="lepton_a"))
-        self.assertEqual(self.assigned(), "lepton_b")
-        self.assertIn("existing app data", output)
-
-    def test_unrunnable_app_data_is_reported_and_nothing_assigned(self):
-        self.add(label="Named")
-        with patch("lepton_standalone.pinned", lambda folder, preferred=(): (None, "No installed tool has it")):
-            _, _, output = self.guide(Args(runtime="lepton_a"))
-        self.assertIsNone(self.assigned())
-        self.assertIn("No installed tool has it", output)
 
 
 class RealCommandTests(library_tests.LibraryCase):
     """The guide driving the real commands (config tool set, add-to-steam
-    through lepton-add-game, dispatcher install, shortcuts set-tool) against a
+    through lepton-add-game) against a
     disposable Steam with two accounts and one fake registered tool."""
 
     def setUp(self):
@@ -483,7 +458,7 @@ class RealCommandTests(library_tests.LibraryCase):
         return subprocess.run([sys.executable, str(TOOLS / "leptron"), *args], text=True, capture_output=True,
                               stdin=subprocess.DEVNULL, env=env, timeout=120)
 
-    def test_steam_shortcut_through_the_dispatcher(self):
+    def test_steam_shortcut_uses_selected_version(self):
         apk = self.apk("real.apk", pkg=PACKAGE)  # no label: --name gives it
         user = self.steam / "userdata/456"
         result = self.leptron("install", str(apk), "--runtime", "lepton_test", "--steam-shortcut",
@@ -491,16 +466,15 @@ class RealCommandTests(library_tests.LibraryCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("did not complete", result.stdout, result.stdout + result.stderr)
         self.assertIn("Lepton compatibility tool: lepton_test (chosen).", result.stdout)
-        self.assertIn("running through the Leptron dispatcher", result.stdout)
+        self.assertIn("using lepton_test", result.stdout)
         config = lib.load_app(lib.library(), PACKAGE)[1]
         self.assertEqual((config["name"], config["standalone_tool"]["tool_id"]), ("Real Game", "lepton_test"))
         with patch.dict(os.environ, {"LEPTON_STEAM_ROOT": str(self.steam)}):
             shortcuts = list(lepton_steam.shortcuts_for(lib.load_app(lib.library(), PACKAGE)[2]))
             mappings, _ = lepton_steam.compatibility_assignments(self.steam)
         self.assertEqual([(s["user"], s["name"]) for s in shortcuts], [("456", "Real Game")])
-        self.assertEqual([m["tool"] for m in mappings if m["appid"] == shortcuts[0]["appid"]], ["lepton_leptron"])
-        import lepton_dispatch
-        self.assertIsNotNone(lepton_dispatch.installed(self.steam / "compatibilitytools.d")[0])
+        self.assertEqual([m["tool"] for m in mappings if m["appid"] == shortcuts[0]["appid"]], ["lepton_test"])
+        self.assertFalse((self.steam / "compatibilitytools.d/Leptron").exists())
         self.assertFalse((self.steam / "userdata/123/config/shortcuts.vdf").exists())
         # Again, as for a reinstall: nothing duplicated, the runtime kept.
         again = self.leptron("install", str(apk), "--runtime", "lepton_other", "--steam-shortcut",

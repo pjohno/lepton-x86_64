@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The bundle installer in a terminal: where a new tool goes (with the real
 paths), updating in place, no default tool (each game is given its tool
-when it is installed), the Leptron dispatcher and the closing summary. Nothing is asked without a
+when it is installed) and the closing summary. Nothing is asked without a
 terminal or when options decide; scripts keep their behaviour.
 
 Uses the tiny bundle of test-install-profiles.py with the real installer,
@@ -103,7 +103,7 @@ class InstallerUsability(fixture.InstallProfiles):
     # Location --------------------------------------------------------------
 
     def test_location_choice_shows_real_paths_and_installs_into_steam(self):
-        out = self.terminal(answers=[(r'Choose 1 or 2', '2'), (r'dispatcher', 'n')])
+        out = self.terminal(answers=[(r'Choose 1 or 2', '2')])
         self.assertIn(LOCATION, out)
         self.assertIn(f'1. Local user folder (recommended): {self.dest}', out)
         self.assertIn(f"2. Steam's compatibility tools folder: {self.steam_tools / 'lepton_test'}", out)
@@ -112,14 +112,14 @@ class InstallerUsability(fixture.InstallProfiles):
         self.no_default(out)
 
     def test_enter_chooses_the_local_folder(self):
-        out = self.terminal(answers=[(r'Choose 1 or 2', ''), (r'dispatcher', 'n')])
+        out = self.terminal(answers=[(r'Choose 1 or 2', '')])
         self.assertTrue((self.dest / 'compat_tool').is_dir())
         self.assertTrue((self.steam_tools / 'lepton_test.vdf').is_file(), 'Steam still finds it')
         self.assertIn(f'Directory:        {self.dest}', out)
 
     def test_options_and_non_interactive_ask_nothing(self):
         # --local decides the location only; the other questions remain.
-        out = self.terminal('--local', answers=[(r'dispatcher', 'n')])
+        out = self.terminal('--local', answers=[])
         self.assertNotIn(LOCATION, out)
         shutil.rmtree(self.dest)
         out = self.terminal('--non-interactive')
@@ -127,7 +127,7 @@ class InstallerUsability(fixture.InstallProfiles):
         self.assertNotIn(DISPATCHER_Q, out)
         shutil.rmtree(self.dest)
         (self.steam_tools / 'lepton_test.vdf').unlink()  # as removing the install does
-        out = self.terminal('--steam-compat', '--no-dispatcher')
+        out = self.terminal('--steam-compat')
         self.assertNotIn(LOCATION, out)
         self.assertTrue((self.steam_tools / 'lepton_test').is_dir())
         self.terminal('--local', '--steam-compat', success=False)
@@ -148,8 +148,8 @@ class InstallerUsability(fixture.InstallProfiles):
         self.assertTrue(self.dest.is_dir())
 
     def test_an_update_keeps_the_location(self):
-        self.terminal(answers=[(r'Choose 1 or 2', '2'), (r'dispatcher', 'n')])
-        out = self.terminal(answers=[(UPDATE_Q, ''), (r'dispatcher', 'n')])
+        self.terminal(answers=[(r'Choose 1 or 2', '2')])
+        out = self.terminal(answers=[(UPDATE_Q, '')])
         self.assertIn(f"is already installed in {self.steam_tools / 'lepton_test'}", out)
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
         self.assertFalse(self.dest.exists())
@@ -165,9 +165,9 @@ class InstallerUsability(fixture.InstallProfiles):
     # No default tool -------------------------------------------------------
 
     def test_a_second_tool_asks_nothing_about_defaults(self):
-        self.no_default(self.install('--no-dispatcher'))
+        self.no_default(self.install())
         second = self.second_bundle()
-        out = self.terminal('--local', '--no-dispatcher')
+        out = self.terminal('--local')
         self.no_default(out)
         self.assertTrue(second.is_dir())
         shutil.rmtree(second)
@@ -175,44 +175,43 @@ class InstallerUsability(fixture.InstallProfiles):
         # The removed options are refused, not silently ignored.
         self.install('--new', '--make-default', success=False)
 
-    # Dispatcher ------------------------------------------------------------
-
-    def test_dispatcher_is_offered_once_and_never_duplicated(self):
-        out = self.terminal('--local', answers=[(r'Install the Leptron dispatcher', '')])
-        self.assertIn('Leptron dispatcher installed', out)
-        self.assertIn('Steam lists it as Leptron when it next starts', out)
-        registrations = [p for p in self.steam_tools.rglob('compatibilitytool.vdf') if 'lepton_leptron' in p.read_text()]
-        self.assertEqual(len(registrations), 1)
-        # Again: already there, not asked, not duplicated.
-        out = self.terminal(answers=[(UPDATE_Q, '')])
-        self.assertIn('Leptron dispatcher: already installed (version', out)
-        registrations = [p for p in self.steam_tools.rglob('compatibilitytool.vdf') if 'lepton_leptron' in p.read_text()]
-        self.assertEqual(len(registrations), 1)
-
-    def test_dispatcher_options_and_steam_running(self):
-        fixture.write(self.bin / 'pgrep', '#!/bin/sh\nexit 0\n', True)  # Steam is running
-        out = self.install('--dispatcher')
-        self.assertIn('Leptron dispatcher installed; restart Steam to see it', out)
-        self.assertIn('restart Steam to see it (Steam menu > Exit, then start Steam again)', out)
-        self.assertTrue((self.steam_tools / 'Leptron/dispatcher.json').is_file())
-
-    def test_dispatcher_is_independent_of_the_location(self):
-        self.install('--steam-compat', '--dispatcher')
-        self.assertTrue((self.steam_tools / 'Leptron/dispatcher.json').is_file())
-        self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
-
-    # Summary ---------------------------------------------------------------
-
     def test_summary(self):
-        out = self.install('--no-dispatcher')
+        out = self.install()
         summary = out[out.index('Installed Lepton compatibility tool'):]
         for line in ('Tool ID:          lepton_test', f'Directory:        {self.dest}',
                      'Android build:    user;', 'ARM64 translator:', 'Optional parts:   none',
                      f"Steam:            registered as lepton_test ({self.steam_tools / 'lepton_test.vdf'})",
-                     'Leptron dispatcher: not installed (add it later with: leptron dispatcher install)',
                      'leptron install GAME.apk', 'leptron run PACKAGE', 'leptron add-to-steam PACKAGE'):
             self.assertIn(line, summary)
         self.no_default(summary)
+
+    def test_install_retires_duplicate_development_registrations_and_preserves_data(self):
+        self.steam_tools.mkdir(parents=True, exist_ok=True)
+        for name in ('Leptron', 'renamed-copy'):
+            directory = self.steam_tools / name
+            directory.mkdir()
+            (directory / 'compatibilitytool.vdf').write_text(
+                '"compatibilitytools" { "compat_tools" { "lepton_leptron" '
+                '{ "install_path" "." } } }')
+            (directory / 'unknown-file').write_bytes(b'keep this')
+        old_version = self.steam_tools / 'lepton_v043.vdf'
+        old_version.write_text('"compatibilitytools" { "compat_tools" { "lepton_v043" '
+                               '{ "install_path" "/missing/version/compat_tool" } } }')
+        before = old_version.read_bytes()
+        out = self.install()
+        self.assertIn('Retired obsolete Steam development registration', out)
+        for name in ('Leptron', 'renamed-copy'):
+            directory = self.steam_tools / name
+            self.assertFalse((directory / 'compatibilitytool.vdf').exists())
+            self.assertTrue((directory / 'compatibilitytool.vdf.retired').is_file())
+            self.assertEqual((directory / 'unknown-file').read_bytes(), b'keep this')
+        self.assertEqual(old_version.read_bytes(), before)
+        self.assertTrue((self.steam_tools / 'lepton_test.vdf').is_file())
+        self.install('--replace')  # repeat cleanup is harmless
+
+    def test_obsolete_dispatcher_options_are_rejected(self):
+        for option in ('--dispatcher', '--no-dispatcher'):
+            self.assertIn('Unknown option', self.install(option, success=False))
 
 
 # Only this file's tests: the fixture's own run in test-install-profiles.py.

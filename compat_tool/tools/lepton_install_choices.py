@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""What the bundle installer asks and reports after installing a Lepton
-compatibility tool: the Leptron dispatcher and the closing summary. (A game's
-tool is chosen when the game is installed; there is no default tool.)
-
-The dispatcher is lepton_dispatch's; installs come from lepton-manage-installs.
-Run by the installer with this file's folder (the new install) on sys.path.
-"""
+"""Bundle installer closing summary; each application selects its own tool."""
 import argparse
 import os
 from pathlib import Path
@@ -25,22 +19,6 @@ def installs():
     return [e for e in manager().discover(read_only=True) if e.get("kind") == "install"]
 
 
-def dispatcher_state():
-    """absent | current V | older V | newer V | unavailable"""
-    import lepton_dispatch
-    try:
-        tools_dir = manager().compat_tools_dir()
-    except (SystemExit, ValueError, OSError):
-        return "unavailable"
-    folder, version = lepton_dispatch.installed(tools_dir)
-    if folder is None:
-        return "absent"
-    version = int(version or 0)
-    if version < lepton_dispatch.VERSION:
-        return f"older {version}"
-    return f"{'current' if version == lepton_dispatch.VERSION else 'newer'} {version}"
-
-
 def build_type(directory):
     for name in ("system/build.prop", "vendor/build.prop"):
         try:
@@ -52,7 +30,7 @@ def build_type(directory):
     return "unknown"
 
 
-def summary(tool_id, registration, steam, steam_running, dispatcher_note):
+def summary(tool_id, registration, steam, steam_running):
     entry = next((e for e in installs() if e["id"] == tool_id), None)
     if entry is None:
         return f"Lepton compatibility tool {tool_id}: installed, but it is not listed as valid (see leptron tools list)."
@@ -78,8 +56,6 @@ def summary(tool_id, registration, steam, steam_running, dispatcher_note):
         f"  Optional parts:   {', '.join(extras) if extras else 'none'}",
         f"  Steam:            {steam_text}",
     ]
-    if dispatcher_note:
-        lines.append(f"  Leptron dispatcher: {dispatcher_note}")
     lines += ["", "Install and run applications:",
               "  leptron install GAME.apk       (choose its Lepton compatibility tool; in a terminal it",
               "                                 then offers shortcuts and a launch)",
@@ -93,18 +69,13 @@ def summary(tool_id, registration, steam, steam_running, dispatcher_note):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("dispatcher-state")
     show = commands.add_parser("summary")
     show.add_argument("tool_id")
     show.add_argument("--registration", default="")
     show.add_argument("--steam", choices=("yes", "no"), default="no")
     show.add_argument("--steam-running", choices=("yes", "no"), default="no")
-    show.add_argument("--dispatcher", default="")
     args = parser.parse_args(argv)
-    if args.command == "dispatcher-state":
-        print(dispatcher_state())
-    else:
-        print(summary(args.tool_id, args.registration, args.steam, args.steam_running, args.dispatcher))
+    print(summary(args.tool_id, args.registration, args.steam, args.steam_running))
     return 0
 
 

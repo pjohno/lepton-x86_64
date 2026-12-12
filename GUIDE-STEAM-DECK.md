@@ -31,7 +31,17 @@ You need to close steam to add the shortcut
 
 ![Close steam](extra/screenshots/Screenshot_20261110_094913.png)
 
-and the shortcut should be setup with lepton selected as the compatability tool.
+The shortcut uses the versioned Lepton tool you selected during installation.
+To change it later, open **Properties > Compatibility** and select a specific
+Lepton version, as you would select Proton. A compatible choice is recorded in
+the Android Library for desktop and CLI launches. A runtime change may require
+a confirmed migration with a backup; incompatible choices preserve your data.
+
+There is no default app runtime. If you previously selected **Leptron (each game's
+own Android runtime)**, keep the shortcut and select a versioned Lepton tool.
+The updated installer retires the separate dispatcher registration. Keeping the
+shortcut preserves its artwork and controller settings. See the
+[cleanup guide](INSTALL-STEAM-DECK.md#retiring-development-dispatcher-tools).
 
 ![Close steam](extra/screenshots/Screenshot_20261110_095026.png)
 
