@@ -380,6 +380,7 @@ fi
 # Component flags come from the payload rootfs (shared with lepton-customize).
 python3 "$repo/compat_tool/tools/lepton_bundle_lib.py" write-metadata "$tmp/payload" "$bundle_id" "$tool_id" \
     "$tool_name" "$install_name" "$(basename -- "$archive")" "$(basename -- "$installer")"
+python3 "$tmp/payload/compat_tool/tools/lepton-register-tool" --layout-only --execute
 install -m 644 "$repo/GAPPS.md" "$tmp/payload/GAPPS.md"
 
 [[ -f "$tmp/payload/compat_tool/images/rootfs/system/etc/init/hw/init.rc" ]]

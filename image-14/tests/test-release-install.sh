@@ -176,7 +176,7 @@ meta = json.loads((tool_dir / "BUNDLE.json").read_text())
 check(meta["bundle_id"] == "v0.2.0-alpha" and meta["tool_id"] == "lepton_x86_64_v0_1_0_alpha", "updated in place")
 check(not (share / "lepton_x86_64_v0_2_0_alpha").exists(), "update created a second install")
 vdf = (steam / "compatibilitytools.d/lepton_x86_64_v0_1_0_alpha.vdf").read_text()
-check('"%s/compat_tool"' % tool_dir in vdf, "Steam registration still points at the same tool")
+check('"%s"' % tool_dir in vdf, "Steam registration points at the canonical tool root")
 check(sorted(p.name for p in (steam / "compatibilitytools.d").glob("*.vdf")) ==
       ["lepton_x86_64_v0_1_0_alpha.vdf"], "extra Steam tools registered")
 # Upgrading from shortcuts with the old names and generic icons replaces them.

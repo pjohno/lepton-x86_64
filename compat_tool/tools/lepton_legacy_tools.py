@@ -32,7 +32,8 @@ def cleanup(tools, manager=None):
                 install = Path(target)
                 if not install.is_absolute():
                     install = path.parent / install
-                if (install.parent / 'BUNDLE.json').is_file():
+                if ((install / 'BUNDLE.json').is_file() or
+                        (install.parent / 'BUNDLE.json').is_file()):
                     continue
             # Preserve code and unknown files, including any user additions;
             # retiring the registration is sufficient to remove the Steam tool.

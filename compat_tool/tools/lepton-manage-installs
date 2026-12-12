@@ -9,7 +9,9 @@
   lepton-manage-installs --gui                  # tick-list window (zenity/kdialog)
   lepton-manage-installs --steam-root           # the Steam directory Lepton uses
 
-Two installation layouts are recognised, also side by side:
+Two installation locations are recognised, also side by side. The historical
+layout labels below are retained for update/removal callers; new tools have
+the same self-contained internal structure at either location:
   legacy        ~/.local/share/<dir>, registered by a standalone
                 <steam>/compatibilitytools.d/<id>.vdf
   steam-compat  <steam>/compatibilitytools.d/<dir>, self-contained and
@@ -71,7 +73,7 @@ REGISTRATION = "compatibilitytool.vdf"
 # Steam only reads compatibilitytool.vdf, so the tool ID is never registered twice.
 DISABLED_REGISTRATION = "compatibilitytool.vdf.lepton-disabled"
 TOOL_ID = re.compile(r"[A-Za-z0-9_]{1,96}")
-# Files a self-contained (steam-compat) install must have to be accepted.
+# Files a self-contained tool must have at either installation location.
 STEAM_COMPAT_FILES = ("BUNDLE.json", "toolmanifest.vdf", "lepton-x86_64-entry",
                       "compat_tool/lepton-x86_64-entry", "compat_tool/toolmanifest.vdf")
 # Markers of a real Steam directory (one is enough).
@@ -264,10 +266,25 @@ def complete_steam_compat(path, tool):
 
 
 def layout_of(directory, tools=None):
+    # Historical public values describe location/registration, not internal
+    # structure. Keep them for installer/update/removal compatibility.
     directory = Path(directory)
     if tools is not None and directory.parent == tools and (directory / REGISTRATION).is_file():
         return STEAM_COMPAT
     return LEGACY
+
+
+def registration_root(text, registration):
+    """Resolve canonical root registrations and older compat_tool/ pointers."""
+    path = vdf_value(text, 'install_path')
+    if path == '.':
+        return Path(registration).parent
+    if not path or not Path(path).is_absolute():
+        return None
+    path = Path(path)
+    if is_lepton_dir(path):
+        return path
+    return path.parent if path.name == 'compat_tool' else None
 
 
 def safe_dir(path):
@@ -425,22 +442,24 @@ def validation(entry):
         text = vdf.read_text()
         if vdf_tool_id(text) != entry['id']:
             problems.append('registration does not declare this tool ID')
-        install_path = vdf_value(text, 'install_path')
-        registered = vdf.parent if install_path == '.' else Path(install_path).parent if install_path else None
+        registered = registration_root(text, vdf)
         if registered is None or registered.resolve() != root.resolve():
             problems.append('registration points to a different installation')
         meta = bundle_metadata(root)
         if meta and meta.get('tool_id') != entry['id']:
             problems.append('bundle tool ID disagrees with registration')
-        root = steam_root(required=False)
-        if root is not None:
-            tools = compat_tools_dir(root)
+        steam = steam_root(required=False)
+        if steam is not None:
+            tools = compat_tools_dir(steam)
             registrations = list(tools.glob('*.vdf')) + list(tools.glob('*/' + REGISTRATION))
             count = 0
             for candidate in registrations:
                 with contextlib.suppress(OSError):
                     count += vdf_tool_id(candidate.read_text()) == entry['id']
-            if count != 1:
+            # A standalone tool's intrinsic manifest is valid without Steam
+            # registration, even on a machine that also has Steam installed.
+            expected = 0 if vdf.parent == root and root.parent != tools else 1
+            if count != expected:
                 problems.append('duplicate or unavailable tool registration')
     return problems
 
@@ -531,8 +550,11 @@ def discover(read_only=False):
                     entry["name"] = name
                 return
         meta = bundle_metadata(directory) or {}
+        if kind == 'install' and vdf is None and complete_steam_compat(directory, key):
+            vdf = str(directory / REGISTRATION)
         entry = dict(id=key, dir=str(directory), name=name or key, kind=kind,
                      layout=layout_of(directory, tools), vdf=vdf, env=env,
+                     tool_layout='self-contained' if complete_steam_compat(directory, key) else 'legacy',
                      bundle=meta.get("bundle_id") or "", conflict=False)
         entry['variant'], entry['capabilities'] = installation_variant(directory, meta)
         entry['translator'] = installation_translator(directory, meta, entry['capabilities'])
@@ -558,15 +580,16 @@ def discover(read_only=False):
             if (tool and TOOL_ID.fullmatch(tool) and vdf_value(text, "install_path") == "."
                     and is_lepton_dir(directory) and complete_steam_compat(directory, tool)):
                 add(tool, directory, vdf_value(text, "display_name"), vdf=str(registration))
-        # Legacy installs: a standalone <tools>/<id>.vdf naming <dir>/compat_tool.
+        # Outside-Steam installs: external .vdf naming the canonical root or
+        # the compat_tool/ subdirectory of an older installation.
         for vdf in sorted(tools.glob("*.vdf")):
             try:
                 text = vdf.read_text(encoding="utf-8")
             except OSError:
                 continue
-            path = vdf_value(text, "install_path")
-            if path and Path(path).name == "compat_tool":
-                add(vdf.stem, Path(path).parent, vdf_value(text, "display_name"), vdf=str(vdf))
+            directory = registration_root(text, vdf)
+            if directory is not None:
+                add(vdf.stem, directory, vdf_value(text, "display_name"), vdf=str(vdf))
     if CONFIG.is_dir():
         for env in sorted(CONFIG.glob("*.env")):
             if env.name == "default.env" or env.is_symlink():
@@ -592,7 +615,14 @@ def discover(read_only=False):
         for candidate in sorted(place.iterdir()):
             if (not candidate.name.startswith(".") and candidate.is_dir() and not candidate.is_symlink()
                     and str(candidate.resolve()) not in known):
-                add(None, candidate, "Unregistered " + candidate.name, "unregistered")
+                meta = bundle_metadata(candidate) or {}
+                tool = meta.get('tool_id')
+                if (place == DATA and isinstance(tool, str) and TOOL_ID.fullmatch(tool)
+                        and complete_steam_compat(candidate, tool)
+                        and (candidate / REGISTRATION).is_file()):
+                    add(tool, candidate, meta.get('display_name'))
+                else:
+                    add(None, candidate, "Unregistered " + candidate.name, "unregistered")
     default = default_tool(read_only=True) if read_only else default_tool()
     for entry in entries:
         entry["default"] = entry["kind"] == "install" and entry["id"] == default and not entry["conflict"]

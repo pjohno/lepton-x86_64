@@ -32,6 +32,7 @@ tests/test-build-preflight.py
 tests/test-rootfs-packaging.py
 image-14/tests/test-steam-compat-install.sh
 tests/test-steam-compat.py
+tests/test-runtime-layout.py
 image-14/tests/test-source-reset.py
 tests/test-prepare-sources.py
 tests/test-classify-apk.py

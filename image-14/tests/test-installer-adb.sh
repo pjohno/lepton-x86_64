@@ -29,6 +29,9 @@ make_bundle() {
     mkdir -p "$payload/compat_tool/tools" "$payload/compat_tool/liblepton" "$payload/compat_tool/sysbake/system" \
         "$payload/tools/bin" "$out"
     printf '#!/bin/sh\n' > "$payload/compat_tool/lepton"; chmod 755 "$payload/compat_tool/lepton"
+    cp "$repo/compat_tool/lepton-x86_64-entry" "$payload/compat_tool/lepton-x86_64-entry"
+    sed 's|/lepton %verb%|/lepton-x86_64-entry %verb%|' "$repo/compat_tool/toolmanifest.vdf" \
+        > "$payload/compat_tool/toolmanifest.vdf"
     printf '<packages/>\n' > "$payload/compat_tool/sysbake/system/packages.xml"
 # Complete platform metadata is required before selecting a default tool.
 for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
@@ -41,6 +44,7 @@ done
         "$payload/compat_tool/tools/"
     printf '{"format_version": 2, "bundle_id": "%s", "tool_id": "lepton_x86_64_%s", "display_name": "Lepton %s",
  "install_directory": "lepton_x86_64_%s", "gapps": false, "ndk": false}\n' "$id" "$id" "$id" "$id" > "$payload/BUNDLE.json"
+    python3 "$payload/compat_tool/tools/lepton-register-tool" --layout-only --execute
     if [[ -n "${2:-}" ]]; then install -D -m 755 "$2" "$payload/tools/platform-tools/adb"; fi
     (cd "$payload" && tar -czf "$out/${prefix}$id.tar.gz" .)
     sed "s|^DEFAULT_ARCHIVE=''\$|DEFAULT_ARCHIVE='${prefix}$id.tar.gz'|" "$template" \

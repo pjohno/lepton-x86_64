@@ -175,7 +175,7 @@ mkdir -p "$work/failpy"
 cat > "$work/failpy/python3" <<'SH'
 #!/bin/bash
 # Simulated failure of the Steam registration step only.
-case "$1" in */lepton-register-tool) echo 'simulated registration failure' >&2; exit 1 ;; esac
+case "$1 $2" in */lepton-register-tool\ --execute) echo 'simulated registration failure' >&2; exit 1 ;; esac
 exec /usr/bin/env -u EXTRA_PATH PATH="${PATH#*:}" python3 "$@"
 SH
 chmod +x "$work/failpy/python3"

@@ -441,8 +441,9 @@ By default Lepton installs into `~/.local/share/<install directory>` and
 registers itself with a small file,
 `~/.steam/root/compatibilitytools.d/<tool id>.vdf`. With `--steam-compat` (or
 by choosing **Steam's compatibility-tool folder** in the installer window or
-the release manager), it installs instead as one self-contained compatibility
-tool, like a manually installed GE-Proton:
+the release manager), it changes the installation location. Both destinations
+use the same self-contained compatibility tool layout, like a manually
+installed GE-Proton:
 
 ```text
 ~/.steam/root/compatibilitytools.d/
@@ -464,6 +465,15 @@ Both kinds of install work the same way in games: the same launcher chooses
 the Gamescope bridge (Steam Deck) or direct Wayland (desktop), and Android data
 stays in Steam's `compatdata`. Both can be installed side by side, but one tool
 ID is only ever in one of them.
+
+Outside Steam's folder, `compatibilitytool.vdf`, `toolmanifest.vdf` and
+`lepton-x86_64-entry` are present at the tool root too. If Steam is available,
+the external `<tool id>.vdf` points at that root. Without Steam the tool is
+still complete and discoverable; its intrinsic Steam files are unused.
+Older external registrations pointing at `compat_tool/` remain supported
+and an explicit reinstall updates them without changing the tool ID or data.
+The installer's historical `legacy` and `steam-compat` labels describe
+location/registration; discovery's `tool_layout` reports the internal layout.
 
 **Which Steam folder.** `~/.steam/root` is the path Valve documents; on native
 Steam it is a link that usually resolves to `~/.local/share/Steam`. Lepton

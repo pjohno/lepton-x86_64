@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Register an extracted Lepton bundle alongside existing Steam tools.
+"""Prepare a self-contained tool, independently of its installation location.
 
-Legacy layout (the install is outside Steam): a standalone
-<steam>/compatibilitytools.d/<tool_id>.vdf whose install_path is
-<install>/compat_tool.
-
-Steam-compat layout (the install is <steam>/compatibilitytools.d/<dir>): the
-install becomes a self-contained compatibility tool, like GE-Proton: a
-top-level toolmanifest.vdf, a lepton-x86_64-entry wrapper that forwards to
-compat_tool/lepton-x86_64-entry, and compatibilitytool.vdf with
-install_path ".". No standalone .vdf is written for it.
-
-<steam> is resolved by lepton-manage-installs (~/.steam/root first).
+--layout-only generates the root manifests and entry point without discovering
+Steam. Registration adds an external <tool_id>.vdf for tools outside Steam's
+compatibilitytools.d; tools inside it use their own compatibilitytool.vdf.
+Older tools/registrations targeting compat_tool/ remain supported.
 """
 import argparse
 import importlib.machinery
@@ -22,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 ENTRY_COMMAND = '/lepton-x86_64-entry %verb%'
@@ -55,10 +49,47 @@ def vdf(tool, install_path, name, from_os='android'):
 
 
 def write_atomic(path, text, mode=0o644):
-    temp = path.with_name('.' + path.name + '.new')
-    temp.write_text(text)
-    os.chmod(temp, mode)
-    os.replace(temp, path)
+    fd, temporary = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(text)
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def metadata(root):
+    data = json.loads((root / 'BUNDLE.json').read_text())
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,96}', data['tool_id']):
+        raise ValueError('Invalid bundle tool ID')
+    name = data['display_name']
+    if not isinstance(name, str) or any(c in name for c in '\x00\r\n'):
+        raise ValueError('Invalid display name')
+    return data
+
+
+def prepare_layout(root, execute=False):
+    """One relative layout for packaged, Steam and standalone tools. No Steam IO."""
+    root = Path(root)
+    data = metadata(root)
+    manifest = (root / 'compat_tool/toolmanifest.vdf').read_text(encoding='utf-8')
+    if ENTRY_COMMAND not in manifest or not (root / 'compat_tool/lepton-x86_64-entry').is_file():
+        raise ValueError('This bundle has no lepton-x86_64-entry launcher; repackage it before installing')
+    files = {
+        root / 'toolmanifest.vdf': (manifest, 0o644),
+        root / 'lepton-x86_64-entry': (WRAPPER, 0o755),
+        root / 'compatibilitytool.vdf': (vdf(data['tool_id'], '.', data['display_name']), 0o644),
+    }
+    # Validate every destination before writing any of them.
+    for path in files:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError('Refusing a symlink or non-file layout path: ' + str(path))
+    if execute:
+        for path, (text, mode) in files.items():
+            write_atomic(path, text, mode)
+    return root / 'compatibilitytool.vdf'
 
 
 def registrations_of(tools, tool, M):
@@ -78,13 +109,8 @@ def register(root, home=None, execute=False, replace=False, M=None):
     if home is not None and Path(home) != M.HOME:
         M.use_home(home)
     root = Path(root).resolve()
-    metadata = json.loads((root / 'BUNDLE.json').read_text())
-    tool = metadata['tool_id']
-    name = metadata['display_name']
-    if not re.fullmatch(r'[A-Za-z0-9_]{1,96}', tool):
-        raise ValueError('Invalid bundle tool ID')
-    if not isinstance(name, str) or any(c in name for c in '\x00\r\n'):
-        raise ValueError('Invalid display name')
+    data = metadata(root)
+    tool, name = data['tool_id'], data['display_name']
     runtime = root / 'compat_tool'
     if not (runtime / 'lepton').is_file() or not (runtime / 'sysbake/system/packages.xml').is_file():
         raise ValueError('Extract a complete bundle before registration')
@@ -97,7 +123,10 @@ def register(root, home=None, execute=False, replace=False, M=None):
 
 def register_legacy(root, tool, name, tools, execute, replace, M):
     runtime = root / 'compat_tool'
-    body = vdf(tool, runtime, name)
+    manifest = runtime / 'toolmanifest.vdf'
+    canonical = (manifest.is_file() and ENTRY_COMMAND in manifest.read_text()
+                 and (runtime / 'lepton-x86_64-entry').is_file())
+    body = vdf(tool, root if canonical else runtime, name)
     # The exact Windows -> Linux file earlier versions wrote for this same tool,
     # path and name; it is refreshed in place without --replace.
     legacy = vdf(tool, runtime, name, 'windows')
@@ -110,14 +139,18 @@ def register_legacy(root, tool, name, tools, execute, replace, M):
         raise ValueError('Refusing a symlink registration: ' + str(target))
     if target.exists():
         current = target.read_text()
+        # --replace may only refresh a registration for this same install path
+        # (e.g. a new display name after an in-place update), never another install.
+        same_path = any(re.search(r'"install_path"\s*' + re.escape(q(path)), current)
+                        for path in (root, runtime))
+        old_android = vdf(tool, runtime, name)
+        if not (current in (body, legacy, old_android) or (replace and same_path)):
+            raise ValueError('Tool ID already registered elsewhere; choose another --tool-id when packaging')
+        if canonical:
+            prepare_layout(root, execute)
         if current == body:
             print('Already registered:', tool)
             return target
-        # --replace may only refresh a registration for this same install path
-        # (e.g. a new display name after an in-place update), never another install.
-        same_path = re.search(r'"install_path"\s*' + re.escape(q(runtime)), current)
-        if not (current == legacy or (replace and same_path)):
-            raise ValueError('Tool ID already registered elsewhere; choose another --tool-id when packaging')
         if execute:
             write_atomic(target, body)
             print('Updated registration:', name)
@@ -125,6 +158,8 @@ def register_legacy(root, tool, name, tools, execute, replace, M):
         else:
             print('PASS: registration would be updated; no files changed:', target)
         return target
+    if canonical:
+        prepare_layout(root, execute)
     if execute:
         tools = M.compat_tools_dir(create=True)
         target = tools / (tool + '.vdf')
@@ -139,10 +174,6 @@ def register_legacy(root, tool, name, tools, execute, replace, M):
 
 
 def register_steam_compat(root, tool, name, tools, execute, M):
-    manifest = (root / 'compat_tool/toolmanifest.vdf').read_text(encoding='utf-8')
-    if ENTRY_COMMAND not in manifest or not (root / 'compat_tool/lepton-x86_64-entry').is_file():
-        raise ValueError('This bundle has no lepton-x86_64-entry launcher; it cannot be a '
-                         'self-contained Steam compatibility tool (install it in Lepton\'s folder instead)')
     standalone = tools / (tool + '.vdf')
     if standalone.exists() or standalone.is_symlink():
         raise ValueError('Tool ID %s is already registered by %s (a legacy install); migrate it with '
@@ -153,7 +184,7 @@ def register_steam_compat(root, tool, name, tools, execute, M):
                          % (tool, others[0] / M.REGISTRATION))
     target = root / M.REGISTRATION
     body = vdf(tool, '.', name)
-    files = {root / 'toolmanifest.vdf': (manifest, 0o644), root / 'lepton-x86_64-entry': (WRAPPER, 0o755)}
+    prepare_layout(root, False)
     current = target.read_text() if target.is_file() else None
     if current is not None and M.vdf_tool_id(current) != tool:
         raise ValueError('%s registers another tool ID (%s)' % (target, M.vdf_tool_id(current)))
@@ -161,15 +192,11 @@ def register_steam_compat(root, tool, name, tools, execute, M):
         print('PASS: self-contained registration %s; no files changed: %s'
               % ('would be updated' if current not in (None, body) else 'available', target))
         return target
-    for path, (text, mode) in files.items():
-        if path.is_symlink():
-            raise ValueError('Refusing a symlink: ' + str(path))
-        write_atomic(path, text, mode)
+    prepare_layout(root, True)
     # The registration comes last: Steam only sees a complete tool.
     if current == body:
         print('Already registered:', tool)
     else:
-        write_atomic(target, body)
         print(('Updated registration:' if current else 'Registered:'), name)
         print('Restart Steam to load the %s compatibility tool.' % ('updated' if current else 'new'))
     return target
@@ -180,10 +207,16 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--check', action='store_true', help='Read-only preflight (default)')
     modes.add_argument('--execute', action='store_true', help='Create a new registration; refuse conflicts')
+    parser.add_argument('--layout-only', action='store_true',
+                        help='Prepare root manifests/entry point without discovering or registering with Steam')
     parser.add_argument('--replace', action='store_true',
                         help='Refresh an existing registration that points at this same install')
     args = parser.parse_args()
-    register(Path(__file__).resolve().parents[2], Path.home(), args.execute, args.replace)
+    root = Path(__file__).resolve().parents[2]
+    if args.layout_only:
+        prepare_layout(root, args.execute)
+    else:
+        register(root, Path.home(), args.execute, args.replace)
 
 
 if __name__ == '__main__':

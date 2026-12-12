@@ -70,6 +70,9 @@ class InstallProfiles(unittest.TestCase):
             shutil.copy2(TOOLS / name, target)
         shutil.copy2(ROOT / 'compat_tool/lepton-x86_64-entry',
                      self.payload / 'compat_tool/lepton-x86_64-entry')
+        manifest = (ROOT / 'compat_tool/toolmanifest.vdf').read_text()
+        write(self.payload / 'compat_tool/toolmanifest.vdf',
+              manifest.replace('/lepton %verb%', '/lepton-x86_64-entry %verb%'))
         write(self.payload / 'compat_tool/lepton', '#!/bin/sh\nexit 0\n', True)
         (self.payload / 'compat_tool/liblepton').mkdir()
         write(self.payload / 'compat_tool/sysbake/system/packages.xml', 'fixture\n')
@@ -169,7 +172,7 @@ class InstallProfiles(unittest.TestCase):
         out = self.install('--replace')
         self.assertIn('[PASS] Steam', out)
         registration = self.home / '.local/share/Steam/compatibilitytools.d/lepton_test.vdf'
-        self.assertIn(str(self.dest / 'compat_tool'), registration.read_text())
+        self.assertIn('"install_path" "' + str(self.dest) + '"', registration.read_text())
 
     def test_steamos_gaming_and_desktop(self):
         self.steam_os()

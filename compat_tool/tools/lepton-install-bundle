@@ -422,8 +422,8 @@ if [[ "$TERMINAL" == true && -z "$INTO" && "$REPLACE" == false && "$NEW" == fals
     fi
 fi
 
-# Layouts: "legacy" (~/.local/share/<dir> + a standalone Steam .vdf) or
-# "steam-compat" (a self-contained <steam>/compatibilitytools.d/<dir>).
+# These historical labels describe installation location/registration only.
+# Both locations receive the same self-contained internal tool layout.
 DEST_LAYOUT=legacy
 [[ "$STEAM_COMPAT" == false ]] || DEST_LAYOUT=steam-compat
 TARGET_DIR=''
@@ -502,7 +502,9 @@ registration="$STEAM_TOOLS/$TOOL_ID.vdf"
 if [[ "$STEAM_AVAILABLE" == false ]]; then
     registration=''
 elif [[ "$DEST_LAYOUT" == legacy ]]; then
-    if [[ -f "$registration" ]] && ! grep -Fq "\"$DEST/compat_tool\"" "$registration"; then
+    if [[ -f "$registration" ]] &&
+       ! grep -Fq "\"$DEST/compat_tool\"" "$registration" &&
+       ! grep -Fq "\"$DEST\"" "$registration"; then
         fail "Steam tool ID $TOOL_ID is already registered for another directory: $registration"
     fi
 else
@@ -525,6 +527,11 @@ if [[ "$INSTALL_PROFILE" == local-desktop ]]; then
     fi
     printf '%s\n' local-desktop > "$TEMP/compat_tool/install-profile"
 fi
+
+# Generate the same relative manifests and entry point before promotion, even
+# without Steam. --into may have changed BUNDLE.json's tool ID above.
+python3 "$TEMP/compat_tool/tools/lepton-register-tool" --layout-only --execute ||
+    fail 'Could not prepare the self-contained tool layout; nothing was changed'
 
 if [[ "$MODE" == check ]]; then
     pass 'Install preflight passed; nothing was changed'

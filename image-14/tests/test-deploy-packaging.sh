@@ -220,7 +220,7 @@ deck > "$work/install.log"
 [[ $(wc -l < "$work/curl.log") == 1 ]]
 grep -Fq 'https://dl.google.com/android/repository/platform-tools_r37.0.1-linux.zip' "$work/curl.log"
 vdf="$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_fixture.vdf"
-grep -Fq "\"$dest/compat_tool\"" "$vdf"
+grep -Fq "\"$dest\"" "$vdf"
 grep -Fq '"lepton fixture x86_64 (community)"' "$vdf"
 grep -Fq '"from_oslist" "android"' "$vdf"
 [[ "$(readlink "$deck_home/.config/lepton-x86_64/default.env")" == lepton_x86_64_fixture.env ]]
@@ -344,7 +344,7 @@ import json, sys
 m = json.load(open(sys.argv[1]))
 assert (m['tool_id'], m['install_directory'], m['packaged_tool_id']) == ('lepton_x86_64_dev', 'lepton-x86_64-dev', 'lepton_x86_64_fixture'), m
 PYINTO
-grep -Fq "\"$legacy/compat_tool\"" "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
+grep -Fq "\"$legacy\"" "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
 grep -Fq '"lepton fixture x86_64 (community)"' "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
 not compgen -G "$legacy.previous-*" > /dev/null
 [[ "$(readlink "$deck_home/.config/lepton-x86_64/default.env")" == lepton_x86_64_fixture.env ]]
