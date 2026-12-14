@@ -32,8 +32,6 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lepton_steam import cstr, describe_user, manage_module, read_binary, steam_running, steam_users, text_vdf  # noqa: E402
 
-LEGACY_TOOL = "lepton_x86_64_dev"
-LEGACY_INSTALL = Path.home() / ".local/share/lepton-x86_64-dev"
 # The Steam directory, from lepton-manage-installs' resolver (~/.steam/root
 # first, then ~/.local/share/Steam), resolved when first needed.
 STEAM = None
@@ -206,7 +204,7 @@ def installed_rendering(tool, install):
     """Use this install's saved graphics choice for persistent-profile launches."""
     path = CONFIG_DIR / (tool + ".env")
     if not path.is_file():
-        return "amd"  # older installs predate Intel support
+        return "amd"  # no saved settings (a --tool-only install): the original default
     values = read_env(path)
     if Path(values.get("LEPTON_X86_INSTALL_DIR", "")).resolve() != install.resolve():
         fail("Saved graphics settings do not match the selected install")
@@ -217,7 +215,7 @@ def installed_rendering(tool, install):
 
 
 def default_tool():
-    """Pick the install this script belongs to, then the default install, then legacy."""
+    """Pick the install this script belongs to, then the default install (None, None if neither)."""
     try:
         own = Path(__file__).resolve().parents[2]
         metadata = json.loads((own / "BUNDLE.json").read_text(encoding="utf-8"))
@@ -228,7 +226,7 @@ def default_tool():
         values = read_env(CONFIG_DIR / "default.env")
         return values["LEPTON_X86_TOOL_ID"], Path(values["LEPTON_X86_INSTALL_DIR"])
     except (OSError, ValueError, KeyError):
-        return LEGACY_TOOL, LEGACY_INSTALL
+        return None, None
 
 
 TOOL, INSTALL = default_tool()
@@ -462,7 +460,9 @@ def existing_library_shortcut(args):
     return True
 
 
-def legacy_launch_options(hotplug):
+def runner_launch_options(hotplug):
+    """Environment and bridge for shortcuts that run an install's runner directly
+    (saved runtime profiles), without a compatibility-tool mapping."""
     return (
         "APP_WANTS_FLATSCREEN=true "
         + ("LEPTON_GAMEPAD_HOTPLUG=true " if hotplug else "")
@@ -477,7 +477,8 @@ def tool_launch_options(hotplug):
         # The tool supplies its bridge, ADB and flatscreen default itself, so
         # switching the game's compatibility tool in Steam switches everything.
         return "LEPTON_GAMEPAD_HOTPLUG=true %command%" if hotplug else ""
-    return legacy_launch_options(hotplug)  # older installs without lepton-x86_64-entry
+    fail("%s at %s has no lepton-x86_64-entry launcher, so it is from before v0.5.0; "
+         "reinstall it from a current Lepton bundle" % (TOOL, INSTALL))
 
 
 def mapped_config(config, appid, notes):
@@ -765,6 +766,8 @@ def main():
             fail("Invalid runtime profile name")
         if args.install_dir is None:
             args.install_dir = INSTALL
+        if args.install_dir is None:
+            fail("--runtime-profile needs --install-dir (no default Lepton install was found)")
         if args.hotplug:
             fail("Runtime profile shortcuts do not support --hotplug")
 
@@ -776,6 +779,16 @@ def main():
     if existing_library_shortcut(args):
         return
 
+    if args.print_appid and not args.google_play:
+        # The Steam AppID (and so compatdata/<appid>) this shortcut will get;
+        # used to prepare a game's data before its shortcut exists. It does
+        # not depend on the tool.
+        apk = args.apk.expanduser().resolve(strict=True)
+        if not apk.is_file() or apk.suffix.lower() not in {".apk", ".apkm"}:
+            fail("Expected an existing .apk or .apkm file")
+        name = args.name or apk.stem
+        print(zlib.crc32(('"' + str(apk) + '"' + name).encode("utf-8")) | 0x80000000)
+        return
     if args.tool_id is None and not (args.runtime_profile or args.unmanaged or args.print_appid or args.artwork_only):
         if args.apk and library_apk(args.apk.expanduser().resolve(strict=True)):
             import android_library as lib
@@ -799,6 +812,8 @@ def main():
         if args.install_dir is None:
             args.install_dir = Path(selected['dir'])
     args.tool_id = args.tool_id or TOOL
+    if args.tool_id is None:
+        fail("No Lepton compatibility tool was found; install one, or pass --tool-id and --install-dir")
     if not re.fullmatch(r"[A-Za-z0-9_]+", args.tool_id):
         fail("Invalid compatibility-tool ID")
     if args.tool_id != TOOL and args.install_dir is None:
@@ -824,12 +839,6 @@ def main():
     # Lepton installs split-APK bundles (.apkm) on the normal launch path too.
     if not apk.is_file() or apk.suffix.lower() not in {".apk", ".apkm"}:
         fail("Expected an existing .apk or .apkm file")
-    if args.print_appid:
-        # The Steam AppID (and so compatdata/<appid>) this shortcut will get;
-        # used to prepare a game's data before its shortcut exists.
-        name = args.name or apk.stem
-        print(zlib.crc32(('"' + str(apk) + '"' + name).encode("utf-8")) | 0x80000000)
-        return
     if not args.runtime_profile and not args.unmanaged and not library_apk(apk):
         fail("Steam shortcuts for sideloaded apps point to the Android Library. Install the file with "
              "Leptron: Install Game, or run: leptron install %s, then leptron add-to-steam PACKAGE. "
@@ -881,10 +890,9 @@ def main():
         if isinstance(value, dict) and value.get("appid") == appid:
             fail("Shortcut AppID collision; try a different --name")
 
-    legacy_options = legacy_launch_options(args.hotplug)
     if args.runtime_profile:
         # Saved profiles run a specific install's runner (no compatibility tool).
-        options = legacy_options + " " + shlex.join([
+        options = runner_launch_options(args.hotplug) + " " + shlex.join([
             str(runner), "--stage-dir", str(INSTALL), "--apk", str(apk),
             "--expect-abi", args.expect_abi, "--app", "--profile", args.runtime_profile,
             "--rendering", installed_rendering(TOOL, INSTALL), "--display", "desktop", "--network-sysctls",

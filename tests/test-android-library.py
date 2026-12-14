@@ -707,6 +707,8 @@ class LibraryTests(LibraryCase):
         steam, install = self.home / "Steam", self.home / "tool"
         (install / "compat_tool/tools").mkdir(parents=True)
         (install / "compat_tool/tools/lepton-gamescope-bridge").touch()
+        (install / "compat_tool/lepton-x86_64-entry").touch()
+        (install / "compat_tool/toolmanifest.vdf").write_text('"commandline" "/lepton-x86_64-entry %verb% --"\n')
         (install / 'BUNDLE.json').write_text(json.dumps(dict(tool_id='lepton_test', gapps=False)))
         for name in ('compat_tool/lepton', 'compat_tool/liblepton/liblepton.sh', 'compat_tool/tools/leptron',
                      'compat_tool/tools/lepton-add-game', 'compat_tool/images/rootfs/system/build.prop',

@@ -105,6 +105,9 @@ class InstallGameTests(unittest.TestCase):
         shutil.copy2(TOOLS / "lepton-add-game", self.tools / "lepton-add-game.real")
         library_tests.script(self.tools / "lepton-add-game", SHIM)
         (self.tools / "lepton-gamescope-bridge").touch()
+        # Self-contained, as every v0.5.0 install: Steam starts lepton-x86_64-entry.
+        (self.install_root / "compat_tool/lepton-x86_64-entry").touch()
+        (self.install_root / "compat_tool/toolmanifest.vdf").write_text('"commandline" "/lepton-x86_64-entry %verb% --"\n')
         (self.install_root / "BUNDLE.json").write_text(json.dumps({"tool_id": TOOL_ID, "gapps": False, "ndk": False, "widevine": False}))
         for name in ("compat_tool/lepton", "compat_tool/liblepton/liblepton.sh",
                      "compat_tool/images/rootfs/system/build.prop", "compat_tool/images/rootfs/vendor/build.prop",

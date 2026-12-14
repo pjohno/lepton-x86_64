@@ -36,6 +36,7 @@ class ToolSelectionTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         self.module.INSTALL = self.root / 'standard'
+        self.module.TOOL = 'lepton_x86_64_dev'
         self.alt = self.root / 'ndk'
         for location, tool in [(self.module.INSTALL, self.module.TOOL), (self.alt, 'lepton_ndk_x86_64_dev')]:
             bridge = location / 'compat_tool/tools/lepton-gamescope-bridge'
@@ -52,6 +53,7 @@ class ToolSelectionTests(unittest.TestCase):
                 path = location / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
+            self.make_self_contained(location)
         self.user = self.module.STEAM / 'userdata/123/config'
         self.user.mkdir(parents=True)
         self.config = self.module.STEAM / 'config/config.vdf'
@@ -99,7 +101,8 @@ class ToolSelectionTests(unittest.TestCase):
         self.run_main('--tool-id', 'lepton_ndk_x86_64_dev', '--install-dir', str(self.alt))
         self.assertIn('"name"\t\t"lepton_ndk_x86_64_dev"', self.config.read_text())
         entries, _, _ = self.module.read_binary((self.user / 'shortcuts.vdf').read_bytes())
-        self.assertIn(str(self.alt / 'compat_tool/tools/lepton-gamescope-bridge'), entries['0']['LaunchOptions'])
+        # The selected tool supplies its own bridge, so Steam needs no launch options.
+        self.assertEqual(entries['0']['LaunchOptions'], '')
 
     def test_alternate_tool_requires_explicit_install(self):
         with self.assertRaisesRegex(ValueError, '--install-dir is required'):
@@ -215,10 +218,18 @@ class ToolSelectionTests(unittest.TestCase):
         entries, _, _ = self.module.read_binary((self.user / 'shortcuts.vdf').read_bytes())
         self.assertEqual(entries['0']['LaunchOptions'], 'LEPTON_GAMEPAD_HOTPLUG=true %command%')
 
-    def test_legacy_tool_keeps_bridge_launch_options(self):
-        self.run_main()
-        entries, _, _ = self.module.read_binary((self.user / 'shortcuts.vdf').read_bytes())
-        self.assertIn('lepton-gamescope-bridge %command%', entries['0']['LaunchOptions'])
+    def test_tool_without_entry_launcher_is_refused(self):
+        (self.module.INSTALL / 'compat_tool/lepton-x86_64-entry').unlink()
+        original = self.config.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'no lepton-x86_64-entry launcher.*reinstall'):
+            self.run_main()
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse((self.user / 'shortcuts.vdf').exists())
+
+    def test_no_installed_tool_is_refused(self):
+        self.module.TOOL = self.module.INSTALL = None
+        with self.assertRaisesRegex(ValueError, 'No Lepton compatibility tool was found'):
+            self.run_main('--dry-run')
 
     def appid(self, name='game'):
         return self.module.zlib.crc32(('"' + str(self.apk) + '"' + name).encode()) | 0x80000000

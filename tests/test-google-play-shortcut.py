@@ -65,6 +65,9 @@ class GooglePlayShortcutTests(unittest.TestCase):
         bridge = location / 'compat_tool/tools/lepton-gamescope-bridge'
         bridge.parent.mkdir(parents=True)
         bridge.touch()
+        # Every v0.5.0 install is self-contained: Steam starts lepton-x86_64-entry.
+        (location / 'compat_tool/lepton-x86_64-entry').touch()
+        (location / 'compat_tool/toolmanifest.vdf').write_text('"commandline" "/lepton-x86_64-entry %verb% --"\n')
         if gapps:
             (location / GMS).parent.mkdir(parents=True)
             (location / GMS).touch()
@@ -159,9 +162,8 @@ class GooglePlayShortcutTests(unittest.TestCase):
         self.legacy_tool(self.alt_gapps, 'lepton_gapps2_x86_64', gapps=True)
         self.run_tool('--google-play', '--tool-id', 'lepton_gapps2_x86_64', '--install-dir', str(self.alt_gapps))
         self.assertIn('"name"\t\t"lepton_gapps2_x86_64"', self.config.read_text())
-        # Legacy layout: the shortcut runs that install's bridge.
-        self.assertIn(str(self.alt_gapps / 'compat_tool/tools/lepton-gamescope-bridge'),
-                      self.shortcuts()['0']['LaunchOptions'])
+        # The selected tool supplies its own bridge: no launch options.
+        self.assertEqual(self.shortcuts()['0']['LaunchOptions'], '')
 
     def test_self_contained_layout_needs_no_launch_options(self):
         tool = 'lepton_sc_x86_64'
