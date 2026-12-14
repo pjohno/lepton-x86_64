@@ -134,21 +134,6 @@ refuses unrecognized module builds instead of accessing their private state.
 
 ## Existing installations
 
-New bundles enable this automatically. Older Deck installations can be updated
-with a new bundle; they are not changed by updating this Fedora checkout.
-The manual instructions below are only for testing an older installed runtime.
-
-To prepare an existing disposable stage manually, place the compiled shim at
-`compat_tool/images/rootfs_overlay/system/lib64/liblepton_ndk_auxv.so`. The
-standard Lepton overlay loader mounts it. Set these in that test shortcut's
-launch environment (before its existing launch command):
-
-```text
-LEPTON_ENV_LD_PRELOAD=/system/lib64/liblepton_ndk_auxv.so
-LEPTON_ENV_NDK_TRANSLATION_MODE=light-translate-or-interpret
-LEPTON_ENV_NDK_TRANSLATION_FLAGS=accurate-sigsegv
-```
-
-Use the same reviewed bridge. The shim has no Fedora-specific dependencies;
-Deck functionality still needs its own test. No Deck installation or shortcut
-was modified during this investigation.
+Bundles enable this automatically. Installed tools are not changed by updating
+this checkout; install a new bundle instead. Installations from before v0.5.0
+are not supported.
