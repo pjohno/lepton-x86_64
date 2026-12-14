@@ -311,7 +311,7 @@ install -m 755 "$repo/compat_tool/lepton" "$tmp/payload/compat_tool/lepton"
 # One host-tool manifest is shared with immutable bundle maintenance.
 python3 "$repo/image-14/scripts/internal/package-host-tools.py" "$repo" "$tmp/payload"
 # Older validated stages predate the host recovery/library documentation too.
-for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/container-recovery.md; do
+for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/container-recovery.md compat_tool/lepton-runtime.md; do
     install -m 644 "$repo/$document" "$tmp/payload/$document"
 done
 # The Leptron icon for the desktop and menu entries the installer adds, and
