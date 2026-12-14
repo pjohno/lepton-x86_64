@@ -1450,10 +1450,10 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
                                          current=dict(ident=ident, paths=paths, tool=tool), profile=profile))
     base = str(Path(found["path"]) / "sysbake")
     log(f"Android base {pin['base_id'][:12]}: preserved copy in {found['path']}")
+    # The legacy fingerprint file is no longer compared (R13): the image ID
+    # covers the whole image and the base ID the whole preserved base, which
+    # includes every input of the old fingerprint.
     expected = pin["legacy_fingerprint"]
-    if stored and stored != expected:
-        return dict(status="refused", reason="metadata",
-                    message="profile.json and lepton-runtime-fingerprint disagree; nothing was changed")
     if package and (data.get("app") or {}).get("package") not in (None, package):
         return dict(status="refused", reason="package",
                     message=f"This profile belongs to {data['app']['package']}, not {package}; nothing was changed")

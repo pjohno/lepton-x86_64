@@ -262,8 +262,10 @@ class ProfileTests(RuntimeCase):
         before = (profile / "baked/profile.json").read_bytes()
         self.assertEqual(runtime.launch_check(profile, other)["reason"], "image")
         self.assertEqual(runtime.launch_check(profile, tool, package="com.other")["reason"], "package")
+        # The legacy fingerprint file no longer decides (R13; see
+        # test-fingerprint-retirement.py).
         (profile / "baked" / runtime.FINGERPRINT).write_text("0" * 64)
-        self.assertEqual(runtime.launch_check(profile, tool)["reason"], "metadata")
+        self.assertEqual(runtime.launch_check(profile, tool)["status"], "ok")
         (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(tool)["legacy_fingerprint"])
         self.assertEqual((profile / "baked/profile.json").read_bytes(), before)
         for state in ("migrating", "importing", "restoring"):

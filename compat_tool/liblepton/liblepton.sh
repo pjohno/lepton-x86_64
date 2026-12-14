@@ -311,8 +311,7 @@ function lepton_lock_profile()
     return 1
 }
 
-# The installed tool with the Android image PROFILE ($1) is pinned to (after
-# leptron migrate its stored fingerprint names no single tool), if any.
+# The installed tool with the Android image PROFILE ($1) is pinned to, if any.
 function lepton_tool_for_profile()
 {
     [[ -d "$1" ]] || return 1
@@ -355,7 +354,7 @@ before v0.5.0, which this version cannot use or convert. Nothing has been
 deleted.
 
 $RESET" ;;
-        fingerprint)
+        image)
             if TOOL="$(lepton_tool_for_profile "$PROFILE")"; then
                 println "Profile's Android image is in installed tool: $TOOL"
                 MESSAGE="$GAME can't start with this Lepton tool. Nothing has been deleted.
@@ -364,7 +363,8 @@ Its Android data uses the Android image of another Lepton tool:
 $TOOL
 
 To keep your data, select that versioned tool in the game's Properties > Compatibility.
-To change Android images, review the migration procedure with leptron migrate.
+To change Android images, review a migration first (leptron migrate, or for
+an Android Library app: lepton-runtime migrate plan, in this tool's folder).
 
 $RESET"
             else
@@ -431,7 +431,7 @@ function lepton_prepare_reset_base()
 function check_kept_app_data()
 {
     is_sysbake && return 0
-    local DIR FINGERPRINT_FILE CURRENT STORED
+    local DIR FINGERPRINT_FILE CURRENT
     # Checks start from this tool's own sysbake; the launch then mounts the
     # profile's preserved copy of its base (lepton_use_pinned_base).
     BAKED_SYSTEM_DATA_DIR="${LEPTON_TOOL_SYSBAKE:-$BAKED_SYSTEM_DATA_DIR}"
@@ -451,16 +451,20 @@ function check_kept_app_data()
         clear_baked_app_data "LEPTON_RESET_APP_DATA=true" || return 1
         lepton_reset_notice
     fi
-    CURRENT="$(lepton_runtime_fingerprint)" || return 1
     if existing_app_profile; then
         println "Existing profile detected: yes"
-        STORED="$(cat "$FINGERPRINT_FILE" 2>/dev/null || true)"
+        # profile.json decides (R13): the image ID covers the whole image and
+        # the base ID the whole preserved base, so the legacy fingerprint
+        # file is no longer compared; it is still written for new profiles.
         lepton_runtime_check "$DIR" existing
         case "${LEPTON_RUNTIME_STATUS}:${LEPTON_RUNTIME_REASON}" in
             ok:*) ;;
-            # Not this tool's image: the refusal below names the installed
-            # tool that has it (lepton_tool_for_profile).
-            refused:image) CURRENT="" ;;
+            # Not this tool's image: the refusal names the installed tool
+            # that has it (lepton_tool_for_profile).
+            refused:image)
+                println "ERROR: ${LEPTON_RUNTIME_MESSAGE}; profile preserved but not mounted: $DIR" >&2
+                lepton_profile_refused image "" "$(dirname -- "$DIR")"
+                return 1 ;;
             refused:unsupported)
                 println "ERROR: ${LEPTON_RUNTIME_MESSAGE}; profile preserved but not mounted: $DIR" >&2
                 lepton_profile_refused unsupported
@@ -474,19 +478,11 @@ function check_kept_app_data()
                 lepton_profile_refused runtime "${LEPTON_RUNTIME_MESSAGE:-Lepton could not check which Android runtime the data of this game needs.}"
                 return 1 ;;
         esac
-        if [[ -n "$CURRENT" ]]; then
-            lepton_use_pinned_base "$LEPTON_RUNTIME_BASE" "$LEPTON_RUNTIME_BASE_STORE" "$LEPTON_RUNTIME_BASE_ID" || {
-                lepton_profile_refused base-busy "Lepton could not use this game's preserved Android base."
-                return 1
-            }
-            CURRENT="$(lepton_runtime_fingerprint)" || return 1
-        fi
-        if [[ -z "$STORED" || "$STORED" != "$CURRENT" ]]; then
-            println "ERROR: previous fingerprint=${STORED:-unknown}; runtime fingerprint mismatch/unknown; profile preserved but not mounted: $DIR. Select the original Android runtime and sysbake; back up before diagnosing compatibility." >&2
-            lepton_profile_refused fingerprint "$STORED" "$(dirname -- "$DIR")"
+        lepton_use_pinned_base "$LEPTON_RUNTIME_BASE" "$LEPTON_RUNTIME_BASE_STORE" "$LEPTON_RUNTIME_BASE_ID" || {
+            lepton_profile_refused base-busy "Lepton could not use this game's preserved Android base."
             return 1
-        fi
-        println "Runtime fingerprint match; previous fingerprint known"
+        }
+        println "Runtime pin matches this tool's image; preserved base verified"
         lepton_managed_profile "$DIR" existing || return 1
         if ! lepton_managed_app && is_app && ! is_app_baked; then
             println "ERROR: installation validation failed; profile preserved but not mounted. Restore the original APK or diagnose the installed code/metadata after backup. Automatic repair is not yet validated for this overlay." >&2
@@ -499,6 +495,7 @@ function check_kept_app_data()
         if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
             die "No installed managed profile at $DIR. Launch the app with leptron run first."
         fi
+        CURRENT="$(lepton_runtime_fingerprint)" || return 1
         println "Existing profile detected: no; creating new profile; runtime fingerprint=$CURRENT"
         mkdir -p "$DIR"
         print "$CURRENT" > "$FINGERPRINT_FILE"

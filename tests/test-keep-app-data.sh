@@ -176,10 +176,14 @@ printf 'ABX\0unknown' > "$baked/data_overlay/system/packages.xml"; refuses
 cp "$work/packages" "$baked/data_overlay/system/packages.xml"
 mv "$baked/app_overlay/base.apk" "$work/code"; refuses
 mv "$work/code" "$baked/app_overlay/base.apk"
-# Unknown and incompatible fingerprints preserve both bytes and old identity.
+# profile.json decides, not the legacy fingerprint file (R13): a missing or
+# different one is no reason to refuse, and the launch leaves it as it is.
+# Another image is refused, and both bytes and old identity are preserved.
 stored="$(cat "$baked/lepton-runtime-fingerprint")"
-mv "$baked/lepton-runtime-fingerprint" "$work/fingerprint"; refuses
+mv "$baked/lepton-runtime-fingerprint" "$work/fingerprint"; check_kept_app_data
 [[ ! -e "$baked/lepton-runtime-fingerprint" ]]
+echo 0000 > "$baked/lepton-runtime-fingerprint"; check_kept_app_data
+[[ "$(cat "$baked/lepton-runtime-fingerprint")" == 0000 ]]
 mv "$work/fingerprint" "$baked/lepton-runtime-fingerprint"
 echo different >> "$LEPTON_TEST_ROOTFS/system/build.prop"; refuses
 [[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
