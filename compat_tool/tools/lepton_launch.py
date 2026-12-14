@@ -178,8 +178,12 @@ def prepare(argv, compat_tool, environ):
                           "Review the import and confirm it; the source data is preserved.")
         # Steam must not silently create a second profile beside old CLI data.
         standalone_profile(root, package)
-        import lepton_retention
-        retained = lepton_retention.find(profile)
+        try:
+            import lepton_retention
+        except ImportError:
+            retained = None  # no Leptron here, so nothing was retained with it
+        else:
+            retained = lepton_retention.find(profile)
         if retained and retained.get('recovery_state') != 'active':
             raise Refused('This app data is deliberately retained. Recover it first with: '
                           'leptron retained recover ' + retained['id'] + ' --tool-id TOOL_ID. Nothing was changed.')
