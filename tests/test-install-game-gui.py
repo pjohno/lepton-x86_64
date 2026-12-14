@@ -97,7 +97,7 @@ class InstallGameTests(unittest.TestCase):
         self.install_root = self.base / "tool"
         self.tools = self.install_root / "compat_tool/tools"
         self.tools.mkdir(parents=True)
-        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_steam.py", "lepton-manage-installs",
+        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_host.py", "lepton_library_core.py", "lepton_steam.py", "lepton-manage-installs",
                      "lepton-steam-account.sh", "lepton-add-game-gui", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py",
                      "lepton_retention.py", "leptron_completion.py", "lepton-desktop-launch", "lepton_runtime.py",
                      "lepton_bundle_lib.py", "lepton_guided_install.py"):

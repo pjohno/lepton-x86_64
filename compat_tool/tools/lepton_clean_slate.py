@@ -15,6 +15,7 @@ import sys
 import android_profiles as profiles
 import lepton_steam as steam
 import lepton_stale_resources as containers
+import lepton_host as host
 
 
 def identity(path):
@@ -30,7 +31,7 @@ def identify(paths):
     for path in paths:
         if path.is_symlink():
             target = Path(os.path.abspath(path.parent / os.readlink(path)))
-            if any(profiles.inside(target, install) for install in installs):
+            if any(host.inside(target, install) for install in installs):
                 result.add(path)
         elif path.is_file():
             with contextlib.suppress(OSError, UnicodeError, ValueError):
@@ -50,7 +51,7 @@ def identify(paths):
 
 def guard(path, expected):
     if identity(path) != expected:
-        raise profiles.Refused('Cleanup target changed; review again: ' + str(path))
+        raise host.Refused('Cleanup target changed; review again: ' + str(path))
     profiles.check_path(path, path.parent)
     if path.is_dir() and not path.is_symlink():
         import lepton_retention
@@ -58,11 +59,11 @@ def guard(path, expected):
         # A library marker anywhere in a tool tree is an explicit retention guard.
         for parent, dirs, files in os.walk(path, followlinks=False):
             if '.lepton-library.json' in files or '.lepton-library.json' in dirs:
-                raise profiles.Refused('Android Library root inside cleanup target; retained: ' + str(path))
+                raise host.Refused('Android Library root inside cleanup target; retained: ' + str(path))
         import android_library as lib
         configured = lib.configured()
-        if configured and profiles.inside(configured[0].resolve(), path):
-            raise profiles.Refused('Configured Android Library inside cleanup target; retained: ' + str(path))
+        if configured and host.inside(configured[0].resolve(), path):
+            raise host.Refused('Configured Android Library inside cleanup target; retained: ' + str(path))
 
 
 def main():
@@ -91,26 +92,26 @@ def main():
         print('[PASS] Nothing was changed. Re-run with --execute to remove the identified items above.')
         return
     manager = steam.manage_module()
-    with profiles.launcher_lock(), manager.default_lock():
+    with host.launcher_lock(), manager.default_lock():
         if steam.steam_running() or any(manager.in_use(str(p)) for p in targets if p.is_dir()):
-            raise profiles.Refused('Exit Steam and Lepton first; nothing was changed')
+            raise host.Refused('Exit Steam and Lepton first; nothing was changed')
         if any(row['state'] == 'running' for row in rows):
-            raise profiles.Refused('A Lepton container is running; nothing was changed')
+            raise host.Refused('A Lepton container is running; nothing was changed')
         if containers.inventory() != rows:
-            raise profiles.Refused('Containers changed; review cleanup again')
+            raise host.Refused('Containers changed; review cleanup again')
         for path in targets:
             guard(path, snapshot[path])
         # carry_out is called under the same lock as profiles.execute.
         if expected:
             current = plan(profiles.Environment(tools=False))
             if current.digest != expected.digest or current.refusals:
-                raise profiles.Refused('Profile cleanup plan changed or is unsafe; review it again')
+                raise host.Refused('Profile cleanup plan changed or is unsafe; review it again')
             profiles.carry_out(current)
         # Container removal has a separate explicit command with ID reinspection.
         # Keep containers here rather than nesting another launcher lock.
         for path in targets:
             guard(path, snapshot[path])
-            profiles.remove_tree(path)
+            host.remove_tree(path)
             print('Removed ' + str(path))
     print('[PASS] Identified tools removed; persistent data kept unless --game-data was supplied.')
     if rows:
@@ -120,6 +121,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError, profiles.Refused) as exc:
+    except (ValueError, OSError, host.Refused) as exc:
         print('[FAIL] ' + str(exc), file=sys.stderr)
         sys.exit(1)

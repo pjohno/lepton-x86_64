@@ -14,6 +14,8 @@ import struct
 import tempfile
 import zlib
 
+from lepton_host import SHORTCUT_APPID, proc_root  # noqa: F401  (re-exported)
+
 
 def text_vdf(text):
     """Parse text VDF and retain value spans for edits preserving other bytes.
@@ -103,13 +105,7 @@ def compatibility_assignments(steam):
 
 TOOLS = Path(__file__).resolve().parent
 # Non-Steam shortcut AppIDs have the top bit set; store games never do.
-SHORTCUT_APPID = 0x80000000
 GOOGLE_PLAY_NAME = "Google Play (Lepton)"
-
-
-def proc_root():
-    # LEPTON_PROC_ROOT lets the tests describe processes without running any.
-    return Path(os.environ.get("LEPTON_PROC_ROOT") or "/proc")
 
 
 def manage_module():

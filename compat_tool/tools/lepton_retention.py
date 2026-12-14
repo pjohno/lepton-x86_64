@@ -8,6 +8,7 @@ import stat
 import time
 
 import android_library as lib
+import lepton_host as host
 
 
 def directory():
@@ -308,6 +309,6 @@ def guard_tool(path):
     import android_profiles as profiles
     for record in read_all():
         for candidate in (record['path'],record.get('pending_target')):
-            if candidate and profiles.inside(candidate,path):
+            if candidate and host.inside(candidate,path):
                 raise ValueError('Protected app data is inside this installation: '+candidate+
                                  '. Installation removal/replacement is refused. Keep the installation or explicitly delete that app data with leptron retained remove '+record['id']+'.')

@@ -37,6 +37,7 @@ import uuid
 import android_library as lib
 import android_profiles as profiles
 import lepton_runtime as runtime
+import lepton_host as host
 
 LINK_TARGET = "/lepton/profile-external"
 MEDIA_PROVIDERS = ("com.android.providers.media.module", "com.google.android.providers.media.module")
@@ -53,7 +54,7 @@ def has_data(profile):
 def in_namespace(argv):
     """Run ARGV where Android's files (owned by the user's subordinate IDs)
     can be read and written: Podman's user namespace, when Podman is there."""
-    podman = profiles.podman()
+    podman = host.podman()
     command = [podman, "unshare", *argv] if shutil.which(podman) else list(argv)
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
@@ -127,7 +128,7 @@ def resolve_source(package, source, discovered, root):
 
 
 def describe(path):
-    size, complete = profiles.disk_usage(path)
+    size, complete = host.disk_usage(path)
     with contextlib.suppress(OSError):
         when = os.path.getmtime(Path(path, "baked"))
         import time
@@ -210,7 +211,7 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
         if others:
             raise ValueError(f"{target} holds files but no Android data ({', '.join(sorted(others))}). Move them "
                              "away first. Nothing was changed.")
-    size, _ = profiles.disk_usage(path)
+    size, _ = host.disk_usage(path)
     needed = int(size * SPACE_MARGIN) + SPACE_RESERVE
     free = shutil.disk_usage(root / lib.PROFILES if (root / lib.PROFILES).is_dir() else root).free
     if free < needed:
@@ -408,7 +409,7 @@ def _listdir(path):
         return os.listdir(path)
     except OSError:
         # Android's own folders: list them in the user namespace.
-        podman = profiles.podman()
+        podman = host.podman()
         if not shutil.which(podman):
             return []
         listing = subprocess.run([podman, "unshare", "ls", "-A", "--", str(path)], capture_output=True,

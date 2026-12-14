@@ -20,7 +20,6 @@ only after Android has installed it in a profile, so the active APK is always
 a version Android accepted (or the original import).
 """
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -30,27 +29,28 @@ import shutil
 import stat
 import struct
 import subprocess
-import sys
 import tempfile
-import time
 import uuid
 import zipfile
 import zlib
 
+import lepton_host as host
+import lepton_library_core as core
+# The format's runtime part lives in lepton_library_core; these names stay
+# importable from here. Code in this module uses core.NAME, so a test that
+# patches lepton_library_core reaches every caller.
+from lepton_host import mount_table  # noqa: F401
+from lepton_library_core import (  # noqa: F401  re-exported for management callers
+    PACKAGE, DIGEST, STORAGE, PROFILES, MARKER, CANDIDATE, JOURNAL, PREVIOUS, FORMATS, DEFAULTS,
+    METADATA, OBB_NAME, Unavailable, Interrupted, read_json, sync_dir, atomic_json, exists,
+    real_dir, regular, lock, marker_id, sha256, copy_file, obb_files, check_metadata, load_app,
+    load_candidate, default_share, custom_share, sharing, discard_dir, commit_update, journal,
+    promote_candidate, reject_candidate, finish_interrupted, runtime_app, profile_key,
+    profile_receipts, selected_apkm_names, LONG_MIN, LONG_MAX)
+
 TOOLS = Path(__file__).resolve().parent
-PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
-DIGEST = re.compile(r"[a-f0-9]{64}")
 SIGNER = re.compile(r"(?im)^Signer (?:#\d+|\(minSdkVersion=[^\r\n]+\)) certificate SHA-256 digest: ([a-f0-9]{64})[ \t]*$")
-STORAGE = "Container Storage"
-# leptron run's Android profiles: ROOT/compatdata/PACKAGE. Reserved: it is
-# not an app (no package name), and never deleted as a whole.
-PROFILES = "compatdata"
-MARKER = ".lepton-library.json"
-CANDIDATE = ".candidate"
-JOURNAL = ".update"
-PREVIOUS = ".previous"
-FORMATS = (".apk", ".apkm")
-IMPORT_FORMATS = FORMATS + (".xapk",)
+IMPORT_FORMATS = core.FORMATS + (".xapk",)
 MAX_ARCHIVE_BYTES = 8 * 1024 ** 3
 MAX_ARCHIVE_ENTRY = 4 * 1024 ** 3
 # Members of one APK. Large commercial apps ship tens of thousands of resource
@@ -64,21 +64,6 @@ MAX_CONTAINER_ENTRIES = 10000
 # member count can be checked. Refuse larger directories from the end record:
 # 64 MiB holds MAX_APK_ENTRIES members with names averaging over 600 bytes.
 MAX_CENTRAL_DIRECTORY = 64 * 1024 ** 2
-DEFAULTS = ("Documents", "Downloads", "Videos", "Music", "Pictures")
-LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
-# Package metadata replaced by an update. Everything else in config.json (the
-# per-app shared-folder settings) belongs to the user and is kept.
-METADATA = ("name", "version_name", "version_code", "min_sdk", "signers", "abis", "apks",
-            "splits", "sha256", "launchable_activity", "extract_native_libs", "revision")
-OBB_NAME = r"(?:main|patch)\.[0-9]+\.{}\.obb"
-
-
-class Unavailable(ValueError):
-    """The configured library cannot be reached or is not the same library."""
-
-
-class Interrupted(ValueError):
-    """A library file replacement was interrupted and must be finished first."""
 
 
 def origin_name(config):
@@ -90,49 +75,6 @@ def origin_name(config):
 
 def settings_path():
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "lepton-x86_64/android-library.json"
-
-
-def read_json(path):
-    regular(path)
-    result = json.loads(path.read_text())
-    if not isinstance(result, dict) or result.get("schema_version") != 1:
-        raise ValueError(f"Unsupported metadata in {path}")
-    return result
-
-
-def sync_dir(path):
-    fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def atomic_json(path, value):
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".metadata-", delete=False) as out:
-        temp = Path(out.name)
-        try:
-            out.write((json.dumps(value, indent=4, ensure_ascii=False) + "\n").encode())
-            out.flush()
-            os.fsync(out.fileno())
-            os.replace(temp, path)
-            sync_dir(path.parent)
-        finally:
-            temp.unlink(missing_ok=True)
-
-
-def exists(path):
-    return path.exists() or path.is_symlink()
-
-
-def real_dir(path):
-    if path.is_symlink() or not path.is_dir() or path != path.resolve():
-        raise ValueError(f"Expected a real directory at {path}")
-
-
-def regular(path):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Expected a regular file at {path}")
 
 
 def safe_path(path):
@@ -158,34 +100,15 @@ def validate_root(path):
         raise ValueError(f"Library location overlaps protected data: {path}")
 
 
-@contextlib.contextmanager
-def lock(path, exclusive, wait=0):
-    """flock on a directory. WAIT seconds to obtain it; 0 fails at once."""
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        deadline = time.monotonic() + wait
-        while True:
-            try:
-                fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as exc:
-                if time.monotonic() >= deadline:
-                    raise ValueError("Android Library is busy. Close running managed applications and retry.") from exc
-                time.sleep(0.2)
-        yield
-    finally:
-        os.close(fd)
-
-
 # Library location -----------------------------------------------------------
 
 def configured():
     """(root, settings) from the user's configuration, without checking that
     the library is reachable. None when no library is configured."""
     conf = settings_path()
-    if not exists(conf):
+    if not core.exists(conf):
         return None
-    settings = read_json(conf)
+    settings = core.read_json(conf)
     if not isinstance(settings.get("path"), str) or not isinstance(settings.get("id"), str):
         raise ValueError(f"Invalid Android Library configuration in {conf}")
     root = Path(settings["path"])
@@ -197,12 +120,12 @@ def check_available(root, settings):
     """Raise Unavailable unless ROOT is the configured library, on a connected
     drive. Never creates anything."""
     try:
-        real_dir(root)
-        real_dir(root / STORAGE)
-        if read_json(root / MARKER)["id"] != settings["id"]:
+        core.real_dir(root)
+        core.real_dir(root / core.STORAGE)
+        if core.read_json(root / core.MARKER)["id"] != settings["id"]:
             raise ValueError("library identity changed")
     except (ValueError, OSError) as exc:
-        raise Unavailable(f"Android Library unavailable at {root}. Reconnect its drive or restore the "
+        raise core.Unavailable(f"Android Library unavailable at {root}. Reconnect its drive or restore the "
                           f"directory, or run leptron forget to stop using it. ({exc})") from exc
 
 
@@ -226,11 +149,6 @@ FILESYSTEM_ADVICE = ("The Android Library needs a Linux filesystem such as ext4 
                      "ext4 (on a Steam Deck: Settings > System > Format SD card), which erases it.")
 
 
-def mount_table():
-    # LEPTON_MOUNTINFO lets the tests describe drives without mounting any.
-    return os.environ.get("LEPTON_MOUNTINFO") or "/proc/self/mountinfo"
-
-
 def mount_of(path, mountinfo=None):
     """(mount point, filesystem type) of the mount that holds PATH (or its
     nearest existing parent), from MOUNTINFO; (None, None) if it cannot be
@@ -241,7 +159,7 @@ def mount_of(path, mountinfo=None):
     probe = probe.resolve()
     best, kind = None, None
     try:
-        with open(mountinfo or mount_table(), encoding="utf-8", errors="surrogateescape") as mounts:
+        with open(mountinfo or host.mount_table(), encoding="utf-8", errors="surrogateescape") as mounts:
             for line in mounts:
                 fields, _, rest = line.partition(" - ")
                 fields, rest = fields.split(), rest.split()
@@ -273,7 +191,7 @@ class MountRoot(ValueError):
 
 
 def is_mount_root(path):
-    return exists(path) and mount_of(path)[0] == Path(path).resolve()
+    return core.exists(path) and mount_of(path)[0] == Path(path).resolve()
 
 
 def check_filesystem(path):
@@ -287,18 +205,18 @@ def location_state(path):
     """What is at a proposed library location: "missing", "empty", "library"
     (a valid library marker) or "occupied" (other files, no marker). Reads
     only. A damaged marker is an error: it is never replaced."""
-    if not exists(path):
+    if not core.exists(path):
         return "missing"
-    real_dir(path)
-    marker = path / MARKER
-    if exists(marker):
+    core.real_dir(path)
+    marker = path / core.MARKER
+    if core.exists(marker):
         try:
-            state = read_json(marker)
+            state = core.read_json(marker)
             if not isinstance(state.get("id"), str) or not state["id"]:
                 raise ValueError("it has no library identity")
-            real_dir(path / STORAGE)
+            core.real_dir(path / core.STORAGE)
         except (ValueError, OSError) as exc:
-            raise ValueError(f"{path} has a damaged or incomplete Android Library marker ({MARKER}): {exc}. "
+            raise ValueError(f"{path} has a damaged or incomplete Android Library marker ({core.MARKER}): {exc}. "
                              "Nothing was changed. Restore the library from a backup, or choose another "
                              "location.") from exc
         return "library"
@@ -316,7 +234,7 @@ class NeedsConfirmation(ValueError):
         self.path = path
         super().__init__(
             f"{path} already contains files and is not an Android Library ({len(names)} item(s): {shown}). "
-            f"Initialising it adds {MARKER} and a \"{STORAGE}\" folder that every Android app can read and "
+            f"Initialising it adds {core.MARKER} and a \"{core.STORAGE}\" folder that every Android app can read and "
             "write; existing files are not moved, changed or deleted.")
 
 
@@ -349,7 +267,7 @@ def initialize(path, dry_run=False, allow_existing_files=False):
             check_location()
         return path
     conf.parent.mkdir(parents=True, exist_ok=True)
-    with lock(conf.parent, True):
+    with core.lock(conf.parent, True):
         found = configured()
         if found is not None:
             if found[0] != path:
@@ -368,18 +286,18 @@ def initialize(path, dry_run=False, allow_existing_files=False):
                                      "create it first.")
                 path.mkdir(mode=0o700)
                 created.append(path)
-            real_dir(path)
-            with lock(path, True):
+            core.real_dir(path)
+            with core.lock(path, True):
                 # Checked again now that no other leptron can change it.
                 if check_location() == "library":
-                    state = read_json(path / MARKER)
+                    state = core.read_json(path / core.MARKER)
                 else:
-                    if not exists(path / STORAGE):
-                        (path / STORAGE).mkdir(mode=0o700)
-                        created.append(path / STORAGE)
-                    real_dir(path / STORAGE)
+                    if not core.exists(path / core.STORAGE):
+                        (path / core.STORAGE).mkdir(mode=0o700)
+                        created.append(path / core.STORAGE)
+                    core.real_dir(path / core.STORAGE)
                     state = {"schema_version": 1, "id": uuid.uuid4().hex}
-                    marker = path / MARKER
+                    marker = path / core.MARKER
                     # Never replaces a marker: link fails if one appeared.
                     with tempfile.NamedTemporaryFile(dir=path, prefix=".metadata-") as out:
                         out.write((json.dumps(state, indent=4) + "\n").encode())
@@ -394,15 +312,15 @@ def initialize(path, dry_run=False, allow_existing_files=False):
                             raise ValueError(f"Cannot create the library marker in {path}: {exc.strerror}. "
                                              f"{FILESYSTEM_ADVICE} Nothing was left behind.") from exc
                     created.append(marker)
-                    sync_dir(path)
-                atomic_json(conf, dict(state, path=str(path)))
+                    core.sync_dir(path)
+                core.atomic_json(conf, dict(state, path=str(path)))
                 remember(state["id"], path)
         except BaseException:
             # Undo only what this call created, and only while it is still
             # empty: files that were already there are never touched.
             for item in reversed(created):
                 with contextlib.suppress(OSError):
-                    item.unlink() if item.name == MARKER else item.rmdir()
+                    item.unlink() if item.name == core.MARKER else item.rmdir()
             raise
     return path
 
@@ -414,9 +332,9 @@ def forget():
     found = configured()
     if found is None:
         return None
-    with lock(conf.parent, True):
+    with core.lock(conf.parent, True):
         conf.unlink()
-        sync_dir(conf.parent)
+        core.sync_dir(conf.parent)
     return found[0]
 
 
@@ -432,7 +350,7 @@ def known_path():
 def known_libraries():
     """{library id: path} of every library configured before. Never fails."""
     try:
-        libraries = read_json(known_path()).get("libraries")
+        libraries = core.read_json(known_path()).get("libraries")
     except (OSError, ValueError):
         return {}
     if not isinstance(libraries, dict):
@@ -450,19 +368,7 @@ def remember(library_id, path, keep=True):
             libraries[library_id] = {"path": str(path)}
         else:
             libraries.pop(library_id, None)
-        atomic_json(known_path(), {"schema_version": 1, "libraries": libraries})
-
-
-def marker_id(root):
-    """The identity in ROOT's library marker, or None if ROOT holds no valid
-    library (missing, an empty mount point, or a damaged marker)."""
-    try:
-        real_dir(root)
-        real_dir(root / STORAGE)
-        value = read_json(root / MARKER).get("id")
-    except (OSError, ValueError):
-        return None
-    return value if isinstance(value, str) and value else None
+        core.atomic_json(known_path(), {"schema_version": 1, "libraries": libraries})
 
 
 def library_state(library_id, path=None):
@@ -474,28 +380,12 @@ def library_state(library_id, path=None):
         found = configured()
     is_configured = found is not None and found[1].get("id") == library_id
     location = found[0] if is_configured else known_libraries().get(library_id) or path
-    available = location is not None and marker_id(Path(location)) == library_id
+    available = location is not None and core.marker_id(Path(location)) == library_id
     return {"id": library_id, "path": str(location) if location else None, "configured": is_configured,
             "available": available}
 
 
 # Files ----------------------------------------------------------------------
-
-def sha256(path):
-    """SHA-256 of PATH, read in 1 MiB chunks. Not hashlib.file_digest: that
-    needs Python 3.11, and Lepton supports Python 3.9 (see README.md)."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def copy_file(source, target):
-    with source.open("rb") as src, target.open("xb") as out:
-        shutil.copyfileobj(src, out)
-        out.flush()
-        os.fsync(out.fileno())
 
 
 def command(args):
@@ -589,18 +479,6 @@ def extraction_entries(archive, label=None):
     names = archive_entries(archive, label, MAX_CONTAINER_ENTRIES)
     archive_conflicts(archive.infolist(), label, case_sensitive=False)
     return names
-
-
-def obb_files(paths, package):
-    name = re.compile(OBB_NAME.format(re.escape(package)))
-    result = {}
-    for path in paths:
-        path = path.expanduser().absolute()
-        regular(path)
-        if not name.fullmatch(path.name) or path.name in result:
-            raise ValueError(f"Invalid or duplicate OBB filename for {package}: {path.name}")
-        result[path.name] = path
-    return result
 
 
 # Package metadata -----------------------------------------------------------
@@ -732,10 +610,10 @@ def apk_metadata(path, label=None):
             raise ValueError(f"{label} is damaged ({damaged}); download it again")
     data = manifest(path)
     package = data.get("package")
-    if not isinstance(package, str) or not PACKAGE.fullmatch(package):
+    if not isinstance(package, str) or not core.PACKAGE.fullmatch(package):
         raise ValueError(f"Invalid Android package name in {path.name}: {package!r}")
     code = data.get("long_version_code")
-    if type(code) is not int or not LONG_MIN <= code <= LONG_MAX:
+    if type(code) is not int or not core.LONG_MIN <= code <= core.LONG_MAX:
         raise ValueError(f"Cannot read the Android version code of {path.name}")
     if data.get("min_sdk_codename"):
         raise ValueError(f"{path.name} targets the preview Android release {data['min_sdk_codename']}")
@@ -750,7 +628,7 @@ def apk_metadata(path, label=None):
         "launchable_activity": data.get("launchable_activity"),
         "extract_native_libs": data.get("extract_native_libs"),
         "signers": host_signers(path),
-        "sha256": sha256(path),
+        "sha256": core.sha256(path),
     }
 
 
@@ -792,7 +670,7 @@ def inspect(path, suffix, label=None):
                          f"provides API {android_sdk()}")
     info = {key: base[key] for key in ("package", "name", "version_name", "version_code", "min_sdk",
                                        "signers", "launchable_activity", "extract_native_libs")}
-    info.update(format=suffix, sha256=sha256(path),
+    info.update(format=suffix, sha256=core.sha256(path),
                 abis=sorted({abi for entry in entries.values() for abi in entry["abis"]}),
                 apks={name: entry["sha256"] for name, entry in entries.items()},
                 splits={name: entry["split"] for name, entry in entries.items() if name != "base.apk"})
@@ -809,7 +687,7 @@ def normalized_import(source):
     if source.suffix.lower() != '.xapk':
         yield source, []
         return
-    regular(source)
+    core.regular(source)
     with tempfile.TemporaryDirectory(prefix='leptron-xapk-') as scratch, open_archive(source, source.name, MAX_CONTAINER_ENTRIES) as archive:
         work = Path(scratch)
         names = extraction_entries(archive, source.name)
@@ -844,8 +722,8 @@ def normalized_import(source):
         # Preserve existing APKM identity even when an update has only a base.
         root = library()
         existing = None
-        if root and exists(root / base['package']):
-            existing = load_app(root, base['package'])[1]['format']
+        if root and core.exists(root / base['package']):
+            existing = core.load_app(root, base['package'])[1]['format']
         if len(apks) == 1 and existing != '.apkm':
             result = base_path
         else:
@@ -865,7 +743,7 @@ def normalized_import(source):
                        'obb/' + base['package'] + '/' + basename)
             if name not in allowed or basename in seen:
                 raise ValueError('Conflicting or unexpected XAPK OBB path: ' + name)
-            if not re.fullmatch(OBB_NAME.format(re.escape(base['package'])), basename):
+            if not re.fullmatch(core.OBB_NAME.format(re.escape(base['package'])), basename):
                 raise ValueError('XAPK OBB belongs to a different application: ' + name)
             seen.add(basename)
             target = work / basename
@@ -875,31 +753,6 @@ def normalized_import(source):
         yield result, obbs
 
 
-def check_metadata(config, package, what):
-    """Raise unless CONFIG holds usable metadata for PACKAGE."""
-    def digest(value):
-        return isinstance(value, str) and DIGEST.fullmatch(value)
-
-    signers = config.get("signers")
-    apks = config.get("apks")
-    checks = {
-        "package": config.get("package") == package,
-        "format": config.get("format") in FORMATS,
-        "name": isinstance(config.get("name"), str),
-        "version_name": isinstance(config.get("version_name"), str),
-        "version_code": type(config.get("version_code")) is int and LONG_MIN <= config["version_code"] <= LONG_MAX,
-        "sha256": digest(config.get("sha256")),
-        "revision": isinstance(config.get("revision"), str) and bool(config["revision"]),
-        # None: no host signature check was available.
-        "signers": signers is None or (isinstance(signers, list) and bool(signers) and all(map(digest, signers))),
-        "apks": isinstance(apks, dict) and "base.apk" in apks and all(map(digest, apks.values())),
-    }
-    failed = [name for name, ok in checks.items() if not ok]
-    if failed:
-        raise ValueError(f"Invalid {what} for {package} ({', '.join(failed)})")
-    return config
-
-
 def is_app_entry(directory):
     """Whether DIRECTORY, named like a package, holds a library app, possibly
     damaged or interrupted, rather than unrelated files. It does if it holds
@@ -907,16 +760,16 @@ def is_app_entry(directory):
     .previous), or a config.json that is unreadable or that names this
     package. Files, symbolic links and unrelated folders whose names merely
     look like a package ("notes.txt", "com.example.backup") are ignored."""
-    if directory.is_symlink() or not directory.is_dir() or not PACKAGE.fullmatch(directory.name):
+    if directory.is_symlink() or not directory.is_dir() or not core.PACKAGE.fullmatch(directory.name):
         return False
-    if any(exists(directory / name) for name in
-           (directory.name + FORMATS[0], directory.name + FORMATS[1], JOURNAL, CANDIDATE, PREVIOUS)):
+    if any(core.exists(directory / name) for name in
+           (directory.name + core.FORMATS[0], directory.name + core.FORMATS[1], core.JOURNAL, core.CANDIDATE, core.PREVIOUS)):
         return True
     config = directory / "config.json"
-    if not exists(config):
+    if not core.exists(config):
         return False
     try:
-        regular(config)
+        core.regular(config)
         value = json.loads(config.read_text())
     except (ValueError, OSError):
         return True
@@ -928,71 +781,6 @@ def app_entries(root):
     return [directory for directory in sorted(root.iterdir()) if is_app_entry(directory)]
 
 
-def load_app(root, package, verify=False):
-    if not PACKAGE.fullmatch(package):
-        raise ValueError(f"Invalid Android package: {package}")
-    directory = root / package
-    real_dir(directory)
-    if exists(directory / JOURNAL):
-        raise Interrupted(f"Interrupted library update for {package}. Run leptron recover {package}.")
-    config = check_metadata(read_json(directory / "config.json"), package, "application metadata")
-    apk = directory / (package + config["format"])
-    regular(apk)
-    if verify and sha256(apk) != config["sha256"]:
-        raise ValueError(f"APK contents differ from library metadata: {apk}")
-    return directory, config, apk
-
-
-def load_candidate(directory, config, verify=False):
-    """The staged update, or None: {"config", "apk", "rejected"}."""
-    stage = directory / CANDIDATE
-    if not exists(stage):
-        return None
-    real_dir(stage)
-    candidate = check_metadata(read_json(stage / "config.json"), directory.name, "staged update")
-    if candidate["format"] != config["format"]:
-        raise ValueError("Staged update changes between APK and APKM")
-    apk = stage / (directory.name + config["format"])
-    regular(apk)
-    if verify and sha256(apk) != candidate["sha256"]:
-        raise ValueError(f"Staged APK contents differ from its metadata: {apk}")
-    rejected = read_json(stage / "rejected.json") if exists(stage / "rejected.json") else None
-    return {"config": candidate, "apk": apk, "rejected": rejected}
-
-
-def default_share(item):
-    if not isinstance(item, str):
-        return False
-    name, separator, mode = item.partition(":")
-    return name in DEFAULTS and (not separator or mode in {"ro", "rw"})
-
-
-def custom_share(item):
-    if not isinstance(item, dict):
-        return False
-    name, path, ro = item.get("name"), item.get("path"), item.get("read_only")
-    return (isinstance(name, str) and bool(name) and not any(char in name for char in "=,/:") and
-            isinstance(path, str) and path.startswith("/") and "," not in path and type(ro) is bool and
-            not any(ord(char) < 32 or ord(char) == 127 for char in name + path))
-
-
-def sharing(config):
-    """The LEPTON_SHARED_FOLDERS value for the app's saved settings, or None
-    when the app keeps Lepton's defaults."""
-    settings = config.get("shared_folders", {})
-    if not isinstance(settings, dict):
-        raise ValueError("Invalid shared-folder configuration")
-    defaults = settings.get("defaults")
-    custom = settings.get("custom", [])
-    if defaults is not None and (not isinstance(defaults, list) or not all(map(default_share, defaults))):
-        raise ValueError("Invalid shared-folder defaults")
-    if not isinstance(custom, list) or not all(map(custom_share, custom)):
-        raise ValueError("Invalid custom shared folder")
-    items = [] if defaults is None else defaults or ["none"]
-    items += [f"{item['name']}={item['path']}:{'ro' if item['read_only'] else 'rw'}" for item in custom]
-    return ",".join(items) if items else None
-
-
 def steam_shortcuts(apk, *, removing=False):
     from lepton_steam import shortcuts_for, steam_running
 
@@ -1002,94 +790,6 @@ def steam_shortcuts(apk, *, removing=False):
 
 
 # Library transactions -------------------------------------------------------
-
-def discard_dir(directory, name):
-    """Move NAME out of the way atomically, then delete it."""
-    path = directory / name
-    if not exists(path):
-        return
-    trash = directory / f".discarded-{uuid.uuid4().hex}"
-    os.rename(path, trash)
-    sync_dir(directory)
-    shutil.rmtree(trash)
-
-
-def commit_update(directory):
-    """Finish the replacement journalled in .update. Idempotent: rerun after an
-    interruption at any point. The journal's config.json holds the incoming
-    metadata. The app's settings come from the active config.json."""
-    pending = directory / JOURNAL
-    real_dir(pending)
-    package = directory.name
-    incoming = check_metadata(read_json(pending / "config.json"), package, "pending update")
-    old = read_json(directory / "config.json")
-    if old.get("package") != package or old.get("format") != incoming["format"]:
-        raise ValueError("Pending update does not match the active library metadata")
-    apk = directory / (package + incoming["format"])
-    regular(apk)
-    staged = pending / apk.name
-    if exists(staged):
-        regular(staged)
-        if sha256(staged) != incoming["sha256"]:
-            raise ValueError("Staged APK contents changed")
-    elif sha256(apk) != incoming["sha256"]:
-        raise ValueError("Missing staged APK and active APK does not match the pending update")
-    obb = directory / "obb"
-    real_dir(obb)
-    for name, digest in incoming.get("pending_obb", {}).items():
-        if not re.fullmatch(OBB_NAME.format(re.escape(package)), name):
-            raise ValueError("Unsafe pending OBB name")
-        src, dst = pending / name, obb / name
-        if exists(dst):
-            regular(dst)
-            if sha256(dst) != digest:
-                raise ValueError(f"Existing OBB differs: {dst}")
-        else:
-            regular(src)
-            if sha256(src) != digest:
-                raise ValueError(f"Staged OBB contents changed: {src}")
-            os.replace(src, dst)
-            sync_dir(obb)
-    if exists(staged):
-        if sha256(apk) != old["sha256"]:
-            raise ValueError("Active APK no longer matches the previous library metadata")
-        backup = directory / PREVIOUS
-        backup.mkdir(mode=0o700, exist_ok=True)
-        real_dir(backup)
-        backup_stage = pending / "previous"
-        backup_stage.unlink(missing_ok=True)
-        copy_file(apk, backup_stage)
-        os.replace(backup_stage, backup / apk.name)
-        atomic_json(backup / "config.json", old)
-        os.replace(staged, apk)
-        sync_dir(directory)
-        sync_dir(pending)
-    atomic_json(directory / "config.json", {**old, **{key: incoming.get(key) for key in METADATA}})
-    # Rename the journal out of the critical path before deleting its contents.
-    discard_dir(directory, JOURNAL)
-
-
-def journal(directory, name):
-    """Turn the staging directory NAME into the .update journal, then commit."""
-    os.rename(directory / name, directory / JOURNAL)
-    sync_dir(directory)
-    commit_update(directory)
-
-
-def promote_candidate(directory):
-    """Make the staged update the active APK once Android has accepted it.
-    The replaced APK is kept in .previous."""
-    stage = directory / CANDIDATE
-    (stage / "rejected.json").unlink(missing_ok=True)
-    journal(directory, CANDIDATE)
-
-
-def reject_candidate(directory, revision, error):
-    stage = directory / CANDIDATE
-    candidate = read_json(stage / "config.json")
-    if candidate.get("revision") == revision:
-        atomic_json(stage / "rejected.json", {"schema_version": 1, "revision": revision, "error": error,
-                                              "time": int(time.time())})
 
 
 def relation(old, incoming, candidate=None):
@@ -1141,7 +841,7 @@ def import_token(root, incoming, old=None, candidate=None):
     """Bind an inspected proposal to exact APK bytes and current library state."""
     current=candidate['config'] if candidate else {}
     old=old or {}
-    values=[str(root),marker_id(root),incoming['package'],incoming['format'],incoming['sha256'],incoming.get('import_sha256'),old,current]
+    values=[str(root),core.marker_id(root),incoming['package'],incoming['format'],incoming['sha256'],incoming.get('import_sha256'),old,current]
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
 
 
@@ -1155,45 +855,45 @@ def import_app(root, source, **options):
     if source.suffix.lower() not in IMPORT_FORMATS:
         raise ValueError('Expected an APK, APKM or XAPK file')
     with normalized_import(source) as (normalized, assets):
-        return _import_app(root, normalized, **dict(options, obbs=list(options.get('obbs', ())) + assets, source_digest=sha256(source) if source.suffix.lower() == '.xapk' else None))
+        return _import_app(root, normalized, **dict(options, obbs=list(options.get('obbs', ())) + assets, source_digest=core.sha256(source) if source.suffix.lower() == '.xapk' else None))
 
 
 def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, verbose=True, expected=None, source_digest=None):
     """Import a new app as the active APK, or stage an update for an existing
     one. Returns (directory, metadata, path, staged)."""
     source = source.expanduser().absolute()
-    regular(source)
+    core.regular(source)
     suffix = source.suffix.lower()
-    if suffix not in FORMATS:
+    if suffix not in core.FORMATS:
         raise ValueError("Expected an APK or APKM file")
-    root_lock=contextlib.nullcontext() if dry_run and not os.path.lexists(root) else lock(root,not dry_run)
+    root_lock=contextlib.nullcontext() if dry_run and not os.path.lexists(root) else core.lock(root,not dry_run)
     with root_lock, tempfile.TemporaryDirectory(
             prefix=".import-", dir=None if dry_run else root) as scratch:
         stage = Path(scratch)
         candidate_file = stage / ("candidate" + suffix)
-        copy_file(source, candidate_file)
+        core.copy_file(source, candidate_file)
         incoming = inspect(candidate_file, suffix, source.name)
         if source_digest:
             incoming['import_sha256'] = source_digest
         package = incoming["package"]
-        files = obb_files(obbs, package)
+        files = core.obb_files(obbs, package)
         directory = root / package
         apk = directory / (package + suffix)
         staged = stage / apk.name
         candidate_file.rename(staged)
-        if not exists(directory):
+        if not core.exists(directory):
             check_import_token(expected,root,incoming)
             if mode == "update":
                 raise ValueError(f"{package} is not in the library; run leptron install FILE")
             return new_app(root, stage, directory, apk, incoming, files, dry_run)
-        if exists(directory / JOURNAL):
+        if core.exists(directory / core.JOURNAL):
             if expected is not None or dry_run:
-                raise Interrupted(f"Interrupted library update for {package}. Run leptron recover {package} first.")
-            commit_update(directory)
-        _, old, active = load_app(root, package, verify=True)
+                raise core.Interrupted(f"Interrupted library update for {package}. Run leptron recover {package} first.")
+            core.commit_update(directory)
+        _, old, active = core.load_app(root, package, verify=True)
         if origin_name(old) != 'manual':
             raise ValueError('This application is repository-managed; manual replacement would overwrite signing provenance')
-        current = load_candidate(directory, old, verify=False)
+        current = core.load_candidate(directory, old, verify=False)
         check_import_token(expected,root,incoming,old,current)
         if verbose:
             print(f"{package}: library {old['version_name']} ({old['version_code']}), "
@@ -1211,26 +911,26 @@ def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ve
                   f"({current['config']['version_code']}), which Android had not accepted.")
         config = dict(incoming, schema_version=1, revision=uuid.uuid4().hex, pending_obb={})
         obb_dir = directory / "obb"
-        real_dir(obb_dir)
+        core.real_dir(obb_dir)
         for name, src in files.items():
             dst = obb_dir / name
-            if exists(dst):
-                regular(dst)
-                if sha256(src) != sha256(dst):
+            if core.exists(dst):
+                core.regular(dst)
+                if core.sha256(src) != core.sha256(dst):
                     raise ValueError(f"Refusing to replace existing OBB {dst}")
                 continue
             if not dry_run:
-                copy_file(src, stage / name)
-                config["pending_obb"][name] = sha256(stage / name)
+                core.copy_file(src, stage / name)
+                config["pending_obb"][name] = core.sha256(stage / name)
         if dry_run:
             return directory, config, apk, True
         staged.rename(stage / apk.name)  # same name; keeps the layout explicit
-        atomic_json(stage / "config.json", config)
+        core.atomic_json(stage / "config.json", config)
         stage.chmod(0o700)
         # Replace any previous candidate. The active APK is never touched here.
-        discard_dir(directory, CANDIDATE)
-        os.rename(stage, directory / CANDIDATE)
-        sync_dir(directory)
+        core.discard_dir(directory, core.CANDIDATE)
+        os.rename(stage, directory / core.CANDIDATE)
+        core.sync_dir(directory)
         return directory, config, apk, True
 
 
@@ -1241,89 +941,33 @@ def new_app(root, stage, directory, apk, incoming, files, dry_run):
     obb_dir = stage / "obb"
     obb_dir.mkdir()
     for name, src in files.items():
-        copy_file(src, obb_dir / name)
-    sync_dir(obb_dir)
-    atomic_json(stage / "config.json", config)
+        core.copy_file(src, obb_dir / name)
+    core.sync_dir(obb_dir)
+    core.atomic_json(stage / "config.json", config)
     stage.chmod(0o700)
     os.rename(stage, directory)
-    sync_dir(root)
+    core.sync_dir(root)
     return directory, config, apk, False
 
 
 def restore_previous(directory, config, apk, dry_run):
     """Make the APK kept in .previous the active library APK again. Android
     profiles that already installed a newer version keep it."""
-    backup = directory / PREVIOUS
-    real_dir(backup)
-    previous = check_metadata(read_json(backup / "config.json"), directory.name, "previous APK metadata")
+    backup = directory / core.PREVIOUS
+    core.real_dir(backup)
+    previous = core.check_metadata(core.read_json(backup / "config.json"), directory.name, "previous APK metadata")
     source = backup / apk.name
-    regular(source)
-    if sha256(source) != previous["sha256"] or previous["format"] != config["format"]:
+    core.regular(source)
+    if core.sha256(source) != previous["sha256"] or previous["format"] != config["format"]:
         raise ValueError("Previous APK or metadata is invalid")
     if not dry_run:
         stage = Path(tempfile.mkdtemp(prefix=".restore-", dir=directory))
-        copy_file(source, stage / apk.name)
-        atomic_json(stage / "config.json", {**{key: previous.get(key) for key in METADATA},
+        core.copy_file(source, stage / apk.name)
+        core.atomic_json(stage / "config.json", {**{key: previous.get(key) for key in core.METADATA},
                                             "schema_version": 1, "package": directory.name,
                                             "format": config["format"]})
-        journal(directory, stage.name)
+        core.journal(directory, stage.name)
     return previous
-
-
-def finish_interrupted(root, package, wait=600):
-    """Finish an interrupted library file transaction (.update) of PACKAGE,
-    as leptron recover does, before the app is read. The app's own lock keeps
-    a second launch of it waiting; commit_update is idempotent."""
-    if not PACKAGE.fullmatch(package):
-        raise ValueError(f"Invalid Android package: {package}")
-    directory = root / package
-    if not exists(directory / JOURNAL):
-        return False
-    real_dir(directory)
-    with lock(directory, True, wait=wait):
-        if not exists(directory / JOURNAL):
-            return False
-        commit_update(directory)
-    print(f"Finished an interrupted library update for {package}", file=sys.stderr)
-    return True
-
-
-def runtime_app(root, target):
-    """For a launch of TARGET: None if it is not a library APK, else the saved
-    shared-folder option, the app directory, the OBB directory and the
-    launcher activity of the version this launch installs."""
-    raw = Path(os.path.abspath(target))
-    path = raw.resolve()
-    if raw.parent.parent == root and raw != path:
-        raise ValueError(f"Managed APK path must contain real files and directories: {raw}")
-    if path.parent.parent != root or path.suffix not in FORMATS:
-        return None
-    finish_interrupted(root, path.parent.name)
-    directory, config, apk = load_app(root, path.parent.name, verify=True)
-    if apk != path:
-        raise ValueError(f"Expected the managed APK at {apk}")
-    value = None if "LEPTON_SHARED_FOLDERS" in os.environ else sharing(config)
-    obb = directory / "obb"
-    real_dir(obb)
-    # A read-only bind of OBB assets is separate from optional shared folders.
-    for entry in obb.iterdir():
-        regular(entry)
-        obb_files([entry], config["package"])
-    candidate = load_candidate(directory, config)
-    target_config = candidate["config"] if candidate and not candidate["rejected"] else config
-    return value, str(directory), str(obb) if any(obb.iterdir()) else "", target_config.get("launchable_activity") or ""
-
-
-def profile_key(baked):
-    return hashlib.sha256(os.fsencode(baked)).hexdigest()
-
-
-def profile_receipts(directory):
-    index = directory / ".profiles"
-    if not exists(index):
-        return []
-    real_dir(index)
-    return [read_json(path) for path in sorted(index.glob("*.json"))]
 
 
 def require_unmounted(directory):
@@ -1337,8 +981,3 @@ def require_unmounted(directory):
                 raise ValueError(f"Cannot remove an app containing a mount: {path}")
 
 
-def selected_apkm_names(names):
-    abi_names = {f"split_config.{abi}.apk": abi for abi in ("arm64_v8a", "armeabi_v7a", "x86", "x86_64")}
-    present = {abi_names[name] for name in names if name in abi_names}
-    chosen = next((abi for abi in ("x86_64", "arm64_v8a") if abi in present), None)
-    return {name for name in names if name not in abi_names or abi_names[name] == chosen}, chosen

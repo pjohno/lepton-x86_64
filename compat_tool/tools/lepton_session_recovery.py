@@ -18,6 +18,7 @@ import android_profiles as profiles
 import lepton_games as games
 import lepton_lifecycle as lifecycle
 import lepton_stale_resources as containers
+import lepton_host as host
 
 
 class Cancelled(ValueError):
@@ -106,7 +107,7 @@ def interface():
     # whose outer window is already tagged for Steam. No desktop switch needed.
     if os.environ.get('SteamAppId') and os.environ.get('DISPLAY') and tool=='kdialog':
         environment.update(QT_QPA_PLATFORM='xcb',QT_SCALE_FACTOR='2')
-    ui.run_dialog=lambda args: profiles.run_bounded(args,timeout=180,env=environment)
+    ui.run_dialog=lambda args: host.run_bounded(args,timeout=180,env=environment)
     return ui
 
 
@@ -139,7 +140,7 @@ def recover(snapshot, application, ui=None):
             raise ValueError('Android stop was requested, but the previous launcher is still closing. '
                              'Wait for it to finish before retrying.\n'+guidance(row['name'],application))
         time.sleep(.1)
-    with profiles.launcher_lock():
+    with host.launcher_lock():
         containers.remove_stopped(row)
         current=probe(row['name'],row['data'])
         if current['kind']!='absent':

@@ -26,6 +26,7 @@ import zipfile
 tools = Path(__file__).resolve().parents[1] / "compat_tool/tools"
 sys.path.insert(0, str(tools))
 import android_library as lib  # noqa: E402
+import lepton_library_core as core  # noqa: E402
 
 loader = importlib.machinery.SourceFileLoader("library_runtime", str(tools / "android-library-runtime"))
 runtime = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -561,12 +562,12 @@ class LibraryTests(LibraryCase):
         lib.settings_path().unlink()
         path = self.occupied("Mixed")
         before = self.snapshot(path)
-        with patch.object(lib, "atomic_json", side_effect=OSError("disk full")):
+        with patch.object(core, "atomic_json", side_effect=OSError("disk full")):
             with self.assertRaisesRegex(OSError, "disk full"):
                 lib.initialize(path, allow_existing_files=True)
         self.assertEqual(self.snapshot(path), before)
         missing = self.home / "Fresh"
-        with patch.object(lib, "atomic_json", side_effect=OSError("disk full")):
+        with patch.object(core, "atomic_json", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 lib.initialize(missing)
         self.assertFalse(missing.exists())
@@ -838,7 +839,7 @@ class LibraryTests(LibraryCase):
                 raise OSError("power loss")
             real_atomic(path, obj)
 
-        with patch.object(lib, "atomic_json", interrupt), self.assertRaisesRegex(OSError, "power loss"):
+        with patch.object(core, "atomic_json", interrupt), self.assertRaisesRegex(OSError, "power loss"):
             self.promote()
         self.assertEqual(apk.read_bytes(), new.read_bytes())
         with self.assertRaisesRegex(lib.Interrupted, "recover"):
@@ -1031,7 +1032,7 @@ class ChecksumTests(LibraryCase):
                         raise error  # power loss as the new entry is published
                     return real_rename(src, dst)
 
-                with patch.object(lib, "sha256", failing_sha256), patch.object(lib.os, "rename", failing_rename), \
+                with patch.object(core, "sha256", failing_sha256), patch.object(lib.os, "rename", failing_rename), \
                         self.assertRaises(type(error) if error else ValueError):
                     self.install(source)
                 self.assertEqual(self.library_files(), before)
@@ -1052,7 +1053,7 @@ class ChecksumTests(LibraryCase):
         damaged.write_bytes(whole[:len(whole) // 2])
         with self.assertRaises(ValueError):
             self.install(damaged, "update")
-        with patch.object(lib, "sha256", side_effect=AttributeError("no file_digest")), \
+        with patch.object(core, "sha256", side_effect=AttributeError("no file_digest")), \
                 self.assertRaises(AttributeError):
             self.install(self.bundle("v2.apkm", 2), "update")
         self.assertEqual(self.library_files(), before)
@@ -1222,7 +1223,7 @@ class ProfileTests(LibraryCase):
             calls.append(path)
             real_save(path, value)
 
-        with patch.object(lib, "atomic_json", crash_after_commit), self.assertRaisesRegex(OSError, "interrupted"):
+        with patch.object(core, "atomic_json", crash_after_commit), self.assertRaisesRegex(OSError, "interrupted"):
             self.launch()
         self.assertEqual(self.android.code["version_code"], 2)
         self.assertNotEqual(apk.read_bytes(), new.read_bytes())  # not yet promoted
@@ -1238,7 +1239,7 @@ class ProfileTests(LibraryCase):
         self.launch()
         new = self.apk("v2.apk", 2)
         self.install(new, "update")
-        with patch.object(lib, "promote_candidate", side_effect=OSError("host interrupted")):
+        with patch.object(core, "promote_candidate", side_effect=OSError("host interrupted")):
             with self.assertRaises(OSError):
                 self.launch()
         self.assertEqual(self.receipt()["installed"]["code"]["version_code"], 2)
@@ -1347,7 +1348,7 @@ class CommandTests(LibraryCase):
         self.addCleanup(install.cleanup)
         self.tools = Path(install.name) / "compat_tool/tools"
         self.tools.mkdir(parents=True)
-        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs", "lepton_runtime.py", "lepton_bundle_lib.py", "lepton_launch.py", "lepton_legacy_tools.py", "lepton_import.py", "lepton_migrate.py", "lepton_storage.py", "lepton_guided_install.py"):
+        for name in ("leptron", "android_library.py", "android_profiles.py", "lepton_host.py", "lepton_library_core.py", "lepton_retention.py", "lepton_menu.py", "lepton_games.py", "lepton_standalone.py", "leptron_completion.py", "lepton_steam.py", "lepton-manage-installs", "lepton_runtime.py", "lepton_bundle_lib.py", "lepton_launch.py", "lepton_legacy_tools.py", "lepton_import.py", "lepton_migrate.py", "lepton_storage.py", "lepton_guided_install.py"):
             (self.tools / name).write_bytes((tools / name).read_bytes())
             (self.tools / name).chmod(0o755)
         # lepton-play runs under bash and lepton-add-game under Python; both record their arguments.

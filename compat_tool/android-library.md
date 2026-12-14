@@ -9,8 +9,10 @@ recovery is in the
 | Code | Responsibility |
 | --- | --- |
 | `tools/leptron` | Command line: argument parsing, messages, `info`, `status` and `inspect` reports. `status --json`, `init --dry-run --json` and `inspect --json` are what the desktop tool reads, so it makes no decision of its own |
-| `tools/android_library.py` | Library storage: location, metadata, staging, the `.update` journal |
+| `tools/lepton_library_core.py` | The Library format the runtime relies on: app entries, locks, the `.update` journal, promoting or rejecting a staged update |
+| `tools/android_library.py` | Library management built on it: location, initialisation, APK import and staging |
 | `tools/android-library-runtime` | Called by the launcher: launch decisions, Android package-manager installs, receipts |
+| `tools/lepton_host.py` | Runtime host primitives: processes, Podman, mounts, the launcher lock, safe deletion |
 | `tools/android_profiles.py` | Profile discovery, and the plans that reset or remove profiles, uninstall apps completely and reset or remove the library ([below](#profiles-uninstalling-and-cleaning-up)) |
 | `tools/lepton-manage-games` | Leptron: Manage Games, a zenity/kdialog front end to those `leptron` commands; it reads their JSON and makes no decision of its own |
 | `tools/lepton_steam.py` | Reading Steam shortcuts and library folders (shared with `lepton-add-game`); removing shortcuts while Steam is closed |

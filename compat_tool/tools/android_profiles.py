@@ -20,22 +20,26 @@ half-deleted profile that looks valid.
 compat_tool/android-library.md describes the design.
 """
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
-import signal
-import tempfile
-import time
 import uuid
 
 import android_library as lib
+import lepton_host as host
 import lepton_steam as steam_files
+# Host primitives live in lepton_host; these names stay importable from here.
+# Code in this module uses host.NAME, so a test that patches lepton_host
+# reaches every caller.
+from lepton_host import (  # noqa: F401  re-exported for management callers
+    PODMAN_SETTINGS, Refused, data_home, cache_home, standalone_root, standalone_shaders,
+    standalone_appid, is_real_dir, podman, podman_available, run_bounded, run_podman,
+    lepton_containers, parse_mountinfo, mount_points, processes, inside, launcher_lock, disk_usage,
+    remove_tree)
 
 FINGERPRINT = "lepton-runtime-fingerprint"
 PROFILE_JSON = "profile.json"  # lepton_runtime.py: profile id and runtime pin
@@ -55,42 +59,6 @@ APP_FIXED = {"config.json", "obb", lib.CANDIDATE, lib.PREVIOUS, lib.JOURNAL, ".p
 APP_TEMPORARY = re.compile(r"\.(?:discarded-[0-9a-f]{32}|restore-[A-Za-z0-9_]+|metadata-[A-Za-z0-9_]+)")
 # Leftovers of interrupted library operations at the library root.
 ROOT_TEMPORARY = re.compile(r"\.(?:removed-[0-9a-f]{32}|import-[A-Za-z0-9_]+|metadata-[A-Za-z0-9_]+)")
-PODMAN_SETTINGS = {"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
-                   "XDG_DATA_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS"}
-
-
-class Refused(ValueError):
-    """A plan cannot be carried out; nothing was changed."""
-
-
-def data_home():
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-
-
-def cache_home():
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-
-
-def standalone_root():
-    """Where leptron run (lepton-play) keeps profiles by default."""
-    return data_home() / "lepton-compat-data"
-
-
-def standalone_shaders():
-    return cache_home() / "lepton-shadercache"
-
-
-def standalone_appid(package):
-    """The AppID lepton-play gives PACKAGE (it names the container)."""
-    import zlib
-    return zlib.crc32(("lepton-play:" + package).encode()) | steam_files.SHORTCUT_APPID
-
-
-def is_real_dir(path):
-    try:
-        return stat.S_ISDIR(os.lstat(path).st_mode)
-    except OSError:
-        return False
 
 
 def human(size):
@@ -103,218 +71,8 @@ def human(size):
 
 # Podman, processes and mounts ---------------------------------------------
 
-def podman():
-    # LEPTON_PODMAN lets the tests stand in for Podman.
-    return os.environ.get("LEPTON_PODMAN") or "podman"
-
-
-def podman_available():
-    return shutil.which(podman()) is not None
-
-
-def run_bounded(command, timeout, env=None):
-    """Noninteractive client, isolated from the terminal; bound the whole group.
-
-    Files avoid communicate()/pipe EOF hangs when a descendant outlives its
-    parent. Even an unkillable kernel task must not keep this caller waiting.
-    """
-    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
-                                 stderr=errors, env=env, start_new_session=True)
-        try:
-            child.wait(timeout=timeout)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
-            def send(sig):
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(child.pid, sig)
-            send(signal.SIGTERM)
-            send(signal.SIGCONT)  # a stopped client cannot process TERM
-            try:
-                child.wait(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                pass
-            # Descendants may remain even if their parent exited on TERM.
-            send(signal.SIGKILL)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=0.5)
-            raise
-        output.seek(0); errors.seek(0)
-        return subprocess.CompletedProcess(command, child.returncode,
-                                           output.read().decode(errors='replace'),
-                                           errors.read().decode(errors='replace'))
-
-
-def run_podman(*args, timeout=120):
-    environment = {key: value for key, value in os.environ.items()
-                   if key in PODMAN_SETTINGS or key.startswith(("CONTAINERS_", "CONTAINER_", "PODMAN_"))}
-    return run_bounded([podman(), *args], timeout=timeout, env=environment)
-
-
-def lepton_containers():
-    """([{"name", "running", "data"}], ok): Lepton's containers (label
-    lepton=true) and the profile each one uses. OK is False when Podman is
-    installed but cannot be asked; then nothing may be deleted."""
-    if not podman_available():
-        return [], True  # without Podman no Lepton container can exist
-    try:
-        result = run_podman("ps", "-a", "--filter", "label=lepton=true", "--format", "json")
-        items = json.loads(result.stdout or "[]") if result.returncode == 0 else False
-        items = [] if items is None else items  # some Podman versions print null for none
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        items = None
-    if not isinstance(items, list):
-        return [], False
-    found = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        names = item.get("Names") or []
-        name = names[0] if isinstance(names, list) and names else item.get("Name") or ""
-        labels = item.get("Labels") or {}
-        state = str(item.get("State") or "").lower()
-        found.append({"name": str(name), "running": state not in {"exited", "stopped", "created", "configured",
-                                                                   "dead"},
-                      "data": labels.get("STEAM_COMPAT_DATA_PATH") or ""})
-    return found, True
-
-
-def parse_mountinfo(text):
-    points = set()
-    for line in text.splitlines():
-        fields = line.split()
-        if len(fields) > 4:
-            points.add(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4]))
-    return points
-
-
-def mount_points():
-    """(mount points, ok): the host's, and those of rootless Podman's own
-    namespace, where containers' overlays are mounted."""
-    points, ok = set(), True
-    try:
-        with open(lib.mount_table(), encoding="utf-8", errors="surrogateescape") as mounts:
-            points |= parse_mountinfo(mounts.read())
-    except OSError:
-        ok = False
-    if podman_available():
-        try:
-            result = run_podman("unshare", "cat", "/proc/self/mountinfo", timeout=60)
-            if result.returncode:
-                ok = False
-            else:
-                points |= parse_mountinfo(result.stdout)
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
-    return points, ok
-
-
-def processes():
-    """[(pid, working directory, STEAM_COMPAT_DATA_PATH)] of this user's
-    processes; a game that is starting has the profile in its environment."""
-    found = []
-    root = steam_files.proc_root()
-    for entry in root.iterdir():
-        if not entry.name.isdigit() or int(entry.name) == os.getpid():
-            continue
-        try:
-            cwd = os.readlink(entry / "cwd")
-        except OSError:
-            cwd = ""
-        data = ""
-        with contextlib.suppress(OSError):
-            for item in (entry / "environ").read_bytes().split(b"\0"):
-                if item.startswith(b"STEAM_COMPAT_DATA_PATH="):
-                    data = os.fsdecode(item.partition(b"=")[2])
-        if cwd or data:
-            name = ""
-            with contextlib.suppress(OSError):
-                name = (entry / "comm").read_text(errors="replace").strip()
-            found.append((int(entry.name), cwd, data, name))
-    return found
-
-
-def inside(path, parent):
-    path, parent = str(path), str(parent).rstrip("/") or "/"
-    return path == parent or path.startswith(parent + "/")
-
-
-@contextlib.contextmanager
-def launcher_lock(wait=15, filename="lepton.lock"):
-    """The launcher's per-user lock (lepton's lepton_open_lock): no game
-    starts while it is held, so nothing can begin using a profile between
-    the checks and the deletion."""
-    candidates = []
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime:
-        candidates.append(Path(runtime))
-    candidates.append(Path.home() / ".lepton-runtime")
-    directory = next((path for path in candidates if is_real_dir(path) and os.stat(path).st_uid == os.getuid()
-                      and not os.stat(path).st_mode & 0o077), None)
-    if directory is None:
-        directory = Path.home() / '.lepton-runtime'
-        directory.mkdir(mode=0o700, exist_ok=True)
-        if not is_real_dir(directory) or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077:
-            raise Refused('No private launcher lock directory; nothing was changed')
-    if not re.fullmatch(r"lepton(?:-stop-[0-9a-f]{64})?\.lock", filename):
-        raise ValueError("Invalid launcher lock name")
-    path = directory / filename
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise Refused(f"Unexpected Lepton lock at {path}; nothing was changed")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        deadline = time.monotonic() + wait
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    if filename != "lepton.lock":
-                        raise Refused("Shutdown is already in progress for this container; wait for it to finish before retrying. App data is kept.") from None
-                    raise Refused("A Lepton game is starting. Wait until it runs (or quit it), then try "
-                                  "again. Nothing was changed.") from None
-                time.sleep(0.2)
-        yield
-    finally:
-        os.close(fd)
-
 
 # Sizes and tools ----------------------------------------------------------
-
-def disk_usage(path):
-    """(bytes on disk, complete) under PATH, without following symbolic links
-    or leaving its filesystem. Android's files belong to the user's
-    subordinate IDs; when they cannot be read, Podman's namespace counts them."""
-    try:
-        top = os.lstat(path)
-    except OSError:
-        return 0, True
-    total, complete, seen = top.st_blocks * 512, True, set()
-    stack = [str(path)] if stat.S_ISDIR(top.st_mode) else []
-    while stack:
-        directory = stack.pop()
-        try:
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    try:
-                        info = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        complete = False
-                        continue
-                    if (info.st_dev, info.st_ino) in seen:
-                        continue
-                    seen.add((info.st_dev, info.st_ino))
-                    total += info.st_blocks * 512
-                    if stat.S_ISDIR(info.st_mode) and info.st_dev == top.st_dev:
-                        stack.append(entry.path)
-        except OSError:
-            complete = False
-    if not complete and podman_available():
-        with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError, IndexError):
-            result = run_podman("unshare", "du", "-s", "-x", "-B1", "--", str(path), timeout=300)
-            if result.returncode == 0:
-                return int(result.stdout.split()[0]), True
-    return total, complete
 
 
 def runtime_fingerprint(compat_tool):
@@ -332,9 +90,9 @@ def runtime_fingerprint(compat_tool):
 def installed_tools(steam):
     """{runtime fingerprint: tool name} of the installed Lepton tools."""
     roots = []
-    for parent in [data_home()] + ([steam / "compatibilitytools.d"] if steam else []):
+    for parent in [host.data_home()] + ([steam / "compatibilitytools.d"] if steam else []):
         with contextlib.suppress(OSError):
-            roots += sorted(path for path in parent.iterdir() if is_real_dir(path))
+            roots += sorted(path for path in parent.iterdir() if host.is_real_dir(path))
     tools = {}
     for root in roots:
         if not (root / "BUNDLE.json").is_file() or not (root / "compat_tool/sysbake").is_dir():
@@ -389,13 +147,13 @@ class Environment:
                             with contextlib.suppress(OSError):
                                 text = manifest.read_text(encoding="utf-8", errors="replace")
                                 self.manifests[int(appid)] = steam_files.vdf_text_value(text, "name")
-        self.containers, self.podman_ok = lepton_containers()
+        self.containers, self.podman_ok = host.lepton_containers()
         if not self.podman_ok:
             self.warnings.append("Podman did not answer, so Lepton cannot tell which profiles are in use. "
                                  "Nothing will be deleted until it does.")
-        self.mounts, self.mounts_ok = mount_points()
+        self.mounts, self.mounts_ok = host.mount_points()
         try:
-            self.processes = processes()
+            self.processes = host.processes()
         except OSError:
             self.processes = []
         self.library = None
@@ -433,9 +191,9 @@ class Environment:
                     os.path.realpath(container["data"]) == str(path):
                 reasons.append(f"its Android container {container['name']} is running")
         for pid, cwd, data, name in self.processes:
-            if (data and os.path.realpath(data) == str(path)) or (cwd and inside(cwd, path)):
+            if (data and os.path.realpath(data) == str(path)) or (cwd and host.inside(cwd, path)):
                 reasons.append(f"process {pid}" + (f" ({name})" if name else "") + " uses it")
-        mounted = sorted(point for point in self.mounts if inside(point, path))
+        mounted = sorted(point for point in self.mounts if host.inside(point, path))
         if mounted:
             reasons.append(f"{mounted[0]} is mounted")
         if reasons:
@@ -475,7 +233,7 @@ def read_small(path, limit=4096):
         # Android can own even the metadata via subordinate UIDs. Read in
         # Podman's user namespace; never chmod the live profile to inspect it.
         # Walk each component without following links, including the parents.
-        if podman_available() and path.is_absolute():
+        if host.podman_available() and path.is_absolute():
             reader = '''import os, stat, sys
 p = sys.argv[1].split('/')[1:]
 fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
@@ -489,7 +247,7 @@ if not stat.S_ISREG(os.fstat(file).st_mode):
 sys.stdout.buffer.write(os.read(file, int(sys.argv[2])))
 '''
             with contextlib.suppress(OSError, UnicodeError, subprocess.TimeoutExpired):
-                result = run_podman('unshare', 'python3', '-I', '-c', reader, str(path), str(limit))
+                result = host.run_podman('unshare', 'python3', '-I', '-c', reader, str(path), str(limit))
                 if result.returncode == 0:
                     return result.stdout.strip()
     except (OSError, UnicodeError):
@@ -501,7 +259,7 @@ def legacy_package(directory):
     """The game package of a baked-overlay profile, from internal/PACKAGE or
     baked/app_mount_dir; None if it cannot be told."""
     internal = directory / "internal"
-    if is_real_dir(internal):
+    if host.is_real_dir(internal):
         with contextlib.suppress(OSError):
             names = [entry.name for entry in os.scandir(internal) if lib.PACKAGE.fullmatch(entry.name)]
             if len(names) == 1:
@@ -524,14 +282,14 @@ def legacy_layout(baked):
     an earlier Lepton release created: its Android /data overlay as a real
     folder and at least one more of Lepton's own entries, each of the
     expected kind. Anything that does not fit means no evidence."""
-    if not is_real_dir(baked / "data_overlay"):
+    if not host.is_real_dir(baked / "data_overlay"):
         return False
     found = 0
     for name in LEGACY_DIRS + LEGACY_FILES:
         path = baked / name
         if not os.path.lexists(path):
             continue
-        expected = is_real_dir(path) if name in LEGACY_DIRS else (path.is_file() and not path.is_symlink())
+        expected = host.is_real_dir(path) if name in LEGACY_DIRS else (path.is_file() and not path.is_symlink())
         if not expected:
             return False
         found += 1
@@ -566,10 +324,10 @@ def identify(directory):
     if proton:
         blockers.append("it also holds Proton files (" + ", ".join(proton) + "), which Lepton never deletes")
     for name in owned + ([TRASH] if trash else []):
-        if not is_real_dir(directory / name):
+        if not host.is_real_dir(directory / name):
             blockers.append(f"{name} is not a real folder (a file or symbolic link), which Lepton never follows")
     fingerprint = managed = evidence = metadata = None
-    if "baked" in owned and is_real_dir(directory / "baked"):
+    if "baked" in owned and host.is_real_dir(directory / "baked"):
         value = read_small(directory / "baked" / FINGERPRINT, 200)
         fingerprint = value if value and HEX64.fullmatch(value) else None
         if fingerprint is not None:
@@ -631,7 +389,7 @@ def receipt_index(env):
 def library_receipts(root, library, index, owners, stale):
     for directory in lib.app_entries(root):
         folder = directory / ".profiles"
-        if not is_real_dir(folder):
+        if not host.is_real_dir(folder):
             continue
         for receipt in sorted(folder.glob("*.json")):
             try:
@@ -645,7 +403,7 @@ def library_receipts(root, library, index, owners, stale):
             if os.path.lexists(path):
                 index.setdefault(str(path), []).append(str(receipt))
                 owners.setdefault(str(path), library)
-            elif is_real_dir(Path(profile).parent):
+            elif host.is_real_dir(Path(profile).parent):
                 stale.append((receipt, profile))
 
 
@@ -653,25 +411,25 @@ def candidates(env, index):
     """(folder, location, Steam library) of every place a profile may be."""
     for apps, available in env.libraries:
         compat = apps / "compatdata"
-        if available and is_real_dir(compat):
+        if available and host.is_real_dir(compat):
             with contextlib.suppress(OSError):
                 for child in sorted(compat.iterdir(), key=lambda path: path.name):
-                    if child.name.isdigit() and is_real_dir(child):
+                    if child.name.isdigit() and host.is_real_dir(child):
                         yield child, "steam", apps
     # leptron run's profiles: in each connected library's compatdata (the
     # default since v0.4.0-beta.1), and in the old default location. Each
     # entry is checked on its own; a library's compatdata folder itself is
     # never a profile, and a link there is not followed.
-    roots = [standalone_root()]
+    roots = [host.standalone_root()]
     for library in env.known:
         if library["available"] and library.get("path"):
             roots.append(Path(library["path"]) / lib.PROFILES)
     for root in roots:
-        if not is_real_dir(root):
+        if not host.is_real_dir(root):
             continue
         with contextlib.suppress(OSError):
             for child in sorted(root.iterdir()):
-                if is_real_dir(child):
+                if host.is_real_dir(child):
                     yield child, "standalone", None
     for path in index:
         yield Path(path), "other", None
@@ -727,7 +485,7 @@ def describe(directory, location, steam_library, env, index, owners):
                 name = lib.load_app(Path(library["path"]), package)[1]["name"]
     elif shortcuts:
         apk_exists = any(item["target_exists"] for item in shortcuts)
-    size, complete = disk_usage(path) if env.sizes else (None, False)
+    size, complete = host.disk_usage(path) if env.sizes else (None, False)
     in_use, reasons = env.in_use(path)
     mounted_only = in_use == "yes" and all(reason.endswith(" is mounted") for reason in reasons)
     profile = {
@@ -886,7 +644,7 @@ class Plan:
 
     def delete(self, path, base, label, size=True):
         path = Path(path)
-        bytes_, _ = disk_usage(path) if size else (0, True)
+        bytes_, _ = host.disk_usage(path) if size else (0, True)
         self.actions.append({"type": "delete", "path": str(path), "base": str(base), "label": label,
                              "bytes": bytes_})
 
@@ -977,11 +735,11 @@ def profile_actions(plan, profile, env, mode, allow_shared=False, force=False):
         if profile["location"] == "standalone":
             # Only the cache folder's location is resolved, never the app's
             # entry in it: a link there leads to something not Lepton's.
-            root = Path(os.path.realpath(standalone_shaders()))
+            root = Path(os.path.realpath(host.standalone_shaders()))
             shaders = root / path.name
             if profile.get("shader_cache_shared"):
                 plan.keep(shaders, "shader cache, shared with another leptron run profile of the same app")
-            elif is_real_dir(shaders):
+            elif host.is_real_dir(shaders):
                 plan.delete(shaders, root, "shader cache")
             elif os.path.lexists(shaders):
                 plan.keep(shaders, "not a real folder (a symbolic link is never followed)")
@@ -1001,7 +759,7 @@ def reset_actions(plan, path, owned, keep=(), sizes=True):
     accounts, settings) goes; the profile's shared storage outside Android/
     and the runtime fingerprint stay. KEEP names owned entries to leave."""
     baked = path / "baked"
-    if is_real_dir(baked):
+    if host.is_real_dir(baked):
         for entry in sorted(baked.iterdir()):
             if entry.name not in (FINGERPRINT, PROFILE_JSON):
                 plan.delete(entry, path, "Android data, installed app and accounts", sizes)
@@ -1011,9 +769,9 @@ def reset_actions(plan, path, owned, keep=(), sizes=True):
     # Shared storage: external/, or media0/ in profiles made before it was
     # renamed. Only Android's own folder in it is app data.
     for name in ("external", "media0"):
-        if is_real_dir(path / name / "Android"):
+        if host.is_real_dir(path / name / "Android"):
             plan.delete(path / name / "Android", path, "app files and saves on Android's shared storage", sizes)
-        if is_real_dir(path / name):
+        if host.is_real_dir(path / name):
             plan.keep(path / name, "files in the profile's shared storage (Documents, Download, ...)")
     plan.keep(baked / FINGERPRINT, "kept so the folder is still recognised; the next launch starts afresh")
     if os.path.lexists(baked / PROFILE_JSON):
@@ -1198,7 +956,7 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
         for entry in sorted(Path(root).iterdir()):
             if entry.name == TRASH or ROOT_TEMPORARY.fullmatch(entry.name):
                 plan.delete(entry, root, "leftovers of an interrupted library operation")
-            elif entry.name == lib.PROFILES and is_real_dir(entry):
+            elif entry.name == lib.PROFILES and host.is_real_dir(entry):
                 # leptron run's profiles, each removed above when it belongs to
                 # this library; never deleted as a whole.
                 if mode == "remove":
@@ -1223,47 +981,19 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
 
 # Carrying out a plan ------------------------------------------------------
 
-def remove_tree(path):
-    """Delete PATH and everything under it, never following symbolic links
-    or leaving its filesystem. Android's files belong to the user's
-    subordinate IDs, and some folders are mode 000; Podman's namespace can
-    delete them without sudo."""
-    if not os.path.lexists(path):
-        return
-    if podman_available():
-        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-            run_podman("unshare", "rm", "-rf", "--one-file-system", "--", str(path), timeout=1800)
-    if not os.path.lexists(path):
-        return
-
-    def writable(directory):
-        with contextlib.suppress(OSError):
-            os.chmod(directory, stat.S_IMODE(os.lstat(directory).st_mode) | 0o700)
-        with contextlib.suppress(OSError):
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    if entry.is_dir(follow_symlinks=False):
-                        writable(entry.path)
-
-    if is_real_dir(path):
-        writable(path)
-        shutil.rmtree(path)
-    else:
-        os.unlink(path)
-
 
 def check_path(path, base):
     """PATH lies in BASE through real folders only, and nothing is mounted
     at or below it."""
     path, base = Path(path), Path(base)
-    if os.path.realpath(path.parent) != str(path.parent) or not inside(path, base):
-        raise Refused(f"{path} is no longer where it was (a folder was replaced by a link); stopped")
-    points, ok = mount_points()
+    if os.path.realpath(path.parent) != str(path.parent) or not host.inside(path, base):
+        raise host.Refused(f"{path} is no longer where it was (a folder was replaced by a link); stopped")
+    points, ok = host.mount_points()
     if not ok:
-        raise Refused("The mount table cannot be read; stopped before deleting anything more")
-    mounted = sorted(point for point in points if inside(point, path))
+        raise host.Refused("The mount table cannot be read; stopped before deleting anything more")
+    mounted = sorted(point for point in points if host.inside(point, path))
     if mounted:
-        raise Refused(f"{mounted[0]} is mounted inside {path}; stopped. Quit the game, then try again.")
+        raise host.Refused(f"{mounted[0]} is mounted inside {path}; stopped. Quit the game, then try again.")
 
 
 def stage(action):
@@ -1272,14 +1002,14 @@ def stage(action):
     path, base = Path(action["path"]), Path(action["base"])
     trash = base / TRASH
     if not os.path.lexists(path):
-        return trash if is_real_dir(trash) else None
+        return trash if host.is_real_dir(trash) else None
     check_path(path, base)
     if path == trash:
         return trash
     if not os.path.lexists(trash):
         os.mkdir(trash, 0o700)
-    if not is_real_dir(trash):
-        raise Refused(f"{trash} is not a folder; stopped")
+    if not host.is_real_dir(trash):
+        raise host.Refused(f"{trash} is not a folder; stopped")
     move(path, trash / f"{uuid.uuid4().hex}-{path.name}")
     lib.sync_dir(path.parent)
     return trash
@@ -1294,20 +1024,20 @@ def move(source, target):
         os.rename(source, target)
         return
     except PermissionError:
-        if not podman_available():
+        if not host.podman_available():
             raise
-    result = run_podman("unshare", "python3", "-I", "-c", "import os, sys; os.rename(sys.argv[1], sys.argv[2])",
+    result = host.run_podman("unshare", "python3", "-I", "-c", "import os, sys; os.rename(sys.argv[1], sys.argv[2])",
                         str(source), str(target), timeout=60)
     if result.returncode or os.path.lexists(source):
-        raise Refused(f"Cannot move {source} out of the way ({result.stderr.strip() or 'permission denied'}); "
+        raise host.Refused(f"Cannot move {source} out of the way ({result.stderr.strip() or 'permission denied'}); "
                       "stopped")
 
 
 def empty_trash(trash):
     check_path(trash, trash.parent)
-    remove_tree(trash)
+    host.remove_tree(trash)
     if os.path.lexists(trash):
-        raise Refused(f"Could not delete everything in {trash}; run the same command again to finish")
+        raise host.Refused(f"Could not delete everything in {trash}; run the same command again to finish")
 
 
 def perform(action, messages):
@@ -1329,22 +1059,22 @@ def perform(action, messages):
         messages.append("Retained app data: " + action["path"])
     elif kind == "rmdir":
         path = Path(action["path"])
-        if is_real_dir(path):
+        if host.is_real_dir(path):
             try:
                 path.rmdir()
                 messages.append(f"Removed the empty folder {path}")
             except OSError:
                 messages.append(f"Kept {path}: other files are in it")
     elif kind == "container":
-        result = run_podman("container", "inspect", "-f", "{{.State.Running}} "
+        result = host.run_podman("container", "inspect", "-f", "{{.State.Running}} "
                             "{{ index .Config.Labels \"STEAM_COMPAT_DATA_PATH\" }}", action["name"])
         running, _, data = result.stdout.strip().partition(" ")
         if result.returncode == 0:
             if running != "false" or os.path.realpath(data) != action["path"]:
-                raise Refused(f"Container {action['name']} changed; stopped")
-            removal = run_podman("rm", action["name"])
+                raise host.Refused(f"Container {action['name']} changed; stopped")
+            removal = host.run_podman("rm", action["name"])
             if removal.returncode:
-                raise Refused(f"Cannot remove the stopped container {action['name']}: {removal.stderr.strip()}")
+                raise host.Refused(f"Cannot remove the stopped container {action['name']}: {removal.stderr.strip()}")
             messages.append(f"Removed the stopped container {action['name']}")
     elif kind == "receipt":
         path = Path(action["path"])
@@ -1395,15 +1125,15 @@ def execute(make_plan, expected=None, library_root=None, libraries=()):
     """Make the plan again from the disk, check that it is the one confirmed
     (EXPECTED digest), then carry it out. LIBRARY_ROOT, when given, is locked
     exclusively for the whole operation, so no managed game can start."""
-    with launcher_lock(), (lib.lock(library_root, True) if library_root else contextlib.nullcontext()):
+    with host.launcher_lock(), (lib.lock(library_root, True) if library_root else contextlib.nullcontext()):
         plan = make_plan(Environment(tools=False, extra_libraries=libraries))
         if expected and plan.digest != expected:
-            raise Refused("What would be deleted has changed since it was shown. Review it again; nothing was "
+            raise host.Refused("What would be deleted has changed since it was shown. Review it again; nothing was "
                           "changed.")
         if plan.refusals:
-            raise Refused("\n".join(plan.refusals) + "\nNothing was changed.")
+            raise host.Refused("\n".join(plan.refusals) + "\nNothing was changed.")
         if plan.requires_steam_closed and steam_files.steam_running():
-            raise Refused("Exit Steam first: Steam rewrites its shortcuts when it exits. Nothing was changed.")
+            raise host.Refused("Exit Steam first: Steam rewrites its shortcuts when it exits. Nothing was changed.")
         return plan, carry_out(plan)
 
 
@@ -1418,11 +1148,11 @@ def carry_out(plan, lock_profiles=True):
             import lepton_runtime
             bases = dict.fromkeys(item["base"] for item in plan.actions if item["type"] == "delete")
             for base in bases:
-                if is_real_dir(Path(base) / "baked"):
+                if host.is_real_dir(Path(base) / "baked"):
                     try:
                         stack.enter_context(lepton_runtime.profile_lock(base))
                     except lepton_runtime.RuntimeError_ as exc:
-                        raise Refused(str(exc)) from None
+                        raise host.Refused(str(exc)) from None
         return _carry_out(plan)
 
 
@@ -1438,14 +1168,14 @@ def _carry_out(plan):
     # containers are gone, which can release their leftover mounts.
     deletions = [item for item in actions if item["type"] == "delete"]
     if deletions:
-        points, ok = mount_points()
+        points, ok = host.mount_points()
         if not ok:
-            raise Refused("The mount table cannot be read; nothing was deleted")
+            raise host.Refused("The mount table cannot be read; nothing was deleted")
         for base in dict.fromkeys(item["base"] for item in deletions):
             # A folder may itself be a mount point (a library at a card's top).
-            mounted = sorted(point for point in points if inside(point, base) and point != base)
+            mounted = sorted(point for point in points if host.inside(point, base) and point != base)
             if mounted:
-                raise Refused(f"{mounted[0]} is mounted inside {base}; nothing in it was deleted. Quit the game; "
+                raise host.Refused(f"{mounted[0]} is mounted inside {base}; nothing in it was deleted. Quit the game; "
                               "if none is running, restart the Steam Deck, then try again.")
     trashes = []
     for action in sorted(deletions, key=staging_order):
@@ -1473,32 +1203,32 @@ def launch_reset(directory, keep=("lepton-apkm",)):
     environment, so processes are not checked; containers and mounts are.
     KEEP: the unpacked APK cache, which this launch is already using."""
     if os.environ.get("LEPTON_RESET_APP_DATA") != "true":
-        raise Refused("A profile is reset only when LEPTON_RESET_APP_DATA=true is set; nothing was changed")
+        raise host.Refused("A profile is reset only when LEPTON_RESET_APP_DATA=true is set; nothing was changed")
     path = Path(directory)
-    if not path.is_absolute() or os.path.realpath(path) != str(path) or not is_real_dir(path):
-        raise Refused(f"{path} is not a real, absolute folder; nothing was changed")
+    if not path.is_absolute() or os.path.realpath(path) != str(path) or not host.is_real_dir(path):
+        raise host.Refused(f"{path} is not a real, absolute folder; nothing was changed")
     if str(path) in ("/", os.path.realpath(Path.home())):
-        raise Refused(f"{path} cannot be a profile; nothing was changed")
+        raise host.Refused(f"{path} cannot be a profile; nothing was changed")
     found = identify(path)
     if found is None:
         return []  # nothing of Lepton's here yet: the launch starts afresh anyway
     for problem in found["blockers"]:
         # A missing or other runtime fingerprint and a damaged receipt are
         # what a reset is for. Links, Proton files and unreadable folders are not.
-        raise Refused(f"{path}: {problem}. Lepton will not delete anything in it; check it by hand. "
+        raise host.Refused(f"{path}: {problem}. Lepton will not delete anything in it; check it by hand. "
                       "Nothing was changed.")
-    containers, ok = lepton_containers()
+    containers, ok = host.lepton_containers()
     if not ok:
-        raise Refused("Podman did not answer, so Lepton cannot tell whether this profile is in use. "
+        raise host.Refused("Podman did not answer, so Lepton cannot tell whether this profile is in use. "
                       "Nothing was changed.")
     using = [item for item in containers if item["data"] and os.path.realpath(item["data"]) == str(path)]
     running = [item["name"] for item in using if item["running"]]
     if running:
-        raise Refused(f"Its Android container {running[0]} is running. Quit the game first; nothing was changed.")
-    points, ok = mount_points()
-    mounted = sorted(point for point in points if inside(point, path))
+        raise host.Refused(f"Its Android container {running[0]} is running. Quit the game first; nothing was changed.")
+    points, ok = host.mount_points()
+    mounted = sorted(point for point in points if host.inside(point, path))
     if not ok or mounted:
-        raise Refused((f"{mounted[0]} is mounted" if mounted else "The mount table cannot be read") +
+        raise host.Refused((f"{mounted[0]} is mounted" if mounted else "The mount table cannot be read") +
                       "; nothing was changed. Quit the game, then try again.")
     plan = Plan("launch reset", str(path))
     for item in using:

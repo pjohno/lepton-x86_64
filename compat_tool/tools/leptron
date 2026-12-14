@@ -38,6 +38,7 @@ import zipfile
 
 sys.dont_write_bytecode = True  # completion and read-only commands never create import caches
 import android_library as lib
+import lepton_host as host
 
 DEFAULT_LIBRARY = Path.home() / "Android_Library"
 
@@ -338,12 +339,12 @@ def location_report(found, sizes=False):
         # The library's own folders only: a library at the top of a drive
         # shares it with other files, which are not the library's.
         import android_profiles as profiles
-        report["apps_size"] = sum(profiles.disk_usage(directory)[0] for directory in lib.app_entries(root))
-        report["storage_size"] = profiles.disk_usage(root / lib.STORAGE)[0]
+        report["apps_size"] = sum(host.disk_usage(directory)[0] for directory in lib.app_entries(root))
+        report["storage_size"] = host.disk_usage(root / lib.STORAGE)[0]
         # leptron run's profiles in the library (0 when there are none yet);
         # Steam profiles live in Steam's compatdata and are not counted here.
         compat = root / lib.PROFILES
-        report["profiles_size"] = profiles.disk_usage(compat)[0] if profiles.is_real_dir(compat) else 0
+        report["profiles_size"] = host.disk_usage(compat)[0] if host.is_real_dir(compat) else 0
     return report
 
 
@@ -510,7 +511,7 @@ def apps_report(root):
         entry = {"package": directory.name, "name": directory.name, "error": None, "apk": None,
                  "version_name": None, "version_code": None, "format": None, "candidate": None,
                  "steam_shortcuts": [], "profiles": 0, "installed_profiles": 0,
-                 "size": profiles.disk_usage(directory)[0]}
+                 "size": host.disk_usage(directory)[0]}
         try:
             _, config, apk = lib.load_app(root, directory.name)
             candidate = lib.load_candidate(directory, config)
@@ -850,7 +851,7 @@ def backup_command(args):
 
 def lepton_profiles_size(path):
     import android_profiles as profiles
-    return profiles.human(profiles.disk_usage(path)[0])
+    return profiles.human(host.disk_usage(path)[0])
 
 
 def import_command(args):
@@ -1061,7 +1062,7 @@ def menu_command(args):
     root,settings=configured
     if args.command=='add-to-menu':
         lib.check_available(root,settings)
-        with profiles.launcher_lock():print(menu.add(root,args.package,args.tool_id,args.dry_run))
+        with host.launcher_lock():print(menu.add(root,args.package,args.tool_id,args.dry_run))
         return 0
     def plan(env):
         result=profiles.Plan('remove-from-menu',args.package)

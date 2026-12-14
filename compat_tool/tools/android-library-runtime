@@ -21,6 +21,7 @@ import time
 import zipfile
 
 import android_library as lib
+import lepton_host as host
 
 CHUNK = 1 << 20
 PODMAN_SETTINGS = {"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
@@ -564,7 +565,7 @@ def main():
         import android_profiles
         try:
             messages = android_profiles.launch_reset(args.profile)
-        except android_profiles.Refused as exc:
+        except host.Refused as exc:
             raise ValueError(str(exc)) from None
         for message in messages:
             print(message, file=sys.stderr)

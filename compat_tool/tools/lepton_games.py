@@ -5,6 +5,7 @@ import android_library as lib
 import android_profiles as profiles
 import lepton_menu as menu
 import lepton_steam
+import lepton_host as host
 
 def inventory(root):
     env=profiles.Environment();found,_=profiles.discover(env)
@@ -33,7 +34,7 @@ def inventory(root):
         try:in_menu=bool(entry and menu.owned(entry));menu_error=None
         except (OSError,ValueError) as exc:in_menu=None;menu_error=str(exc)
         if menu_error:env.warnings.append(directory.name + ': ' + menu_error)
-        size,complete=profiles.disk_usage(directory)
+        size,complete=host.disk_usage(directory)
         sizes=[p for p in mine if p['size'] is not None]
         total=size+sum(p['size'] for p in sizes)
         apps.append(dict(package=directory.name,name=config['name'],version=config.get('version_name') or str(config.get('version_code')),

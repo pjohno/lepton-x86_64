@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import lepton_steam as steam
+import lepton_host as host
 
 
 def registrations(manager):
@@ -114,7 +115,7 @@ def change_shortcut(appid, tool_id, userdata, dry_run=False, yes=False, remove=F
     if not yes:
         if not os.isatty(0) or input('Apply this shortcut change? [y/N] ').lower() not in ('y', 'yes'):
             raise ValueError('Cancelled; nothing was changed (noninteractive: use --yes)')
-    with profiles.launcher_lock():
+    with host.launcher_lock():
         if steam.steam_running():
             raise ValueError('Exit Steam first; nothing was changed')
         if vdf.read_bytes() != original_vdf or config.read_bytes() != original_config:

@@ -50,6 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lepton_bundle_lib as bundle  # noqa: E402
+import lepton_host as host  # noqa: E402
 
 PROFILE_SCHEMA = 1
 IDENTITY_SCHEMA = 1
@@ -1318,9 +1319,8 @@ def profile_lock(profile, wait=0.0):
 
 
 def containers_using(profile, own_name=None):
-    """Names of Lepton containers whose profile is PROFILE (android_profiles)."""
-    import android_profiles
-    containers, ok = android_profiles.lepton_containers()
+    """Names of Lepton containers whose profile is PROFILE."""
+    containers, ok = host.lepton_containers()
     if not ok:
         raise RuntimeError_("Podman did not answer, so Lepton cannot tell whether this profile is in use")
     real = os.path.realpath(profile)

@@ -18,6 +18,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'compat_tool/tools'))
 import android_profiles as profiles
+import lepton_host as host
 import lepton_stale_resources as containers
 
 
@@ -53,7 +54,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(profiles.run_bounded([sys.executable, '-c', code], 2).stdout, 'True True False\n')
 
     def test_management_timeout_is_actionable_without_wrapper_dump(self):
-        with patch.object(profiles, 'run_podman', side_effect=subprocess.TimeoutExpired(['bash', '-c', 'secret wrapper'], 8)):
+        with patch.object(host, 'run_podman', side_effect=subprocess.TimeoutExpired(['bash', '-c', 'secret wrapper'], 8)):
             with self.assertRaisesRegex(ValueError, 'Podman did not respond.*profile') as error:
                 containers.inventory()
             self.assertNotIn('secret wrapper', str(error.exception))
@@ -65,7 +66,7 @@ class ShutdownTests(unittest.TestCase):
     def setUp(self):
         self.stack = contextlib.ExitStack(); self.addCleanup(self.stack.close)
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        self.stack.enter_context(patch.object(profiles, 'launcher_lock', return_value=contextlib.nullcontext()))
+        self.stack.enter_context(patch.object(host, 'launcher_lock', return_value=contextlib.nullcontext()))
         self.stack.enter_context(patch.object(containers.time, 'sleep'))
 
     def test_disappears_during_home(self):
@@ -83,7 +84,7 @@ class ShutdownTests(unittest.TestCase):
             containers.inspect_owned(self.row, missing_ok=True)
 
     def test_failed_exec_timeout_does_not_start_conflicting_stop_or_cleanup(self):
-        with patch.object(containers, 'stopped', return_value=False), patch.object(profiles, 'run_podman', side_effect=subprocess.TimeoutExpired('podman', 5)) as run:
+        with patch.object(containers, 'stopped', return_value=False), patch.object(host, 'run_podman', side_effect=subprocess.TimeoutExpired('podman', 5)) as run:
             with self.assertRaisesRegex(ValueError, 'state is unknown'):
                 containers.request_stop(self.row)
             self.assertEqual(run.call_count, 1)
@@ -106,7 +107,7 @@ class ShutdownTests(unittest.TestCase):
                 active[0]=False
         def save_wait(seconds):
             self.assertFalse(active[0], 'owner must be able to acquire the launcher lock during save wait')
-        with patch.object(profiles,'launcher_lock',side_effect=lock), patch.object(containers.time,'sleep',side_effect=save_wait), patch.object(containers,'stopped',side_effect=[False,False,True]), patch.object(containers,'podman',return_value=subprocess.CompletedProcess([],0,'','')):
+        with patch.object(host, 'launcher_lock',side_effect=lock), patch.object(containers.time,'sleep',side_effect=save_wait), patch.object(containers,'stopped',side_effect=[False,False,True]), patch.object(containers,'podman',return_value=subprocess.CompletedProcess([],0,'','')):
             containers.request_stop(self.row)
 
     def test_unknown_state_retains_container(self):

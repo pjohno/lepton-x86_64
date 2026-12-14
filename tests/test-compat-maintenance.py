@@ -20,6 +20,7 @@ TOOLS = REPO / 'compat_tool/tools'
 sys.path.insert(0, str(TOOLS))
 import lepton_steam as steam
 import android_profiles as profiles
+import lepton_host as host
 import lepton_tool_health as health
 import lepton_stale_resources as resources
 
@@ -275,8 +276,8 @@ class PermissionTests(unittest.TestCase):
     def test_subuid_metadata_uses_unshare_no_chmod(self):
         path = Path('/fixture/baked/lepton-runtime-fingerprint')
         with patch.object(Path, 'lstat', side_effect=PermissionError), \
-             patch.object(profiles, 'podman_available', return_value=True), \
-             patch.object(profiles, 'run_podman', return_value=types.SimpleNamespace(returncode=0, stdout='ab' * 32)) as run:
+             patch.object(host, 'podman_available', return_value=True), \
+             patch.object(host, 'run_podman', return_value=types.SimpleNamespace(returncode=0, stdout='ab' * 32)) as run:
             self.assertEqual(profiles.read_small(path), 'ab' * 32)
         arguments = run.call_args.args
         self.assertEqual(arguments[:4], ('unshare', 'python3', '-I', '-c'))
@@ -305,10 +306,10 @@ class ContainerTests(unittest.TestCase):
             calls.append(args)
             value = rows if args[0] == 'ps' else [dict(Id='a', Config=dict(Labels=rows[0]['Labels']), State=dict(Running=False))]
             return types.SimpleNamespace(returncode=0, stdout=json.dumps(value), stderr='')
-        with patch.object(profiles, 'podman_available', return_value=True), \
-             patch.object(profiles, 'run_podman', side_effect=run), \
-             patch.object(profiles, 'mount_points', return_value=(set(), True)), \
-             patch.object(profiles, 'launcher_lock', contextlib.nullcontext), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(host, 'podman_available', return_value=True), \
+             patch.object(host, 'run_podman', side_effect=run), \
+             patch.object(host, 'mount_points', return_value=(set(), True)), \
+             patch.object(host, 'launcher_lock', contextlib.nullcontext), contextlib.redirect_stdout(io.StringIO()):
             resources.clean(dry_run=True)
             self.assertFalse(any(c[0] == 'rm' for c in calls))
             resources.clean(yes=True)
@@ -320,9 +321,9 @@ class ContainerTests(unittest.TestCase):
         for running, mounts in ((True, set()), (False, {'/profile/baked'})):
             inspect = [dict(Id='a', Config=dict(Labels={'lepton': 'true', 'STEAM_COMPAT_DATA_PATH': '/profile'}), State=dict(Running=running))]
             with patch.object(resources, 'inventory', return_value=[row]), \
-                 patch.object(profiles, 'run_podman', return_value=types.SimpleNamespace(returncode=0, stdout=json.dumps(inspect))) as run, \
-                 patch.object(profiles, 'mount_points', return_value=(mounts, True)), \
-                 patch.object(profiles, 'launcher_lock', contextlib.nullcontext), contextlib.redirect_stdout(io.StringIO()):
+                 patch.object(host, 'run_podman', return_value=types.SimpleNamespace(returncode=0, stdout=json.dumps(inspect))) as run, \
+                 patch.object(host, 'mount_points', return_value=(mounts, True)), \
+                 patch.object(host, 'launcher_lock', contextlib.nullcontext), contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(ValueError):
                     resources.clean(yes=True)
                 self.assertFalse(any(call.args[0] == 'rm' for call in run.call_args_list))

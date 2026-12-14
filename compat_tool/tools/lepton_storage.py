@@ -35,6 +35,7 @@ import android_profiles as profiles
 import lepton_import
 import lepton_migrate as migrate
 import lepton_runtime as runtime
+import lepton_host as host
 
 REPLACED = re.compile(r"^\.(?P<package>.+)\.replaced-[0-9a-f]{8}$")
 PARTIAL_BACKUP = re.compile(r"^\.(?P<name>.+)\.partial$")
@@ -43,7 +44,7 @@ BASE_COPY_AGE = 3600  # seconds: a base copy older than this is no longer being 
 
 
 def size_of(path):
-    size, complete = profiles.disk_usage(path)
+    size, complete = host.disk_usage(path)
     return size, complete
 
 

@@ -45,6 +45,7 @@ import android_library as lib
 import android_profiles as profiles
 import lepton_import
 import lepton_runtime as runtime
+import lepton_host as host
 
 SPACE_MARGIN = 1.1
 SPACE_RESERVE = 64 << 20
@@ -340,10 +341,10 @@ def plan(root, package, runtime_key):
     busy = runtime.containers_using(profile)
     if busy:
         reasons.append(f"it is running ({', '.join(busy)}); stop the game first")
-    size, _ = profiles.disk_usage(profile)
+    size, _ = host.disk_usage(profile)
     needed = int(size * SPACE_MARGIN) + SPACE_RESERVE
     if base_source:
-        needed += profiles.disk_usage(Path(base_source) / "compat_tool/sysbake")[0]
+        needed += host.disk_usage(Path(base_source) / "compat_tool/sysbake")[0]
     free = shutil.disk_usage(root).free
     if free < needed:
         reasons.append(f"not enough free space in the library for the backup: {needed / 1e6:.0f} MB needed, "

@@ -13,6 +13,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lepton_runtime as runtime  # noqa: E402
+import lepton_host as host
 
 LAUNCH_VERBS = ("waitforexitandrun", "run")
 
@@ -114,7 +115,7 @@ def choose_profile(steam_profile, package, root):
 def standalone_profile(root, package):
     """Resolve old CLI data through the same explicit-import decisions as Steam."""
     import android_profiles as profiles
-    old = profiles.standalone_root() / package
+    old = host.standalone_root() / package
     receipt = read_json(old / 'baked' / profiles.RECEIPT) or {}
     library = receipt.get('library') or {}
     import android_library as lib
@@ -192,7 +193,7 @@ def prepare(argv, compat_tool, environ):
     import android_library as lib
     import android_profiles as profiles
     import lepton_standalone as standalone
-    with profiles.launcher_lock(), lib.lock(root, False), lib.lock(root / package, True):
+    with host.launcher_lock(), lib.lock(root, False), lib.lock(root / package, True):
         _, config, apk = lib.load_app(root, package, verify=True)
         if Path(os.path.abspath(target)) != apk or apk.resolve() != apk:
             raise Refused(f'Expected the authoritative Library APK at {apk}. Nothing was changed.')

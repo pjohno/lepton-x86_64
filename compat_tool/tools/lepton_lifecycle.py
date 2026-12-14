@@ -21,6 +21,7 @@ import uuid
 import android_library as lib
 import android_profiles as profiles
 import lepton_stale_resources as containers
+import lepton_host as host
 
 
 def process_start(pid):
@@ -112,7 +113,7 @@ def cleanup_prefix(record):
     if (not re.fullmatch(r'/tmp/lepton-context\.[A-Za-z0-9]+', str(path)) or
             not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or
             [info.st_dev, info.st_ino] != prefix['identity'] or
-            profiles.inside(record['data'], path) or profiles.inside(path, record['data'])):
+            host.inside(record['data'], path) or host.inside(path, record['data'])):
         raise ValueError('Temporary prefix identity changed; retained')
     # Use both mount namespaces and reject any surviving container using it.
     response = containers.podman('ps', '-a', '--filter', 'label=PREFIX=' + str(path), '--format', 'json')
@@ -121,9 +122,9 @@ def cleanup_prefix(record):
     response = containers.podman('unshare', 'cat', '/proc/self/mountinfo', timeout=5)
     if response.returncode:
         raise ValueError('Cannot verify temporary prefix mounts; retained')
-    points = profiles.parse_mountinfo(response.stdout)
-    points |= profiles.parse_mountinfo(Path('/proc/self/mountinfo').read_text())
-    if any(profiles.inside(point, path) for point in points):
+    points = host.parse_mountinfo(response.stdout)
+    points |= host.parse_mountinfo(Path('/proc/self/mountinfo').read_text())
+    if any(host.inside(point, path) for point in points):
         raise ValueError('Temporary prefix is still mounted; retained')
     response = containers.podman('unshare', 'rm', '-rf', '--one-file-system', '--', str(path))
     if response.returncode:
@@ -134,15 +135,15 @@ def finish(record):
     row = lookup(record)
     if row:
         key = 'lepton-stop-' + hashlib.sha256(row['id'].encode()).hexdigest() + '.lock'
-        with profiles.launcher_lock(wait=1, filename=key):
+        with host.launcher_lock(wait=1, filename=key):
             containers.request_stop(row)
-            with profiles.launcher_lock(wait=1):
+            with host.launcher_lock(wait=1):
                 if not record['keep_container']:
                     containers.remove_stopped(row)
                 elif not containers.stopped(row):
                     raise ValueError('Android has not stopped; container retained')
     if not record['keep_container']:
-        with profiles.launcher_lock(wait=1):
+        with host.launcher_lock(wait=1):
             # Recheck the name: never clean a prefix after an ambiguous lookup.
             if lookup(record) is not None:
                 raise ValueError('Owned container still exists; prefix retained')
@@ -211,12 +212,12 @@ def arm(args):
                '--property=StandardOutput=append:' + str(path) + '.log', '--property=StandardError=inherit']
     # Explicit environment: same rootless Podman settings, no Steam/preload state
     # and no inherited lock descriptors or terminal streams.
-    keys = set(profiles.PODMAN_SETTINGS) | {'LEPTON_PODMAN', 'LEPTON_STOP_SAVE_WAIT', 'LEPTON_STOP_SHUTDOWN_WAIT'}
+    keys = set(host.PODMAN_SETTINGS) | {'LEPTON_PODMAN', 'LEPTON_STOP_SAVE_WAIT', 'LEPTON_STOP_SHUTDOWN_WAIT'}
     for key, value in os.environ.items():
         if key in keys or key.startswith(('CONTAINERS_', 'CONTAINER_', 'PODMAN_')):
             command.append('--setenv=' + key + '=' + value)
     command += [sys.executable, '-E', str(Path(__file__).resolve()), 'watch', str(path)]
-    result = profiles.run_bounded(command, timeout=4, env=manager_environment())
+    result = host.run_bounded(command, timeout=4, env=manager_environment())
     if result.returncode:
         raise ValueError('Cannot start independent shutdown guardian: ' + result.stderr.strip())
     deadline = time.monotonic() + 4

@@ -5,6 +5,7 @@ from pathlib import Path
 import android_library as lib
 import android_profiles as profiles
 import lepton_steam
+import lepton_host as host
 
 
 def resolve_id(tool_id):
@@ -99,7 +100,7 @@ def report(root, package, config):
             entry = resolve_id(selected)
             fingerprint = profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')
             result.update(available=True, runtime_fingerprint=fingerprint)
-            locations = [root / lib.PROFILES / package, profiles.standalone_root() / package]
+            locations = [root / lib.PROFILES / package, host.standalone_root() / package]
             locations += [Path(r['profile']) for r in lib.profile_receipts(root / package)
                           if r.get('kind') == 'standalone' and isinstance(r.get('profile'), str)]
             for path in locations:

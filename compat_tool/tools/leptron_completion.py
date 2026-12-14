@@ -9,6 +9,7 @@ import signal
 import shlex
 import sys
 import android_library as lib
+import lepton_host as host
 
 
 def packages(command):
@@ -51,7 +52,7 @@ def profile_ids(package=None):
     import lepton_steam
     paths=[];seen=set()
     def add(path,location,apps=None):
-        if str(path) in seen or not profiles.is_real_dir(path):return
+        if str(path) in seen or not host.is_real_dir(path):return
         found=profiles.identify(path)
         if not found or (package and (found.get('managed') or {}).get('package')!=package):return
         seen.add(str(path))
@@ -61,19 +62,19 @@ def profile_ids(package=None):
     if steam:
         for apps,available in lepton_steam.library_folders(steam):
             parent=apps/'compatdata'
-            if available and profiles.is_real_dir(parent):
+            if available and host.is_real_dir(parent):
                 for path in parent.iterdir():
                     if path.name.isdigit():add(path,'steam',apps)
     libraries=lib.known_libraries()
     configured=lib.configured()
     if configured:libraries[configured[1]['id']]=str(configured[0])
-    roots=[profiles.standalone_root()];connected=[]
+    roots=[host.standalone_root()];connected=[]
     for identity,location in libraries.items():
         root=Path(location)
         if lib.marker_id(root)==identity:
             roots.append(root/lib.PROFILES);connected.append(root)
     for parent in roots:
-        if profiles.is_real_dir(parent):
+        if host.is_real_dir(parent):
             for path in parent.iterdir():add(path,'standalone')
     for root in connected:
         for directory in lib.app_entries(root):

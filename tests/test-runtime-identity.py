@@ -16,6 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "compat_tool/tools"))
 import android_profiles as profiles  # noqa: E402
+import lepton_host as host  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
 HELPER = ROOT / "compat_tool/tools/lepton_runtime.py"
@@ -366,14 +367,14 @@ except r.Busy: print('busy')"""], capture_output=True, text=True, check=True)
     def test_another_entry_points_container_counts_as_busy(self):
         profile = self.profile()
         containers = [dict(name="lepton-steamlaunch-1", data=str(profile), running=True)]
-        with mock.patch.object(profiles, "lepton_containers", return_value=(containers, True)):
+        with mock.patch.object(host, "lepton_containers", return_value=(containers, True)):
             self.assertEqual(runtime.containers_using(profile, "lepton-steamlaunch-2"), ["lepton-steamlaunch-1"])
             self.assertEqual(runtime.containers_using(profile, "lepton-steamlaunch-1"), [])
             with tempfile.TemporaryFile("w+") as out:
                 self.assertEqual(runtime.hold_lock(profile, os.getpid(), "lepton-steamlaunch-2", out=out), 3)
                 out.seek(0)
                 self.assertIn("lepton-steamlaunch-1", out.read())
-        with mock.patch.object(profiles, "lepton_containers", return_value=([], False)):
+        with mock.patch.object(host, "lepton_containers", return_value=([], False)):
             with tempfile.TemporaryFile("w+") as out:
                 self.assertEqual(runtime.hold_lock(profile, os.getpid(), out=out, wait=0), 3)
 
@@ -410,7 +411,7 @@ class ProfileManagementTests(RuntimeCase):
         plan = profiles.Plan("reset", str(profile))
         plan.delete(profile / "baked/data_overlay", profile, "Android data", False)
         with runtime.profile_lock(profile):
-            with mock.patch.object(profiles, "mount_points", return_value=([], True)):
+            with mock.patch.object(host, "mount_points", return_value=([], True)):
                 with self.assertRaises(profiles.Refused):
                     profiles.carry_out(plan)
         self.assertTrue((profile / "baked/data_overlay/save").exists())

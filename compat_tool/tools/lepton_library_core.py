@@ -1,0 +1,435 @@
+# SPDX-License-Identifier: MIT
+"""The Android Library format: the one implementation the runtime relies on.
+
+Library layout (compat_tool/android-library.md describes the design):
+
+  ROOT/.lepton-library.json       identity marker
+  ROOT/PACKAGE/
+      PACKAGE.apk | PACKAGE.apkm  active APK: the stable Steam shortcut target
+      config.json                 active metadata and per-app settings
+      obb/                        versioned OBB files, mounted read-only
+      .candidate/                 staged update Android has not yet accepted
+      .previous/                  APK replaced by the most recent promotion
+      .update/                    journal of an unfinished file replacement
+      .profiles/                  one receipt per Android profile
+
+This module holds what a launch needs: reading and verifying an app entry,
+locking, the update journal, and promoting or rejecting a staged update
+once Android has decided. Creating Libraries and importing APKs are
+management operations (android_library), built on this module.
+
+Android's package manager is authoritative for signatures, signing-key
+rotation, replacement and downgrades. A staged update becomes the active APK
+only after Android has installed it in a profile, so the active APK is always
+a version Android accepted (or the original import).
+"""
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import time
+import uuid
+
+LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
+
+
+PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
+
+
+DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
+STORAGE = "Container Storage"
+
+
+# leptron run's Android profiles: ROOT/compatdata/PACKAGE. Reserved: it is
+# not an app (no package name), and never deleted as a whole.
+PROFILES = "compatdata"
+
+
+MARKER = ".lepton-library.json"
+
+
+CANDIDATE = ".candidate"
+
+
+JOURNAL = ".update"
+
+
+PREVIOUS = ".previous"
+
+
+FORMATS = (".apk", ".apkm")
+
+
+DEFAULTS = ("Documents", "Downloads", "Videos", "Music", "Pictures")
+
+
+# Package metadata replaced by an update. Everything else in config.json (the
+# per-app shared-folder settings) belongs to the user and is kept.
+METADATA = ("name", "version_name", "version_code", "min_sdk", "signers", "abis", "apks",
+            "splits", "sha256", "launchable_activity", "extract_native_libs", "revision")
+
+
+OBB_NAME = r"(?:main|patch)\.[0-9]+\.{}\.obb"
+
+
+class Unavailable(ValueError):
+    """The configured library cannot be reached or is not the same library."""
+
+
+class Interrupted(ValueError):
+    """A library file replacement was interrupted and must be finished first."""
+
+
+def read_json(path):
+    regular(path)
+    result = json.loads(path.read_text())
+    if not isinstance(result, dict) or result.get("schema_version") != 1:
+        raise ValueError(f"Unsupported metadata in {path}")
+    return result
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".metadata-", delete=False) as out:
+        temp = Path(out.name)
+        try:
+            out.write((json.dumps(value, indent=4, ensure_ascii=False) + "\n").encode())
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(temp, path)
+            sync_dir(path.parent)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def exists(path):
+    return path.exists() or path.is_symlink()
+
+
+def real_dir(path):
+    if path.is_symlink() or not path.is_dir() or path != path.resolve():
+        raise ValueError(f"Expected a real directory at {path}")
+
+
+def regular(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Expected a regular file at {path}")
+
+
+@contextlib.contextmanager
+def lock(path, exclusive, wait=0):
+    """flock on a directory. WAIT seconds to obtain it; 0 fails at once."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= deadline:
+                    raise ValueError("Android Library is busy. Close running managed applications and retry.") from exc
+                time.sleep(0.2)
+        yield
+    finally:
+        os.close(fd)
+
+
+def marker_id(root):
+    """The identity in ROOT's library marker, or None if ROOT holds no valid
+    library (missing, an empty mount point, or a damaged marker)."""
+    try:
+        real_dir(root)
+        real_dir(root / STORAGE)
+        value = read_json(root / MARKER).get("id")
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def sha256(path):
+    """SHA-256 of PATH, read in 1 MiB chunks. Not hashlib.file_digest: that
+    needs Python 3.11, and Lepton supports Python 3.9 (see README.md)."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def copy_file(source, target):
+    with source.open("rb") as src, target.open("xb") as out:
+        shutil.copyfileobj(src, out)
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def obb_files(paths, package):
+    name = re.compile(OBB_NAME.format(re.escape(package)))
+    result = {}
+    for path in paths:
+        path = path.expanduser().absolute()
+        regular(path)
+        if not name.fullmatch(path.name) or path.name in result:
+            raise ValueError(f"Invalid or duplicate OBB filename for {package}: {path.name}")
+        result[path.name] = path
+    return result
+
+
+def check_metadata(config, package, what):
+    """Raise unless CONFIG holds usable metadata for PACKAGE."""
+    def digest(value):
+        return isinstance(value, str) and DIGEST.fullmatch(value)
+
+    signers = config.get("signers")
+    apks = config.get("apks")
+    checks = {
+        "package": config.get("package") == package,
+        "format": config.get("format") in FORMATS,
+        "name": isinstance(config.get("name"), str),
+        "version_name": isinstance(config.get("version_name"), str),
+        "version_code": type(config.get("version_code")) is int and LONG_MIN <= config["version_code"] <= LONG_MAX,
+        "sha256": digest(config.get("sha256")),
+        "revision": isinstance(config.get("revision"), str) and bool(config["revision"]),
+        # None: no host signature check was available.
+        "signers": signers is None or (isinstance(signers, list) and bool(signers) and all(map(digest, signers))),
+        "apks": isinstance(apks, dict) and "base.apk" in apks and all(map(digest, apks.values())),
+    }
+    failed = [name for name, ok in checks.items() if not ok]
+    if failed:
+        raise ValueError(f"Invalid {what} for {package} ({', '.join(failed)})")
+    return config
+
+
+def load_app(root, package, verify=False):
+    if not PACKAGE.fullmatch(package):
+        raise ValueError(f"Invalid Android package: {package}")
+    directory = root / package
+    real_dir(directory)
+    if exists(directory / JOURNAL):
+        raise Interrupted(f"Interrupted library update for {package}. Run leptron recover {package}.")
+    config = check_metadata(read_json(directory / "config.json"), package, "application metadata")
+    apk = directory / (package + config["format"])
+    regular(apk)
+    if verify and sha256(apk) != config["sha256"]:
+        raise ValueError(f"APK contents differ from library metadata: {apk}")
+    return directory, config, apk
+
+
+def load_candidate(directory, config, verify=False):
+    """The staged update, or None: {"config", "apk", "rejected"}."""
+    stage = directory / CANDIDATE
+    if not exists(stage):
+        return None
+    real_dir(stage)
+    candidate = check_metadata(read_json(stage / "config.json"), directory.name, "staged update")
+    if candidate["format"] != config["format"]:
+        raise ValueError("Staged update changes between APK and APKM")
+    apk = stage / (directory.name + config["format"])
+    regular(apk)
+    if verify and sha256(apk) != candidate["sha256"]:
+        raise ValueError(f"Staged APK contents differ from its metadata: {apk}")
+    rejected = read_json(stage / "rejected.json") if exists(stage / "rejected.json") else None
+    return {"config": candidate, "apk": apk, "rejected": rejected}
+
+
+def default_share(item):
+    if not isinstance(item, str):
+        return False
+    name, separator, mode = item.partition(":")
+    return name in DEFAULTS and (not separator or mode in {"ro", "rw"})
+
+
+def custom_share(item):
+    if not isinstance(item, dict):
+        return False
+    name, path, ro = item.get("name"), item.get("path"), item.get("read_only")
+    return (isinstance(name, str) and bool(name) and not any(char in name for char in "=,/:") and
+            isinstance(path, str) and path.startswith("/") and "," not in path and type(ro) is bool and
+            not any(ord(char) < 32 or ord(char) == 127 for char in name + path))
+
+
+def sharing(config):
+    """The LEPTON_SHARED_FOLDERS value for the app's saved settings, or None
+    when the app keeps Lepton's defaults."""
+    settings = config.get("shared_folders", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Invalid shared-folder configuration")
+    defaults = settings.get("defaults")
+    custom = settings.get("custom", [])
+    if defaults is not None and (not isinstance(defaults, list) or not all(map(default_share, defaults))):
+        raise ValueError("Invalid shared-folder defaults")
+    if not isinstance(custom, list) or not all(map(custom_share, custom)):
+        raise ValueError("Invalid custom shared folder")
+    items = [] if defaults is None else defaults or ["none"]
+    items += [f"{item['name']}={item['path']}:{'ro' if item['read_only'] else 'rw'}" for item in custom]
+    return ",".join(items) if items else None
+
+
+def discard_dir(directory, name):
+    """Move NAME out of the way atomically, then delete it."""
+    path = directory / name
+    if not exists(path):
+        return
+    trash = directory / f".discarded-{uuid.uuid4().hex}"
+    os.rename(path, trash)
+    sync_dir(directory)
+    shutil.rmtree(trash)
+
+
+def commit_update(directory):
+    """Finish the replacement journalled in .update. Idempotent: rerun after an
+    interruption at any point. The journal's config.json holds the incoming
+    metadata. The app's settings come from the active config.json."""
+    pending = directory / JOURNAL
+    real_dir(pending)
+    package = directory.name
+    incoming = check_metadata(read_json(pending / "config.json"), package, "pending update")
+    old = read_json(directory / "config.json")
+    if old.get("package") != package or old.get("format") != incoming["format"]:
+        raise ValueError("Pending update does not match the active library metadata")
+    apk = directory / (package + incoming["format"])
+    regular(apk)
+    staged = pending / apk.name
+    if exists(staged):
+        regular(staged)
+        if sha256(staged) != incoming["sha256"]:
+            raise ValueError("Staged APK contents changed")
+    elif sha256(apk) != incoming["sha256"]:
+        raise ValueError("Missing staged APK and active APK does not match the pending update")
+    obb = directory / "obb"
+    real_dir(obb)
+    for name, digest in incoming.get("pending_obb", {}).items():
+        if not re.fullmatch(OBB_NAME.format(re.escape(package)), name):
+            raise ValueError("Unsafe pending OBB name")
+        src, dst = pending / name, obb / name
+        if exists(dst):
+            regular(dst)
+            if sha256(dst) != digest:
+                raise ValueError(f"Existing OBB differs: {dst}")
+        else:
+            regular(src)
+            if sha256(src) != digest:
+                raise ValueError(f"Staged OBB contents changed: {src}")
+            os.replace(src, dst)
+            sync_dir(obb)
+    if exists(staged):
+        if sha256(apk) != old["sha256"]:
+            raise ValueError("Active APK no longer matches the previous library metadata")
+        backup = directory / PREVIOUS
+        backup.mkdir(mode=0o700, exist_ok=True)
+        real_dir(backup)
+        backup_stage = pending / "previous"
+        backup_stage.unlink(missing_ok=True)
+        copy_file(apk, backup_stage)
+        os.replace(backup_stage, backup / apk.name)
+        atomic_json(backup / "config.json", old)
+        os.replace(staged, apk)
+        sync_dir(directory)
+        sync_dir(pending)
+    atomic_json(directory / "config.json", {**old, **{key: incoming.get(key) for key in METADATA}})
+    # Rename the journal out of the critical path before deleting its contents.
+    discard_dir(directory, JOURNAL)
+
+
+def journal(directory, name):
+    """Turn the staging directory NAME into the .update journal, then commit."""
+    os.rename(directory / name, directory / JOURNAL)
+    sync_dir(directory)
+    commit_update(directory)
+
+
+def promote_candidate(directory):
+    """Make the staged update the active APK once Android has accepted it.
+    The replaced APK is kept in .previous."""
+    stage = directory / CANDIDATE
+    (stage / "rejected.json").unlink(missing_ok=True)
+    journal(directory, CANDIDATE)
+
+
+def reject_candidate(directory, revision, error):
+    stage = directory / CANDIDATE
+    candidate = read_json(stage / "config.json")
+    if candidate.get("revision") == revision:
+        atomic_json(stage / "rejected.json", {"schema_version": 1, "revision": revision, "error": error,
+                                              "time": int(time.time())})
+
+
+def finish_interrupted(root, package, wait=600):
+    """Finish an interrupted library file transaction (.update) of PACKAGE,
+    as leptron recover does, before the app is read. The app's own lock keeps
+    a second launch of it waiting; commit_update is idempotent."""
+    if not PACKAGE.fullmatch(package):
+        raise ValueError(f"Invalid Android package: {package}")
+    directory = root / package
+    if not exists(directory / JOURNAL):
+        return False
+    real_dir(directory)
+    with lock(directory, True, wait=wait):
+        if not exists(directory / JOURNAL):
+            return False
+        commit_update(directory)
+    print(f"Finished an interrupted library update for {package}", file=sys.stderr)
+    return True
+
+
+def runtime_app(root, target):
+    """For a launch of TARGET: None if it is not a library APK, else the saved
+    shared-folder option, the app directory, the OBB directory and the
+    launcher activity of the version this launch installs."""
+    raw = Path(os.path.abspath(target))
+    path = raw.resolve()
+    if raw.parent.parent == root and raw != path:
+        raise ValueError(f"Managed APK path must contain real files and directories: {raw}")
+    if path.parent.parent != root or path.suffix not in FORMATS:
+        return None
+    finish_interrupted(root, path.parent.name)
+    directory, config, apk = load_app(root, path.parent.name, verify=True)
+    if apk != path:
+        raise ValueError(f"Expected the managed APK at {apk}")
+    value = None if "LEPTON_SHARED_FOLDERS" in os.environ else sharing(config)
+    obb = directory / "obb"
+    real_dir(obb)
+    # A read-only bind of OBB assets is separate from optional shared folders.
+    for entry in obb.iterdir():
+        regular(entry)
+        obb_files([entry], config["package"])
+    candidate = load_candidate(directory, config)
+    target_config = candidate["config"] if candidate and not candidate["rejected"] else config
+    return value, str(directory), str(obb) if any(obb.iterdir()) else "", target_config.get("launchable_activity") or ""
+
+
+def profile_key(baked):
+    return hashlib.sha256(os.fsencode(baked)).hexdigest()
+
+
+def profile_receipts(directory):
+    index = directory / ".profiles"
+    if not exists(index):
+        return []
+    real_dir(index)
+    return [read_json(path) for path in sorted(index.glob("*.json"))]
+
+
+def selected_apkm_names(names):
+    abi_names = {f"split_config.{abi}.apk": abi for abi in ("arm64_v8a", "armeabi_v7a", "x86", "x86_64")}
+    present = {abi_names[name] for name in names if name in abi_names}
+    chosen = next((abi for abi in ("x86_64", "arm64_v8a") if abi in present), None)
+    return {name for name in names if name not in abi_names or abi_names[name] == chosen}, chosen
+
+

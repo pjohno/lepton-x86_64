@@ -18,6 +18,7 @@ import lepton_clean_slate as cleanup
 import lepton_tool_health as health
 import lepton_steam as steam
 import android_profiles as profiles
+import lepton_host as host
 
 
 class SafetyTests(unittest.TestCase):
@@ -44,7 +45,7 @@ class SafetyTests(unittest.TestCase):
         self.stack.enter_context(patch.object(steam, 'all_shortcuts', return_value=([self.shortcut], True)))
         self.stack.enter_context(patch.object(steam, 'google_play_target', return_value=self.target))
         self.stack.enter_context(patch.object(steam, 'steam_running', return_value=False))
-        self.stack.enter_context(patch.object(profiles, 'launcher_lock', contextlib.nullcontext))
+        self.stack.enter_context(patch.object(host, 'launcher_lock', contextlib.nullcontext))
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
 
     def test_repair_backs_up_and_preserves_unrelated_mapping_and_profile(self):
@@ -107,10 +108,10 @@ class SafetyTests(unittest.TestCase):
 
     def test_cleanup_identity_mount_library_and_symlink_safeguards(self):
         identity = cleanup.identity(self.a)
-        with patch.object(profiles, 'mount_points', return_value=({str(self.a / 'nested')}, True)):
+        with patch.object(host, 'mount_points', return_value=({str(self.a / 'nested')}, True)):
             with self.assertRaisesRegex(profiles.Refused, 'mounted'):
                 cleanup.guard(self.a, identity)
-        with patch.object(profiles, 'mount_points', return_value=(set(), True)):
+        with patch.object(host, 'mount_points', return_value=(set(), True)):
             marker = self.a / '.lepton-library.json'
             marker.write_text('{}')
             with self.assertRaisesRegex(profiles.Refused, 'Library'):

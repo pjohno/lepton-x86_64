@@ -25,6 +25,7 @@ TOOLS = REPO / "compat_tool/tools"
 sys.path.insert(0, str(TOOLS))
 import android_library as lib  # noqa: E402
 import android_profiles as profiles  # noqa: E402
+import lepton_host as host  # noqa: E402
 import lepton_steam  # noqa: E402
 
 
@@ -767,7 +768,7 @@ class ProfileOperationTests(ProfileCase):
         import fcntl
         with open(self.home / "run/lepton.lock", "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
-            with patch.object(profiles.time, "monotonic", side_effect=[0, 100]), \
+            with patch.object(host.time, "monotonic", side_effect=[0, 100]), \
                     self.assertRaisesRegex(profiles.Refused, "is starting"):
                 profiles.execute(lambda world: profiles.clean_plan(world, *profiles.discover(world)))
         self.assertTrue(self.legacy.exists())
