@@ -154,13 +154,6 @@ class ChooseProfileTests(DispatchCase):
 
     def test_non_library_games_keep_their_steam_profile(self):
         self.assertEqual(dispatch.choose_profile(self.steam, None, self.root), (self.steam, False, None))
-        self.assertIsNone(dispatch.library_package(str(self.work / "elsewhere/x/game.apk"), self.root))
-        self.assertEqual(dispatch.library_package(str(self.root / "org.example.game/game.apk"), self.root),
-                         "org.example.game")
-
-    def test_disconnected_library_is_not_used(self):
-        (self.root / ".lepton-library.json").write_text(json.dumps(dict(schema_version=1, id="other")))
-        self.assertIsNone(dispatch.library_root())
 
 
 class StandaloneSelectTests(DispatchCase):
@@ -264,7 +257,10 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
 
     def test_unmanaged_target_is_not_routed_by_a_trailing_library_path(self):
-        self.argv = ['waitforexitandrun', '--', '/elsewhere/game.apk', str(self.target)]
+        elsewhere = self.home / 'elsewhere/game.apk'
+        elsewhere.parent.mkdir(parents=True)
+        elsewhere.write_bytes(b'PK')
+        self.argv = ['waitforexitandrun', '--', str(elsewhere), str(self.target)]
         env = {'STEAM_COMPAT_DATA_PATH': '/old/profile'}
         self.assertEqual(dispatch.prepare(self.argv, self.b, env), env)
         self.assertFalse(self.profile.exists())
@@ -373,7 +369,7 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         marker = self.root / '.lepton-library.json'
         marker.rename(marker.with_suffix('.offline'))
         before = self.config_bytes()
-        with self.assertRaisesRegex(dispatch.Refused, 'unavailable'):
+        with self.assertRaisesRegex(dispatch.Refused, 'no library marker'):
             self.prepare()
         self.assertEqual(self.config_bytes(), before)
         self.assertFalse(self.profile.exists())
@@ -390,8 +386,38 @@ class VersionedLaunchTests(library_tests.LibraryCase):
 
     def test_non_launch_verbs_and_unmanaged_targets_are_passed_through(self):
         env = {'STEAM_COMPAT_DATA_PATH': '/old/profile'}
-        for argv in (['getcompatpath'], ['run', '/elsewhere/game.apk']):
+        elsewhere = self.home / 'elsewhere/game.apk'
+        elsewhere.parent.mkdir(parents=True)
+        elsewhere.write_bytes(b'PK')
+        for argv in (['getcompatpath'], ['run', '--', str(elsewhere)]):
             self.assertEqual(dispatch.prepare(argv, self.b, env), env)
+        self.assertFalse(self.profile.exists())
+
+    def test_library_launch_needs_no_leptron_settings(self):
+        # R3: the target and the library's marker decide; Leptron's settings
+        # may be missing, damaged or name another library.
+        settings = library_tests.lib.settings_path()
+        for content in (None, '{', '{"path": "/elsewhere", "id": "other"}'):
+            with self.subTest(settings=content):
+                settings.unlink(missing_ok=True)
+                if content is not None:
+                    settings.parent.mkdir(parents=True, exist_ok=True)
+                    settings.write_text(content)
+                env = self.prepare()
+                self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+
+    def test_a_missing_game_file_asks_for_its_drive(self):
+        self.argv = ['waitforexitandrun', '--', str(self.home / 'card/Library/org.example.game/org.example.game.apk')]
+        with self.assertRaisesRegex(dispatch.Refused, 'game file is missing.*reconnect'):
+            self.prepare()
+        self.assertFalse((self.home / 'card').exists())
+
+    def test_an_invalid_marker_is_refused_and_kept(self):
+        marker = self.root / '.lepton-library.json'
+        marker.write_text('{')
+        with self.assertRaisesRegex(dispatch.Refused, 'Invalid Android Library marker'):
+            self.prepare()
+        self.assertEqual(marker.read_text(), '{')
         self.assertFalse(self.profile.exists())
 
     def test_profile_lock_prevents_selection_change(self):

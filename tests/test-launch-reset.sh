@@ -241,7 +241,7 @@ unchanged "busy"
 mv "$work/SD Card" "$work/away"
 LEPTON_RESET_APP_DATA=true assert_status 3 launch > "$work/refusal"
 out="$(cat "$work/refusal")"
-grep -q 'not available' <<< "$out" || fail "unclear unavailable refusal: $out"
+grep -q 'game file is missing.*reconnect' <<< "$out" || fail "unclear unavailable refusal: $out"
 mv "$work/away" "$work/SD Card"
 unchanged "unavailable"
 

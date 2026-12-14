@@ -11,11 +11,14 @@
 #
 # The rest of the launcher asks lepton_managed_app and calls the
 # lepton_managed_* functions below instead of testing library variables.
-# Container Storage is independent of the route: every non-sysbake launch
-# shares it while the library is available, and launches without it when not.
+#
+# A launch is a managed launch when its target is a library app's APK,
+# ROOT/PACKAGE/PACKAGE.apk(m) with a valid ROOT/.lepton-library.json: the
+# shortcut itself says so. No settings are read, so library games start
+# without Leptron (or with Leptron's settings missing or naming another
+# library). Nothing is shared from the library automatically.
 
-LEPTON_LIBRARY_CONFIGURED=  # configured location, even while unavailable
-LEPTON_LIBRARY_ROOT=        # set only while the library is available
+LEPTON_LIBRARY_ROOT=        # the library of a managed launch
 LEPTON_MANAGED_APP=         # library directory of a managed launch
 LEPTON_MANAGED_OBB=
 LEPTON_MANAGED_ACTIVITY=
@@ -32,45 +35,26 @@ function lepton_managed_app()
     [[ -n "${LEPTON_MANAGED_APP:-}" ]]
 }
 
-# Is TARGET a library APK path (ROOT/PACKAGE/FILE), whether or not the
-# library's drive is connected?
-function lepton_library_path()
-{
-    local TARGET="$1" ROOT="$LEPTON_LIBRARY_CONFIGURED"
-    [[ -n "$ROOT" && -n "$TARGET" ]] || return 1
-    local LOCATION RESOLVED
-    LOCATION="$(realpath -sm -- "$TARGET")"
-    RESOLVED="$(realpath -m -- "$TARGET")"
-    [[ "${LOCATION%/*/*}" == "$ROOT" || "${RESOLVED%/*/*}" == "$ROOT" ]]
-}
-
-# Decide, once per launch, whether TARGET is managed and whether Container
-# Storage can be shared. Only a managed launch requires the library.
+# Decide, once per launch, whether TARGET is a library app. A damaged
+# library marker, or a missing game file, stops the launch: neither is
+# guessed past.
 function lepton_library_resolve()
 {
-    local TARGET="${1:-}" CONFIG DETAILS STATUS
+    local TARGET="${1:-}" DETAILS MESSAGE MESSAGE_FILE
     [[ -z "$LEPTON_LIBRARY_RESOLVED" ]] || return 0
     LEPTON_LIBRARY_RESOLVED=1
     is_sysbake && return 0
-    CONFIG="${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64/android-library.json"
-    [[ -e "$CONFIG" || -L "$CONFIG" ]] || return 0
-    if ! DETAILS="$(lepton_library_helper location)"; then
-        println "WARNING: cannot read the Android Library configuration ($CONFIG); launching without Container Storage" >&2
-        return 0
+    [[ -n "$TARGET" ]] || return 0
+    MESSAGE_FILE="$(mktemp)"
+    if ! DETAILS="$(lepton_library_helper recognise -- "$TARGET" 2>"$MESSAGE_FILE")"; then
+        MESSAGE="$(tail -n 1 -- "$MESSAGE_FILE")"
+        rm -f -- "$MESSAGE_FILE"
+        die "${MESSAGE#Android Library: }"
     fi
-    { IFS= read -r LEPTON_LIBRARY_CONFIGURED; IFS= read -r STATUS; } <<< "$DETAILS"
-    if lepton_library_path "$TARGET"; then
-        [[ "$STATUS" == available ]] ||
-            die "This game is in the Android Library, which is not available. Nothing was changed." \
-                "$STATUS"
-        LEPTON_LIBRARY_ROOT="$LEPTON_LIBRARY_CONFIGURED"
-        lepton_managed_resolve "$TARGET"
-    elif [[ "$STATUS" == available ]]; then
-        LEPTON_LIBRARY_ROOT="$LEPTON_LIBRARY_CONFIGURED"
-    else
-        # Container Storage is a convenience: never stop an unrelated launch.
-        println "Container Storage not shared this launch: $STATUS"
-    fi
+    rm -f -- "$MESSAGE_FILE"
+    [[ -n "$DETAILS" ]] || return 0
+    LEPTON_LIBRARY_ROOT="$DETAILS"
+    lepton_managed_resolve "$TARGET"
 }
 
 function lepton_managed_resolve()
@@ -84,7 +68,7 @@ function lepton_managed_resolve()
     # a failure.
     local MESSAGES MESSAGE_FILE
     MESSAGE_FILE="$(mktemp)"
-    if ! DETAILS="$(lepton_library_helper app "$1" 2>"$MESSAGE_FILE")"; then
+    if ! DETAILS="$(lepton_library_helper app -- "$LEPTON_LIBRARY_ROOT" "$1" 2>"$MESSAGE_FILE")"; then
         MESSAGES="$(cat -- "$MESSAGE_FILE")"
         rm -f -- "$MESSAGE_FILE"
         die "The Android Library could not check this game. Nothing was changed." "${MESSAGES##*$'\n'}"

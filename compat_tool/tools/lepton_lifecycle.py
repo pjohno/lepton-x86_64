@@ -19,6 +19,7 @@ import time
 import uuid
 
 import android_library as lib
+import lepton_library_core as core
 import android_profiles as profiles
 import lepton_stale_resources as containers
 import lepton_host as host
@@ -70,7 +71,7 @@ def status(path, state, message):
     record = read_record(path)
     # Diagnostic storage failure must not prevent stopping the owned container.
     with contextlib.suppress(OSError):
-        lib.atomic_json(Path(str(path) + '.status'), dict(state=state, message=message, time=time.time()))
+        core.atomic_json(Path(str(path) + '.status'), dict(state=state, message=message, time=time.time()))
     line = 'Lifecycle ' + state + ' [' + record['token'] + ']: ' + message
     with contextlib.suppress(OSError):
         print(line, flush=True)
@@ -205,7 +206,7 @@ def arm(args):
         prefix = dict(path=args.prefix, identity=[info.st_dev, info.st_ino])
     record = dict(token=token, owner=args.owner, start=start, name=name, data=args.data,
                   prefix=prefix, logfile=args.logfile, keep_container=args.keep_container)
-    lib.atomic_json(path, record)
+    core.atomic_json(path, record)
     unit = 'lepton-lifecycle-' + token
     command = ['systemd-run', '--user', '--quiet', '--collect', '--service-type=exec',
                '--unit=' + unit, '--property=KillMode=mixed', '--property=TimeoutStopSec=60s',

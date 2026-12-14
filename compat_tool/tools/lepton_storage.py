@@ -31,6 +31,7 @@ import re
 import time
 
 import android_library as lib
+import lepton_library_core as core
 import android_profiles as profiles
 import lepton_import
 import lepton_migrate as migrate
@@ -49,7 +50,7 @@ def size_of(path):
 
 
 def _profile_of_library(root, package):
-    return Path(root) / lib.PROFILES / package if root else None
+    return Path(root) / core.PROFILES / package if root else None
 
 
 def _lock_free(profile):
@@ -147,7 +148,7 @@ def report(root=None, sizes=True):
                         path=str(folder), kind=kind, package=package_dir.name, size=size, size_complete=complete,
                         reclaimable=free, why=("left by an interrupted migration, restore or import"
                                                if free else "its profile is in use or mid-operation")))
-        compatdata = root / lib.PROFILES
+        compatdata = root / core.PROFILES
         with contextlib.suppress(OSError):
             for folder in sorted(compatdata.iterdir()):
                 match = REPLACED.match(folder.name)

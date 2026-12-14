@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Launch-time Android Library decisions (android_library.sh with the real
-# runtime helper): only a managed APK requires the library. Unmanaged APKs,
-# Steam games and Google Play start without Container Storage when the
-# library's drive is missing, and nothing is created at its location.
+# runtime helper): a launch is a Library launch when its target is
+# ROOT/PACKAGE/FILE in a valid library, whatever Leptron's settings say.
+# Nothing else uses the library, Container Storage is never shared, and
+# nothing is created at a missing library's location.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$repo/tests/lib/assert-status.sh"
@@ -53,35 +54,48 @@ resolve() {
     )
 }
 
-# Not configured: Lepton's existing behaviour.
+# Library launches are recognised from the shortcut's target: ROOT/PACKAGE/FILE
+# with a valid ROOT/.lepton-library.json and an app entry. Leptron's settings
+# are never read, so the runtime works without Leptron installed (R3).
 mv "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json" "$work/settings.json"
 out="$(resolve "$managed")"
-grep -qx 'root=' <<< "$out" && grep -qx 'managed=' <<< "$out" || fail "unconfigured library was used"
-mv "$work/settings.json" "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"
-
-# Available: managed launches use the library; others get Container Storage.
-out="$(resolve "$managed")"
-grep -qx "root=$library" <<< "$out" || fail "managed launch without library"
+grep -qx "root=$library" <<< "$out" || fail "library launch not recognised without Leptron's settings"
 grep -qx "managed=$library/org.example.game" <<< "$out" || fail "managed APK not recognised"
 grep -qx 'activity=.Play' <<< "$out" || fail "managed activity not used"
 grep -qx 'sharing=none' <<< "$out" || fail "saved shared folders not applied"
-out="$(resolve "$download")"
-grep -qx "root=$library" <<< "$out" && grep -qx 'managed=' <<< "$out" || fail "unmanaged launch lost Container Storage"
-out="$(resolve "")"
-grep -qx "root=$library" <<< "$out" || fail "Google Play launch lost Container Storage"
+# Damaged settings, or settings naming another library, change nothing.
+mkdir -p "$XDG_CONFIG_HOME/lepton-x86_64"
+echo '{' > "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"
+out="$(resolve "$managed" 2>&1)" && grep -qx "managed=$library/org.example.game" <<< "$out" ||
+    fail "damaged Leptron settings stopped a library launch"
+! grep -qi 'configuration' <<< "$out" || fail "the runtime read Leptron's settings: $out"
+printf '{"path": "%s", "id": "%s"}\n' "$work/other" "0123456789abcdef" > "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"
+out="$(resolve "$managed")" && grep -qx "managed=$library/org.example.game" <<< "$out" ||
+    fail "settings naming another library stopped a library launch"
+mv "$work/settings.json" "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"
 
-# The drive is disconnected.
-mv "$work/SD Card" "$work/elsewhere"
-for target in "$download" "" "$HOME/.local/share/Steam/steamapps/common/G/game.apk"; do
+# Unmanaged launches, Steam games and Google Play: no library, and no
+# Container Storage (decision 78), whether or not a library is connected.
+mkdir -p "${download%/*}"; printf 'PK other' > "$download"
+steam_game="$HOME/.local/share/Steam/steamapps/common/G/game.apk"
+mkdir -p "${steam_game%/*}"; printf 'PK steam' > "$steam_game"
+for target in "$download" "" "$steam_game"; do
     out="$(resolve "$target")" || fail "unrelated launch stopped: ${target:-Google Play}"
-    grep -qx 'root=' <<< "$out" || fail "unavailable Container Storage used"
-    grep -q 'Container Storage not shared this launch: Android Library unavailable' <<< "$out" ||
-        fail "unavailable Container Storage not logged"
+    grep -qx 'root=' <<< "$out" && grep -qx 'managed=' <<< "$out" || fail "library used for ${target:-Google Play}"
+    ! grep -q 'Container Storage' <<< "$out" || fail "Container Storage mentioned for ${target:-Google Play}"
+done
+
+# The drive is disconnected: unrelated launches continue; the library game
+# says its file is missing.
+mv "$work/SD Card" "$work/elsewhere"
+for target in "$download" "" "$steam_game"; do
+    out="$(resolve "$target")" || fail "unrelated launch stopped: ${target:-Google Play}"
+    grep -qx 'root=' <<< "$out" || fail "missing library used"
 done
 assert_status 3 resolve "$managed" > "$work/refusal"
 out="$(cat "$work/refusal")"
-grep -q 'DIE: This game is in the Android Library, which is not available' <<< "$out" || fail "unclear managed error: $out"
-grep -q 'Reconnect its drive' "$work/popup" || fail "no actionable popup"
+grep -q 'DIE: The game file is missing' <<< "$out" || fail "unclear missing-file error: $out"
+grep -q 'reconnect' "$work/popup" || fail "no actionable popup"
 [[ ! -e "$work/SD Card" ]] || fail "a replacement library location was created"
 
 # A mount point left behind by the drive is not the library either.
@@ -94,6 +108,33 @@ rm -rf "$work/SD Card"
 # Reconnected: normal operation resumes.
 mv "$work/elsewhere" "$work/SD Card"
 out="$(resolve "$managed")" && grep -qx "managed=$library/org.example.game" <<< "$out" || fail "reconnected library unused"
+
+# An invalid marker is refused, never taken for an unmanaged launch, and
+# left as it is.
+marker="$library/.lepton-library.json"
+cp -p "$marker" "$work/marker"
+for damage in '{' '{"id": ""}' '[]'; do
+    printf '%s\n' "$damage" > "$marker"
+    assert_status 3 resolve "$managed" > "$work/refusal"
+    grep -q 'DIE: .*Android Library marker' "$work/refusal" || fail "invalid marker ($damage) not refused: $(cat "$work/refusal")"
+    [[ "$(cat "$marker")" == "$damage" ]] || fail "invalid marker changed"
+done
+rm "$marker"; ln -s "$work/marker" "$marker"
+assert_status 3 resolve "$managed" > "$work/refusal"
+grep -q 'DIE: .*Android Library marker' "$work/refusal" || fail "linked marker not refused"
+rm "$marker"; cp -p "$work/marker" "$marker"
+# A library app's files without the marker are neither managed nor taken
+# for an ordinary APK (that would start a second profile).
+mv "$marker" "$work/marker"
+assert_status 3 resolve "$managed" > "$work/refusal"
+grep -q 'DIE: .*no library marker' "$work/refusal" || fail "library without marker not refused: $(cat "$work/refusal")"
+# An APK merely named like a package, without library metadata, is ordinary.
+other="$work/Downloads/org.example.other/org.example.other.apk"
+mkdir -p "${other%/*}"; printf 'PK' > "$other"
+out="$(resolve "$other")" && grep -qx 'root=' <<< "$out" && grep -qx 'managed=' <<< "$out" ||
+    fail "a folder without library metadata was taken for a library"
+mv "$work/marker" "$marker"
+out="$(resolve "$managed")" && grep -qx "managed=$library/org.example.game" <<< "$out" || fail "restored marker unused"
 
 # An interrupted library file transaction (power lost while leptron update's
 # accepted APK replaced the library APK): the launch finishes it, as leptron
@@ -127,13 +168,6 @@ grep -qx 'activity=.PlayTwo' <<< "$out" || fail "recovered launch did not use th
 # A second launch finds nothing left to do.
 out="$(resolve "$managed" 2>&1)" && ! grep -q 'Finished an interrupted' <<< "$out" || fail "recovered twice"
 
-# A damaged configuration does not stop unrelated launches.
-cp "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json" "$work/settings.json"
-echo '{' > "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"
-out="$(resolve "$download" 2>&1)" || fail "damaged configuration stopped an unrelated launch"
-grep -q 'WARNING: cannot read the Android Library configuration' <<< "$out" || fail "damaged configuration not reported"
-cp "$work/settings.json" "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"
-
 # An unmanaged launch must not reuse a managed profile, and vice versa a
 # profile without a receipt stays legacy.
 profile="$work/profile/baked"
@@ -146,4 +180,4 @@ assert_status 3 lepton_managed_profile "$profile" existing > "$work/refusal"
 out="$(cat "$work/refusal")"
 grep -q 'belongs to an Android Library app' <<< "$out" || fail "unclear managed-profile error"
 
-echo "PASS: managed launches need the library; unmanaged, Steam and Google Play launches continue without Container Storage; nothing created on a missing drive; reconnection; damaged settings; managed profile reuse; interrupted library update finished at launch"
+echo "PASS: library launches recognised from the target without Leptron settings; unmanaged, Steam and Google Play launches without library or Container Storage; missing game file; nothing created on a missing drive; reconnection; invalid markers refused; managed profile reuse; interrupted library update finished at launch"

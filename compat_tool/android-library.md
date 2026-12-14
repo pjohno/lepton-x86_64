@@ -215,6 +215,27 @@ means for managed installs:
 | Move code into `/data/steam_app` and bind-mount | Not applicable: Android owns `/data/app` |
 | Copy `steam_appid.txt`, `UECommandLine.txt` | Steam-distributed games only |
 
+## Recognising library launches
+
+A launch is a library launch when its target, the file the Steam shortcut or
+`leptron run` names, is a library app's own APK: `ROOT/PACKAGE/PACKAGE.apk`
+or `.apkm`, where `ROOT/.lepton-library.json` is a valid marker
+(`lepton_library_core.recognise`). The runtime reads no settings to decide,
+so library games start without Leptron installed, and with Leptron's
+settings missing, damaged or naming another library.
+
+| Situation | Behaviour |
+| --- | --- |
+| Library app, library connected | Launches normally |
+| Library app, drive disconnected (the APK is missing) | Stops: "The game file is missing … reconnect it"; nothing changed |
+| Marker damaged, a link, or not the user's folder | Stops: invalid marker; the marker is never replaced |
+| Library app files without a marker | Stops: never launched as an ordinary APK, which would start a second profile |
+| Any other APK, Steam game or Google Play | Launches without the library, connected or not |
+
+Nothing is created at a missing location, and an empty mount point is not
+taken for the library. Shared folders may not be, contain or lie inside any
+folder holding a library marker.
+
 ## Container Storage
 
 `ROOT/Container Storage` is a real directory, shared through the
@@ -223,20 +244,6 @@ shared-folder mechanism (`lepton_library_storage_entry`) at
 profile's shared storage. It is independent of the five optional folders and
 stays shared with `LEPTON_SHARED_FOLDERS=none`. Nested symlinks inside it
 aren't followed or mounted.
-
-| Situation | Behaviour |
-| --- | --- |
-| Managed APK, library available | Launches normally |
-| Managed APK, library unavailable | Stops with a message (and a popup in Gaming Mode); nothing changed |
-| Legacy APK shortcut, Steam game or Google Play, library unavailable | Launches without Container Storage and logs why |
-| Library not configured | Existing Lepton behaviour |
-| Settings file damaged | Warning in the log; unrelated launches continue |
-
-The configured location (`LEPTON_LIBRARY_CONFIGURED`) is read separately from
-the availability check (`LEPTON_LIBRARY_ROOT`, set only when the directory,
-its Container Storage and the identity marker are all present). Nothing is
-created at a missing location, and an empty mount point is not accepted as
-the library.
 
 Other cases:
 

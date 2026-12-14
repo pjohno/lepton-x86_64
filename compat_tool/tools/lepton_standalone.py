@@ -3,6 +3,7 @@
 import sys
 from pathlib import Path
 import android_library as lib
+import lepton_library_core as core
 import android_profiles as profiles
 import lepton_steam
 import lepton_host as host
@@ -20,7 +21,7 @@ def saved(root, package, config):
     if 'standalone_tool' in config:
         return config['standalone_tool']  # explicit null also suppresses legacy receipt inheritance
     import lepton_menu
-    record = lepton_menu.lookup(lib.marker_id(root), package)
+    record = lepton_menu.lookup(core.marker_id(root), package)
     # Legacy receipts are an assignment even when their desktop file was removed.
     if record:
         return dict(tool_id=record['tool_id'], runtime_fingerprint=record.get('runtime_fingerprint'))
@@ -74,12 +75,12 @@ def set_app(root, package, config, tool_id, dry_run=False):
     entry = resolve_id(tool_id) if tool_id else None
     if entry:
         import lepton_runtime as runtime
-        profile = root / lib.PROFILES / package
+        profile = root / core.PROFILES / package
         if (profile / 'baked').is_symlink():
             raise ValueError('The Android data folder is a symbolic link. Nothing was changed.')
         if (profile / 'baked').exists():
             result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
-                                          str(root), lib.marker_id(root))
+                                          str(root), core.marker_id(root))
             if result['status'] not in ('ok', 'new'):
                 if result.get('reason') == 'unsupported':
                     raise ValueError(result['message'])
@@ -87,7 +88,7 @@ def set_app(root, package, config, tool_id, dry_run=False):
     value = dict(tool_id=tool_id, runtime_fingerprint=profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')) if entry else None
     if not dry_run:
         # Also persists legacy menu assignments on the first explicit change.
-        lib.atomic_json(root / package / 'config.json', dict(config, standalone_tool=value))
+        core.atomic_json(root / package / 'config.json', dict(config, standalone_tool=value))
     return value
 
 
@@ -100,14 +101,14 @@ def report(root, package, config):
             entry = resolve_id(selected)
             fingerprint = profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')
             result.update(available=True, runtime_fingerprint=fingerprint)
-            locations = [root / lib.PROFILES / package, host.standalone_root() / package]
-            locations += [Path(r['profile']) for r in lib.profile_receipts(root / package)
+            locations = [root / core.PROFILES / package, host.standalone_root() / package]
+            locations += [Path(r['profile']) for r in core.profile_receipts(root / package)
                           if r.get('kind') == 'standalone' and isinstance(r.get('profile'), str)]
             for path in locations:
                 state = profiles.identify(path)
                 managed = (state or {}).get('managed') or {}
                 identity = managed.get('library') or {}
-                belongs = managed.get('package') == package and (not isinstance(identity, dict) or identity.get('id') in (None, lib.marker_id(root)))
+                belongs = managed.get('package') == package and (not isinstance(identity, dict) or identity.get('id') in (None, core.marker_id(root)))
                 if belongs and state.get('fingerprint') and state['fingerprint'] != fingerprint:
                     result.update(compatible=False, error='Existing standalone app data requires runtime fingerprint ' + state['fingerprint'])
 
@@ -125,7 +126,7 @@ def select(root, package, config, tool_id=None, tool=None, remember=False, profi
         import lepton_runtime as runtime
         # Selection is read-only.
         result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
-                                      str(root), lib.marker_id(root))
+                                      str(root), core.marker_id(root))
         if result['status'] not in ('ok', 'new'):
             if result.get('reason') == 'unsupported':
                 raise ValueError(result['message'])

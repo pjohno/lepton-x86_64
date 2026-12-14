@@ -42,6 +42,7 @@ import sys
 import uuid
 
 import android_library as lib
+import lepton_library_core as core
 import android_profiles as profiles
 import lepton_import
 import lepton_runtime as runtime
@@ -298,13 +299,13 @@ def candidates(source_pin):
 # ---------------------------------------------------------------- plan
 
 def profile_of(root, package):
-    return Path(root) / lib.PROFILES / package
+    return Path(root) / core.PROFILES / package
 
 
 def plan(root, package, runtime_key):
     """What a migration would do, or Refused with every reason. Changes nothing."""
     root = Path(root)
-    _, _, apk = lib.load_app(root, package)
+    _, _, apk = core.load_app(root, package)
     profile = profile_of(root, package)
     if not lepton_import.has_data(profile):
         raise Refused(f"The Android Library has no profile with data for {package} ({profile}). A profile "

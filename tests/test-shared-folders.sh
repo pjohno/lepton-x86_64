@@ -14,7 +14,7 @@ hidden="$work/hidden"
 for fn in lepton_android_hides podman_cmdline podman_mount_entry podman_mount_entry_optional safe_storage_link \
           lepton_xdg_user_dir lepton_shared_folder_entries lepton_trim lepton_array_has \
           lepton_shared_protected_paths lepton_shared_check_defaults lepton_shared_check_custom \
-          lepton_shared_name_ok lepton_shared_folder_ok lepton_shared_host_ok \
+          lepton_shared_name_ok lepton_shared_folder_ok lepton_shared_host_ok lepton_shared_library_at \
           remove_empty_android_folder share_host_folder lepton_shared_link_is_ours \
           lepton_shared_default_word lepton_tell_player_shared lepton_shared_custom_names \
           setup_shared_folders lepton_steam_mount_mode setup_mounts; do
@@ -472,6 +472,23 @@ for p in / "$HOME" "$work" /home /var/home /mnt /media /var/mnt /run/media /run/
          "$STEAM_COMPAT_DATA_PATH" "$STEAM_COMPAT_DATA_PATH/external" "$steam/steamapps"; do
     assert_status 1 lepton_shared_host_ok "$p" x
 done
+# Any Android Library is known by its marker, even when this launch does not
+# use it and no settings name it: never shared, nor a folder inside it or
+# directly holding it. Neighbouring folders on the same card are fine.
+card="$work/Card"
+mkdir -p "$card/Lib/org.example.game" "$card/Films"
+printf '{"schema_version": 1, "id": "card"}\n' > "$card/Lib/.lepton-library.json"
+(
+    unset LEPTON_LIBRARY_ROOT
+    ERRORS=() PROTECTED=()
+    lepton_shared_protected_paths
+    lepton_shared_host_ok "$card/Films" x || fail "folder beside a library refused"
+    for p in "$card/Lib" "$card/Lib/org.example.game" "$card"; do
+        ERRORS=()
+        ! lepton_shared_host_ok "$p" x || fail "$p shared although it holds a library"
+        [[ "${ERRORS[*]}" == *"holds an Android Library ($card/Lib)"* ]] || fail "unclear library refusal for $p: ${ERRORS[*]}"
+    done
+)
 
 # --- Invalid options: launch stops, nothing at all is changed -----------------
 LEPTON_SHARED_FOLDERS="Documents,$books,$films:ro" assert_status 0 run_mounts

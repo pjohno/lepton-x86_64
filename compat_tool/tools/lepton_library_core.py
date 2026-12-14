@@ -88,6 +88,14 @@ class Interrupted(ValueError):
     """A library file replacement was interrupted and must be finished first."""
 
 
+class InvalidMarker(ValueError):
+    """A folder has a library marker that cannot be trusted; never guessed past."""
+
+
+class Missing(ValueError):
+    """The file a launch names is not there (often: its drive is disconnected)."""
+
+
 def read_json(path):
     regular(path)
     result = json.loads(path.read_text())
@@ -160,6 +168,59 @@ def marker_id(root):
     except (OSError, ValueError):
         return None
     return value if isinstance(value, str) and value else None
+
+
+def check_marker(root):
+    """The identity of the library at ROOT, from its marker. The marker must
+    be a regular file in a real folder of this user's, holding a library
+    identity; anything else raises InvalidMarker. Never changes anything."""
+    marker = root / MARKER
+    try:
+        real_dir(root)
+        if os.lstat(root).st_uid != os.getuid():
+            raise ValueError("the library folder belongs to another user")
+        value = read_json(marker).get("id")
+        if not isinstance(value, str) or not value:
+            raise ValueError("it has no library identity")
+    except (OSError, ValueError) as exc:
+        raise InvalidMarker(f"Invalid Android Library marker {marker}: {exc}. Nothing was changed. Restore the "
+                            "library from a backup, or start a copy of the game kept outside it.") from exc
+    return value
+
+
+def recognise(target):
+    """(root, package) when TARGET, the file a launch names, is a library
+    app's APK: ROOT/PACKAGE/PACKAGE.apk or .apkm, where ROOT holds a library
+    marker. None for any other launch. The launch's own target decides, so
+    no settings are read. Raises InvalidMarker for a damaged marker, and
+    Missing when an APK named by an absolute path is not there."""
+    if not target:
+        return None
+    raw = Path(os.path.abspath(target))
+    if raw.suffix.lower() in FORMATS and os.path.isabs(target) and not os.path.lexists(raw):
+        raise Missing(f"The game file is missing: {raw}. If it is on a removable drive or memory card, "
+                      "reconnect it, then start the game again. Nothing was changed.")
+    real = Path(os.path.realpath(raw))
+    # The real location first: a library reached through a linked folder
+    # (such as /home on some systems) is still that library.
+    for path in dict.fromkeys((real, raw)):
+        root, package = path.parent.parent, path.parent.name
+        if os.path.lexists(root / MARKER):
+            check_marker(root)
+            if PACKAGE.fullmatch(package) and path.name in (package + FORMATS[0], package + FORMATS[1]):
+                return root, package
+            return None
+    # A library app's files without the library's marker: never launched as
+    # an ordinary APK, which would start a second profile beside the
+    # library's.
+    for path in dict.fromkeys((real, raw)):
+        package = path.parent.name
+        if (PACKAGE.fullmatch(package) and path.name in (package + FORMATS[0], package + FORMATS[1])
+                and os.path.lexists(path.parent / "config.json")):
+            raise InvalidMarker(f"{path.parent.parent} holds Android Library apps but no library marker "
+                                f"({MARKER}). Nothing was changed. If the library was moved or copied, move "
+                                "it back or restore its marker from a backup.")
+    return None
 
 
 def sha256(path):

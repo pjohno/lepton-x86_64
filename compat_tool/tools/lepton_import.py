@@ -35,6 +35,7 @@ import sys
 import uuid
 
 import android_library as lib
+import lepton_library_core as core
 import android_profiles as profiles
 import lepton_runtime as runtime
 import lepton_host as host
@@ -84,7 +85,7 @@ def record(root, package, config, entries):
     current = dict(decisions(config))
     current.update(entries)
     updated = dict(config, **{DECISIONS: current})
-    lib.atomic_json(root / package / "config.json", updated)
+    core.atomic_json(root / package / "config.json", updated)
     return updated
 
 
@@ -94,7 +95,7 @@ def source_candidates(package, which, discovered, root):
     """Profiles of PACKAGE with Android data, outside the library's own
     compatdata: Steam's ("steam"), the old leptron run default
     ("standalone"), or both (None)."""
-    library_profile = os.path.realpath(root / lib.PROFILES / package)
+    library_profile = os.path.realpath(root / core.PROFILES / package)
     found = []
     for item in discovered:
         path = item["path"]
@@ -142,11 +143,11 @@ def describe(path):
 def plan(root, package, source=None, replace_existing=False, keep=None, discovered=None):
     """Everything an import (or --keep) would do, and why it may not, without changing anything."""
     root = Path(root)
-    _, config, _ = lib.load_app(root, package)
+    _, config, _ = core.load_app(root, package)
     if discovered is None:
         discovered = runtime.discovered_profiles()
-    target = root / lib.PROFILES / package
-    result = dict(package=package, target=str(target), library_id=lib.marker_id(root), notes=[])
+    target = root / core.PROFILES / package
+    result = dict(package=package, target=str(target), library_id=core.marker_id(root), notes=[])
     if keep is not None:
         if keep != "library":
             raise ValueError("--keep takes 'library'. To use another profile, import it with --replace-existing.")
@@ -170,7 +171,7 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
                                                                     ["it is not a Lepton profile"]))
     receipt = {}
     with contextlib.suppress(OSError, ValueError):
-        receipt = lib.read_json(path / "baked" / profiles.RECEIPT)
+        receipt = core.read_json(path / "baked" / profiles.RECEIPT)
     owner = receipt.get("package")
     if owner != package:
         raise ValueError(f"{path} does not record that it belongs to {package} "
@@ -213,7 +214,7 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
                              "away first. Nothing was changed.")
     size, _ = host.disk_usage(path)
     needed = int(size * SPACE_MARGIN) + SPACE_RESERVE
-    free = shutil.disk_usage(root / lib.PROFILES if (root / lib.PROFILES).is_dir() else root).free
+    free = shutil.disk_usage(root / core.PROFILES if (root / core.PROFILES).is_dir() else root).free
     if free < needed:
         raise ValueError(f"Not enough free space in the library for a copy of {path}: {needed / 1e6:.0f} MB "
                          f"needed, {free / 1e6:.0f} MB free. Nothing was changed.")
@@ -319,7 +320,7 @@ def commit_base(root, result, log):
 def carry_out(root, result, log=lambda message: print(message, file=sys.stderr)):
     root = Path(root)
     package = result["package"]
-    _, config, _ = lib.load_app(root, package)
+    _, config, _ = core.load_app(root, package)
     if result["action"] == "keep":
         stamp = runtime.now()
         record(root, package, config, {os.path.realpath(path): dict(status="set-aside", time=stamp,

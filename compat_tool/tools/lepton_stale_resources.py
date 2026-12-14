@@ -153,10 +153,11 @@ def info(identifier, row=None):
             break
     if result['package']:
         import android_library as lib
+        import lepton_library_core as core
         configured = lib.configured()
         if configured:
             try:
-                _, config, _ = lib.load_app(configured[0], result['package'])
+                _, config, _ = core.load_app(configured[0], result['package'])
                 result['application'] = config['name']
             except (ValueError, OSError):
                 pass

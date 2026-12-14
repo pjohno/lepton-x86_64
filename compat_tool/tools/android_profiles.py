@@ -30,6 +30,7 @@ import subprocess
 import uuid
 
 import android_library as lib
+import lepton_library_core as core
 import lepton_host as host
 import lepton_steam as steam_files
 # Host primitives live in lepton_host; these names stay importable from here.
@@ -55,7 +56,7 @@ TRASH = ".lepton-removing"
 PROTON = ("pfx", "version", "config_info", "tracked_files", "pfx.lock")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 # What a library app folder may hold (android_library.py's layout).
-APP_FIXED = {"config.json", "obb", lib.CANDIDATE, lib.PREVIOUS, lib.JOURNAL, ".profiles"}
+APP_FIXED = {"config.json", "obb", core.CANDIDATE, core.PREVIOUS, core.JOURNAL, ".profiles"}
 APP_TEMPORARY = re.compile(r"\.(?:discarded-[0-9a-f]{32}|restore-[A-Za-z0-9_]+|metadata-[A-Za-z0-9_]+)")
 # Leftovers of interrupted library operations at the library root.
 ROOT_TEMPORARY = re.compile(r"\.(?:removed-[0-9a-f]{32}|import-[A-Za-z0-9_]+|metadata-[A-Za-z0-9_]+)")
@@ -172,7 +173,7 @@ class Environment:
             if not any(item["id"] == library_id for item in self.known):
                 self.known.append(lib.library_state(library_id, path))
         for root in extra_libraries:
-            library_id = lib.marker_id(root)
+            library_id = core.marker_id(root)
             if library_id and not any(item["id"] == library_id for item in self.known):
                 self.known.append({"id": library_id, "path": str(root), "configured": False, "available": True})
         self._tools = installed_tools(self.steam) if tools else {}
@@ -261,12 +262,12 @@ def legacy_package(directory):
     internal = directory / "internal"
     if host.is_real_dir(internal):
         with contextlib.suppress(OSError):
-            names = [entry.name for entry in os.scandir(internal) if lib.PACKAGE.fullmatch(entry.name)]
+            names = [entry.name for entry in os.scandir(internal) if core.PACKAGE.fullmatch(entry.name)]
             if len(names) == 1:
                 return names[0]
     mount = read_small(directory / "baked/app_mount_dir")
     match = mount and re.search(r"/data/app/(?:[^/]+/)?([A-Za-z][A-Za-z0-9_.]*)-[^/]*$", mount)
-    return match[1] if match and lib.PACKAGE.fullmatch(match[1]) else None
+    return match[1] if match and core.PACKAGE.fullmatch(match[1]) else None
 
 
 # What earlier Lepton releases left in baked/ before runtime fingerprints
@@ -356,7 +357,7 @@ def identify(directory):
                 managed = json.loads(receipt_data)
                 if not isinstance(managed, dict):
                     raise ValueError('not an object')
-                if not isinstance(managed.get("package"), str) or not lib.PACKAGE.fullmatch(managed["package"]):
+                if not isinstance(managed.get("package"), str) or not core.PACKAGE.fullmatch(managed["package"]):
                     raise ValueError("no package")
             except (OSError, ValueError):
                 managed = None
@@ -393,7 +394,7 @@ def library_receipts(root, library, index, owners, stale):
             continue
         for receipt in sorted(folder.glob("*.json")):
             try:
-                value = lib.read_json(receipt)
+                value = core.read_json(receipt)
             except (OSError, ValueError):
                 continue
             profile = value.get("profile")
@@ -423,7 +424,7 @@ def candidates(env, index):
     roots = [host.standalone_root()]
     for library in env.known:
         if library["available"] and library.get("path"):
-            roots.append(Path(library["path"]) / lib.PROFILES)
+            roots.append(Path(library["path"]) / core.PROFILES)
     for root in roots:
         if not host.is_real_dir(root):
             continue
@@ -482,7 +483,7 @@ def describe(directory, location, steam_library, env, index, owners):
         apk_exists = lib.is_app_entry(Path(library["path"]) / package)
         if apk_exists and name is None:
             with contextlib.suppress(OSError, ValueError):
-                name = lib.load_app(Path(library["path"]), package)[1]["name"]
+                name = core.load_app(Path(library["path"]), package)[1]["name"]
     elif shortcuts:
         apk_exists = any(item["target_exists"] for item in shortcuts)
     size, complete = host.disk_usage(path) if env.sizes else (None, False)
@@ -918,10 +919,10 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
     Storage. Anything else at ROOT, such as a Steam library on the same SD
     card, is listed as kept."""
     plan = Plan(f"library {mode}", str(root))
-    library_id = lib.marker_id(root)
+    library_id = core.marker_id(root)
     if library_id is None:
-        plan.refuse(f"{root} is not a connected Android Library (no valid {lib.MARKER} and "
-                    f"\"{lib.STORAGE}\"). If it is on a removable drive, connect it. An empty mount point "
+        plan.refuse(f"{root} is not a connected Android Library (no valid {core.MARKER} and "
+                    f"\"{core.STORAGE}\"). If it is on a removable drive, connect it. An empty mount point "
                     "is never taken for the library. Nothing was changed.")
         return plan
     if os.path.realpath(root) != str(root) or Path(root).is_symlink():
@@ -943,7 +944,7 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
     for profile in belong:
         if profile["package"] not in packages:
             profile_actions(plan, profile, env, "remove")
-    storage = root / lib.STORAGE
+    storage = root / core.STORAGE
     if delete_storage:
         with contextlib.suppress(OSError):
             for entry in sorted(storage.iterdir()):
@@ -956,13 +957,13 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
         for entry in sorted(Path(root).iterdir()):
             if entry.name == TRASH or ROOT_TEMPORARY.fullmatch(entry.name):
                 plan.delete(entry, root, "leftovers of an interrupted library operation")
-            elif entry.name == lib.PROFILES and host.is_real_dir(entry):
+            elif entry.name == core.PROFILES and host.is_real_dir(entry):
                 # leptron run's profiles, each removed above when it belongs to
                 # this library; never deleted as a whole.
                 if mode == "remove":
                     plan.add("rmdir", path=str(entry), label="the leptron run profiles folder, if nothing else "
                                                              "is in it")
-            elif entry.name in (lib.MARKER, lib.STORAGE) or lib.is_app_entry(entry):
+            elif entry.name in (core.MARKER, core.STORAGE) or lib.is_app_entry(entry):
                 continue
             else:
                 plan.keep(entry, "not part of the Android Library")
@@ -970,7 +971,7 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
     for profile in unknown:
         plan.keep(profile["path"], "a library profile whose library cannot be told")
     if mode == "remove":
-        plan.add("marker", path=str(root / lib.MARKER), id=library_id)
+        plan.add("marker", path=str(root / core.MARKER), id=library_id)
         plan.add("forget", id=library_id, path=str(root))
         if lib.is_mount_root(root):
             plan.keep(root, "the top folder of a drive is never removed")
@@ -1011,7 +1012,7 @@ def stage(action):
     if not host.is_real_dir(trash):
         raise host.Refused(f"{trash} is not a folder; stopped")
     move(path, trash / f"{uuid.uuid4().hex}-{path.name}")
-    lib.sync_dir(path.parent)
+    core.sync_dir(path.parent)
     return trash
 
 
@@ -1092,17 +1093,17 @@ def perform(action, messages):
             messages.append(f"Deleted {path}")
     elif kind == "marker":
         path = Path(action["path"])
-        if lib.marker_id(path.parent) == action["id"]:
+        if core.marker_id(path.parent) == action["id"]:
             path.unlink()
-            lib.sync_dir(path.parent)
+            core.sync_dir(path.parent)
             messages.append(f"Removed the library marker {path}")
     elif kind == "forget":
         found = lib.configured()
         conf = lib.settings_path()
-        with lib.lock(conf.parent, True):
+        with core.lock(conf.parent, True):
             if found is not None and found[1].get("id") == action["id"]:
                 conf.unlink()
-                lib.sync_dir(conf.parent)
+                core.sync_dir(conf.parent)
                 messages.append("Removed the Android Library setting")
             lib.remember(action["id"], action["path"], keep=False)
     else:
@@ -1125,7 +1126,7 @@ def execute(make_plan, expected=None, library_root=None, libraries=()):
     """Make the plan again from the disk, check that it is the one confirmed
     (EXPECTED digest), then carry it out. LIBRARY_ROOT, when given, is locked
     exclusively for the whole operation, so no managed game can start."""
-    with host.launcher_lock(), (lib.lock(library_root, True) if library_root else contextlib.nullcontext()):
+    with host.launcher_lock(), (core.lock(library_root, True) if library_root else contextlib.nullcontext()):
         plan = make_plan(Environment(tools=False, extra_libraries=libraries))
         if expected and plan.digest != expected:
             raise host.Refused("What would be deleted has changed since it was shown. Review it again; nothing was "
@@ -1252,7 +1253,7 @@ def launch_receipts(path):
         libraries.setdefault(library_id, location)
     index, owners, stale = {}, {}, []
     for library_id, location in libraries.items():
-        if lib.marker_id(Path(location)) == library_id:
+        if core.marker_id(Path(location)) == library_id:
             library_receipts(Path(location), {"id": library_id, "path": location}, index, owners, stale)
     return index.get(str(path), [])
 

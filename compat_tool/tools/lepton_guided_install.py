@@ -27,6 +27,7 @@ import subprocess
 import sys
 
 import android_library as lib
+import lepton_library_core as core
 import lepton_steam
 
 LEPTRON = Path(__file__).resolve().parent / "leptron"
@@ -107,7 +108,7 @@ class Guide:
     # Plumbing ------------------------------------------------------------
 
     def config(self):
-        return lib.load_app(self.root, self.package)[1]
+        return core.load_app(self.root, self.package)[1]
 
     def ask(self, question):
         try:
@@ -243,9 +244,9 @@ class Guide:
             self.out("That name cannot be used; the package name is used instead.")
             name = None
         if name and name != config["name"]:
-            with lib.lock(self.root, True):
-                current = lib.load_app(self.root, self.package)[1]
-                lib.atomic_json(self.root / self.package / "config.json", dict(current, name=name))
+            with core.lock(self.root, True):
+                current = core.load_app(self.root, self.package)[1]
+                core.atomic_json(self.root / self.package / "config.json", dict(current, name=name))
         self.name = name or config["name"]
         return self.name
 
@@ -264,7 +265,7 @@ class Guide:
         return steam, None
 
     def apk(self):
-        _, config, apk = lib.load_app(self.root, self.package)
+        _, config, apk = core.load_app(self.root, self.package)
         return apk
 
     def existing_shortcuts(self):
@@ -338,7 +339,7 @@ class Guide:
 
     def menu_shortcut(self):
         import lepton_menu
-        if lepton_menu.lookup(lib.marker_id(self.root), self.package):
+        if lepton_menu.lookup(core.marker_id(self.root), self.package):
             if getattr(self.args, "menu_shortcut", None) is not False:
                 self.done("menu", "Application menu: already there; kept as it is.")
             return

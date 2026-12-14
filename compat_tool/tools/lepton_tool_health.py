@@ -95,10 +95,11 @@ def change_shortcut(appid, tool_id, userdata, dry_run=False, yes=False, remove=F
     managed = False
     with contextlib.suppress(ValueError, OSError):
         import android_library as lib
+        import lepton_library_core as core
         configured = lib.configured()
         if configured:
             library = configured[0].resolve()
-            managed = target.resolve().is_relative_to(library) and target.suffix.lower() in lib.FORMATS
+            managed = target.resolve().is_relative_to(library) and target.suffix.lower() in core.FORMATS
     google = target == steam.google_play_target()
     if old is None or not str(old['tool']).startswith('lepton_') or not (managed or google):
         raise ValueError('This shortcut cannot be positively identified as Lepton; use Steam to manage it')

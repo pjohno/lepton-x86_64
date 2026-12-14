@@ -2,6 +2,7 @@
 """Additive game details. Existing list JSON/TSV interfaces stay unchanged."""
 from pathlib import Path
 import android_library as lib
+import lepton_library_core as core
 import android_profiles as profiles
 import lepton_menu as menu
 import lepton_steam
@@ -9,7 +10,7 @@ import lepton_host as host
 
 def inventory(root):
     env=profiles.Environment();found,_=profiles.discover(env)
-    library_id=lib.marker_id(root);apps=[]
+    library_id=core.marker_id(root);apps=[]
     import lepton_standalone
     manager = lepton_steam.manage_module()
     valid = {t['id'] for t in manager.valid_installs(read_only=True)}
@@ -20,7 +21,7 @@ def inventory(root):
         assignments = []; assignment_error = str(exc)
 
     for directory in lib.app_entries(root):
-        _,config,apk=lib.load_app(root,directory.name)
+        _,config,apk=core.load_app(root,directory.name)
         mine,_=profiles.managed_profiles_of(found,library_id,directory.name)
         for profile in found:
             if profile not in mine and profile['package'] in (None,directory.name) and any(Path(r).parent==directory/'.profiles' for r in profile['receipts']):mine.append(profile)

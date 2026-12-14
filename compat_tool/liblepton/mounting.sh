@@ -292,7 +292,7 @@ function lepton_array_has()
 function lepton_shared_protected_paths()
 {
     local P
-    for P in "${LEPTON_LIBRARY_CONFIGURED:-}" "${LEPTON_LIBRARY_ROOT:-}" "${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64" "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
+    for P in "${LEPTON_LIBRARY_ROOT:-}" "${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64" "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
              "${LEPTON_DIR:+${LEPTON_DIR}/..}" "${LEPTON_DATA_DIR:-}" \
              "${XDG_DATA_HOME:-${HOME}/.local/share}/lepton-compat-data"; do
         [[ -n "${P}" ]] && PROTECTED+=("$(realpath -m -- "${P}")")
@@ -445,7 +445,7 @@ function lepton_shared_name_ok()
         ERRORS+=("'${ITEM}': '${NAME}' can't be a shared-storage folder name. Give a plain name, as Name=/path (no / \\ : * ? \" < > |, not starting with . or -, at most 64 characters)")
         return 1
     fi
-    if [[ -n "${LEPTON_LIBRARY_CONFIGURED:-}${LEPTON_LIBRARY_ROOT:-}" && "${NAME,,}" == "container storage" ]]; then
+    if [[ -n "${LEPTON_LIBRARY_ROOT:-}" && "${NAME,,}" == "container storage" ]]; then
         ERRORS+=("'${ITEM}': Container Storage is reserved by the Android Library")
         return 1
     fi
@@ -516,6 +516,33 @@ function lepton_shared_host_ok()
             return 1
         fi
     done
+    # Any Android Library, known by its marker, whether or not this launch
+    # uses it: the folder itself, a folder inside one, or one holding one.
+    P="$(lepton_shared_library_at "${REAL}")" || {
+        ERRORS+=("${LABEL}: ${REAL} holds an Android Library (${P}); share a folder that doesn't")
+        return 1
+    }
+}
+
+# lepton_shared_host_ok helper: print the Android Library at REAL, above it
+# or directly inside it, and fail; succeed silently when there is none.
+function lepton_shared_library_at()
+{
+    local REAL="$1" P="$1" FOUND
+    while :; do
+        if [[ -e "${P}/.lepton-library.json" || -L "${P}/.lepton-library.json" ]]; then
+            print "${P}"
+            return 1
+        fi
+        [[ "${P}" == / || -z "${P}" ]] && break
+        P="${P%/*}"
+        P="${P:-/}"
+    done
+    FOUND="$(find "${REAL}" -mindepth 2 -maxdepth 2 -name .lepton-library.json -print -quit 2>/dev/null)"
+    if [[ -n "${FOUND}" ]]; then
+        print "${FOUND%/*}"
+        return 1
+    fi
 }
 
 # Remove DIR if it is an empty folder Android made. MediaProvider's own marker

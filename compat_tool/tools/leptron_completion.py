@@ -9,6 +9,7 @@ import signal
 import shlex
 import sys
 import android_library as lib
+import lepton_library_core as core
 import lepton_host as host
 
 
@@ -18,7 +19,7 @@ def packages(command):
     root,settings=found;lib.check_available(root,settings)
     values=[]
     for directory in lib.app_entries(root):
-        try:_,_,apk=lib.load_app(root,directory.name)
+        try:_,_,apk=core.load_app(root,directory.name)
         except (OSError,ValueError):continue
         values.append((directory.name,apk))
     applicable=list(values)
@@ -71,14 +72,14 @@ def profile_ids(package=None):
     roots=[host.standalone_root()];connected=[]
     for identity,location in libraries.items():
         root=Path(location)
-        if lib.marker_id(root)==identity:
-            roots.append(root/lib.PROFILES);connected.append(root)
+        if core.marker_id(root)==identity:
+            roots.append(root/core.PROFILES);connected.append(root)
     for parent in roots:
         if host.is_real_dir(parent):
             for path in parent.iterdir():add(path,'standalone')
     for root in connected:
         for directory in lib.app_entries(root):
-            for receipt in lib.profile_receipts(directory):
+            for receipt in core.profile_receipts(directory):
                 path=receipt.get('profile')
                 if isinstance(path,str) and Path(path).is_absolute():add(Path(path),'other')
     profiles.assign_ids(paths)
@@ -140,7 +141,7 @@ def candidates(make_parser,words):
     elif dest in ('tool_id','tool'):
         import lepton_steam
         values=[t['id'] for t in lepton_steam.manage_module().valid_installs(read_only=True)]
-    elif dest=='profile':values=profile_ids(next((t for t in tokens[1:] if lib.PACKAGE.fullmatch(t)),None) if command=='reset' else None)
+    elif dest=='profile':values=profile_ids(next((t for t in tokens[1:] if core.PACKAGE.fullmatch(t)),None) if command=='reset' else None)
     elif dest=='id' and command=='containers':
         import lepton_stale_resources
         values=[r['id'] for r in lepton_stale_resources.inventory()]

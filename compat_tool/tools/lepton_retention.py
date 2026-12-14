@@ -8,6 +8,7 @@ import stat
 import time
 
 import android_library as lib
+import lepton_library_core as core
 import lepton_host as host
 
 
@@ -31,7 +32,7 @@ def read_all():
         if (not isinstance(record,dict) or record.get('schema_version')!=1 or
                 not isinstance(record.get('path'),str) or not Path(record['path']).is_absolute() or
                 file.stem!=key(record['path']) or record.get('id')!=file.stem or
-                not isinstance(record.get('package'),str) or not lib.PACKAGE.fullmatch(record['package'])):
+                not isinstance(record.get('package'),str) or not core.PACKAGE.fullmatch(record['package'])):
             raise ValueError('Invalid retention record; automatic cleanup is disabled: '+str(file))
         library=record.get('library')
         if (record.get('launch') not in ('steam','standalone') or
@@ -56,7 +57,7 @@ def record_for(profile):
             profile['in_use']!='no' or profile['blockers']):
         raise ValueError('Cannot safely retain unidentified, unavailable or running app data: '+str(path))
     try:
-        receipt=lib.read_json(path/'baked'/'lepton-managed.json')
+        receipt=core.read_json(path/'baked'/'lepton-managed.json')
     except (OSError,ValueError):receipt={}
     return dict(original_tool_id=receipt.get('original_tool_id'),original_tool_version=receipt.get('original_tool_version'),
                 steam_appid=profile.get('steam_appid'),steam_users=sorted({str(s['user']) for s in profile['shortcuts']}),
@@ -71,7 +72,7 @@ def write(record):
     if root.is_symlink() or root.resolve()!=root:raise ValueError('Unsafe retention registry path')
     file=root/(record['id']+'.json')
     if file.is_symlink():raise ValueError('Unsafe retention record path')
-    lib.atomic_json(file,record)
+    core.atomic_json(file,record)
 
 
 def same_data(record,profile):
@@ -193,7 +194,7 @@ def plan_operation(env, record_id, operation, tool_id=None, appid=None, steam_us
     if not tool_id:
         raise ValueError('Select a matching runtime with --tool-id: '+', '.join(t['id'] for t in tools))
     root=Path(record['library']['path']);lib.check_available(root,record['library'])
-    _,config,apk=lib.load_app(root,record['package'],verify=True)
+    _,config,apk=core.load_app(root,record['package'],verify=True)
     destination=source
     if record['launch']=='steam':
         if steam.steam_running():plan.refuse('Exit Steam before recovering Steam app data.')
@@ -221,7 +222,7 @@ def plan_operation(env, record_id, operation, tool_id=None, appid=None, steam_us
             raise ValueError('The target AppID is also used by another game; data is preserved')
     else:
         # The launcher's legacy standalone location remains valid for this library.
-        destination=source if found['location']=='standalone' else root/lib.PROFILES/record['package']
+        destination=source if found['location']=='standalone' else root/core.PROFILES/record['package']
     if record.get('pending_target') and record['pending_target']!=str(destination):
         plan.refuse('Finish the recorded recovery target before selecting another location.')
     target_file=directory()/(key(destination)+'.json')
@@ -274,7 +275,7 @@ def recover(action):
         rename.restype=ctypes.c_int
         if rename(-100,os.fsencode(source),-100,os.fsencode(destination),1):
             code=ctypes.get_errno();raise OSError(code,os.strerror(code))
-        lib.sync_dir(source.parent);lib.sync_dir(parent)
+        core.sync_dir(source.parent);core.sync_dir(parent)
     info=destination.stat()
     updated=dict(record,path=str(destination),id=key(destination),device=info.st_dev,inode=info.st_ino,
                  recovery_tool_id=action['tool_id'],steam_appid=action.get('appid') or record.get('steam_appid'),
@@ -301,7 +302,7 @@ def forget(action):
     if not file.exists():return
     if hashlib.sha256(file.read_bytes()).hexdigest()!=action['id']:
         raise ValueError('Retention record changed; preserved')
-    file.unlink();lib.sync_dir(file.parent)
+    file.unlink();core.sync_dir(file.parent)
 
 
 def guard_tool(path):

@@ -38,6 +38,7 @@ import zipfile
 
 sys.dont_write_bytecode = True  # completion and read-only commands never create import caches
 import android_library as lib
+import lepton_library_core as core
 import lepton_host as host
 
 DEFAULT_LIBRARY = Path.home() / "Android_Library"
@@ -162,7 +163,7 @@ def edit_config(args, root, directory, config):
         import lepton_standalone as standalone
         if args.tool_action != 'show':
             standalone.set_app(root, config['package'], config, args.tool_id if args.tool_action == 'set' else None, args.dry_run)
-            config = lib.load_app(root, config['package'])[1] if not args.dry_run else config
+            config = core.load_app(root, config['package'])[1] if not args.dry_run else config
         print(json.dumps(standalone.report(root, config['package'], config), indent=2))
         return
     if args.action == "show":
@@ -174,10 +175,10 @@ def edit_config(args, root, directory, config):
             settings.pop("defaults", None)
         elif args.names == ["none"]:
             settings["defaults"] = []
-        elif all(lib.default_share(name) for name in args.names):
+        elif all(core.default_share(name) for name in args.names):
             settings["defaults"] = args.names
         else:
-            raise ValueError("Choose all, none, or one or more of " + ", ".join(lib.DEFAULTS) +
+            raise ValueError("Choose all, none, or one or more of " + ", ".join(core.DEFAULTS) +
                              " (optionally with :ro or :rw)")
     elif args.action == "share-add":
         custom = settings.setdefault("custom", [])
@@ -188,7 +189,7 @@ def edit_config(args, root, directory, config):
         if selected == custom:
             raise ValueError(f"No custom shared folder named {args.name}")
         settings["custom"] = selected
-    option = lib.sharing(config)
+    option = core.sharing(config)
     # Use the very same parser and protected-directory checks as a launch.
     if option is not None:
         subprocess.run(["bash", "-c", '''
@@ -200,7 +201,7 @@ def edit_config(args, root, directory, config):
             lepton_shared_folder_entries
         ''', "leptron", str(lib.TOOLS.parent / "liblepton"), str(root), option], check=True)
     if not args.dry_run:
-        lib.atomic_json(directory / "config.json", config)
+        core.atomic_json(directory / "config.json", config)
     print(json.dumps(settings, indent=4))
 
 
@@ -220,11 +221,11 @@ def launch_option_sharing(options):
 
 def app_report(root, directory, config, apk):
     """Everything info shows, as data."""
-    candidate = lib.load_candidate(directory, config)
+    candidate = core.load_candidate(directory, config)
     previous = None
-    if (directory / lib.PREVIOUS / "config.json").is_file():
-        previous = lib.read_json(directory / lib.PREVIOUS / "config.json")
-    receipts = lib.profile_receipts(directory)
+    if (directory / core.PREVIOUS / "config.json").is_file():
+        previous = core.read_json(directory / core.PREVIOUS / "config.json")
+    receipts = core.profile_receipts(directory)
     shortcuts = list(lib.steam_shortcuts(apk))
     import lepton_steam
     manager = lepton_steam.manage_module()
@@ -234,7 +235,7 @@ def app_report(root, directory, config, apk):
     for shortcut in shortcuts:
         tool_id = next((m['tool'] for m in mappings if m['appid'] == shortcut['appid']), None)
         shortcut.update(tool_id=tool_id, tool_available=tool_id in valid)
-    saved = lib.sharing(config)
+    saved = core.sharing(config)
     profiles = []
     for receipt in receipts:
         installed = receipt.get("installed_revision")
@@ -331,7 +332,7 @@ def location_report(found, sizes=False):
     try:
         lib.check_available(root, settings)
         reason = None
-    except lib.Unavailable as exc:
+    except core.Unavailable as exc:
         reason = str(exc)
     report = dict(configured=True, path=str(root), available=reason is None, reason=reason,
                   default=str(DEFAULT_LIBRARY), apps_size=None, storage_size=None, profiles_size=None)
@@ -340,10 +341,10 @@ def location_report(found, sizes=False):
         # shares it with other files, which are not the library's.
         import android_profiles as profiles
         report["apps_size"] = sum(host.disk_usage(directory)[0] for directory in lib.app_entries(root))
-        report["storage_size"] = host.disk_usage(root / lib.STORAGE)[0]
+        report["storage_size"] = host.disk_usage(root / core.STORAGE)[0]
         # leptron run's profiles in the library (0 when there are none yet);
         # Steam profiles live in Steam's compatdata and are not counted here.
-        compat = root / lib.PROFILES
+        compat = root / core.PROFILES
         report["profiles_size"] = host.disk_usage(compat)[0] if host.is_real_dir(compat) else 0
     return report
 
@@ -362,14 +363,14 @@ RELATIONS = {
 def inspect_report(path, launchers=True):
     """What FILE is and how it relates to the library. Changes nothing."""
     source = path.expanduser().absolute()
-    lib.regular(source)
+    core.regular(source)
     suffix = source.suffix.lower()
     if suffix not in lib.IMPORT_FORMATS:
         raise ValueError("Expected an APK, APKM or XAPK file")
     with lib.normalized_import(source) as (normalized, assets):
         incoming = lib.inspect(normalized, normalized.suffix.lower(), source.name)
         if suffix == '.xapk':
-            incoming['import_sha256'] = lib.sha256(source)
+            incoming['import_sha256'] = core.sha256(source)
     report = {key: incoming[key] for key in ("package", "name", "version_name", "version_code", "format", "abis")}
     report.update(file=str(source), library=None, relation="new", refusal=None, library_apk=None,
                   library_name=None, library_version=None, staged_version=None, staged_rejected=False,
@@ -379,12 +380,12 @@ def inspect_report(path, launchers=True):
         return report
     report["library"] = str(root)
     directory = root / incoming["package"]
-    if not lib.exists(directory):
+    if not core.exists(directory):
         report["update_token"]=lib.import_token(root,incoming)
         return report
-    with lib.lock(root, False):
-        _, config, apk = lib.load_app(root, incoming["package"], verify=True)
-        candidate = lib.load_candidate(directory, config)
+    with core.lock(root, False):
+        _, config, apk = core.load_app(root, incoming["package"], verify=True)
+        candidate = core.load_candidate(directory, config)
         kind = lib.relation(config, incoming, candidate)
         report.update(relation=kind, refusal=lib.refusal(kind, config, incoming) if kind in lib.REFUSALS else None,
                       library_apk=str(apk), library_name=config["name"],
@@ -425,7 +426,7 @@ def print_status(found):
     try:
         lib.check_available(root, settings)
         available = True
-    except lib.Unavailable as exc:
+    except core.Unavailable as exc:
         available = False
         print(f"Android Library:   {root} (UNAVAILABLE)")
         print(f"                   {exc}")
@@ -433,8 +434,8 @@ def print_status(found):
               "start, without Container Storage.")
     if available:
         print(f"Android Library:   {root} (available)")
-        print(f"Container Storage: {root / lib.STORAGE} (shared with every Lepton profile)")
-        print(f"leptron run data:  {root / lib.PROFILES}/<package>")
+        print(f"Container Storage: {root / core.STORAGE} (shared with every Lepton profile)")
+        print(f"leptron run data:  {root / core.PROFILES}/<package>")
     try:
         tool = lib.apksigner()
     except ValueError as exc:
@@ -445,8 +446,8 @@ def print_status(found):
     failed = False
     for directory in lib.app_entries(root):
         try:
-            _, config, _ = lib.load_app(root, directory.name)
-            candidate = lib.load_candidate(directory, config)
+            _, config, _ = core.load_app(root, directory.name)
+            candidate = core.load_candidate(directory, config)
             note = ""
             if candidate:
                 note = (f"  [update {version(candidate['config'])} "
@@ -513,9 +514,9 @@ def apps_report(root):
                  "steam_shortcuts": [], "profiles": 0, "installed_profiles": 0,
                  "size": host.disk_usage(directory)[0]}
         try:
-            _, config, apk = lib.load_app(root, directory.name)
-            candidate = lib.load_candidate(directory, config)
-            receipts = lib.profile_receipts(directory)
+            _, config, apk = core.load_app(root, directory.name)
+            candidate = core.load_candidate(directory, config)
+            receipts = core.profile_receipts(directory)
             entry.update(name=config["name"], apk=str(apk), version_name=config["version_name"],
                          version_code=config["version_code"], format=config["format"],
                          candidate=candidate and dict(version_name=candidate["config"]["version_name"],
@@ -532,7 +533,7 @@ def apps_report(root):
 def application_table(root, args):
     import lepton_games as games
     if args.short or args.columns == 'application':
-        entries = [lib.load_app(root, d.name)[1] for d in lib.app_entries(root)]
+        entries = [core.load_app(root, d.name)[1] for d in lib.app_entries(root)]
         entries.sort(key=lambda c: (c['name'].casefold(), c['package']))
         for config in entries:
             print(config['package'])
@@ -767,8 +768,8 @@ def migrate_command(args):
         confirm(args)
     backup = migrate.carry_out(root, result, accept_unverified=True)
     import lepton_standalone
-    with lib.lock(root, False), lib.lock(root / args.package, True):
-        _, config, _ = lib.load_app(root, args.package)
+    with core.lock(root, False), core.lock(root / args.package, True):
+        _, config, _ = core.load_app(root, args.package)
         selected_id = lepton_runtime.tool_metadata(Path(result['destination_tool']) / 'compat_tool')['tool_id']
         lepton_standalone.set_app(root, args.package, config, selected_id)
     print(f"{args.package} now runs on {result['destination_name']} (image {result['destination']['image_id'][:12]}). "
@@ -918,8 +919,8 @@ def library_command(args):
         if found is None:
             raise ValueError("No Android Library is configured. Give the library's folder with --path.")
         root = found[0]
-    if lib.marker_id(root) is None:
-        raise ValueError(f"No connected Android Library at {root} (no valid {lib.MARKER}). If it is on a "
+    if core.marker_id(root) is None:
+        raise ValueError(f"No connected Android Library at {root} (no valid {core.MARKER}). If it is on a "
                          "removable drive, connect it first; an empty mount point is never taken for the "
                          "library. Nothing was changed.")
     return run_plan(args, lambda env: profiles.library_plan(
@@ -930,7 +931,7 @@ def library_command(args):
 def uninstall_command(args, root):
     import android_profiles as profiles
     import lepton_steam
-    if not lib.PACKAGE.fullmatch(args.package) or not lib.is_app_entry(root / args.package):
+    if not core.PACKAGE.fullmatch(args.package) or not lib.is_app_entry(root / args.package):
         raise ValueError(f"{args.package} is not in the Android Library at {root}")
     purge = args.purge
     if args.remove_artwork and not (args.remove_shortcuts or purge):
@@ -941,11 +942,11 @@ def uninstall_command(args, root):
         plan = profiles.Plan("uninstall", args.package)
         if lepton_steam.steam_running():
             plan.refuse("Exit Steam before removing library apps. Steam may have unsaved shortcuts.")
-        profiles.app_actions(plan, env, profiles.discover(env)[0], root, lib.marker_id(root), args.package,
+        profiles.app_actions(plan, env, profiles.discover(env)[0], root, core.marker_id(root), args.package,
                              args.remove_profiles or purge, args.remove_shortcuts or args.remove_launchers or purge,
                              args.remove_artwork or purge)
         import lepton_menu
-        entry=lepton_menu.lookup(lib.marker_id(root),args.package)
+        entry=lepton_menu.lookup(core.marker_id(root),args.package)
         if entry:
             if args.remove_launchers or purge:lepton_menu.remove_actions(plan,entry)
             elif lepton_menu.owned(entry):plan.refuse('An application-menu launcher exists. Use --remove-launchers or remove-from-menu first.')
@@ -962,13 +963,13 @@ def uninstall_command(args, root):
 def remove_from_steam_command(args, root):
     import android_profiles as profiles
     import lepton_steam
-    if not lib.PACKAGE.fullmatch(args.package) or not lib.is_app_entry(root / args.package):
+    if not core.PACKAGE.fullmatch(args.package) or not lib.is_app_entry(root / args.package):
         raise ValueError(f"{args.package} is not in the Android Library at {root}")
 
     def make_plan(env):
         plan = profiles.Plan("remove-from-steam", args.package)
         import lepton_retention
-        belong, _ = profiles.managed_profiles_of(profiles.discover(env)[0], lib.marker_id(root), args.package)
+        belong, _ = profiles.managed_profiles_of(profiles.discover(env)[0], core.marker_id(root), args.package)
         for profile in belong:
             if profile['launch']=='steam':lepton_retention.retain_action(plan,profile)
         if not profiles.shortcut_actions(plan, env, profiles.library_apk(root, args.package), args.remove_artwork):
@@ -1026,10 +1027,10 @@ def install_proposal(args):
 
 
 def reset_command(args,root):
-    lib.load_app(root,args.package)
+    core.load_app(root,args.package)
     import android_profiles as profiles
     def selected(env):
-        belong,_=profiles.managed_profiles_of(profiles.discover(env)[0],lib.marker_id(root),args.package)
+        belong,_=profiles.managed_profiles_of(profiles.discover(env)[0],core.marker_id(root),args.package)
         if args.profile:return [p for p in belong if p['id'] in args.profile]
         if args.steam:return [p for p in belong if p['launch']=='steam']
         if args.standalone:return [p for p in belong if p['launch']=='standalone']
@@ -1484,7 +1485,7 @@ def main(argv=None):
             return 0
         print(describe(root, state, dry_run) if found is None or found[0] != root else
               f"Android Library at {root}")
-        print(f"Container Storage at {root / lib.STORAGE}")
+        print(f"Container Storage at {root / core.STORAGE}")
         return 0
     if cmd == "install":
         root = library_for_import(dry_run, args.yes)
@@ -1544,7 +1545,7 @@ def main(argv=None):
         return remove_from_steam_command(args, root)
     exclusive = (cmd in {"recover", "reinstall", "restore-apk", "config", "discard"} and not dry_run
                  and getattr(args, "action", "") != "show")
-    with lib.lock(root, exclusive):
+    with core.lock(root, exclusive):
         if cmd == 'list' and args.details_json:
             import lepton_games
             print(json.dumps(lepton_games.inventory(root),indent=2));return 0
@@ -1557,25 +1558,25 @@ def main(argv=None):
             failed = False
             for directory in lib.app_entries(root):
                 try:
-                    _, config, apk = lib.load_app(root, directory.name, verify=True)
+                    _, config, apk = core.load_app(root, directory.name, verify=True)
                     print(f"{directory.name}\t{config['name']}\t{version(config)}\t{apk}")
                 except (OSError, ValueError) as exc:
                     failed = True
                     print(f"{directory.name}\tERROR {exc}", file=sys.stderr)
             return int(failed)
         if cmd == "recover":
-            if not lib.PACKAGE.fullmatch(args.package):
+            if not core.PACKAGE.fullmatch(args.package):
                 raise ValueError("Invalid package name")
             directory = root / args.package
-            lib.real_dir(directory)
-            if not lib.exists(directory / lib.JOURNAL):
+            core.real_dir(directory)
+            if not core.exists(directory / core.JOURNAL):
                 print(f"No interrupted library file transaction for {args.package}")
                 return 0
             if not dry_run:
-                lib.commit_update(directory)
+                core.commit_update(directory)
             print(f"{'Would finish' if dry_run else 'Finished'} the library file transaction for {args.package}")
             return 0
-        directory, config, apk = lib.load_app(root, args.package, verify=cmd != "info")
+        directory, config, apk = core.load_app(root, args.package, verify=cmd != "info")
         if cmd == "info":
             report = app_report(root, directory, config, apk)
             if args.json:
@@ -1586,12 +1587,12 @@ def main(argv=None):
                 print(lepton_games.describe(current)+"\n")
                 print_info(report)
         elif cmd == "discard":
-            candidate = lib.load_candidate(directory, config)
+            candidate = core.load_candidate(directory, config)
             if candidate is None:
                 print(f"No staged update for {args.package}")
             else:
                 if not dry_run:
-                    lib.discard_dir(directory, lib.CANDIDATE)
+                    core.discard_dir(directory, core.CANDIDATE)
                 print(f"{'Would discard' if dry_run else 'Discarded'} the staged update "
                       f"{version(candidate['config'])}. The library APK {version(config)} and installed apps "
                       "are unchanged.")
@@ -1605,7 +1606,7 @@ def main(argv=None):
                   "profiles and OBB files were left in place.")
         elif cmd == "reinstall":
             if not dry_run:
-                lib.atomic_json(directory / "config.json", dict(config, revision=uuid.uuid4().hex))
+                core.atomic_json(directory / "config.json", dict(config, revision=uuid.uuid4().hex))
             print(f"{'Would schedule' if dry_run else 'Scheduled'} reinstallation on the next launch of each "
                   "managed profile. App data is kept.")
         elif cmd == "config":
@@ -1625,8 +1626,8 @@ def main(argv=None):
             tool = lib.TOOLS / ("lepton-play" if cmd in {"apply", "run"} else "lepton-add-game")
             if cmd in {'run','apply'}:
                 import lepton_standalone as standalone
-                with lib.lock(directory, True):
-                    _, config, _ = lib.load_app(root, args.package)
+                with core.lock(directory, True):
+                    _, config, _ = core.load_app(root, args.package)
                     entry, source = standalone.select(root, args.package, config, args.tool_id, args.tool, remember=not dry_run,
                                                       profile=Path(args.data_root) / args.package)
                 tool = Path(entry['dir']) / 'compat_tool/tools/lepton-play'
@@ -1652,7 +1653,7 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except lib.Interrupted as exc:
+    except core.Interrupted as exc:
         sys.exit(f"leptron: {exc}")
     except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         sys.exit(f"leptron: {exc}")

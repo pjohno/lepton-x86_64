@@ -13,7 +13,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lepton_runtime as runtime  # noqa: E402
-import lepton_host as host
+import lepton_host as host  # noqa: E402
+import lepton_library_core as core  # noqa: E402
 
 LAUNCH_VERBS = ("waitforexitandrun", "run")
 
@@ -29,42 +30,12 @@ class MigrationRequired(Refused):
 
 
 
-def config_home():
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "lepton-x86_64"
-
-
 def read_json(path):
     with contextlib.suppress(OSError, ValueError):
         if path.is_file() and not path.is_symlink():
             data = json.loads(path.read_text())
             if isinstance(data, dict):
                 return data
-    return None
-
-
-def configured_library():
-    """(root, connected) of the configured Android Library, or (None, False)."""
-    settings = read_json(config_home() / "android-library.json")
-    if not settings or not isinstance(settings.get("path"), str):
-        return None, False
-    root = Path(settings["path"])
-    marker = read_json(root / ".lepton-library.json")
-    return root, bool(marker) and marker.get("id") == settings.get("id")
-
-
-def library_root():
-    """The configured Android Library, if it is connected."""
-    root, connected = configured_library()
-    return root if connected else None
-
-
-def library_package(target, root):
-    """PACKAGE when TARGET is ROOT/PACKAGE/<file> (a library game's launch file)."""
-    if not target or root is None:
-        return None
-    for path in (Path(os.path.abspath(target)), Path(os.path.realpath(target))):
-        if path.parent.parent == root or path.parent.parent == Path(os.path.realpath(root)):
-            return path.parent.name
     return None
 
 
@@ -118,9 +89,8 @@ def standalone_profile(root, package):
     old = host.standalone_root() / package
     receipt = read_json(old / 'baked' / profiles.RECEIPT) or {}
     library = receipt.get('library') or {}
-    import android_library as lib
-    if isinstance(library, dict) and library.get('id') not in (None, lib.marker_id(root)):
-        return root / lib.PROFILES / package, f"The old profile {old} belongs to another Android Library and is kept."
+    if isinstance(library, dict) and library.get('id') not in (None, core.marker_id(root)):
+        return root / core.PROFILES / package, f"The old profile {old} belongs to another Android Library and is kept."
     try:
         profile, shared, note = choose_profile(old, package, root)
     except Refused as exc:
@@ -176,12 +146,15 @@ def prepare(argv, compat_tool, environ):
     # Match compat_tool/lepton's third positional argument. Steam may append
     # launch options after the APK; those must not change profile routing.
     target = argv[2]
-    root, connected = configured_library()
-    package = library_package(target, root)
-    if not package:
+    # The target decides (ROOT/PACKAGE/PACKAGE.apk in a library); no
+    # settings are read, so this works without Leptron.
+    try:
+        found = core.recognise(target)
+    except ValueError as exc:
+        raise Refused(str(exc)) from None
+    if found is None:
         return dict(environ)
-    if not connected:
-        raise Refused(f"The Android Library at {root} is unavailable. Reconnect its drive. Nothing was changed.")
+    root, package = found
     # leptron run/apply normally supply the authoritative profile. Retain an
     # explicit advanced CLI --data-root override; the normal launcher still
     # validates and locks that profile before mounting it. Never save it as a
@@ -190,11 +163,10 @@ def prepare(argv, compat_tool, environ):
     if environ.get('LEPTON_STANDALONE_PROFILE') == '1' and supplied and \
             os.path.realpath(supplied) != os.path.realpath(root / 'compatdata' / package):
         return dict(environ)
-    import android_library as lib
-    import android_profiles as profiles
     import lepton_standalone as standalone
-    with host.launcher_lock(), lib.lock(root, False), lib.lock(root / package, True):
-        _, config, apk = lib.load_app(root, package, verify=True)
+    with host.launcher_lock(), core.lock(root, False), core.lock(root / package, True):
+        core.check_marker(root)
+        _, config, apk = core.load_app(root, package, verify=True)
         if Path(os.path.abspath(target)) != apk or apk.resolve() != apk:
             raise Refused(f'Expected the authoritative Library APK at {apk}. Nothing was changed.')
         profile, shared, note = choose_profile(environ.get("STEAM_COMPAT_DATA_PATH"), package, root)
@@ -224,7 +196,7 @@ def prepare(argv, compat_tool, environ):
             if resetting:
                 result = dict(status='new')
             else:
-                result = runtime.launch_check(profile, compat_tool, package, str(root), lib.marker_id(root),
+                result = runtime.launch_check(profile, compat_tool, package, str(root), core.marker_id(root),
                                               existing=has_data(profile))
             if result['status'] not in ('ok', 'new'):
                 message = result['message']

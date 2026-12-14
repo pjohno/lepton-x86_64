@@ -22,6 +22,7 @@ import zipfile
 
 import android_library as lib
 import lepton_host as host
+import lepton_library_core as core
 
 CHUNK = 1 << 20
 PODMAN_SETTINGS = {"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME",
@@ -92,7 +93,7 @@ class Android:
         hashes = {}
         for path in paths:
             digest = self.checked("/system/bin/toybox", "sha256sum", path).split()[0]
-            if not lib.DIGEST.fullmatch(digest):
+            if not core.DIGEST.fullmatch(digest):
                 raise ValueError(f"Cannot hash installed APK {path}")
             hashes[PurePosixPath(path).name] = digest
         output = self.checked("/system/bin/dumpsys", "package", package)
@@ -276,7 +277,7 @@ def install_sources(config, apk):
     sources = []
     with zipfile.ZipFile(apk) as bundle:
         members = {entry.filename: entry for entry in bundle.infolist()}
-    names = lib.selected_apkm_names(config["apks"])[0]
+    names = core.selected_apkm_names(config["apks"])[0]
     for name in sorted(names):
         if name not in members:
             raise ValueError(f"{apk.name} lacks {name}")
@@ -291,7 +292,7 @@ def install_sources(config, apk):
 
 def target_code(config):
     """The installed-code identity Android should report for CONFIG."""
-    names = lib.selected_apkm_names(config["apks"])[0] if config["format"] == ".apkm" else {"base.apk"}
+    names = core.selected_apkm_names(config["apks"])[0] if config["format"] == ".apkm" else {"base.apk"}
     if "base.apk" not in names or any(name not in config["apks"] for name in names):
         raise ValueError("Library metadata lacks the APKs selected for installation")
     return {"version_code": config["version_code"], "base": config["apks"]["base.apk"],
@@ -355,21 +356,21 @@ def describe(config):
 
 def profile_install(root, package, baked, context, obb):
     directory = root / package
-    lib.real_dir(directory)
-    lib.real_dir(baked)
+    core.real_dir(directory)
+    core.real_dir(baked)
     receipt = baked / "lepton-managed.json"
-    state = lib.read_json(receipt)
+    state = core.read_json(receipt)
     if state["package"] != package:
         raise ValueError("Managed profile belongs to another package")
     android = Android(context)
     index = directory / ".profiles"
-    record = index / (lib.profile_key(baked) + ".json")
+    record = index / (core.profile_key(baked) + ".json")
     kind = "standalone" if os.environ.get("LEPTON_STANDALONE_PROFILE") == "1" else "steam"
     attempted = {}
 
     def report(status, error=None):
         installed = state.get("installed") or {}
-        lib.atomic_json(record, dict(
+        core.atomic_json(record, dict(
             schema_version=1, context=context, profile=str(baked.parent), kind=kind, state=status,
             installed_revision=installed.get("revision"),
             installed_version=installed.get("code", {}).get("version_code"),
@@ -378,18 +379,18 @@ def profile_install(root, package, baked, context, obb):
 
     # One launch at a time changes an app's library files; a second profile
     # of the same app waits for the first installation to finish.
-    with lib.lock(directory, True, wait=android.timeout):
-        if lib.exists(directory / lib.JOURNAL):
-            lib.commit_update(directory)
+    with core.lock(directory, True, wait=android.timeout):
+        if core.exists(directory / core.JOURNAL):
+            core.commit_update(directory)
             print(f"Finished an interrupted library update for {package}", file=sys.stderr)
-        _, config, apk = lib.load_app(root, package, verify=True)
-        candidate = lib.load_candidate(directory, config, verify=True)
+        _, config, apk = core.load_app(root, package, verify=True)
+        candidate = core.load_candidate(directory, config, verify=True)
         index.mkdir(mode=0o700, exist_ok=True)
-        lib.real_dir(index)
-        save = lambda: lib.atomic_json(receipt, state)  # noqa: E731
+        core.real_dir(index)
+        save = lambda: core.atomic_json(receipt, state)  # noqa: E731
         # The library this profile belongs to, so profile management can name
         # it while its drive is disconnected.
-        library_id = lib.marker_id(root)
+        library_id = core.marker_id(root)
         if library_id and (state.get("library") or {}).get("id") != library_id:
             state["library"] = {"id": library_id, "path": str(root)}
             save()
@@ -412,7 +413,7 @@ def profile_install(root, package, baked, context, obb):
             except Rejected as exc:
                 if not usable:
                     raise
-                lib.reject_candidate(directory, chosen["revision"], str(exc))
+                core.reject_candidate(directory, chosen["revision"], str(exc))
                 installed = state.get("installed")
                 kept = f"version {installed['code']['version_code']}" if installed else "the previous state"
                 raise ValueError(f"Android refused the update to {describe(chosen)}: {exc}. {package} "
@@ -423,7 +424,7 @@ def profile_install(root, package, baked, context, obb):
                       f"which is newer than the library's {describe(chosen)}. Android does not downgrade apps.",
                       file=sys.stderr)
             elif usable:
-                lib.promote_candidate(directory)
+                core.promote_candidate(directory)
                 print(f"Android accepted {package} {describe(chosen)}; it is now the library version",
                       file=sys.stderr)
             if obb:
@@ -444,11 +445,11 @@ def profile_install(root, package, baked, context, obb):
 
 def install_pending(root, package, baked):
     """True when this launch will ask Android to install or replace code."""
-    directory, config, _ = lib.load_app(root, package)
-    candidate = lib.load_candidate(directory, config)
+    directory, config, _ = core.load_app(root, package)
+    candidate = core.load_candidate(directory, config)
     chosen = candidate["config"] if candidate and not candidate["rejected"] else config
     try:
-        installed = lib.read_json(baked / "lepton-managed.json").get("installed") or {}
+        installed = core.read_json(baked / "lepton-managed.json").get("installed") or {}
     except (OSError, ValueError):
         return True
     if installed.get("revision") == chosen["revision"]:
@@ -463,7 +464,7 @@ def unpack_apkm(path, cache):
         if ("base.apk" not in apks or len(set(apks)) != len(apks) or
                 any(not re.fullmatch(r"[A-Za-z0-9_.-]+\.apk", name) for name in apks)):
             raise ValueError("APKM needs exactly one base.apk and safe split names")
-        selected, abi = lib.selected_apkm_names(apks)
+        selected, abi = core.selected_apkm_names(apks)
         cache.mkdir()
         for name in sorted(selected):
             with bundle.open(name) as src, (cache / name).open("xb") as dst:
@@ -482,32 +483,25 @@ def sideload(context, apks):
     android = Android(context)
     android.wait_ready()
     sources = [
-        (name, path.stat().st_size, lib.sha256(path), partial(path.open, "rb"))
+        (name, path.stat().st_size, core.sha256(path), partial(path.open, "rb"))
         for name, path in selected.items()
     ]
     android.install(sources, lambda _: None, legacy_overlay=True)
 
 
-def location():
-    """Line 1: configured library path (empty if none). Line 2: "available",
-    or the reason it is not. Never fails for an unavailable library."""
-    found = lib.configured()
-    if found is None:
-        print()
-        print("not configured")
-        return
-    print(found[0])
-    try:
-        lib.check_available(*found)
-        print("available")
-    except lib.Unavailable as exc:
-        print(str(exc).replace("\n", " "))
+def recognise(target):
+    """The library root when TARGET is a library app's APK (one line), else
+    nothing. Refuses a damaged marker and a missing game file."""
+    found = core.recognise(target)
+    if found is not None:
+        print(found[0])
 
 
 def main():
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("location")
+    recognised = actions.add_parser("recognise")
+    recognised.add_argument("target")
     unpack = actions.add_parser("unpack")
     unpack.add_argument("archive", type=Path)
     unpack.add_argument("cache", type=Path)
@@ -515,6 +509,7 @@ def main():
     local_install.add_argument("context")
     local_install.add_argument("apks", type=Path, nargs="+")
     app = actions.add_parser("app")
+    app.add_argument("root", type=Path)
     app.add_argument("target")
     profile = actions.add_parser("profile")
     profile.add_argument("baked", type=Path)
@@ -532,15 +527,17 @@ def main():
             action.add_argument("context")
             action.add_argument("--obb", action="store_true")
     args = parser.parse_args()
-    if args.action == "location":
-        location()
+    if args.action == "recognise":
+        recognise(args.target)
     elif args.action == "unpack":
         unpack_apkm(args.archive, args.cache)
     elif args.action == "sideload":
         sideload(args.context, args.apks)
     elif args.action == "app":
-        root = lib.library()
-        app = lib.runtime_app(root, args.target) if root is not None else None
+        # The launcher holds the library's shared lock now: check it is
+        # still the library it recognised.
+        core.check_marker(args.root)
+        app = core.runtime_app(args.root, args.target)
         if app:
             sharing, directory, obb, activity = app
             print(directory)
@@ -555,10 +552,10 @@ def main():
                 metadata=json.loads((Path(__file__).resolve().parents[2]/'BUNDLE.json').read_text())
                 if not isinstance(metadata,dict):metadata={}
             except (OSError,ValueError):metadata={}
-            lib.atomic_json(path, dict(schema_version=1, package=args.package, installed=None, pending=None,
+            core.atomic_json(path, dict(schema_version=1, package=args.package, installed=None, pending=None,
                                       original_tool_id=metadata.get('tool_id'),
                                       original_tool_version=metadata.get('bundle_id')))
-        elif not path.is_file() or lib.read_json(path)["package"] != args.package:
+        elif not path.is_file() or core.read_json(path)["package"] != args.package:
             raise ValueError("This profile was created by an unmanaged launch of the APK. Its data is kept; "
                              "launch the original APK file to use it, or use a new profile for the library app.")
     elif args.action == "reset-profile":
