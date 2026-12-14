@@ -57,7 +57,7 @@ Interface 1.0 capabilities:
 | Command | Does |
 |---|---|
 | `describe` | Reports the tool's identity: tool ID, display name, root, image and base IDs, Android version, variant and translator. Also reports whether Steam registers it here. |
-| `verify` | Checks whether the installed files are the canonical ones. It never repairs anything (reason `modified`). |
+| `verify` | Checks the tool's Android image and base, and its installation record, against what was installed (reason `modified`). Launcher scripts are not covered. It never repairs anything. |
 | `check --profile P [--package PKG] [--library L]` | Read-only: reports whether this tool may run the profile. Result `ok` or `new`, or a refusal. |
 | `profile status --profile P [--library L]` | Reports the profile's metadata, the state of its preserved base, whether a launch holds it, and the containers that use it. |
 | `profile copy --from P --library L --package PKG [--replace-existing] [--yes]` | Copies a profile into a Library app's profile, with its base preserved in the Library. |
