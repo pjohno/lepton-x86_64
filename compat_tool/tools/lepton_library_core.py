@@ -365,7 +365,7 @@ def sharing(config):
         raise ValueError("Invalid shared-folder defaults")
     if not isinstance(custom, list) or not all(map(custom_share, custom)):
         raise ValueError("Invalid custom shared folder")
-    items = [] if defaults is None else defaults or ["none"]
+    items = [] if defaults is None else list(defaults) or ["none"]   # a copy: never the saved list
     items += [f"{item['name']}={item['path']}:{'ro' if item['read_only'] else 'rw'}" for item in custom]
     return ",".join(items) if items else None
 

@@ -911,6 +911,13 @@ class LibraryTests(LibraryCase):
         self.cli("config", package, "share-add", "--name", "Books", "--path", str(self.home / "Books"))
         config = lib.load_app(self.root, package)[1]
         self.assertEqual(lib.sharing(config), f"Saves={self.home / 'Saves'}:rw,Books={self.home / 'Books'}:ro")
+        # Choosing folders after adding some keeps the two apart (the saved
+        # list was once extended with the added folders).
+        self.cli("config", package, "defaults", "Pictures")
+        config = lib.load_app(self.root, package)[1]
+        self.assertEqual(config["shared_folders"]["defaults"], ["Pictures"])
+        self.assertEqual(lib.sharing(config), f"Pictures,Saves={self.home / 'Saves'}:rw,Books={self.home / 'Books'}:ro")
+        self.assertEqual(lib.sharing(config), lib.sharing(config))
         result = self.cli("config", package, "share-add", "--name", "X", "--path", str(self.home / "Books"),
                           "--read-only", "--read-write", check=False)
         self.assertEqual(result.returncode, 2)
