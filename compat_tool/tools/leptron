@@ -550,7 +550,7 @@ def runtimes_text(report):
             lines.append(f"{tool['display_name']} ({tool['tool_id']}): runtime unreadable: {tool['error']}")
             continue
         changed = tool.get("changed")
-        state = ("not recorded at installation (installed before v0.5.0)" if changed is None else
+        state = ("no installation record: reinstall it (lepton_runtime.py verify explains)" if changed is None else
                  "as installed" if not changed else "CHANGED since installation (" + ", ".join(changed) +
                  "); install it again")
         lines.append(f"{tool['display_name']} ({tool['tool_id']})\n  {tool['path']}\n  image {tool['image_id'][:12]}, "

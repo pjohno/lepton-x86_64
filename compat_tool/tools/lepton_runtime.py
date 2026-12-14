@@ -226,7 +226,7 @@ def image_manifest(rootfs):
     }
 
 
-MANIFEST_KEYS = ("platform_certificate", "keymint")  # added after the first v0.5.0 builds
+MANIFEST_KEYS = ("platform_certificate", "keymint")  # a cached identity without them is computed again
 
 
 # ---------------------------------------------------------------- signing and keystore
@@ -397,14 +397,9 @@ def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=Non
             cached = json.loads(cache.read_text())
             if (isinstance(cached, dict) and cached.get("schema") == IDENTITY_SCHEMA and
                     cached.get("paths") == where and cached.get("stamps") == stamps and
-                    HEX64.fullmatch(str(cached.get("image_id"))) and HEX64.fullmatch(str(cached.get("base_id")))):
-                manifest = cached.get("manifest")
-                if isinstance(manifest, dict) and not all(key in manifest for key in MANIFEST_KEYS):
-                    # Cached by an earlier v0.5.0 build: the ids still hold (the
-                    # stamps match); only the manifest gains the newer facts.
-                    cached["manifest"] = image_manifest(paths["rootfs"])
-                    with contextlib.suppress(OSError):
-                        atomic_json(cache, cached)
+                    HEX64.fullmatch(str(cached.get("image_id"))) and HEX64.fullmatch(str(cached.get("base_id"))) and
+                    isinstance(cached.get("manifest"), dict) and
+                    all(key in cached["manifest"] for key in MANIFEST_KEYS)):
                 return cached
     if log:
         log("Computing the Android image and base identity of this tool (first use or files changed)")
@@ -609,7 +604,8 @@ def verify_tool(compat_tool, log=None):
 
 
 def seal_changes(compat_tool, ident=None, log=None):
-    """None when the tool has no seal (installed before v0.5.0), else the
+    """None when the tool has no installation record (not installed by
+    lepton-install-bundle, or before v0.5.0), else the
     parts that changed since installation: [] or a subset of ["image", "base"]."""
     record = read_seal(compat_tool)
     if record is None:

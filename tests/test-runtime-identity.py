@@ -212,7 +212,7 @@ class SigningAndKeystoreTests(RuntimeCase):
         self.assertEqual((pin["platform_certificate"], pin["keymint"], pin["build_type"]),
                          (ident["manifest"]["platform_certificate"], ident["manifest"]["keymint"], "user"))
 
-    def test_identity_cached_by_an_earlier_build_gains_the_new_manifest_facts(self):
+    def test_incomplete_cached_identity_is_computed_again(self):
         tool = make_tool(self.work)
         ident = runtime.identity(tool)
         cache = runtime.identity_cache(runtime.tool_paths(tool))
@@ -220,10 +220,12 @@ class SigningAndKeystoreTests(RuntimeCase):
         for key in runtime.MANIFEST_KEYS:
             del cached["manifest"][key]
         cache.write_text(json.dumps(cached))
-        with mock.patch.object(runtime, "content_digest", side_effect=AssertionError("re-hashed")):
+        calls = []
+        real = runtime.content_digest
+        with mock.patch.object(runtime, "content_digest", side_effect=lambda root: calls.append(root) or real(root)):
             again = runtime.identity(tool)
+        self.assertTrue(calls, "an incomplete cache entry is never trusted")
         self.assertEqual(again["image_id"], ident["image_id"])
-        self.assertTrue(all(key in again["manifest"] for key in runtime.MANIFEST_KEYS))
         self.assertTrue(all(key in json.loads(cache.read_text())["manifest"] for key in runtime.MANIFEST_KEYS))
 
 
