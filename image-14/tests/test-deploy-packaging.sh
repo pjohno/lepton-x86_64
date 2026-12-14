@@ -131,7 +131,7 @@ archive="$out/lepton-x86_64-fixture.tar.gz"
 # Inspect and execute the real archive, isolated from source checkout imports.
 mkdir "$work/packaged-runtime"
 tar -xzf "$archive" -C "$work/packaged-runtime"
-for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/container-recovery.md compat_tool/lepton-runtime.md; do
+for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/configuration.md compat_tool/container-recovery.md compat_tool/lepton-runtime.md; do
     cmp "$repo/$document" "$work/packaged-runtime/$document"
 done
 "${PACKAGED_PYTHON:-python3}" -I -B "$repo/tests/fixtures/check-packaged-host.py" "$work/packaged-runtime" "$repo"
