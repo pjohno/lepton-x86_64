@@ -146,11 +146,18 @@ closes reminds you to remove the option: while it is set, every launch
 resets the game again.
 
 **Shared folders and Container Storage.**
-- **Default folders:** your Documents, Downloads, Videos, Music and Pictures
-  folders are shared with each game's Android storage by default.
-- **More or fewer:** `LEPTON_SHARED_FOLDERS` adds any host folder (`:ro` for
-  read-only) or shares fewer (`none` shares none). Clear popups explain a
-  folder that can't be shared.
+- **Nothing shared unless asked:** no host folder is shared by default.
+  `LEPTON_SHARED_FOLDERS` names the folders a game sees, each read-only
+  unless it ends in `:rw` (`LEPTON_SHARED_FOLDERS="Pictures,Documents:rw"`).
+  Clear popups explain a folder that can't be shared.
+- **Android's own folders kept:** Documents, Downloads, Videos, Music and
+  Pictures appear as `Shared` inside Android's own folder of that kind
+  (`Pictures/Shared`), so screenshots and files games save stay in the
+  profile, and read-only folders keep working thumbnails.
+- **Gallery and music apps:** Android now indexes shared storage and shared
+  folders ([#64](https://github.com/pjohno/lepton-x86_64/issues/64)). The
+  first launch with many files takes longer (about 70 s for 20,000 files),
+  later launches a few seconds.
 - **Container Storage:** no longer shared automatically; an existing folder
   and its files are kept. Share it explicitly with
   `LEPTON_SHARED_FOLDERS="Container Storage=~/Android_Library/Container Storage"`.

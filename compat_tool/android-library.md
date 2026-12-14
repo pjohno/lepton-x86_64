@@ -240,8 +240,8 @@ folder holding a library marker.
 
 Earlier versions created `ROOT/Container Storage` and shared it with every
 Lepton profile, even with `LEPTON_SHARED_FOLDERS=none`. That automatic
-sharing is gone (decision 78): `LEPTON_SHARED_FOLDERS=none` now means no
-folder at all, and new libraries have no Container Storage. An existing
+sharing is gone (decision 78): no folder is shared unless named, and new
+libraries have no Container Storage. An existing
 folder and its files stay on disk, untouched; the profile's old link to it
 is removed at the next launch like any shared folder that is off. To keep
 using it, share it explicitly, the one folder of a library that may be
@@ -849,7 +849,7 @@ Each has a focused test:
 | Change | Why | Prerequisite for the library? |
 | --- | --- | --- |
 | `podman_attach` runs Podman with a controlled environment (`test-podman-attach-env.sh`) | `env -i PATH=<Android path>` gave Podman Android's PATH, no `HOME`/`XDG_*`/`CONTAINERS_*`, needed `which`, and never passed the PATH into the container. Removing `env -i` entirely exposed Podman to Steam's `LD_PRELOAD` and runtime paths. Now Podman gets its own settings and the container gets Android's PATH with `--env` | No; a general fix |
-| `/lepton/profile-external` alias for profiles under `/mnt` and `/tmp` (`test-shared-folders.sh`) | Android's init mounts tmpfs over both, so a profile there (such as a secondary Steam library on a `/mnt` drive) had dangling shared storage. Previously aliased only when a library was configured | No; needed for shared folders to be reachable in such profiles |
+| The profile's `external/` mounted as `/data/media/0`, shared folders mounted inside it (`test-shared-folders.sh`) | Replaces the `/lepton/profile-external` alias and links: Android's init mounts tmpfs over `/mnt` and `/tmp`, and its media scanner did not index linked storage (issue #64) | No; needed for shared folders to be reachable and indexed |
 | Streamed install when Android can't read the Steam APK path (`test-steamlaunch-install-route.sh`) | Valve's `pm install` shortcut fails for APKs under a hidden `/mnt` library | No; legacy route |
 | Vulkan layers remounted after a failed legacy install (`system/bin/cmd`) | The wrapper unmounts every app's layers before installing; a failed install left them unmounted | No; legacy route |
 | Shared APKM unpacking (`android-library-runtime unpack`) | One implementation of the ABI split choice, used by legacy APKM launches and the library's split selection | Shared code |

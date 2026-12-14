@@ -301,8 +301,8 @@ Your library apps and their updates don't change that.
 ### Container Storage
 
 Earlier versions shared `Android_Library/Container Storage` with every
-Lepton game automatically. They no longer do: `LEPTON_SHARED_FOLDERS=none`
-now shares no folder at all, and new libraries don't have one. An existing
+Lepton game automatically. They no longer do: no folder is shared unless
+named, and new libraries don't have one. An existing
 Container Storage folder and its files are kept. To go on using it, share it
 like any folder, for example in a game's launch options:
 
@@ -314,8 +314,9 @@ reconnect it; other games and Google Play start as usual.
 ### Shared folders per app
 
 ```bash
-leptron config com.example.game defaults none            # no standard folders
-leptron config com.example.game share-add --name Books --path ~/Books --read-only
+leptron config com.example.game defaults Music Pictures:rw   # Music read-only, Pictures read-write
+leptron config com.example.game share-add --name Books --path ~/Books      # read-only
+leptron config com.example.game share-add --name Saves --path ~/Saves --read-write
 leptron config com.example.game show
 ```
 
@@ -403,7 +404,7 @@ Properties > Launch Options, followed by `%command%`:
 | Option | Effect |
 | --- | --- |
 | `LEPTON_RESET_APP_DATA=true` | Start the game afresh: permanently delete its Android data (installed copy, saves, sign-ins, settings) when it launches, in Gaming Mode or Desktop Mode, Android Library games included. The library APK, Steam shortcut, artwork and your shared files are kept. **Remove the option after one launch**: while it is set, every launch resets the game again ([details](INSTALL-STEAM-DECK.md#resetting-a-games-data)) |
-| `LEPTON_SHARED_FOLDERS=Books` | Add host folders to the game's Android shared storage, next to your Documents, Downloads, Videos, Music and Pictures folders (shared by default): `Books` is `~/Books`, `"/run/media/deck/SD/Films"` any folder, `:ro` read-only. Naming default folders (`Music,Pictures`) shares only those; `none` shares none ([details](compat_tool/configuration.md#shared-folders)) |
+| `LEPTON_SHARED_FOLDERS=Pictures` | Share host folders with the game's Android shared storage; none are shared unless named. Each is read-only unless it ends in `:rw`. `Documents`, `Downloads`, `Videos`, `Music` and `Pictures` appear as `Shared` inside Android's own folder (`Pictures/Shared`); `Books` is `~/Books`, `"Films=/run/media/deck/SD/Films"` any folder. Android indexes shared files for gallery and music apps at each launch, so share what the game needs rather than a whole collection ([details](compat_tool/configuration.md#shared-folders)) |
 | `LEPTON_GAMEPAD_HOTPLUG=true` | Experimental: connect and disconnect controllers while the game runs (see [limitations](#known-limitations)) |
 | `LEPTON_GAMEPAD_PASSTHROUGH=false` | Don't pass controllers to Android |
 | `LEPTON_STOP_SAVE_WAIT=<s>`, `LEPTON_STOP_SHUTDOWN_WAIT=<s>` | Time given to the game to save at Stop (default 3 s) and to Android to shut down (default 5 s); `0` and `0` stop instantly |
