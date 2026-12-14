@@ -27,15 +27,11 @@ grep -q 'podman_mount_entry "${library_path}" "${library_path}" "${STEAM_MOUNT_M
     || fail "all contexts are still mounted"
 grep -q 'podman_mount_entry "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}" "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}" rw' <<<"$body" \
     || fail "own context folder not mounted"
-# The writable external storage mount comes after the read-only parents, only
-# for the game's own compatdata, and only where a parent mount exposes it.
-ext="$(grep -n -A5 'Writable external storage inside a read-only Steam library' <<<"$body")"
-[[ "$ext" == *'"${STEAM_MOUNT_MODE:-}" == ro'* && "$ext" == *'"${STEAM_COMPAT_DATA_PATH:-/nonexistent}/external"'* &&
-   "$ext" == *'host_path_in_container "${TARGET_PATH}"'* && "$ext" == *'podman_mount_entry "${TARGET_PATH}" "${TARGET_PATH}" rw'* ]] \
-    || fail "external storage mount: $ext"
-lib_line="$(grep -n 'podman_mount_entry "${library_path}"' <<<"$body" | cut -d: -f1)"
-ext_line="$(grep -n 'podman_mount_entry "${TARGET_PATH}" "${TARGET_PATH}" rw' <<<"$body" | cut -d: -f1)"
-(( lib_line < ext_line )) || fail "external mount registered before library mounts"
+# The game's own external storage is writable where Android uses it, as
+# /data/media/0, and is not also mounted at its host path (inside a
+# read-only library).
+grep -q 'podman_mount_entry "${TARGET_PATH}" /data/media/0 rw' <<<"$body" || fail "external storage not mounted as /data/media/0"
+! grep -q 'podman_mount_entry "${TARGET_PATH}" "${TARGET_PATH}" rw' <<<"$body" || fail "external storage still mounted at its host path"
 # Kernel debug/trace filesystems only when tracing is wanted.
 trace="$(grep -n -B2 -A1 'podman_mount_entry "/sys/kernel/tracing"' "$m")"
 [[ "$trace" == *'if steamos_devmode_enabled || [[ "${LEPTON_KERNEL_TRACING:-false}" == true ]]; then'* ]] \

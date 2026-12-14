@@ -482,10 +482,8 @@ if [[ -n "$PROFILE" ]]; then
     # Use the normal persistent external-storage layout as well as /data.
     export STEAM_COMPAT_DATA_PATH="$WORK/compatdata"
     export STEAM_COMPAT_LIBRARY_PATHS="$WORK/compatdata"
-    export LEPTON_PROFILE_EXTERNAL_STORAGE=/lepton/profile-external
     mkdir -p "$STEAM_COMPAT_DATA_PATH"
     # Android leaves this host-owned upper directory at 0550 after shutdown.
-    # The launcher must be able to replace its external-storage symlink again.
     if [[ -d "$WORK/compatdata/baked/data_overlay/media" ]]; then
         chmod u+rwx -- "$WORK/compatdata/baked/data_overlay/media"
     fi

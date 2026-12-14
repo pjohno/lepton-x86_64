@@ -62,7 +62,10 @@ STATES = ("ready", "migrating", "importing", "restoring")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 PROFILE_ID = re.compile(r"[0-9a-f]{32}")
 HISTORY_LIMIT = 50
-LAYOUT = 1  # media/0 points at the fixed guest path /lepton/profile-external
+# Layout 1: media/0 in the data layer links to /lepton/profile-external. The
+# launch now mounts external/ as /data/media/0 itself and ignores that link,
+# which is kept for earlier tools: the layout is unchanged for them.
+LAYOUT = 1
 PARTITION_PROPS = (("system", "system/build.prop"), ("vendor", "vendor/build.prop"),
                    ("odm", "odm/etc/build.prop"), ("product", "product/etc/build.prop"),
                    ("system_ext", "system_ext/etc/build.prop"))

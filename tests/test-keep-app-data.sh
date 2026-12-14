@@ -27,7 +27,7 @@ done
 for fn in google_play_mode lepton_session_name lepton_rootfs_dir rootfs_has_leptronator; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/google_games.sh")"
 done
-for fn in safe_storage_link lepton_tell_player_shared continue_boot_after_bake; do
+for fn in lepton_tell_player_shared continue_boot_after_bake; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/mounting.sh")"
 done
 print() { printf '%s' "$*"; }
@@ -316,17 +316,8 @@ CONTAINER_EXISTS=125 remove_baked_workdirs
 [[ -d "$baked/data_workdir/work" ]]
 MOUNTED=yes remove_baked_workdirs
 [[ -d "$baked/data_workdir/work" ]]; assert_saved
-# Shared links: recognised link is idempotent; unknown link and real directory
-# are retained. No recursive deletion or symlink following.
-safe_storage_link "$STEAM_COMPAT_DATA_PATH/external" "$work/link"
-safe_storage_link "$STEAM_COMPAT_DATA_PATH/external" "$work/link"
-msg assert_status 1 safe_storage_link /other "$work/link"
-grep -q "a link in its Android shared storage" "$work/dialog"
-[[ "$(readlink -- "$work/link")" == "$STEAM_COMPAT_DATA_PATH/external" ]]
-mkdir "$work/real"; echo irreplaceable > "$work/real/save"
-msg assert_status 1 safe_storage_link /other "$work/real"
-grep -q "a file or folder is in the way" "$work/dialog"
-[[ "$(cat "$work/real/save")" == irreplaceable ]]
+# Shared storage: links and real folders Lepton did not make are kept, and
+# nothing is deleted recursively (tests/test-shared-folders.sh).
 # No implicit reset, no active reset; explicit reset only targets this baked dir.
 assert_status 1 clear_baked_app_data error
 CONTAINER_EXISTS=0 RUNNING=true LEPTON_RESET_APP_DATA=true msg assert_status 1 check_kept_app_data
