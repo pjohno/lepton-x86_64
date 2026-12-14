@@ -41,7 +41,7 @@ import lepton_library_core as core
 # patches lepton_library_core reaches every caller.
 from lepton_host import mount_table  # noqa: F401
 from lepton_library_core import (  # noqa: F401  re-exported for management callers
-    PACKAGE, DIGEST, STORAGE, PROFILES, MARKER, CANDIDATE, JOURNAL, PREVIOUS, FORMATS, DEFAULTS,
+    is_app_entry, app_entries, PACKAGE, DIGEST, STORAGE, PROFILES, MARKER, CANDIDATE, JOURNAL, PREVIOUS, FORMATS, DEFAULTS,
     METADATA, OBB_NAME, Unavailable, Interrupted, read_json, sync_dir, atomic_json, exists,
     real_dir, regular, lock, marker_id, sha256, copy_file, obb_files, check_metadata, load_app,
     load_candidate, default_share, custom_share, sharing, discard_dir, commit_update, journal,
@@ -744,34 +744,6 @@ def normalized_import(source):
                 shutil.copyfileobj(src, out, 1 << 20)
             obbs.append(target)
         yield result, obbs
-
-
-def is_app_entry(directory):
-    """Whether DIRECTORY, named like a package, holds a library app, possibly
-    damaged or interrupted, rather than unrelated files. It does if it holds
-    the package's APK or APKM, a library transaction (.update, .candidate or
-    .previous), or a config.json that is unreadable or that names this
-    package. Files, symbolic links and unrelated folders whose names merely
-    look like a package ("notes.txt", "com.example.backup") are ignored."""
-    if directory.is_symlink() or not directory.is_dir() or not core.PACKAGE.fullmatch(directory.name):
-        return False
-    if any(core.exists(directory / name) for name in
-           (directory.name + core.FORMATS[0], directory.name + core.FORMATS[1], core.JOURNAL, core.CANDIDATE, core.PREVIOUS)):
-        return True
-    config = directory / "config.json"
-    if not core.exists(config):
-        return False
-    try:
-        core.regular(config)
-        value = json.loads(config.read_text())
-    except (ValueError, OSError):
-        return True
-    return isinstance(value, dict) and value.get("package") == directory.name
-
-
-def app_entries(root):
-    """The library's app directories, by name, for listings."""
-    return [directory for directory in sorted(root.iterdir()) if is_app_entry(directory)]
 
 
 def steam_shortcuts(apk, *, removing=False):

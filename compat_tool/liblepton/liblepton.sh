@@ -110,14 +110,14 @@ function clear_baked_app_data()
             "Quit the game, then launch it again."
         return 1
     fi
-    # The same reset as leptron profiles reset (android_profiles.launch_reset):
+    # The same reset as leptron profiles reset (lepton_reset.launch_reset):
     # Android's data in baked/, internal/ and Android/ in shared storage go;
     # the rest of shared storage, the runtime fingerprint and everything
     # outside this profile (library APKs, artwork, shortcuts) stay. It checks
     # containers and mounts again, and removes this profile's library receipt.
     println "Explicit reset: ${REASON}; profile: $BASE; shared storage outside Android/ retained"
     local OUTPUT STATUS=0
-    OUTPUT="$(lepton_library_helper reset-profile "$BASE" 2>&1)" || STATUS=$?
+    OUTPUT="$(lepton_library_helper reset-profile ${LEPTON_LIBRARY_ROOT:+--library "$LEPTON_LIBRARY_ROOT"} -- "$BASE" 2>&1)" || STATUS=$?
     [[ -z "$OUTPUT" ]] || println "$OUTPUT"
     if ((STATUS != 0)); then
         println "ERROR: reset of $BASE refused or incomplete; remaining files preserved; do not launch" >&2

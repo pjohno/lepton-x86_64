@@ -85,9 +85,9 @@ def choose_profile(steam_profile, package, root):
 
 def standalone_profile(root, package):
     """Resolve old CLI data through the same explicit-import decisions as Steam."""
-    import android_profiles as profiles
+    import lepton_reset
     old = host.standalone_root() / package
-    receipt = read_json(old / 'baked' / profiles.RECEIPT) or {}
+    receipt = read_json(old / 'baked' / lepton_reset.RECEIPT) or {}
     library = receipt.get('library') or {}
     if isinstance(library, dict) and library.get('id') not in (None, core.marker_id(root)):
         return root / core.PROFILES / package, f"The old profile {old} belongs to another Android Library and is kept."

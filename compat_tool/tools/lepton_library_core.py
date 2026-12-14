@@ -222,6 +222,34 @@ def recognise(target):
     return None
 
 
+def is_app_entry(directory):
+    """Whether DIRECTORY, named like a package, holds a library app, possibly
+    damaged or interrupted, rather than unrelated files. It does if it holds
+    the package's APK or APKM, a library transaction (.update, .candidate or
+    .previous), or a config.json that is unreadable or that names this
+    package. Files, symbolic links and unrelated folders whose names merely
+    look like a package ("notes.txt", "com.example.backup") are ignored."""
+    if directory.is_symlink() or not directory.is_dir() or not PACKAGE.fullmatch(directory.name):
+        return False
+    if any(exists(directory / name) for name in
+           (directory.name + FORMATS[0], directory.name + FORMATS[1], JOURNAL, CANDIDATE, PREVIOUS)):
+        return True
+    config = directory / "config.json"
+    if not exists(config):
+        return False
+    try:
+        regular(config)
+        value = json.loads(config.read_text())
+    except (ValueError, OSError):
+        return True
+    return isinstance(value, dict) and value.get("package") == directory.name
+
+
+def app_entries(root):
+    """The library's app directories, by name, for listings."""
+    return [directory for directory in sorted(root.iterdir()) if is_app_entry(directory)]
+
+
 def sha256(path):
     """SHA-256 of PATH, read in 1 MiB chunks. Not hashlib.file_digest: that
     needs Python 3.11, and Lepton supports Python 3.9 (see README.md)."""

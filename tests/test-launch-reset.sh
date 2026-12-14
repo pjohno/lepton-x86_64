@@ -248,8 +248,15 @@ unchanged "unavailable"
 
 # The reset --------------------------------------------------------------
 
+# Without Leptron's settings: the runtime finds the library from the launch
+# and the profile's own receipt, never from Leptron's configuration (R3).
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/lepton-x86_64"
+[[ -d "$settings" ]] || fail "fixture without Leptron settings"
+mv "$settings" "$work/leptron-settings"
 : > "$work/message"
 out="$(LEPTON_MESSAGE_FILE="$work/message" LEPTON_RESET_APP_DATA=true launch 2>&1)" || fail "managed reset failed: $out"
+[[ ! -e "$settings" ]] || fail "the runtime wrote Leptron settings"
+mv "$work/leptron-settings" "$settings"
 ! grep -q 'Refusing LEPTON_RESET_APP_DATA' <<< "$out" || fail "managed reset still refused"
 grep -q "launched: managed=$library/org.example.game" <<< "$out" || fail "launch did not continue: $out"
 grep -q 'creating new profile' <<< "$out" || fail "no fresh profile: $out"

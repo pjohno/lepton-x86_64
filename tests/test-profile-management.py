@@ -26,6 +26,7 @@ sys.path.insert(0, str(TOOLS))
 import android_library as lib  # noqa: E402
 import android_profiles as profiles  # noqa: E402
 import lepton_host as host  # noqa: E402
+import lepton_reset  # noqa: E402
 import lepton_steam  # noqa: E402
 
 
@@ -740,7 +741,7 @@ class ProfileOperationTests(ProfileCase):
             raise KeyboardInterrupt
 
         env = patch.dict(os.environ, {})
-        with env, patch.object(profiles, "empty_trash", interrupt), self.assertRaises(KeyboardInterrupt):
+        with env, patch.object(lepton_reset, "empty_trash", interrupt), self.assertRaises(KeyboardInterrupt):
             profiles.execute(lambda world: profiles.profile_plan(
                 world, profiles.discover(world)[0], f"steam-{self.appid}", "remove"))
         self.assertTrue((self.managed / profiles.TRASH).is_dir())

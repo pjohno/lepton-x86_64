@@ -515,8 +515,9 @@ def main():
     profile.add_argument("baked", type=Path)
     profile.add_argument("package")
     profile.add_argument("mode", choices=("new", "existing"))
-    # LEPTON_RESET_APP_DATA=true: the same reset as Leptron's (android_profiles).
+    # LEPTON_RESET_APP_DATA=true: the same reset as Leptron's (lepton_reset).
     reset = actions.add_parser("reset-profile")
+    reset.add_argument("--library", type=Path, help="the library of a managed launch: its receipts go too")
     reset.add_argument("profile", type=Path)
     for name in ("install", "pending"):
         action = actions.add_parser(name)
@@ -559,9 +560,9 @@ def main():
             raise ValueError("This profile was created by an unmanaged launch of the APK. Its data is kept; "
                              "launch the original APK file to use it, or use a new profile for the library app.")
     elif args.action == "reset-profile":
-        import android_profiles
+        import lepton_reset
         try:
-            messages = android_profiles.launch_reset(args.profile)
+            messages = lepton_reset.launch_reset(args.profile, library_root=args.library)
         except host.Refused as exc:
             raise ValueError(str(exc)) from None
         for message in messages:

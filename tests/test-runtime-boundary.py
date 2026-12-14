@@ -21,7 +21,7 @@ TOOLS = Path(__file__).resolve().parents[1] / "compat_tool/tools"
 RUNTIME = {
     "lepton_host", "lepton_library_core", "lepton_bundle_lib", "lepton_runtime", "lepton_launch",
     "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources", "lepton_migrate",
-    "android-library-runtime", "lepton-register-tool",
+    "android-library-runtime", "lepton-register-tool", "lepton_reset",
 }
 
 # Primitives: they import no tool module except each other.
@@ -30,9 +30,7 @@ PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set()}
 # (runtime module, management module): the phase that removes the dependency.
 TEMPORARY = {
     ("android-library-runtime", "android_library"): "2b: launch-time Library operations use lepton_library_core",
-    ("android-library-runtime", "android_profiles"): "2b: launch reset moves to lepton_reset",
     ("lepton_runtime", "android_profiles"): "2b: profile listing for stop/sessions moves to the runtime",
-    ("lepton_launch", "android_profiles"): "2b: launch reset moves to lepton_reset",
     ("lepton_launch", "lepton_retention"): "2b: retention lookups leave the launch path (R11)",
     ("lepton_launch", "lepton_standalone"): "2b: the launch no longer writes assignments (R11)",
     ("lepton_lifecycle", "android_library"): "2b: uses lepton_library_core",
