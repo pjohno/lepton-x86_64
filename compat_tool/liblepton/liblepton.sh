@@ -148,12 +148,6 @@ Remove LEPTON_RESET_APP_DATA=true from the game's launch options now
 data again."
 }
 
-function should_keep_app_data()
-{
-    # Legacy opt-out must never silently erase an existing profile.
-    return 0
-}
-
 function remove_baked_workdirs()
 {
     # A stopped container can still own mounted overlays. Retain workdirs until
