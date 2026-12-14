@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""TOOL_ROOT/lepton-runtime, the stable interface of one Lepton tool (Phase
+2b, R1): versioned JSON results, stable reason codes, meaningful exit codes
+(0 ok, 1 error, 2 usage, 3 refused, 4 busy, 5 confirmation required),
+read-only assessment, confirmed reset, base recovery and removal, and
+launches whose options are arguments, not Leptron's environment variables.
+Runs a copy of the real interface inside a disposable fixture tool, whose
+entry point only records how it was started; nothing reads Leptron's
+settings, and real installations are never touched."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "compat_tool/tools"
+sys.path.insert(0, str(TOOLS))
+import lepton_runtime as runtime  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("base_preservation", ROOT / "tests/test-base-preservation.py")
+fixtures = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixtures)
+
+PACKAGE = "com.example.game"
+RECORDER = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["RECORD"], "w") as out:
+    json.dump(dict(argv=sys.argv[1:], cwd=os.getcwd(), env=dict(os.environ)), out)
+"""
+OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
+
+
+def install(tool, work):
+    """Give the fixture tool the real interface and runtime modules and a
+    launcher that records its arguments and environment."""
+    destination = tool / "tools"
+    destination.mkdir()
+    for source in TOOLS.iterdir():
+        if source.is_file() and (source.suffix == ".py" or source.name == "android-library-runtime"):
+            shutil.copy2(source, destination / source.name)
+    entry = tool / "lepton-x86_64-entry"
+    entry.write_text(RECORDER)
+    entry.chmod(0o755)
+    podman = work / "podman"
+    podman.write_text("#!/bin/sh\necho '[]'\n")
+    podman.chmod(0o755)
+    return podman
+
+
+class Interface(unittest.TestCase):
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp())
+        self.addCleanup(self.cleanup)
+        if not fixtures.xattrs_supported(self.work):
+            self.skipTest("this filesystem has no user extended attributes")
+        self.tool = fixtures.make_tool(self.work / "data/lepton", name="lepton_x86_64_interface_1")
+        podman = install(self.tool, self.work)
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("LEPTON_", "STEAM_", "SteamAppId"))}
+        self.env.update(XDG_CACHE_HOME=str(self.work / "cache"), XDG_DATA_HOME=str(self.work / "data"),
+                        XDG_CONFIG_HOME=str(self.work / "config"), HOME=str(self.work),
+                        LEPTON_PODMAN=str(podman), RECORD=str(self.work / "record.json"))
+        patcher = mock.patch.dict(os.environ, self.env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.ident = runtime.identity(self.tool)
+
+    def cleanup(self):
+        for parent, dirs, files in os.walk(self.work):
+            for name in dirs + files:
+                path = os.path.join(parent, name)
+                if not os.path.islink(path):
+                    os.chmod(path, 0o700)
+        shutil.rmtree(self.work, ignore_errors=True)
+
+    def run_interface(self, *args, json_output=True, tool=None, env=None):
+        program = (tool or self.tool) / "tools/lepton_interface.py"
+        result = subprocess.run([sys.executable, "-B", "-E", str(program), *(["--json"] if json_output else []),
+                                 *args], capture_output=True, text=True, env=dict(self.env, **(env or {})),
+                                timeout=60)
+        data = None
+        if json_output and result.stdout.strip():
+            data = json.loads(result.stdout)
+        return result.returncode, data, result
+
+    def profile(self, name="123", where=None, managed=False, library=None):
+        profile = (where or self.work / "compatdata") / name
+        (profile / "baked").mkdir(parents=True)
+        runtime.record_new(profile, self.tool, PACKAGE, library_root=library, managed=managed)
+        (profile / "baked/data_overlay").mkdir()
+        (profile / "baked/data_overlay/save").write_text("level 7")
+        (profile / "external/Documents").mkdir(parents=True)
+        (profile / "external/Documents/note.txt").write_text("mine")
+        (profile / "external/Android/data").mkdir(parents=True)
+        return profile
+
+    def library(self):
+        root = self.work / "Library"
+        root.mkdir()
+        (root / ".lepton-library.json").write_text(json.dumps(dict(schema_version=1, id="library-1")))
+        return root
+
+    def own_base(self, profile):
+        return profile / runtime.PROFILE_BASES / self.ident["base_id"]
+
+    # ------------------------------------------------------------ identity
+
+    def test_describe_reports_interface_capabilities_and_identity(self):
+        code, data, _ = self.run_interface("describe")
+        self.assertEqual(code, OK)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["interface"]["major"], 1)
+        self.assertIsInstance(data["interface"]["minor"], int)
+        for capability in ("describe", "verify", "check", "launch", "launch-apply-only", "reset", "recover-base",
+                           "recover-base-source", "base-remove", "sessions", "stop", "migrate"):
+            self.assertIn(capability, data["capabilities"])
+        self.assertEqual(data["tool_id"], "lepton_x86_64_interface_1")
+        self.assertEqual(data["image_id"], self.ident["image_id"])
+        self.assertEqual(data["base_id"], self.ident["base_id"])
+        self.assertEqual(data["root"], str(self.tool.parent))
+        self.assertFalse(data["steam_registered"])
+
+    def test_text_output_goes_to_stdout_only_for_results(self):
+        code, _, result = self.run_interface("describe", json_output=False)
+        self.assertEqual(code, OK)
+        self.assertEqual(json.loads(result.stdout)["interface"]["major"], 1)
+
+    # ------------------------------------------------------------ usage
+
+    def test_invalid_requests_are_usage_errors(self):
+        for args in ([], ["no-such-command"], ["check"], ["base", "remove", "store", "not-a-base-id"],
+                     ["migrate", "apply", "--library", str(self.work), "--package", PACKAGE],
+                     ["migrate", "restore", "--library", str(self.work)],
+                     ["launch", "/nowhere/com.example.game.apk"]):
+            code, data, result = self.run_interface(*args)
+            self.assertEqual(code, USAGE, (args, result.stdout, result.stderr))
+            if data is not None:
+                self.assertEqual((data["status"], data["reason"]), ("error", "usage"))
+
+    def test_home_cannot_be_a_profile(self):
+        code, data, _ = self.run_interface("check", "--profile", str(self.work))
+        self.assertEqual((code, data["reason"]), (REFUSED, "profile"))
+
+    # ------------------------------------------------------------ check
+
+    def test_check_is_read_only(self):
+        new = self.work / "compatdata/new"
+        code, data, _ = self.run_interface("check", "--profile", str(new))
+        self.assertEqual((code, data["status"]), (OK, "new"))
+        self.assertFalse(new.exists(), "a check created the profile")
+        profile = self.profile()
+        before = fixtures.ctimes(profile)
+        code, data, _ = self.run_interface("check", "--profile", str(profile), "--package", PACKAGE)
+        self.assertEqual((code, data["status"]), (OK, "ok"), data)
+        self.assertEqual(data["base_id"], self.ident["base_id"])
+        self.assertEqual(fixtures.ctimes(profile), before)
+
+    def test_check_refusals_have_stable_reasons(self):
+        profile = self.profile()
+        code, data, _ = self.run_interface("check", "--profile", str(profile), "--package", "com.other.game")
+        self.assertEqual((code, data["status"], data["reason"]), (REFUSED, "refused", "package"))
+        shutil.rmtree(self.own_base(profile))
+        code, data, _ = self.run_interface("check", "--profile", str(profile))
+        self.assertEqual((code, data["reason"]), (REFUSED, "base-missing"), data)
+        self.assertIn("lepton-runtime recover-base", data["message"])
+        self.assertTrue((profile / "baked/data_overlay/save").is_file())
+
+    def test_another_image_is_refused_as_image(self):
+        profile = self.profile()
+        other = fixtures.make_tool(self.work / "data/lepton", image="image-2", name="other")
+        install(other, self.work)
+        code, data, _ = self.run_interface("check", "--profile", str(profile), tool=other)
+        self.assertEqual((code, data["reason"]), (REFUSED, "image"), data)
+        self.assertEqual(data["pinned_image"], self.ident["image_id"])
+
+    def test_unsupported_and_invalid_library(self):
+        old = self.work / "compatdata/old"
+        (old / "baked/data_overlay").mkdir(parents=True)
+        (old / "baked/lepton-runtime-fingerprint").write_text("a" * 64)
+        code, data, _ = self.run_interface("check", "--profile", str(old))
+        self.assertEqual((code, data["reason"]), (REFUSED, "unsupported"), data)
+        bad = self.work / "NotALibrary"
+        bad.mkdir()
+        code, data, _ = self.run_interface("check", "--profile", str(old), "--library", str(bad))
+        self.assertEqual((code, data["reason"]), (REFUSED, "library"), data)
+        self.assertIn("Invalid Android Library marker", data["message"])
+
+    def test_library_profile_is_recognised_without_leptron_settings(self):
+        library = self.library()
+        profile = self.profile(PACKAGE, library / "compatdata", managed=True, library=library)
+        self.assertFalse((self.work / "config/lepton").exists())
+        code, data, _ = self.run_interface("profile", "status", "--profile", str(profile))
+        self.assertEqual(code, OK, data)
+        self.assertEqual(data["library"], str(library))
+        self.assertEqual((data["base"]["status"], data["base"]["kind"]), ("ok", "library"))
+        self.assertFalse(data["busy"])
+        self.assertEqual(data["containers"], [])
+
+    # ------------------------------------------------------------ reset
+
+    def test_reset_needs_confirmation_and_keeps_the_users_files(self):
+        profile = self.profile()
+        code, data, _ = self.run_interface("reset", "--profile", str(profile))
+        self.assertEqual((code, data["status"], data["reason"]), (CONFIRM, "confirmation-required",
+                                                                  "confirmation-required"))
+        self.assertTrue((profile / "baked/data_overlay/save").is_file(), "changed without confirmation")
+        digest = data["plan"]["digest"]
+        code, data, _ = self.run_interface("reset", "--profile", str(profile), "--expect", "0" * 16, "--yes")
+        self.assertEqual((code, data["reason"]), (REFUSED, "changed"))
+        self.assertTrue((profile / "baked/data_overlay/save").is_file())
+        code, data, result = self.run_interface("reset", "--profile", str(profile), "--expect", digest, "--yes")
+        self.assertEqual(code, OK, result.stderr)
+        self.assertFalse((profile / "baked/data_overlay").exists())
+        self.assertFalse((profile / "external/Android").exists())
+        self.assertEqual((profile / "external/Documents/note.txt").read_text(), "mine")
+        self.assertIsNotNone(runtime.read_profile(profile), "the profile's identity is kept")
+
+    def test_reset_of_a_profile_in_use_is_busy(self):
+        profile = self.profile()
+        user = subprocess.Popen(["sleep", "30"], cwd=profile)
+        self.addCleanup(user.wait)
+        self.addCleanup(user.kill)
+        code, data, _ = self.run_interface("reset", "--profile", str(profile), "--yes")
+        self.assertEqual((code, data["reason"]), (BUSY, "busy"), data)
+        self.assertTrue((profile / "baked/data_overlay/save").is_file())
+
+    # ------------------------------------------------------------ recover-base
+
+    def test_missing_base_is_recovered_after_confirmation(self):
+        profile = self.profile()
+        shutil.rmtree(self.own_base(profile))
+        code, data, _ = self.run_interface("recover-base", "--profile", str(profile))
+        self.assertEqual(code, CONFIRM, data)
+        self.assertFalse(self.own_base(profile).exists())
+        code, data, result = self.run_interface("recover-base", "--profile", str(profile), "--yes")
+        self.assertEqual(code, OK, result.stderr)
+        self.assertEqual(data["base"]["status"], "ok")
+        self.assertEqual(self.run_interface("check", "--profile", str(profile))[1]["status"], "ok")
+        self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
+
+    def test_damaged_library_base_is_set_aside_not_deleted(self):
+        library = self.library()
+        profile = self.profile(PACKAGE, library / "compatdata", managed=True, library=library)
+        stored = runtime.library_base_store(library) / self.ident["base_id"]
+        (stored / "sysbake/system/packages.xml").chmod(0o600)
+        (stored / "sysbake/system/packages.xml").write_text("tampered")
+        code, data, _ = self.run_interface("check", "--profile", str(profile))
+        self.assertEqual(data["reason"], "base-corrupt")
+        code, data, result = self.run_interface("recover-base", "--profile", str(profile), "--yes")
+        self.assertEqual(code, OK, result.stderr)
+        aside = [p for p in stored.parent.iterdir() if p.name.startswith(".damaged-")]
+        self.assertEqual(len(aside), 1)
+        self.assertEqual((aside[0] / "sysbake/system/packages.xml").read_text(), "tampered")
+
+    def test_recovery_from_a_named_source_needs_the_identical_base(self):
+        profile = self.profile()
+        shutil.rmtree(self.own_base(profile))
+        other = fixtures.make_tool(self.work / "elsewhere", base="base-2", name="other")
+        code, data, _ = self.run_interface("recover-base", "--profile", str(profile), "--source",
+                                           str(other.parent), "--yes")
+        self.assertEqual((code, data["reason"]), (REFUSED, "base-missing"), data)
+        self.assertFalse(self.own_base(profile).exists())
+        same = fixtures.make_tool(self.work / "elsewhere", name="same")
+        # This tool no longer has it; only the named source does.
+        shutil.rmtree(self.tool / "sysbake")
+        code, data, result = self.run_interface("recover-base", "--profile", str(profile), "--source",
+                                                str(same.parent), "--yes")
+        self.assertEqual(code, OK, result.stderr)
+        self.assertEqual(runtime.check_base(profile / runtime.PROFILE_BASES, self.ident["base_id"],
+                                            full=True)["status"], "ok")
+
+    # ------------------------------------------------------------ base remove
+
+    def test_a_pinned_base_is_never_removed(self):
+        library = self.library()
+        self.profile(PACKAGE, library / "compatdata", managed=True, library=library)
+        store = runtime.library_base_store(library)
+        code, data, _ = self.run_interface("base", "remove", str(store), self.ident["base_id"], "--yes")
+        self.assertEqual((code, data["reason"]), (REFUSED, "in-use"), data)
+        self.assertTrue((store / self.ident["base_id"]).is_dir())
+
+    def test_an_unused_base_is_removed_after_confirmation(self):
+        library = self.library()
+        store = runtime.library_base_store(library)
+        unused = runtime.preserve_base(store, self.tool / "sysbake", self.tool / "sysbake.xattrs",
+                                       self.ident["base_id"])
+        code, data, _ = self.run_interface("base", "remove", str(store), self.ident["base_id"])
+        self.assertEqual(code, CONFIRM, data)
+        self.assertTrue(Path(unused).is_dir())
+        code, data, result = self.run_interface("base", "remove", str(store), self.ident["base_id"], "--yes")
+        self.assertEqual(code, OK, result.stderr)
+        self.assertFalse(Path(unused).exists())
+        code, _, _ = self.run_interface("base", "remove", str(self.work), self.ident["base_id"], "--yes")
+        self.assertEqual(code, REFUSED)
+
+    # ------------------------------------------------------------ launch
+
+    def launch(self, *args, env=None):
+        code, _, result = self.run_interface("launch", *args, json_output=False, env=env)
+        self.assertEqual(code, 0, result.stderr)
+        return json.loads((self.work / "record.json").read_text())
+
+    def test_launch_passes_options_as_arguments_not_leptron_variables(self):
+        apk = self.work / "game.apk"
+        apk.write_bytes(b"")
+        profile = self.work / "profiles/game"
+        record = self.launch("--profile", str(profile), "--package", PACKAGE, "--app-id", "4000000123",
+                             "--shared-folders", "none", str(apk),
+                             env=dict(LEPTON_LIBRARY_APPLY_ONLY="true", LEPTON_RESET_APP_DATA="true",
+                                      LEPTON_RECOVER_BASE="true", STEAM_COMPAT_INSTALL_PATH="/elsewhere"))
+        self.assertEqual(record["argv"], ["waitforexitandrun", "--", str(apk)])
+        self.assertEqual(record["cwd"], str(profile))
+        env = record["env"]
+        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(profile))
+        self.assertEqual(env["SteamAppId"], "4000000123")
+        self.assertEqual(env["LEPTON_SHARED_FOLDERS"], "none")
+        for inherited in ("LEPTON_LIBRARY_APPLY_ONLY", "LEPTON_RESET_APP_DATA", "LEPTON_RECOVER_BASE",
+                          "STEAM_COMPAT_INSTALL_PATH"):
+            self.assertNotIn(inherited, env, "an inherited option leaked into the launch")
+        self.assertEqual(stat.S_IMODE(profile.stat().st_mode), 0o700)
+        record = self.launch("--profile", str(profile), "--package", PACKAGE, "--apply-only", "--reset",
+                             "--recover-base", str(apk))
+        self.assertEqual(record["env"]["LEPTON_LIBRARY_APPLY_ONLY"], "true")
+        self.assertEqual(record["env"]["LEPTON_RESET_APP_DATA"], "true")
+        self.assertEqual(record["env"]["LEPTON_RECOVER_BASE"], "true")
+
+    def test_launch_defaults_to_the_packages_standalone_profile(self):
+        apk = self.work / "game.apk"
+        apk.write_bytes(b"")
+        record = self.launch("--package", PACKAGE, str(apk))
+        profile = self.work / "data/lepton-compat-data" / PACKAGE
+        self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(profile))
+        self.assertTrue(profile.is_dir())
+
+    def test_launch_refuses_an_invalid_package(self):
+        code, _, result = self.run_interface("launch", "--package", "not a package", "/x.apk", json_output=False)
+        self.assertEqual(code, REFUSED)
+        self.assertFalse((self.work / "record.json").exists())
+
+    # ------------------------------------------------------------ sessions
+
+    def test_sessions_lists_none_without_containers(self):
+        code, data, _ = self.run_interface("sessions")
+        self.assertEqual((code, data["sessions"]), (OK, []))
+
+
+class Layout(unittest.TestCase):
+    def test_registration_layout_has_an_executable_lepton_runtime(self):
+        spec = importlib.util.spec_from_loader(
+            "register", importlib.machinery.SourceFileLoader("register", str(TOOLS / "lepton-register-tool")))
+        register = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(register)
+        self.assertIn("compat_tool/tools/lepton_interface.py", register.RUNTIME_INTERFACE)
+        self.assertIn("python3 -E", register.RUNTIME_INTERFACE)
+        source = (TOOLS / "lepton-register-tool").read_text()
+        self.assertIn("root / 'lepton-runtime': (RUNTIME_INTERFACE, 0o755)", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

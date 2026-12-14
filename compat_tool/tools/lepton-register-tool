@@ -26,6 +26,15 @@ WRAPPER = '''#!/usr/bin/env bash
 # keeps choosing the Gamescope bridge or direct Wayland as before.
 exec "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/compat_tool/lepton-x86_64-entry" "$@"
 '''
+# The tool's stable interface (compat_tool/tools/lepton_interface.py says how
+# to use it): the one file outside the tool that callers may rely on.
+RUNTIME_INTERFACE = '''#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# lepton-runtime: the stable interface of this Lepton tool (describe, verify,
+# check, launch, profile, reset, recover-base, base, sessions, stop, migrate).
+# Run "lepton-runtime --help". Internal files may move; this one stays.
+exec python3 -E "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/compat_tool/tools/lepton_interface.py" "$@"
+'''
 
 
 def manage_module():
@@ -80,6 +89,7 @@ def prepare_layout(root, execute=False):
     files = {
         root / 'toolmanifest.vdf': (manifest, 0o644),
         root / 'lepton-x86_64-entry': (WRAPPER, 0o755),
+        root / 'lepton-runtime': (RUNTIME_INTERFACE, 0o755),
         root / 'compatibilitytool.vdf': (vdf(data['tool_id'], '.', data['display_name']), 0o644),
     }
     # Validate every destination before writing any of them.

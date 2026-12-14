@@ -363,10 +363,10 @@ def staging_order(action):
     return Path(action["path"]).name == "baked"
 
 
-def launch_reset(directory, keep=("lepton-apkm",), library_root=None):
-    """LEPTON_RESET_APP_DATA=true: reset the profile DIRECTORY that this
-    launch is about to use, as leptron profiles reset does. Returns what was
-    done; raises Refused, having changed nothing, when it cannot be done
+def reset_plan(directory, keep=("lepton-apkm",), library_root=None):
+    """LEPTON_RESET_APP_DATA=true: the plan that resets the profile
+    DIRECTORY, as leptron profiles reset does; None when it holds nothing of
+    Lepton's. Raises Refused, having changed nothing, when it cannot be done
     safely.
 
     The launcher calls it with its own lock held (no game is starting) and,
@@ -383,7 +383,7 @@ def launch_reset(directory, keep=("lepton-apkm",), library_root=None):
         raise host.Refused(f"{path} cannot be a profile; nothing was changed")
     found = identify(path)
     if found is None:
-        return []  # nothing of Lepton's here yet: the launch starts afresh anyway
+        return None  # nothing of Lepton's here yet
     for problem in found["blockers"]:
         # A missing or other runtime fingerprint and a damaged receipt are
         # what a reset is for. Links, Proton files and unreadable folders are not.
@@ -410,7 +410,14 @@ def launch_reset(directory, keep=("lepton-apkm",), library_root=None):
     reset_actions(plan, path, found["owned"], keep=keep, sizes=False)
     for receipt in launch_receipts(path, library_root):
         plan.add("receipt", path=receipt)
-    return carry_out(plan, lock_profiles=False)
+    return plan
+
+
+def launch_reset(directory, keep=("lepton-apkm",), library_root=None):
+    """Carry out reset_plan for the launch about to use DIRECTORY; returns
+    what was done."""
+    plan = reset_plan(directory, keep, library_root)
+    return [] if plan is None else carry_out(plan, lock_profiles=False)
 
 
 def launch_receipts(path, library_root=None):

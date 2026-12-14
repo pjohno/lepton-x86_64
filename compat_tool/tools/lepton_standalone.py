@@ -82,9 +82,8 @@ def set_app(root, package, config, tool_id, dry_run=False):
             result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
                                           str(root), core.marker_id(root))
             if result['status'] not in ('ok', 'new'):
-                if result.get('reason') == 'unsupported':
-                    raise ValueError(result['message'])
-                raise ValueError(result['message'] + f' Review migration with: leptron migrate {package} --runtime {tool_id}')
+                raise ValueError(result['message'] + (f' Review migration with: leptron migrate {package} --runtime {tool_id}'
+                                                      if result.get('reason') == 'image' else ''))
     value = dict(tool_id=tool_id, runtime_fingerprint=profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')) if entry else None
     if not dry_run:
         # Also persists legacy menu assignments on the first explicit change.
@@ -127,10 +126,12 @@ def select(root, package, config, tool_id=None, tool=None, remember=False, profi
         # Selection is read-only.
         result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
                                       str(root), core.marker_id(root))
-        if result['status'] not in ('ok', 'new'):
-            if result.get('reason') == 'unsupported':
-                raise ValueError(result['message'])
-            raise ValueError(result['message'] + f' Review migration with: leptron migrate {package} --runtime {entry["id"]}')
+        # A missing or damaged preserved base is the launcher's: it reports
+        # it, or recovers it when the launch confirms recovery (F1).
+        if result['status'] not in ('ok', 'new') and result.get('reason') not in ('base-missing', 'base-corrupt'):
+            # Migration is the answer only to another Android image (F3).
+            raise ValueError(result['message'] + (f' Review migration with: leptron migrate {package} --runtime {entry["id"]}'
+                                                  if result.get('reason') == 'image' else ''))
     if remember and source == 'automatic':
         set_app(root, package, config, entry['id'])
         source = 'application'

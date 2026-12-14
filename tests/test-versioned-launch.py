@@ -178,6 +178,26 @@ class StandaloneSelectTests(DispatchCase):
             standalone.select(root, "org.example.game", config, profile=profile)
         self.assertEqual((profile / 'baked/profile.json').read_bytes(), before)
 
+    def test_a_missing_base_is_left_to_the_launcher_without_migration_advice(self):
+        # separation-base.1 F1/F3: leptron run refused a missing or damaged
+        # base itself (so LEPTON_RECOVER_BASE never reached the launcher)
+        # and advised a migration that has nothing to do with it.
+        import lepton_standalone as standalone
+        root = self.library()
+        a = self.tool("tool_a")
+        profile = self.pinned_profile(root / "compatdata/org.example.game", a)
+        shutil.rmtree(profile / runtime.PROFILE_BASES)
+        with self.manager(a):
+            entry, source = standalone.select(root, "org.example.game", dict(standalone_tool=dict(tool_id="tool_a")),
+                                              profile=profile)
+        self.assertEqual((entry["dir"], source), (str(a), "application"))
+        data = runtime.read_profile(profile)
+        runtime.write_profile(profile, dict(data, state="importing"), "test")
+        with self.manager(a), self.assertRaises(ValueError) as refused:
+            standalone.select(root, "org.example.game", dict(standalone_tool=dict(tool_id="tool_a")), profile=profile)
+        self.assertNotIn("migrat", str(refused.exception).split("(an interrupted")[0])
+        self.assertNotIn("Review migration", str(refused.exception))
+
     def test_new_profile_keeps_the_existing_policy(self):
         import lepton_standalone as standalone
         root = self.library()
@@ -223,28 +243,48 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         runtime.record_new(self.profile, tool or self.a, package=self.package,
                            library_id=library_tests.lib.marker_id(self.root))
 
-    def test_steam_selection_records_validated_version_and_uses_shared_profile(self):
+    def test_steam_selection_uses_shared_profile_and_writes_no_assignment(self):
+        # R11: Steam's selection is Steam's; Lepton never records it as
+        # Leptron's assignment (config.json standalone_tool).
         self.pin()
+        lib = library_tests.lib
+        before = (self.root / self.package / 'config.json').read_bytes()
         env = self.prepare(STEAM_COMPAT_DATA_PATH=str(self.home / 'steam-profile'))
         self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
         self.assertEqual(env['LEPTON_STANDALONE_PROFILE'], '1')
-        lib = library_tests.lib
-        config = lib.load_app(self.root, self.package)[1]
-        self.assertEqual(config['standalone_tool']['tool_id'], 'lepton_b')
-        import lepton_standalone
-        entry, source = lepton_standalone.select(self.root, self.package, config, profile=self.profile)
-        self.assertEqual((entry['id'], source), ('lepton_b', 'application'))
+        self.assertEqual((self.root / self.package / 'config.json').read_bytes(), before)
+        self.assertNotIn('standalone_tool', lib.load_app(self.root, self.package)[1])
         self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
 
-    def test_explicit_steam_tool_wins_over_application_assignment(self):
+    def test_steam_route_leaves_base_recovery_to_the_launcher(self):
+        # separation-base.1 F1: the Steam entry refused a missing base before
+        # the launcher saw LEPTON_RECOVER_BASE=true. Now it routes the launch,
+        # and the launcher's confirmed recovery (prepare_launch) succeeds.
+        self.pin()
+        shutil.rmtree(self.profile / runtime.PROFILE_BASES)
+        env = self.prepare(LEPTON_RECOVER_BASE='true')
+        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        refused = runtime.launch_check(self.profile, self.b, self.package, str(self.root),
+                                       library_tests.lib.marker_id(self.root), managed=True, log=lambda _m: None)
+        self.assertEqual(refused['reason'], 'base-missing')
+        self.assertIn('lepton-runtime recover-base --profile', refused['message'])
+        result = runtime.prepare_launch(self.profile, self.b, self.package, str(self.root),
+                                        library_tests.lib.marker_id(self.root), managed=True, recover=True,
+                                        log=lambda _m: None)
+        self.assertEqual(result['status'], 'ok', result)
+        self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
+
+    def test_explicit_steam_tool_runs_and_leaves_the_assignment_alone(self):
         import lepton_standalone
         lib = library_tests.lib
         config = lib.load_app(self.root, self.package)[1]
         lepton_standalone.set_app(self.root, self.package, config, 'lepton_a')
-        # Management preferences cannot replace Steam's explicit choice.
+        # Management preferences cannot replace Steam's explicit choice, and
+        # Steam's choice does not overwrite Leptron's assignment (R11).
         (self.home / 'config/lepton-x86_64/default.env').write_text('LEPTON_X86_TOOL_ID=lepton_a\n')
-        self.prepare()
-        self.assertEqual(lib.load_app(self.root, self.package)[1]['standalone_tool']['tool_id'], 'lepton_b')
+        env = self.prepare()
+        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        self.assertEqual(lib.load_app(self.root, self.package)[1]['standalone_tool']['tool_id'], 'lepton_a')
 
     def test_trailing_launch_arguments_keep_shared_profile_and_assignment(self):
         self.pin()
@@ -253,7 +293,7 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
         self.assertEqual(env['LEPTON_STANDALONE_PROFILE'], '1')
         config = library_tests.lib.load_app(self.root, self.package)[1]
-        self.assertEqual(config['standalone_tool']['tool_id'], 'lepton_b')
+        self.assertNotIn('standalone_tool', config)
         self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
 
     def test_unmanaged_target_is_not_routed_by_a_trailing_library_path(self):
@@ -450,10 +490,10 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertEqual(run.call_count, 2)
         self.assertTrue(all(call[0][0][0] == 'zenity' for call in run.call_args_list))
 
-    def test_accepted_unverified_migration_runs_the_selected_version_cli(self):
+    def test_accepted_unverified_migration_runs_the_selected_versions_own_interface(self):
         import lepton_migrate
         request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
-                                               dict(classification=lepton_migrate.UNVERIFIED))
+                                               dict(classification=lepton_migrate.UNVERIFIED), self.root)
         with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
              mock.patch.object(dispatch.shutil, 'which', return_value='/fake/zenity'), \
              mock.patch.object(dispatch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0,
@@ -461,12 +501,14 @@ class VersionedLaunchTests(library_tests.LibraryCase):
             self.assertTrue(dispatch.offer_migration(request, self.b))
         self.assertEqual(run.call_count, 3)
         command = run.call_args_list[-1][0][0]
-        self.assertEqual(command, [sys.executable, str(self.b / 'tools/leptron'), 'migrate', self.package,
+        # No Leptron: the tool's own lepton-runtime migrate apply.
+        self.assertEqual(command, [sys.executable, '-E', str(self.b / 'tools/lepton_interface.py'), 'migrate',
+                                   'apply', '--library', str(self.root), '--package', self.package,
                                    '--runtime', str(self.b.parent), '--yes', '--expect',
                                    lepton_migrate.plan_digest(request.plan), '--accept-unverified'])
 
 
-    def test_real_versioned_entry_routes_and_records_before_starting_game(self):
+    def test_real_versioned_entry_routes_before_starting_game(self):
         steam = self.home / 'Steam'
         registrations = steam / 'compatibilitytools.d'
         registrations.mkdir(parents=True)
@@ -492,7 +534,7 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertEqual(actual['STEAM_COMPAT_DATA_PATH'], str(self.profile))
         self.assertEqual(actual['LEPTON_STANDALONE_PROFILE'], '1')
         config = library_tests.lib.load_app(self.root, self.package)[1]
-        self.assertEqual(config['standalone_tool']['tool_id'], 'lepton_b')
+        self.assertNotIn('standalone_tool', config)
 
     def test_steam_refuses_to_create_a_profile_beside_unimported_cli_data(self):
         import android_profiles

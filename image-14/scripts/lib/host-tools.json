@@ -36,6 +36,7 @@
   "lepton_host.py": "0644",
   "lepton_import.py": "0644",
   "lepton_install_choices.py": "0644",
+  "lepton_interface.py": "0644",
   "lepton_library_core.py": "0644",
   "lepton_lifecycle.py": "0644",
   "lepton_menu.py": "0644",

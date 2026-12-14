@@ -1647,7 +1647,11 @@ def main(argv=None):
                 argv.append("--dry-run")
             environment = os.environ.copy()
             if cmd == "apply":
-                environment["LEPTON_LIBRARY_APPLY_ONLY"] = "true"
+                if "--apply-only" in Path(tool).read_text(errors="replace"):
+                    argv.append("--apply-only")
+                else:
+                    # A tool from before lepton-runtime only reads the variable.
+                    environment["LEPTON_LIBRARY_APPLY_ONLY"] = "true"
             return subprocess.call(argv, env=environment)
     return 0
 

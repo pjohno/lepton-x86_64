@@ -24,9 +24,9 @@ class Refused(Exception):
 
 
 class MigrationRequired(Refused):
-    def __init__(self, message, package, tool_id, plan):
+    def __init__(self, message, package, tool_id, plan, root=None):
         super().__init__(message)
-        self.package, self.tool_id, self.plan = package, tool_id, plan
+        self.package, self.tool_id, self.plan, self.root = package, tool_id, plan, root
 
 
 
@@ -140,7 +140,9 @@ def tell_player(message):
 
 
 def prepare(argv, compat_tool, environ):
-    """Validate Steam's explicit tool, then record it for desktop and CLI launches."""
+    """Route a library app's launch to its profile and check that this tool
+    may run it. Writes no preferences: which tool an app uses is Steam's
+    selection (or the caller's argument), never recorded here (R11)."""
     if not argv or argv[0] not in LAUNCH_VERBS or len(argv) < 3:
         return dict(environ)
     # Match compat_tool/lepton's third positional argument. Steam may append
@@ -163,15 +165,16 @@ def prepare(argv, compat_tool, environ):
     if environ.get('LEPTON_STANDALONE_PROFILE') == '1' and supplied and \
             os.path.realpath(supplied) != os.path.realpath(root / 'compatdata' / package):
         return dict(environ)
-    import lepton_standalone as standalone
     with host.launcher_lock(), core.lock(root, False), core.lock(root / package, True):
         core.check_marker(root)
-        _, config, apk = core.load_app(root, package, verify=True)
+        _, _, apk = core.load_app(root, package, verify=True)
         if Path(os.path.abspath(target)) != apk or apk.resolve() != apk:
             raise Refused(f'Expected the authoritative Library APK at {apk}. Nothing was changed.')
         profile, shared, note = choose_profile(environ.get("STEAM_COMPAT_DATA_PATH"), package, root)
         if not shared:
-            raise Refused(f"Import this game's existing Steam profile first: leptron profiles import {package} --from steam. "
+            raise Refused(f"Import this game's existing Steam profile first: leptron profiles import {package} --from steam, "
+                          f"or {shlex.quote(str(compat_tool.parent))}/lepton-runtime profile copy --from "
+                          f"{shlex.quote(str(profile))} --library {shlex.quote(str(root))} --package {package}. "
                           "Review the import and confirm it; the source data is preserved.")
         # Steam must not silently create a second profile beside old CLI data.
         standalone_profile(root, package)
@@ -198,7 +201,11 @@ def prepare(argv, compat_tool, environ):
             else:
                 result = runtime.launch_check(profile, compat_tool, package, str(root), core.marker_id(root),
                                               existing=has_data(profile))
-            if result['status'] not in ('ok', 'new'):
+            # A missing or damaged preserved base is the launcher's to report
+            # or, with LEPTON_RECOVER_BASE=true, to recover (it holds the
+            # profile lock and checks again); refusing it here would make the
+            # confirmed recovery impossible on the Steam route.
+            if result['status'] not in ('ok', 'new') and result.get('reason') not in ('base-missing', 'base-corrupt'):
                 message = result['message']
                 if result.get('reason') == 'unsupported':
                     message += (f"\nTo start this game afresh, delete its Android data explicitly: "
@@ -210,15 +217,14 @@ def prepare(argv, compat_tool, environ):
                         plan = migrate.plan(root, package, str(compat_tool.parent))
                         message += "\n" + migrate.summary(plan)
                         message += (f"\nTo review and confirm the migration: leptron migrate {package} "
-                                    f"--runtime {shlex.quote(str(compat_tool.parent))}. ")
+                                    f"--runtime {shlex.quote(str(compat_tool.parent))}, or "
+                                    f"{shlex.quote(str(compat_tool.parent))}/lepton-runtime migrate plan --library "
+                                    f"{shlex.quote(str(root))} --package {package}. ")
                         message += "A backup is retained; unverified migrations require explicit risk acceptance."
-                        raise MigrationRequired(message, package, key, plan)
+                        raise MigrationRequired(message, package, key, plan, root)
                     except (migrate.Refused, runtime.RuntimeError_, ValueError) as exc:
                         message += "\n" + str(exc)
                 raise Refused(message)
-            key = runtime.tool_metadata(compat_tool)['tool_id']
-            if not resetting and environ.get('LEPTON_STANDALONE_PROFILE') != '1' and not environ.get('LEPTON_MIGRATION'):
-                standalone.set_app(root, package, config, key)
     environment = dict(environ)
     environment['STEAM_COMPAT_DATA_PATH'] = str(profile)
     environment['LEPTON_STANDALONE_PROFILE'] = '1'
@@ -238,8 +244,10 @@ def offer_migration(request, compat_tool):
                                  '--width=560', '--text=' + question], check=False)
         if result.returncode:
             return False
-        command = [sys.executable, str(compat_tool / 'tools/leptron'), 'migrate', request.package,
-                   '--runtime', str(compat_tool.parent), '--yes', '--expect', migrate.plan_digest(request.plan)]
+        # This tool's own interface: the migration needs no Leptron.
+        command = [sys.executable, '-E', str(compat_tool / 'tools/lepton_interface.py'), 'migrate', 'apply',
+                   '--library', str(request.root), '--package', request.package, '--runtime',
+                   str(compat_tool.parent), '--yes', '--expect', migrate.plan_digest(request.plan)]
         if request.plan['classification'] == migrate.UNVERIFIED:
             result = subprocess.run(['zenity', '--question', '--no-markup', '--title=Unverified migration',
                                      '--width=560', '--text=This migration is unverified. Existing saves or sign-in may '

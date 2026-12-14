@@ -34,6 +34,8 @@ Options:
                      and apply pass the Android Library's compatdata)
   --shared-folders LIST
                      Override optional folder sharing for this launch
+  --apply-only       Install the Android Library app's pending update into
+                     its profile, then stop (leptron apply)
   --dry-run          Print the tool, package and folders; change nothing
   --list             List games that have a folder under the data root
   -h, --help         This help
@@ -52,13 +54,17 @@ TOOL_ARG=''
 DATA_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/lepton-compat-data"
 CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/lepton-shadercache"
 DRY_RUN=false
+APPLY_ONLY=false
+SHARED_FOLDERS=''
+SHARED_FOLDERS_SET=false
 LIST=false
 GAME=''
 while (($#)); do
     case "$1" in
         --tool) [[ $# -ge 2 ]] || fail "--tool needs a value"; TOOL_ARG="$2"; shift 2 ;;
         --data-root) [[ $# -ge 2 ]] || fail "--data-root needs a value"; DATA_ROOT="$2"; shift 2 ;;
-        --shared-folders) [[ $# -ge 2 ]] || fail "--shared-folders needs a value"; export LEPTON_SHARED_FOLDERS="$2"; shift 2 ;;
+        --shared-folders) [[ $# -ge 2 ]] || fail "--shared-folders needs a value"; SHARED_FOLDERS="$2"; SHARED_FOLDERS_SET=true; shift 2 ;;
+        --apply-only) APPLY_ONLY=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --list) LIST=true; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -179,6 +185,16 @@ done
 info "$PACKAGE with $(basename -- "$INSTALL_ROOT")"
 info "data: $DATA"
 
+rm -rf -- "$TMP"; trap - EXIT
+if [[ -f "$TOOL/tools/lepton_interface.py" ]]; then
+    # The tool's own interface sets up Steam's environment for a non-Steam
+    # shortcut; every option is an argument (lepton-runtime launch).
+    ARGS=(launch --profile "$DATA" --shader-cache "$SHADERS" --package "$PACKAGE" --app-id "$APP_ID")
+    [[ "$APPLY_ONLY" != true ]] || ARGS+=(--apply-only)
+    [[ "$SHARED_FOLDERS_SET" != true ]] || ARGS+=(--shared-folders "$SHARED_FOLDERS")
+    exec python3 -E "$TOOL/tools/lepton_interface.py" "${ARGS[@]}" -- "$GAME"
+fi
+# A tool from before lepton-runtime (v0.5.0 separation-base and earlier):
 # Steam's environment for a non-Steam shortcut, without Steam.
 unset STEAM_COMPAT_INSTALL_PATH STEAM_COMPAT_LIBRARY_PATHS
 export LEPTON_STANDALONE_PROFILE=1
@@ -186,7 +202,8 @@ export SteamAppId="$APP_ID"
 export STEAM_COMPAT_DATA_PATH="$DATA"
 export STEAM_COMPAT_SHADER_PATH="$SHADERS"
 export STEAM_FOSSILIZE_DUMP_PATH="$SHADERS/fozpipelinesv6/steamapp_pipeline_cache"
-rm -rf -- "$TMP"; trap - EXIT
+[[ "$APPLY_ONLY" != true ]] || export LEPTON_LIBRARY_APPLY_ONLY=true
+[[ "$SHARED_FOLDERS_SET" != true ]] || export LEPTON_SHARED_FOLDERS="$SHARED_FOLDERS"
 cd -- "$DATA"
 # Same argument shape as Steam (toolmanifest: "%verb% --" then the game).
 exec "$TOOL/lepton-x86_64-entry" waitforexitandrun -- "$GAME"

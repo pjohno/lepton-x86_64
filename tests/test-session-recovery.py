@@ -26,7 +26,7 @@ class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.snapshot=dict(id='old-id',name='lepton-steamlaunch-123',data='/profile',kind='running',activity='active session',owner=None)
         self.stack=contextlib.ExitStack();self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch.object(recovery.profiles,'launcher_lock',return_value=contextlib.nullcontext()))
+        self.stack.enter_context(patch.object(recovery.host,'launcher_lock',return_value=contextlib.nullcontext()))
         self.stack.enter_context(patch.object(recovery,'other_users'))
         self.stack.enter_context(patch.object(recovery.containers,'inspect_owned',return_value={'State':{'Running':True}}))
 

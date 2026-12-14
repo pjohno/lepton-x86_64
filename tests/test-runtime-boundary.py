@@ -21,7 +21,7 @@ TOOLS = Path(__file__).resolve().parents[1] / "compat_tool/tools"
 RUNTIME = {
     "lepton_host", "lepton_library_core", "lepton_bundle_lib", "lepton_runtime", "lepton_launch",
     "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources", "lepton_migrate",
-    "android-library-runtime", "lepton-register-tool", "lepton_reset",
+    "android-library-runtime", "lepton-register-tool", "lepton_reset", "lepton_interface",
 }
 
 # Primitives: they import no tool module except each other.
@@ -32,7 +32,6 @@ TEMPORARY = {
     ("android-library-runtime", "android_library"): "2b: launch-time Library operations use lepton_library_core",
     ("lepton_runtime", "android_profiles"): "2b: profile listing for stop/sessions moves to the runtime",
     ("lepton_launch", "lepton_retention"): "2b: retention lookups leave the launch path (R11)",
-    ("lepton_launch", "lepton_standalone"): "2b: the launch no longer writes assignments (R11)",
     ("lepton_lifecycle", "android_library"): "2b: uses lepton_library_core",
     ("lepton_lifecycle", "android_profiles"): "2b: uses lepton_host",
     ("lepton_session_recovery", "android_profiles"): "2b: uses lepton_host",
@@ -44,6 +43,7 @@ TEMPORARY = {
     ("lepton_migrate", "android_library"): "2b: uses lepton_library_core",
     ("lepton_migrate", "android_profiles"): "2b: uses lepton_host",
     ("lepton_migrate", "lepton_import"): "2b: profile copy and base commit move into the runtime",
+    ("lepton_interface", "lepton_import"): "2b: profile copy and base commit move into the runtime",
     ("lepton-register-tool", "lepton-manage-installs"): "2b: Steam-root resolution moves into the runtime",
 }
 

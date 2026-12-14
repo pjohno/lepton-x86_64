@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import select
 import shutil
 import stat
@@ -1098,7 +1099,7 @@ def recover_base(profile, data, library_root=None, managed=False, current=None, 
     if not sources:
         raise BaseError("base-missing", f"No installed Lepton tool has the identical Android base {base_id[:12]}, "
                         "so it cannot be recovered. Install the tool the profile was made with "
-                        f"({(data.get('tool_hint') or {}).get('display_name') or 'see leptron profiles list'}), "
+                        f"({made_with(data)}), "
                         "then try again. Your game data is kept; nothing was changed.")
     store.mkdir(parents=True, exist_ok=True)
     with base_lock(store, base_id, exclusive=True, wait=0.0):
@@ -1446,7 +1447,7 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
         return dict(status="refused", reason=f"base-{found['status']}", pinned_base=pin["base_id"],
                     store=str(store), recorded=bool(data.get("base")),
                     message=base_refusal(found, pin["base_id"], data, log,
-                                         current=dict(ident=ident, paths=paths, tool=tool)))
+                                         current=dict(ident=ident, paths=paths, tool=tool), profile=profile))
     base = str(Path(found["path"]) / "sysbake")
     log(f"Android base {pin['base_id'][:12]}: preserved copy in {found['path']}")
     expected = pin["legacy_fingerprint"]
@@ -1460,25 +1461,38 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
                 legacy_fingerprint=expected)
 
 
-RECOVER_HINT = ("To recover it, launch the game once with LEPTON_RECOVER_BASE=true %command% in its launch "
-                "options (Properties > General), then remove the option; or run: lepton_runtime.py recover-base "
-                "PROFILE. Your game data is kept.")
+def recover_hint(profile=None, tool=None):
+    """How to confirm a recovery, with Steam or without: Lepton's own words,
+    which need no Leptron. TOOL: the install folder holding lepton-runtime."""
+    command = "{}/lepton-runtime recover-base --profile {} --yes".format(
+        shlex.quote(str(tool)) if tool else "TOOL_FOLDER", shlex.quote(str(profile)) if profile else "PROFILE")
+    return ("To recover it, launch the game once with LEPTON_RECOVER_BASE=true %command% in its launch "
+            f"options (Properties > General), then remove the option; or run: {command}. "
+            "Your game data is kept.")
 
 
-def base_refusal(found, base_id, data, log=None, current=None):
+RECOVER_HINT = recover_hint()
+
+
+def made_with(data):
+    return (data.get("tool_hint") or {}).get("display_name") or "the tool named in the profile's baked/profile.json"
+
+
+def base_refusal(found, base_id, data, log=None, current=None, profile=None):
     what = "is missing" if found["status"] == "missing" else f"is damaged ({found['problem']})"
     text = f"The profile's own Android base {base_id[:12]} {what}: {found['path']}. Nothing was changed. "
     try:
         sources = base_sources(base_id, current, log=log)
     except RuntimeError_:
         sources = []
+    tool = Path(current["paths"]["compat_tool"]).parent if current else None
     if sources:
         return text + (f"An installed Lepton tool ({sources[0][2].get('display_name') or 'this one'}) has the "
                        "identical base. "
-                       + RECOVER_HINT)
+                       + recover_hint(profile, tool))
     return text + ("No installed Lepton tool has the identical base; install the tool the profile was made with "
-                   f"({(data.get('tool_hint') or {}).get('display_name') or 'see leptron profiles list'}), then "
-                   "recover it. Your game data is kept. A different base is never used instead.")
+                   f"({made_with(data)}), then recover it. Your game data is kept. A different base is never "
+                   "used instead.")
 
 
 def _current(paths):
