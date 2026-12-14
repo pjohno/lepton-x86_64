@@ -396,6 +396,12 @@ class Interface(unittest.TestCase):
         code, data, _ = self.run_interface("sessions")
         self.assertEqual((code, data["sessions"]), (OK, []))
 
+    def test_stop_names_a_session_that_does_not_exist(self):
+        code, data, _ = self.run_interface("stop", "lepton-steamlaunch-123")
+        self.assertEqual((code, data["reason"]), (REFUSED, "stop"))
+        self.assertIn("No Lepton session named lepton-steamlaunch-123", data["message"])
+        self.assertIn("sessions", data["message"])
+
 
 class Layout(unittest.TestCase):
     def test_registration_layout_has_an_executable_lepton_runtime(self):

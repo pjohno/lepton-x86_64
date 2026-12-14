@@ -392,6 +392,9 @@ def sessions(_args):
 def stop(args):
     import lepton_stale_resources as stale
     try:
+        if not any(args.session in (row["id"], row["name"]) for row in stale.inventory()):
+            raise Refusal("stop", f"No Lepton session named {args.session}; nothing was stopped. "
+                          "List them with: lepton-runtime sessions")
         with contextlib.redirect_stdout(sys.stderr):
             stale.stop(args.session, all_=False, yes=True)
     except ValueError as exc:
