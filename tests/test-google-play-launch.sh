@@ -32,7 +32,7 @@ for fn in get_baked_app_data_dir app_install_complete_path is_app_baked app_inst
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/baking.sh")"
 done
 for fn in lepton_runtime_fingerprint existing_app_profile check_kept_app_data lepton_profile_refused lepton_tool_for_profile \
-          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base; do
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base lepton_prepare_reset_base; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
 eval "$(sed -n '/^function generate_app_launch_rc()/,/^}/p' "$repo/compat_tool/liblepton/mounting.sh")"
@@ -45,7 +45,7 @@ extract_app_id() { echo com.example.game; }
 podman_mount_entry() { echo "mount $*" >> "$work/mounts"; }
 prefix() { printf '%s' "$work/prefix"; }
 BASE_APK=base.apk
-BAKED_SYSTEM_DATA_DIR="$work/sysbake"
+LEPTON_TOOL_SYSBAKE="$work/sysbake" BAKED_SYSTEM_DATA_DIR="$work/sysbake"
 export XDG_DATA_HOME="$work/data"   # never scan this computer's installed tools
 mkdir -p "$XDG_DATA_HOME" "$work/prefix" "$LEPTON_TEST_ROOTFS/system/framework" "$LEPTON_TEST_ROOTFS/vendor" "$BAKED_SYSTEM_DATA_DIR/system"
 echo android > "$LEPTON_TEST_ROOTFS/system/build.prop"

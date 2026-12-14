@@ -449,7 +449,8 @@ class UnsupportedProfiles(unittest.TestCase):
                 before = self.snapshot(profile)
                 result = R.launch_check(profile, compat_tool=tool, package='org.example.game', log=lambda m: None)
                 self.assertEqual(result['status'], 'refused')
-                self.assertEqual(result['reason'], variant)
+                # A base no installed tool has and the profile never preserved: missing, never substituted.
+                self.assertEqual(result['reason'], {'image': 'image', 'base': 'base-missing'}[variant])
                 self.assertIn('nothing was changed', result['message'].lower())
                 self.assertEqual(self.snapshot(profile), before)
 

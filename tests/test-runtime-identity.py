@@ -239,7 +239,8 @@ class ProfileTests(RuntimeCase):
         created = runtime.record_new(profile, tool, package="com.example.game")
         self.assertEqual(created["history"][-1]["event"], "created")
         result = runtime.launch_check(profile, tool, package="com.example.game", log=self.log)
-        self.assertEqual((result["status"], result["base"]), ("ok", str(tool / "sysbake")))
+        own = profile / runtime.PROFILE_BASES / runtime.identity(tool)["base_id"] / "sysbake"
+        self.assertEqual((result["status"], result["base"]), ("ok", str(own)), "its own preserved base")
         self.assertEqual(result["profile_id"], created["profile_id"])
         # Android data without profile.json was made before the v0.5.0
         # baseline: refused as unsupported, never adopted, nothing written.
@@ -292,25 +293,30 @@ class ProfileTests(RuntimeCase):
         data = runtime.new_profile(runtime.identity(old), runtime.tool_metadata(old))
         data["runtime"]["legacy_fingerprint"] = runtime.legacy_fingerprint(new / "images/rootfs", stored / "sysbake")
         runtime.write_profile(profile, data, "migrated")
-        result = runtime.launch_check(profile, new, library_root=library, log=self.log)
+        result = runtime.launch_check(profile, new, library_root=library, log=self.log, managed=True)
         self.assertEqual((result["status"], result["base"]), ("ok", str(stored / "sysbake")))
         # The store copy is verified: a changed file makes it unavailable.
         os.chmod(stored / "sysbake/system/packages.xml", 0o644)
         (stored / "sysbake/system/packages.xml").write_text("tampered")
-        self.assertEqual(runtime.launch_check(profile, new, library_root=library)["reason"], "base")
+        self.assertEqual(runtime.launch_check(profile, new, library_root=library, managed=True)["reason"],
+                         "base-corrupt")
 
     def test_store_base_is_verified_and_idempotent(self):
         tool = make_tool(self.work)
-        first = runtime.store_base(tool)
-        self.assertEqual(runtime.store_base(tool), first)
+        library = self.work / "library"
+        first = runtime.store_base(tool, library)
+        self.assertEqual(runtime.store_base(tool, library), first)
         record = json.loads((first / "base.json").read_text())
         self.assertEqual(record["base_id"], first.name)
-        self.assertEqual(runtime.stored_base(first.name), (first / "sysbake", first / "sysbake.xattrs"))
-        self.assertEqual([p.name for p in first.parent.iterdir()], [first.name], "no temporary leftovers")
+        self.assertEqual(runtime.stored_base(first.name, library), (first / "sysbake", first / "sysbake.xattrs"))
+        self.assertEqual([p.name for p in first.parent.iterdir() if p.name != runtime.BASE_LOCKS], [first.name],
+                         "no temporary leftovers")
         shutil.rmtree(first / "sysbake/system")
-        self.assertIsNone(runtime.stored_base(first.name))
+        self.assertIsNone(runtime.stored_base(first.name, library))
         with self.assertRaises(runtime.RuntimeError_):
-            runtime.store_base(tool)  # a damaged copy is never overwritten
+            runtime.store_base(tool, library)  # a damaged copy is never overwritten
+        with self.assertRaisesRegex(runtime.RuntimeError_, "never globally"):
+            runtime.store_base(tool, None)
 
 
 class LockTests(RuntimeCase):

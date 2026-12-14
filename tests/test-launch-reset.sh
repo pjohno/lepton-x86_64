@@ -26,7 +26,7 @@ source "$LEPTON_DIR/utils.sh"
 source "$LEPTON_DIR/android_library.sh"
 for fn in profile_has_no_mounts clear_baked_app_data lepton_reset_notice lepton_runtime_fingerprint \
           existing_app_profile check_kept_app_data lepton_tool_for_profile lepton_profile_refused \
-          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base; do
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base lepton_prepare_reset_base; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/liblepton.sh")"
 done
 eval "$(sed -n "/^function get_baked_app_data_dir()/,/^}/p" "$LEPTON_DIR/baking.sh")"
@@ -70,7 +70,7 @@ echo "1 0 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw" > "$LEPTON_MOUNTINFO
 
 # The runtime fingerprint inputs.
 export LEPTON_TEST_ROOTFS="$work/rootfs"
-BAKED_SYSTEM_DATA_DIR="$work/sysbake"
+LEPTON_TOOL_SYSBAKE="$work/sysbake" BAKED_SYSTEM_DATA_DIR="$work/sysbake"
 mkdir -p "$LEPTON_TEST_ROOTFS/system/framework" "$LEPTON_TEST_ROOTFS/vendor" "$BAKED_SYSTEM_DATA_DIR/system"
 echo android > "$LEPTON_TEST_ROOTFS/system/build.prop"
 echo vendor > "$LEPTON_TEST_ROOTFS/vendor/build.prop"
@@ -147,7 +147,10 @@ snapshot() {  # every file and link with its contents, except under SKIP
             else printf '%s %s\n' "$item" "$(sha256sum < "$item" | cut -d' ' -f1)"; fi
         done)
 }
-library_before="$(snapshot "$library" ./org.example.game/.profiles)"
+# The Library's shared base store gains the base a reset adopts; nothing else
+# in the library changes.
+library_files() { snapshot "$library" ./org.example.game/.profiles | grep -v '^\./\.lepton/bases/' || true; }
+library_before="$(library_files)"
 steam_before="$(snapshot "$steam/userdata")"
 other_before="$(snapshot "$other")"
 neighbour_before="$(snapshot "$neighbour")"
@@ -264,7 +267,11 @@ PY
 # version, metadata, Container Storage), Steam shortcut and artwork, the
 # other profiles of the game and other games.
 [[ "$(cat "$profile/external/Documents/note.txt")" == "my note" ]] || fail "shared storage lost"
-[[ "$(snapshot "$library" ./org.example.game/.profiles)" == "$library_before" ]] || fail "library files changed"
+[[ "$(library_files)" == "$library_before" ]] || fail "library files changed"
+# The reset adopted this tool's base, preserved in the Library's shared store
+# (a managed profile keeps no copy of its own).
+base_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["runtime"]["base_id"])' "$profile/baked/profile.json")"
+[[ -f "$library/.lepton/bases/$base_id/base.json" && ! -e "$profile/lepton-base" ]] || fail "reset base not in the Library store"
 [[ "$(snapshot "$steam/userdata")" == "$steam_before" ]] || fail "Steam shortcut or artwork changed"
 [[ "$(snapshot "$other")" == "$other_before" ]] || fail "the game's other profile changed"
 [[ "$(snapshot "$neighbour")" == "$neighbour_before" ]] || fail "another game's profile changed"
@@ -287,7 +294,7 @@ mkdir -p "$profile/external/Android/data/org.example.game"; echo again > "$profi
 out="$(LEPTON_RESET_APP_DATA=true launch 2>&1)" || fail "second reset failed: $out"
 [[ ! -e "$save" && ! -e "$profile/external/Android" ]] || fail "option left enabled did not reset again"
 grep -q 'Every launch with this option resets it again' <<< "$out" || fail "left option not logged"
-[[ "$(snapshot "$library" ./org.example.game/.profiles)" == "$library_before" ]] || fail "library changed on second reset"
+[[ "$(library_files)" == "$library_before" ]] || fail "library changed on second reset"
 # Without the option the data stays.
 mkdir -p "${save%/*}"; echo "level=9" > "$save"
 out="$(launch 2>&1)" || fail "normal launch failed: $out"

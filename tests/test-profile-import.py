@@ -48,11 +48,13 @@ class ImportCase(management.ProfileCase):
         self.steam_profile = self.legacy_profile(self.compat / str(self.appid))
         self.target = self.root / lib.PROFILES / PACKAGE
 
-    def legacy_profile(self, path):
-        """A profile outside the library, pinned as a launch leaves it (profile.json), with media/0 linked
-        to its own host path (finding E) and a media index."""
+    def legacy_profile(self, path, library=False):
+        """A profile outside the library (LIBRARY: the library's own), pinned as a launch leaves it
+        (profile.json, its base preserved), with media/0 linked to its own host path (finding E) and a
+        media index."""
         self.profile(path, managed=True, fingerprint=self.ident["legacy_fingerprint"])
-        runtime.record_new(path, self.tool / "compat_tool", PACKAGE)
+        runtime.record_new(path, self.tool / "compat_tool", PACKAGE, library_root=self.root if library else None,
+                           managed=library)
         (path / "baked/data_overlay/data/locked").chmod(0o700)  # the stand-in namespace is not root
         (path / "baked/data_overlay/media").mkdir()
         os.symlink(str(path / "external"), path / "baked/data_overlay/media/0")
@@ -94,7 +96,8 @@ class ImportTests(ImportCase):
                          ("ready", PACKAGE, "imported"))
         self.assertEqual(data["tool_hint"]["tool_id"], "tool_a")
         # The launch check accepts the copy with the tool it came from.
-        check = runtime.launch_check(self.target, self.tool / "compat_tool", PACKAGE, log=lambda _: None)
+        check = runtime.launch_check(self.target, self.tool / "compat_tool", PACKAGE, library_root=self.root,
+                                     log=lambda _: None)
         self.assertEqual(check["status"], "ok", check)
         # The decision is recorded, so versioned launchers use the Library profile.
         decision = self.config()["profile_sources"][os.path.realpath(self.steam_profile)]
@@ -115,7 +118,7 @@ class ImportTests(ImportCase):
         self.assertEqual(self.plan(source=str(second))["source"], str(second))
 
     def test_existing_library_data_needs_an_explicit_choice(self):
-        library_profile = self.legacy_profile(self.target)
+        library_profile = self.legacy_profile(self.target, library=True)
         (library_profile / "external/Documents/note.txt").write_text("library note")
         with self.assertRaisesRegex(ValueError, "never merges"):
             self.plan(source="steam")
@@ -133,9 +136,10 @@ class ImportTests(ImportCase):
         self.assertIn("set aside", note)
 
     def test_replace_existing_keeps_the_library_profile_as_a_backup(self):
-        library_profile = self.legacy_profile(self.target)
+        library_profile = self.legacy_profile(self.target, library=True)
         (library_profile / "external/Documents/note.txt").write_text("library note")
-        pinned = runtime.record_new(library_profile, self.tool / "compat_tool", package=PACKAGE)
+        pinned = runtime.record_new(library_profile, self.tool / "compat_tool", package=PACKAGE,
+                                    library_root=self.root)
         result = self.plan(source="steam", replace_existing=True)
         lepton_import.carry_out(self.root, result, log=lambda _: None)
         backup = Path(result["backup"])
@@ -197,6 +201,75 @@ class ImportTests(ImportCase):
         self.assertTrue((self.target / "baked/profile.json").is_file())
         again = self.leptron("profiles", "import", PACKAGE, "--from", "steam", "--dry-run", check=False)
         self.assertIn("never merges", again.stderr)
+
+
+class ImportBaseTests(ImportCase):
+    """The imported profile's Android base goes to the library's shared store
+    (or the identical copy already there is used) before the import commits;
+    the profile keeps no copy of its own."""
+
+    def base_id(self):
+        return self.ident["base_id"]
+
+    def stored(self):
+        return runtime.library_base_store(self.root) / self.base_id()
+
+    def test_the_profiles_own_base_moves_into_the_library_store(self):
+        own = self.steam_profile / runtime.PROFILE_BASES / self.base_id()
+        self.assertTrue((own / "base.json").is_file(), "fixture: the Steam profile preserved its base")
+        before = management.tree(self.steam_profile)
+        result = self.plan(source="steam")
+        self.assertFalse(self.stored().exists(), "planning changes nothing")
+        lepton_import.carry_out(self.root, result, log=lambda _: None)
+        self.assertEqual(management.tree(self.steam_profile), before, "the original keeps its copy")
+        self.assertFalse((self.target / runtime.PROFILE_BASES).exists(), "no per-profile copy in the library")
+        self.assertEqual(runtime.check_base(runtime.library_base_store(self.root), self.base_id(), full=True)["status"],
+                         "ok")
+        self.assertEqual(runtime.read_profile(self.target)["base"]["store"], "library")
+        check = runtime.launch_check(self.target, self.tool / "compat_tool", PACKAGE, library_root=self.root,
+                                     managed=True, log=lambda _: None)
+        self.assertEqual((check["status"], check["base"]), ("ok", str(self.stored() / "sysbake")), check)
+
+    def test_an_identical_base_already_in_the_library_is_reused(self):
+        runtime.store_base(self.tool / "compat_tool", self.root)
+        stamp = (self.stored() / "base.json").stat()
+        lepton_import.carry_out(self.root, self.plan(source="steam"), log=lambda _: None)
+        after = (self.stored() / "base.json").stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (stamp.st_ino, stamp.st_mtime_ns), "not copied again")
+        self.assertEqual([p.name for p in runtime.library_base_store(self.root).iterdir() if p.name != ".locks"],
+                         [self.base_id()])
+
+    def test_a_development_profile_takes_the_identical_base_of_an_installed_tool(self):
+        data = runtime.read_profile(self.steam_profile)
+        data.pop("base")
+        runtime.atomic_json(self.steam_profile / "baked" / runtime.PROFILE_JSON, data)
+        runtime.remove_tree(self.steam_profile / runtime.PROFILE_BASES)
+        lepton_import.carry_out(self.root, self.plan(source="steam"), log=lambda _: None)
+        self.assertEqual(runtime.check_base(runtime.library_base_store(self.root), self.base_id())["status"], "ok")
+
+    def test_no_preserved_or_identical_base_refuses_and_changes_nothing(self):
+        runtime.remove_tree(self.steam_profile / runtime.PROFILE_BASES / self.base_id())
+        before = management.tree(self.steam_profile)
+        with self.assertRaisesRegex(ValueError, "is missing.*Nothing was changed"):
+            self.plan(source="steam")
+        self.assertEqual(management.tree(self.steam_profile), before)
+        self.assertFalse(self.target.exists() and lepton_import.has_data(self.target))
+        self.assertFalse(self.stored().exists())
+
+    def test_a_damaged_own_copy_is_never_imported(self):
+        own = self.steam_profile / runtime.PROFILE_BASES / self.base_id() / "sysbake"
+        victim = next(p for p in own.rglob("*") if p.is_file() and os.access(p, os.W_OK))
+        victim.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "is damaged"):
+            self.plan(source="steam")
+        self.assertFalse(self.stored().exists())
+
+    def test_a_base_vanishing_before_the_commit_is_copied_again_from_the_source(self):
+        runtime.store_base(self.tool / "compat_tool", self.root)
+        result = self.plan(source="steam")
+        runtime.remove_tree(self.stored())  # reclaimed between the plan and the import
+        lepton_import.carry_out(self.root, result, log=lambda _: None)
+        self.assertEqual(runtime.check_base(runtime.library_base_store(self.root), self.base_id())["status"], "ok")
 
 
 if __name__ == "__main__":

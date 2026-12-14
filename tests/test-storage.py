@@ -106,16 +106,63 @@ class StorageTests(migrate_tests.MigrateCase):
         self.assertFalse(unused["reclaimable"])
         self.assertIn("unreadable metadata", unused["kept_because"])
 
+    def test_the_retired_global_store_is_reported_but_never_reclaimed(self):
+        retired = runtime.retired_global_store()
+        old = retired / ("b" * 64)
+        (old / "sysbake").mkdir(parents=True)
+        copy = retired / ".import-old"
+        copy.mkdir()
+        stamp = time.time() - 2 * storage.BASE_COPY_AGE
+        os.utime(copy, (stamp, stamp))
+        result = storage.report(self.root)
+        item = next(item for item in result["bases"] if item["path"] == str(old))
+        self.assertEqual(item["store"], "retired")
+        self.assertFalse(item["reclaimable"])
+        self.assertIn("no longer used", item["kept_because"])
+        self.assertNotIn(str(copy), [path for _, path, _ in storage.reclaimable(result)])
+        storage.reclaim(self.root)
+        self.assertTrue(old.is_dir() and copy.is_dir(), "never deleted automatically")
+        self.assertIn("(retired)", storage.text(result))
+
+    def test_a_base_in_use_or_being_copied_is_kept(self):
+        unused = runtime.store_base(self.new / "compat_tool", self.root)
+        copy = runtime.library_base_store(self.root) / f".import-{unused.name}-abc"
+        copy.mkdir()
+        stamp = time.time() - 2 * storage.BASE_COPY_AGE
+        os.utime(copy, (stamp, stamp))
+        # A launch holds the base it mounts shared; a copy holds its base exclusively.
+        with runtime.base_lock(runtime.library_base_store(self.root), unused.name):
+            self.assertEqual(storage.reclaim(self.root), [])
+        self.assertTrue(unused.is_dir() and copy.is_dir())
+        self.assertEqual(len(storage.reclaim(self.root)), 2)
+        self.assertFalse(unused.exists() or copy.exists())
+
+    def test_a_profile_with_its_own_copy_does_not_need_the_librarys(self):
+        other = management.profiles.standalone_root() / "org.example.other"
+        self.profile(other, package="org.example.other")
+        runtime.record_new(other, self.new / "compat_tool", "org.example.other")  # its own lepton-base
+        library_copy = runtime.store_base(self.new / "compat_tool", self.root)
+        result = storage.report(self.root)
+        item = next(item for item in result["bases"] if item["path"] == str(library_copy))
+        self.assertTrue(item["reclaimable"], item)
+        own = other / runtime.PROFILE_BASES / library_copy.name
+        entry = next(item for item in result["profiles"] if item["path"] == str(other))
+        self.assertEqual(entry["own_base"], str(own))
+        storage.reclaim(self.root)
+        self.assertFalse(library_copy.exists())
+        self.assertEqual(runtime.check_base(other / runtime.PROFILE_BASES, library_copy.name)["status"], "ok")
+
     def test_command_line(self):
         runtime.store_base(self.new / "compat_tool", self.root)
         show = self.leptron("storage")
         self.assertIn("Stored Android bases:", show.stdout)
         self.assertIn("not needed (reclaimable)", show.stdout)
         data = json.loads(self.leptron("storage", "--json", "--no-sizes").stdout)
-        self.assertEqual(len(data["bases"]), 1)
+        # The library profile's base and tool_b's unused one.
+        self.assertEqual(sorted(item["reclaimable"] for item in data["bases"]), [False, True])
         dry = self.leptron("storage", "reclaim", "--dry-run")
         self.assertIn("unused base", dry.stdout)
-        self.assertEqual(len(storage.report(self.root)["bases"]), 1)
+        self.assertEqual(len(storage.report(self.root)["bases"]), 2)
         refused = self.leptron("storage", "reclaim", check=False)  # no terminal, no --yes
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("--yes", refused.stderr)

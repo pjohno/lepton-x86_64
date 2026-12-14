@@ -450,7 +450,12 @@ class ProfileOperationTests(ProfileCase):
         shortcuts = (self.user / "shortcuts.vdf").read_bytes()
         receipts = self.root / PACKAGE / ".profiles"
         self.assertEqual(len(list(receipts.iterdir())), 2)
+        base = self.managed / "lepton-base" / ("a" * 64) / "sysbake"
+        base.mkdir(parents=True)
+        (base / "packages.xml").write_text("base")
         result = self.leptron("profiles", "reset", f"steam-{self.appid}", "--yes")
+        # The profile's preserved base stays: the next launch pins it again.
+        self.assertEqual((base / "packages.xml").read_text(), "base")
         self.assertIn("freed", result.stdout)
         self.assertEqual(os.listdir(self.managed / "baked"), [profiles.FINGERPRINT])
         self.assertFalse((self.managed / "internal").exists())
@@ -586,6 +591,7 @@ class ProfileOperationTests(ProfileCase):
     def test_remove_keeps_unrelated_files_and_folders(self):
         self.world()
         (self.managed / "notes.txt").write_text("mine")
+        (self.managed / "lepton-base" / ("a" * 64) / "sysbake").mkdir(parents=True)  # its own base goes with it
         self.leptron("profiles", "remove", f"steam-{self.appid}", "--yes")
         self.assertEqual(os.listdir(self.managed), ["notes.txt"])
         shaders = profiles.standalone_shaders() / PACKAGE

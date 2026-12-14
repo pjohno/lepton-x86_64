@@ -155,7 +155,7 @@ def get(record_id):
 def removal_warnings(selected, installed, include_profiles=True):
     """Evaluate the complete post-removal set, never each removal independently.
     include_profiles=False: retained records only (profiles are checked by
-    image, and their bases stored, by lepton_runtime.dependents)."""
+    image by lepton_runtime.dependents; their Android bases are their own)."""
     import android_profiles as profiles
     removed={e['dir'] for e in selected}
     remaining=[e for e in installed if e['dir'] not in removed]

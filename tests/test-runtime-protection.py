@@ -93,7 +93,7 @@ class RuntimeProtection(unittest.TestCase):
         self.assertEqual(json.loads((self.profile / 'baked/profile.json').read_text())['runtime'], pin)
         self.assertEqual((self.profile / 'baked/data_overlay/data/save').read_text(), 'progress')
 
-    def test_replace_with_the_same_image_and_a_new_base_stores_the_base(self):
+    def test_replace_with_the_same_image_and_a_new_base_keeps_the_profiles_own_base(self):
         self.install()
         pin = self.pin_profile()
         fixture.write(self.payload / 'compat_tool/sysbake/system/packages.xml', 'rebaked\n')
@@ -101,7 +101,8 @@ class RuntimeProtection(unittest.TestCase):
         out = self.install('--replace')
         self.assertNotIn('Previous copy kept', out)
         self.assertEqual(self.backups(), [])
-        stored = self.home / '.local/share/lepton/bases' / pin['base_id']
+        self.assertFalse((self.home / '.local/share/lepton/bases').exists(), 'no global base store')
+        stored = self.profile / 'lepton-base' / pin['base_id']
         self.assertEqual((stored / 'sysbake/system/packages.xml').read_text(), 'fixture\n')
         check = self.runtime('launch-check', str(self.profile), '--tool', str(self.dest / 'compat_tool'))
         self.assertIn('status=ok', check.stdout)

@@ -8,7 +8,9 @@ versioned launcher offers the assessed migration, or refuses incompatibility.
   1. Checks (nothing changes): the library's profile of PACKAGE has data and
      is not running; its runtime pin is known (a profile without
      profile.json, made before v0.5.0, is unsupported); its base is in the
-     base store or can be stored from an installed tool; the destination is
+     Library's store (or, for a profile made by a v0.5.0 development build,
+     can be stored from an installed tool with that exact base); the
+     original tool is not needed afterwards; the destination is
      eligible (RULES); there is room for a backup copy.
   2. Under the profile's lock: the base is stored, the whole profile is
      copied to ROOT/.lepton/backups/PACKAGE/<id>/, and profile.json is set to
@@ -428,7 +430,10 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
                          source=result["source"], destination=result["destination"],
                          classification=result.get("classification", VERIFIED),
                          warnings=list(result.get("warnings") or []))
+        # A profile pinned by a v0.5.0 development build records the Library
+        # base it now runs on (stored above, or already there).
         data = dict(data, state="migrating", operation=operation, runtime=result["destination"],
+                    base=data.get("base") or dict(store="library", preserved=runtime.now()),
                     tool_hint=dict(tool_id=runtime.tool_metadata(Path(result["destination_tool"]) / "compat_tool")
                                    ["tool_id"], display_name=result["destination_name"]))
         runtime.write_profile(profile, data, "migrating", backup=str(backup))

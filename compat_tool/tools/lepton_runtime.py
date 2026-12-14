@@ -118,7 +118,8 @@ def stat_stamp(root):
 
     Cheap (no file content), and different whenever a file is added, removed,
     replaced (new inode) or rewritten in place (mtime). ctime is left out on
-    purpose: the launcher restores the sysbake's xattrs on every launch. A
+    purpose (a tool's own sysbake may have its xattrs restored by autobake;
+    preserved bases are never written after creation). A
     rewrite that also forges the mtime is not detected here; `identity
     --refresh` (leptron tools verify) hashes everything."""
     root = Path(root)
@@ -658,15 +659,18 @@ def installed_runtimes(roots=None, log=None):
 
 
 def profile_pin(profile):
-    """The runtime PROFILE's data needs: its profile.json pin, None when it has
-    no Android data yet. RuntimeError_ when damaged, or when it has Android
-    data but no profile.json (unsupported: made before the v0.5.0 baseline)."""
+    """The runtime PROFILE's data needs: its profile.json pin (with its base
+    record, None for a profile pinned before bases were preserved), None when
+    it has no Android data yet. RuntimeError_ when damaged, or when it has
+    Android data but no profile.json (unsupported: made before the v0.5.0
+    baseline)."""
     profile = Path(profile)
     if not (profile / "baked").is_dir() or (profile / "baked").is_symlink():
         return None
     data = read_profile(profile)
     if data:
-        return dict(data["runtime"], tool_hint=data.get("tool_hint"), profile_id=data["profile_id"])
+        return dict(data["runtime"], tool_hint=data.get("tool_hint"), profile_id=data["profile_id"],
+                    base_record=data.get("base"))
     if unpinned_data(profile):
         raise RuntimeError_(UNSUPPORTED)
     return None
@@ -684,17 +688,29 @@ def discovered_profiles():
     return found
 
 
+def base_preserved(profile, pin, library_root=None):
+    """True when PROFILE's own base is preserved (its profile.json records it,
+    or a copy is in its store): it then needs no installed tool."""
+    if pin.get("base_record"):
+        return True
+    stores = [profile_base_store(profile)] + ([library_base_store(library_root)] if library_root else [])
+    return any((store / pin["base_id"] / "base.json").is_file() for store in stores)
+
+
 def dependents(removing, profiles, installed=None, log=None):
     """What removing the tools at REMOVING (install folders) means for each
     of PROFILES ({path, package, library_root}) that one of them can run.
 
-    status "kept": another installed tool has the same image and base;
-    "base": another tool has the image, and the profile's base must be (or
-    already is) in the base store; "stranded": no other installed tool has
-    the image; "damaged": profile.json cannot be read, so nothing can be
-    promised. Profiles none of them can run are not listed; nor are unsupported
-    ones (made before the v0.5.0 baseline), which no tool can run and whose
-    data removing a tool never touches."""
+    A profile's Android base is its own (preserved in lepton-base/ or the
+    Library), so only its Android image depends on installed tools.
+
+    status "kept": another installed tool has the image; "stranded": no other
+    installed tool has the image; "unpreserved": a profile pinned by a v0.5.0
+    development build whose base was never preserved, and that only the
+    tools being removed have; "damaged": profile.json cannot be read, so
+    nothing can be promised. Profiles none of them can run are not listed;
+    nor are unsupported ones (made before the v0.5.0 baseline), which no tool
+    can run and whose data removing a tool never touches."""
     installed = installed_runtimes(log=log) if installed is None else installed
     removing = {os.path.realpath(path) for path in removing}
     going = [tool for tool in installed if os.path.realpath(tool["path"]) in removing]
@@ -711,19 +727,19 @@ def dependents(removing, profiles, installed=None, log=None):
             continue
         if not pin:
             continue
-        served = [t for t in going if t["image_id"] == pin["image_id"]]
-        after = [t for t in staying if t["image_id"] == pin["image_id"]]
+        served = [t for t in going if t["image_id"] == pin["image_id"] or t["base_id"] == pin["base_id"]]
         if not served:
             continue
         entry = dict(item, pin=pin, tools=[t["path"] for t in served])
-        if not after:
+        image_after = any(t["image_id"] == pin["image_id"] for t in staying)
+        unpreserved = (not base_preserved(item["path"], pin, item.get("library_root"))
+                       and not any(t["base_id"] == pin["base_id"] for t in staying))
+        if not image_after and any(t["image_id"] == pin["image_id"] for t in going):
             entry["status"] = "stranded"
-        elif any(t["base_id"] == pin["base_id"] for t in after):
-            entry["status"] = "kept"
+        elif unpreserved:
+            entry["status"] = "unpreserved"
         else:
-            source = [t for t in served if t["base_id"] == pin["base_id"]]
-            stored = stored_base(pin["base_id"], item.get("library_root"))
-            entry.update(status="base", stored=bool(stored), base_source=source[0]["path"] if source else None)
+            entry["status"] = "kept"
         results.append(entry)
     return results
 
@@ -733,106 +749,394 @@ def describe_dependent(entry):
     pin = entry.get("pin") or {}
     if entry["status"] == "stranded":
         hint = (pin.get("tool_hint") or {}).get("display_name") or "the tool being removed"
-        return (f"{who}: no other installed tool has its Android image {pin['image_id'][:12]} ({hint}). Its data is kept but cannot "
-                f"run until a tool with that image is installed again. Profile: {entry['path']}")
-    if entry["status"] == "base":
-        state = "already stored" if entry["stored"] else (
-            "stored before removal" if entry["base_source"] else "NOT available: no tool being removed has it")
-        return f"{who}: runs on another tool with the same image; its Android base {pin['base_id'][:12]} is {state}."
+        return (f"{who}: no other installed tool has its Android image {pin['image_id'][:12]} ({hint}). Its data "
+                f"and its preserved Android base are kept, but it cannot run until a tool with that image is "
+                f"installed again. Profile: {entry['path']}")
+    if entry["status"] == "unpreserved":
+        return (f"{who}: its Android base {pin['base_id'][:12]} has not been preserved yet (the profile was made "
+                "by a v0.5.0 development build) and only the tool being removed has it. Launch it once before "
+                "removing the tool, so Lepton keeps its own copy; otherwise it needs recovery from a tool with "
+                f"that base. Profile: {entry['path']}")
     if entry["status"] == "damaged":
         return f"{who}: {entry['message']} Its runtime cannot be checked. Profile: {entry['path']}"
-    return f"{who}: another installed tool has the same image and base."
+    return f"{who}: another installed tool has its Android image; its Android base is its own."
 
 
-def protect(entries, log=None):
-    """Store the base of every "base" entry that is not stored yet, from a
-    tool that is still installed. Returns the entries whose base could not be
-    stored (with "error")."""
-    failed = []
-    done = set()
-    for entry in entries:
-        if entry["status"] != "base" or entry["stored"]:
-            continue
-        key = (entry["pin"]["base_id"], entry.get("library_root"))
-        if key in done:
-            entry["stored"] = True
-            continue
-        if not entry["base_source"]:
-            failed.append(dict(entry, error="no tool being removed has the base"))
-            continue
-        try:
-            store_base(Path(entry["base_source"]) / "compat_tool", entry.get("library_root"), log=log)
-            entry["stored"] = True
-            done.add(key)
-        except (RuntimeError_, OSError) as exc:
-            failed.append(dict(entry, error=str(exc)))
-    return failed
+# ---------------------------------------------------------------- preserved bases
+#
+# Every profile keeps its own verified copy of the Android base (sysbake) it
+# was created on: in lepton-base/ beside baked/ (a profile outside the
+# Android Library) or in the Library's shared store (Library profiles, one
+# copy per base id). A store holds <base_id>/{sysbake, sysbake.xattrs,
+# base.json}; a base is copied into .import-<base_id>-* there, its extended
+# attributes restored once, verified against its id, and renamed into place.
+# Afterwards nothing writes to it: launches verify it (stat stamp, the
+# recorded xattr list and the actual attributes) and mount it read-only as
+# the lower layer of /data.
+#
+# Locks (<store>/.locks/<base_id>.lock): a launch holds the base shared for
+# as long as it runs, so any number of apps use one base at once; creating,
+# recovering and deleting a base take it exclusively (creating only a base
+# that does not exist yet, which nobody can be using). Order: the profile
+# lock first, then base locks.
+
+PROFILE_BASES = "lepton-base"
+BASE_LOCKS = ".locks"
+BASE_SPACE_MARGIN = 1.1
+BASE_SPACE_RESERVE = 16 << 20
+BASE_WAIT = 120.0
 
 
-# ---------------------------------------------------------------- base store
+class BaseError(RuntimeError_):
+    """A preserved base is missing, damaged, busy or cannot be made."""
 
-def base_store(library_root=None):
-    """Bases of library profiles live in the library (they travel with it);
-    others in the user's data folder."""
-    if library_root:
-        return Path(library_root) / ".lepton/bases"
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+def profile_base_store(profile):
+    return Path(profile) / PROFILE_BASES
+
+
+def library_base_store(library_root):
+    return Path(library_root) / ".lepton/bases"
+
+
+def retired_global_store():
+    """$XDG_DATA_HOME/lepton/bases: earlier v0.5.0 builds stored bases of
+    profiles outside the Library here. No launch uses it any more; it is
+    reported (leptron storage) and never deleted automatically."""
     return data_home() / "lepton/bases"
 
 
-def stored_base(base_id, library_root=None):
-    """(sysbake, xattrs) of a stored base, verified by its stamp, or None."""
+def base_store(library_root=None):
+    """The Library's base store, or the retired global one (reports only)."""
+    return library_base_store(library_root) if library_root else retired_global_store()
+
+
+def _unescape(text):
+    """getfattr's quoted text: backslash-octal escapes and an escaped backslash."""
+    out, i = bytearray(), 0
+    raw = text.encode("utf-8", "surrogateescape")
+    while i < len(raw):
+        digits = raw[i + 1:i + 4]
+        if raw[i] == 0x5C and len(digits) == 3 and all(0x30 <= c <= 0x37 for c in digits):
+            out.append(int(raw[i + 1:i + 4], 8))
+            i += 4
+        elif raw[i] == 0x5C and i + 1 < len(raw):
+            out.append(raw[i + 1])
+            i += 2
+        else:
+            out.append(raw[i])
+            i += 1
+    return bytes(out)
+
+
+def read_xattr_list(path):
+    """[(relative path, attribute, value)] of a getfattr --dump file."""
+    entries, current = [], None
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError as exc:
+        raise RuntimeError_(f"Cannot read {path}: {exc.strerror}") from None
+    for line in lines:
+        if line.startswith("# file: "):
+            current = _unescape(line[len("# file: "):]).decode("utf-8", "surrogateescape")
+            continue
+        if not line or line.startswith("#"):
+            continue
+        if current is None or os.path.isabs(current) or ".." in Path(current).parts:
+            raise RuntimeError_(f"{path} is not a valid extended-attribute list")
+        name, _, value = line.partition("=")
+        if value.startswith('"') and value.endswith('"') and len(value) >= 2:
+            data = _unescape(value[1:-1])
+        elif value[:2] in ("0x", "0X"):
+            data = bytes.fromhex(value[2:])
+        elif value[:2] in ("0s", "0S"):
+            import base64
+            data = base64.b64decode(value[2:])
+        else:
+            data = value.encode("utf-8", "surrogateescape")
+        entries.append((current, name, data))
+    return entries
+
+
+def xattr_problems(directory, entries, limit=5):
+    """Attributes of ENTRIES that DIRECTORY's files do not actually carry."""
+    problems = []
+    for relative, name, value in entries:
+        try:
+            actual = os.getxattr(Path(directory) / relative, name, follow_symlinks=False)
+        except OSError:
+            actual = None
+        if actual != value:
+            problems.append(f"{relative}: attribute {name} " + ("missing" if actual is None else "differs"))
+            if len(problems) == limit:
+                break
+    return problems
+
+
+def restore_xattrs(directory, entries):
+    """Set ENTRIES on a base being created (never on a published one). A
+    read-only entry is made writable for the moment, then given its mode back."""
+    for relative, name, value in entries:
+        path = Path(directory) / relative
+        try:
+            os.setxattr(path, name, value, follow_symlinks=False)
+        except PermissionError:
+            mode = os.lstat(path).st_mode
+            os.chmod(path, stat.S_IMODE(mode) | stat.S_IWUSR)
+            try:
+                os.setxattr(path, name, value, follow_symlinks=False)
+            finally:
+                os.chmod(path, stat.S_IMODE(mode))
+        except OSError as exc:
+            raise RuntimeError_(f"Cannot set {name} on {path}: {exc.strerror}. This filesystem may not support "
+                                "extended attributes; nothing was published.") from None
+
+
+@contextlib.contextmanager
+def base_lock(store, base_id, exclusive=False, wait=0.0):
+    """Shared (using) or exclusive (creating, recovering, deleting) lock on
+    one base of STORE. BaseError "base-busy" when it cannot be had in WAIT s."""
     if not HEX64.fullmatch(str(base_id)):
+        raise RuntimeError_(f"Not a base id: {base_id}")
+    locks = Path(store) / BASE_LOCKS
+    locks.mkdir(parents=True, exist_ok=True)
+    fd = os.open(locks / f"{base_id}.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    deadline = time.monotonic() + wait
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise BaseError("base-busy", f"Android base {base_id[:12]} is in use" + (
+                        " by a running app; quit the apps that use it, then try again" if exclusive else
+                        " by another Lepton operation; try again") + ". Nothing was changed.") from None
+                time.sleep(0.2)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _base_record(directory):
+    try:
+        record = json.loads((Path(directory) / "base.json").read_text())
+    except (OSError, ValueError):
         return None
-    for store in ([base_store(library_root)] if library_root else []) + [base_store()]:
-        directory = store / base_id
-        try:
-            record = json.loads((directory / "base.json").read_text())
-        except (OSError, ValueError):
-            continue
-        if not isinstance(record, dict) or record.get("base_id") != base_id:
-            continue
-        sysbake = directory / "sysbake"
-        try:
-            if stat_stamp(sysbake) != record.get("stamp") or \
-                    file_digest(directory / "sysbake.xattrs") != record.get("xattrs_sha256"):
-                continue
-        except RuntimeError_:
-            continue
-        return sysbake, directory / "sysbake.xattrs"
-    return None
+    return record if isinstance(record, dict) else None
 
 
-def store_base(compat_tool, library_root=None, log=None):
-    """Copy the tool's base into the store (if not there yet) and return its
-    folder. The copy is verified against the base id before it is published."""
-    ident = identity(compat_tool, log=log)
-    store = base_store(library_root)
-    target = store / ident["base_id"]
-    if stored_base(ident["base_id"], library_root):
-        return target
-    if target.exists() or target.is_symlink():
-        raise RuntimeError_(f"A damaged copy of base {ident['base_id'][:12]} is in the way: {target}. "
-                            "Nothing was changed; move it aside by hand.")
-    store.mkdir(parents=True, exist_ok=True)
-    paths = tool_paths(compat_tool)
-    temporary = Path(tempfile.mkdtemp(prefix=".import-", dir=store))
+def check_base(store, base_id, full=False):
+    """{"status": "ok"|"missing"|"corrupt", "path", "problem"} of the preserved
+    base BASE_ID in STORE. Read-only, except that a base whose content and
+    attributes verify in full gets a fresh stat stamp in base.json (after a
+    copy or restore of its folder: new inodes, same content)."""
+    directory = Path(store) / base_id
+    result = dict(status="ok", path=str(directory), problem=None)
+    if not os.path.lexists(directory):
+        return dict(result, status="missing")
+
+    def corrupt(problem):
+        return dict(result, status="corrupt", problem=problem)
+    if directory.is_symlink() or not directory.is_dir():
+        return corrupt("it is not a folder")
+    record = _base_record(directory)
+    if not record or record.get("base_id") != base_id:
+        return corrupt("its base.json is missing or names another base")
+    sysbake, xattrs = directory / "sysbake", directory / "sysbake.xattrs"
+    if not sysbake.is_dir() or sysbake.is_symlink():
+        return corrupt("its sysbake folder is missing")
+    if file_digest(xattrs) != record.get("xattrs_sha256"):
+        return corrupt("its extended-attribute list (sysbake.xattrs) is missing or changed")
+    try:
+        problems = xattr_problems(directory, read_xattr_list(xattrs)) if xattrs.is_file() else []
+        if problems:
+            return corrupt("extended attributes differ from its list: " + "; ".join(problems))
+        stamp = stat_stamp(sysbake)
+        if stamp == record.get("stamp") and not full:
+            return result
+        if base_digest(sysbake, xattrs) != base_id:
+            return corrupt("its files differ from the base it was preserved from")
+    except RuntimeError_ as exc:
+        return corrupt(str(exc))
+    if stamp != record.get("stamp"):
+        with contextlib.suppress(OSError):
+            atomic_json(directory / "base.json", dict(record, stamp=stamp, verified=now()))
+    return result
+
+
+def _folder_size(path):
+    total = 0
+    for parent, dirs, files in os.walk(path):
+        for name in dirs + files:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(parent, name)).st_blocks * 512
+    return total
+
+
+def _preserve_locked(store, sysbake, xattrs, base_id, log=None, source=None):
+    """preserve_base with the exclusive lock held and no base in place."""
+    store = Path(store)
+    for leftover in store.glob(f".import-{base_id}-*"):
+        remove_tree(leftover)  # an interrupted copy of this base: nobody else can be making it now
+    xattrs = Path(xattrs)
+    entries = read_xattr_list(xattrs) if xattrs.is_file() else []  # a base may have no attribute list
+    needed = int(_folder_size(sysbake) * BASE_SPACE_MARGIN) + BASE_SPACE_RESERVE
+    free = shutil.disk_usage(store).free
+    if free < needed:
+        raise BaseError("base-space", f"Not enough free space to preserve Android base {base_id[:12]} in {store}: "
+                        f"{needed / 1e6:.0f} MB needed, {free / 1e6:.0f} MB free. Nothing was changed.")
+    temporary = Path(tempfile.mkdtemp(prefix=f".import-{base_id}-", dir=store))
     try:
         if log:
-            log(f"Copying Android base {ident['base_id'][:12]} into {store}")
-        copy_tree(paths["sysbake"], temporary / "sysbake")
-        if paths["xattrs"].is_file():
-            shutil.copy2(paths["xattrs"], temporary / "sysbake.xattrs")
-        if base_digest(temporary / "sysbake", temporary / "sysbake.xattrs") != ident["base_id"]:
-            raise RuntimeError_("The copied base does not match its source; nothing was stored")
+            log(f"Preserving Android base {base_id[:12]} in {store}")
+        copy_tree(sysbake, temporary / "sysbake")
+        if xattrs.is_file():
+            shutil.copy2(xattrs, temporary / "sysbake.xattrs")
+        restore_xattrs(temporary, entries)
+        problems = xattr_problems(temporary, entries)
+        if problems:
+            raise BaseError("base-corrupt", "The preserved copy does not keep its extended attributes ("
+                            + "; ".join(problems) + "); nothing was published.")
+        if base_digest(temporary / "sysbake", temporary / "sysbake.xattrs") != base_id:
+            raise BaseError("base-corrupt", f"The copy of Android base {base_id[:12]} does not match it (its "
+                            "source changed or is damaged); nothing was published.")
         atomic_json(temporary / "base.json", dict(
-            schema=BASE_SCHEMA, base_id=ident["base_id"], stored=now(), stamp=stat_stamp(temporary / "sysbake"),
-            xattrs_sha256=file_digest(temporary / "sysbake.xattrs"), source=tool_metadata(compat_tool),
-            image_id=ident["image_id"], manifest=ident["manifest"]))
-        os.rename(temporary, target)
+            schema=BASE_SCHEMA, base_id=base_id, stored=now(), stamp=stat_stamp(temporary / "sysbake"),
+            xattrs_sha256=file_digest(temporary / "sysbake.xattrs"), source=source))
+        os.rename(temporary, store / base_id)
     except BaseException:
         remove_tree(temporary)
         raise
-    return target
+    return store / base_id
+
+
+def preserve_base(store, sysbake, xattrs, base_id, log=None, source=None, wait=BASE_WAIT):
+    """The verified base BASE_ID in STORE, copied from SYSBAKE and XATTRS
+    first if it is not there. An identical base already there is reused; a
+    damaged one is never overwritten (BaseError "base-corrupt": recover it)."""
+    store = Path(store)
+    store.mkdir(parents=True, exist_ok=True)
+    found = check_base(store, base_id)
+    if found["status"] == "ok":
+        return Path(found["path"])
+    with base_lock(store, base_id, exclusive=True, wait=wait):
+        found = check_base(store, base_id)  # another launch may have made it meanwhile
+        if found["status"] == "ok":
+            return Path(found["path"])
+        if found["status"] == "corrupt":
+            raise BaseError("base-corrupt", f"A damaged copy of Android base {base_id[:12]} is in {found['path']} "
+                            f"({found['problem']}). It is not replaced automatically; nothing was changed.")
+        return _preserve_locked(store, sysbake, xattrs, base_id, log, source)
+
+
+def stored_base(base_id, library_root=None):
+    """(sysbake, xattrs) of a verified base in the Library's store, or None."""
+    if not library_root or not HEX64.fullmatch(str(base_id)):
+        return None
+    found = check_base(library_base_store(library_root), base_id)
+    if found["status"] != "ok":
+        return None
+    return Path(found["path"]) / "sysbake", Path(found["path"]) / "sysbake.xattrs"
+
+
+def store_base(compat_tool, library_root, log=None):
+    """Preserve a tool's base in the Library's store; returns its folder."""
+    if not library_root:
+        raise RuntimeError_("Bases are stored in an Android Library or in a profile, never globally")
+    ident = identity(compat_tool, log=log)
+    paths = tool_paths(compat_tool)
+    return preserve_base(library_base_store(library_root), paths["sysbake"], paths["xattrs"], ident["base_id"],
+                         log=log, source=tool_metadata(compat_tool))
+
+
+def base_store_of(profile, data, library_root=None, managed=False):
+    """(store, kind) where PROFILE's base lives: its profile.json records it;
+    otherwise the Library for a Library launch, else the profile itself."""
+    kind = ((data or {}).get("base") or {}).get("store") or ("library" if managed else "profile")
+    if kind == "library":
+        if not library_root:
+            raise BaseError("base-unavailable", "This profile's Android base is kept in the Android Library, which "
+                            "is not available. Connect the drive that holds it, then try again. Nothing was changed.")
+        return library_base_store(library_root), kind
+    return profile_base_store(profile), kind
+
+
+def base_sources(base_id, current=None, log=None):
+    """Installed tools whose verified base is exactly BASE_ID, the current
+    tool first: [(sysbake, xattrs, tool metadata)]."""
+    found = []
+    if current is not None and current["ident"]["base_id"] == base_id:
+        found.append((current["paths"]["sysbake"], current["paths"]["xattrs"], current["tool"]))
+    for entry in tools_for(base_id=base_id, log=log):
+        paths = tool_paths(Path(entry["path"]) / "compat_tool")
+        if not any(os.path.realpath(paths["sysbake"]) == os.path.realpath(f[0]) for f in found):
+            found.append((paths["sysbake"], paths["xattrs"], dict(tool_id=entry["tool_id"],
+                                                                  display_name=entry["display_name"],
+                                                                  path=entry["path"])))
+    return found
+
+
+def recover_base(profile, data, library_root=None, managed=False, current=None, log=None):
+    """Confirmed recovery (or the one-time acquisition of a development
+    profile): preserve PROFILE's pinned base again from an installed tool with
+    exactly that verified base. A damaged copy is moved aside, never deleted;
+    no other base is ever substituted. BaseError when it cannot be done."""
+    base_id = data["runtime"]["base_id"]
+    store, _ = base_store_of(profile, data, library_root, managed)
+    sources = base_sources(base_id, current, log)
+    if not sources:
+        raise BaseError("base-missing", f"No installed Lepton tool has the identical Android base {base_id[:12]}, "
+                        "so it cannot be recovered. Install the tool the profile was made with "
+                        f"({(data.get('tool_hint') or {}).get('display_name') or 'see leptron profiles list'}), "
+                        "then try again. Your game data is kept; nothing was changed.")
+    store.mkdir(parents=True, exist_ok=True)
+    with base_lock(store, base_id, exclusive=True, wait=0.0):
+        found = check_base(store, base_id, full=True)
+        if found["status"] == "ok":
+            return Path(found["path"])
+        if found["status"] == "corrupt":
+            aside = store / f".damaged-{base_id[:12]}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+            os.rename(found["path"], aside)
+            if log:
+                log(f"The damaged copy of base {base_id[:12]} is kept for diagnosis in {aside}")
+        sysbake, xattrs, tool = sources[0]
+        return _preserve_locked(store, sysbake, xattrs, base_id, log, source=tool)
+
+
+def _record_base(profile, data, kind, event):
+    data = dict(data, base=dict(store=kind, preserved=now()))
+    return write_profile(profile, data, event)
+
+
+def _drop_other_profile_bases(profile, keep):
+    """After a reset is committed: the bases of the profile's own store other
+    than KEEP (damaged copies set aside for diagnosis stay)."""
+    store = profile_base_store(profile)
+    with contextlib.suppress(OSError):
+        for entry in store.iterdir():
+            if HEX64.fullmatch(entry.name) and entry.name != keep:
+                with base_lock(store, entry.name, exclusive=True):
+                    remove_tree(entry)
+
+
+def hold_base(store, base_id, pid, out=sys.stdout):
+    """A launch's shared hold on the base it mounts, until PID ends. Never
+    waits for other apps: they hold it shared too."""
+    try:
+        with base_lock(store, base_id, exclusive=False, wait=10.0):
+            print("locked", file=out, flush=True)
+            with contextlib.suppress(OSError):
+                out.close()
+            wait_for_exit(pid)
+            return 0
+    except RuntimeError_ as exc:
+        print(f"busy {exc}", file=out, flush=True)
+        return 3
 
 
 def copy_tree(source, target):
@@ -1076,14 +1380,18 @@ def hold_lock(profile, pid, own_container=None, check_containers=True, out=sys.s
 # ---------------------------------------------------------------- launch check
 
 def launch_check(profile, compat_tool=None, package=None, library_root=None, library_id=None, existing=True,
-                 log=lambda message: print(message, file=sys.stderr), rootfs=None, sysbake=None, xattrs=None):
+                 log=lambda message: print(message, file=sys.stderr), rootfs=None, sysbake=None, xattrs=None,
+                 managed=False):
     """Decide whether the launcher may mount PROFILE with this tool.
 
     Returns {"status": "ok"|"new"|"refused", "reason", "message", "base"}.
-    "base" is the sysbake folder to mount (the tool's own, or a stored base
-    when the profile is pinned to another one). Never changes anything. A
-    profile with Android data but no profile.json is refused as unsupported
-    (reason "unsupported": made before the v0.5.0 baseline)."""
+    "base" is the sysbake folder to mount: the profile's own preserved base
+    (lepton-base/, or the Library's store for a Library profile; MANAGED is
+    a Library launch). Reasons "base-missing" and "base-corrupt" tell a
+    missing preserved base from a damaged one. Never changes anything (a
+    base copied with new inodes gets a fresh stamp after full verification).
+    A profile with Android data but no profile.json is refused as
+    unsupported (reason "unsupported": made before the v0.5.0 baseline)."""
     paths = tool_paths(compat_tool, rootfs, sysbake, xattrs)
     try:
         ident = identity(paths["compat_tool"], log=log, rootfs=paths["rootfs"], sysbake=paths["sysbake"],
@@ -1124,16 +1432,18 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
                     pinned_image=pin["image_id"],
                     message=f"The profile needs Android image {pin['image_id'][:12]}; this tool has "
                             f"{ident['image_id'][:12]}. Select a tool with that image, or migrate the app explicitly (leptron migrate). Nothing was changed." + modified)
-    base = own_base
-    if pin["base_id"] != ident["base_id"]:
-        found = stored_base(pin["base_id"], library_root)
-        if found is None:
-            return dict(status="refused", reason="base", pinned_base=pin["base_id"],
-                        message=f"The profile's Android base {pin['base_id'][:12]} is not available (not this "
-                                "tool's, and not in the base store). Reinstall the tool it came from; "
-                                "nothing was changed.")
-        base = str(found[0])
-        log(f"Using the profile's pinned Android base {pin['base_id'][:12]} from {found[0].parent}")
+    try:
+        store, kind = base_store_of(profile, data, library_root, managed)
+    except BaseError as exc:
+        return dict(status="refused", reason=exc.reason, message=str(exc))
+    found = check_base(store, pin["base_id"])
+    if found["status"] != "ok":
+        return dict(status="refused", reason=f"base-{found['status']}", pinned_base=pin["base_id"],
+                    store=str(store), recorded=bool(data.get("base")),
+                    message=base_refusal(found, pin["base_id"], data, log,
+                                         current=dict(ident=ident, paths=paths, tool=tool)))
+    base = str(Path(found["path"]) / "sysbake")
+    log(f"Android base {pin['base_id'][:12]}: preserved copy in {found['path']}")
     expected = pin["legacy_fingerprint"]
     if stored and stored != expected:
         return dict(status="refused", reason="metadata",
@@ -1141,12 +1451,94 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
     if package and (data.get("app") or {}).get("package") not in (None, package):
         return dict(status="refused", reason="package",
                     message=f"This profile belongs to {data['app']['package']}, not {package}; nothing was changed")
-    return dict(status="ok", base=base, profile_id=data["profile_id"], legacy_fingerprint=expected)
+    return dict(status="ok", base=base, base_id=pin["base_id"], base_store=str(store), profile_id=data["profile_id"],
+                legacy_fingerprint=expected)
 
 
-def record_new(profile, compat_tool=None, package=None, library_id=None, rootfs=None, sysbake=None, xattrs=None):
-    """After the launcher created a new profile (or reset one): pin it to
-    this tool's runtime. A reset keeps the profile id and its history."""
+RECOVER_HINT = ("To recover it, launch the game once with LEPTON_RECOVER_BASE=true %command% in its launch "
+                "options (Properties > General), then remove the option; or run: lepton_runtime.py recover-base "
+                "PROFILE. Your game data is kept.")
+
+
+def base_refusal(found, base_id, data, log=None, current=None):
+    what = "is missing" if found["status"] == "missing" else f"is damaged ({found['problem']})"
+    text = f"The profile's own Android base {base_id[:12]} {what}: {found['path']}. Nothing was changed. "
+    try:
+        sources = base_sources(base_id, current, log=log)
+    except RuntimeError_:
+        sources = []
+    if sources:
+        return text + (f"An installed Lepton tool ({sources[0][2].get('display_name') or 'this one'}) has the "
+                       "identical base. "
+                       + RECOVER_HINT)
+    return text + ("No installed Lepton tool has the identical base; install the tool the profile was made with "
+                   f"({(data.get('tool_hint') or {}).get('display_name') or 'see leptron profiles list'}), then "
+                   "recover it. Your game data is kept. A different base is never used instead.")
+
+
+def _current(paths):
+    try:
+        ident = identity(paths["compat_tool"], rootfs=paths["rootfs"], sysbake=paths["sysbake"],
+                         xattrs=paths["xattrs"])
+    except RuntimeError_:
+        return None
+    return dict(ident=ident, paths=paths, tool=tool_metadata(paths["compat_tool"]))
+
+
+def prepare_launch(profile, compat_tool=None, package=None, library_root=None, library_id=None, managed=False,
+                   recover=False, log=lambda message: print(message, file=sys.stderr), rootfs=None, sysbake=None,
+                   xattrs=None):
+    """launch_check for a launch that holds PROFILE's lock, plus the base
+    work it may do: a profile pinned by a v0.5.0 development build (no base
+    record) acquires its base once, from an exact verified match only; with
+    RECOVER (the user's confirmation), a missing or damaged preserved base is
+    recovered from an installed tool with the identical verified base."""
+    paths = tool_paths(compat_tool, rootfs, sysbake, xattrs)
+    check = dict(package=package, library_root=library_root, library_id=library_id, log=log,
+                 rootfs=paths["rootfs"], sysbake=paths["sysbake"], xattrs=paths["xattrs"], managed=managed)
+    result = launch_check(profile, compat_tool, **check)
+    if result.get("reason") not in ("base-missing", "base-corrupt"):
+        if result["status"] == "ok":
+            data = read_profile(profile)
+            if not data.get("base"):
+                _record_base(profile, data, base_store_of(profile, data, library_root, managed)[1], "base preserved")
+        return result
+    data = read_profile(profile)
+    acquire = result["reason"] == "base-missing" and not data.get("base")
+    if not (acquire or recover):
+        return result
+    try:
+        recover_base(profile, data, library_root, managed, current=_current(paths), log=log)
+    except BaseError as exc:
+        return dict(result, reason=exc.reason if exc.reason == "base-busy" else result["reason"],
+                    message=str(exc))
+    _record_base(profile, read_profile(profile), base_store_of(profile, data, library_root, managed)[1],
+                 "base preserved" if acquire else "base recovered")
+    log("Android base " + ("preserved" if acquire else "recovered") + f" for {profile}")
+    return launch_check(profile, compat_tool, **check)
+
+
+def prepare_reset(profile, compat_tool=None, library_root=None, managed=False, log=None, rootfs=None,
+                  sysbake=None, xattrs=None):
+    """Before a confirmed reset deletes anything: preserve the current tool's
+    base where PROFILE keeps bases, so the reset can be committed onto it."""
+    paths = tool_paths(compat_tool, rootfs, sysbake, xattrs)
+    ident = identity(paths["compat_tool"], rootfs=paths["rootfs"], sysbake=paths["sysbake"], xattrs=paths["xattrs"])
+    try:
+        data = read_profile(profile)
+    except RuntimeError_:
+        data = None
+    store, _ = base_store_of(profile, data, library_root, managed)
+    return preserve_base(store, paths["sysbake"], paths["xattrs"], ident["base_id"], log=log,
+                         source=tool_metadata(paths["compat_tool"]))
+
+
+def record_new(profile, compat_tool=None, package=None, library_id=None, rootfs=None, sysbake=None, xattrs=None,
+               library_root=None, managed=False, log=None):
+    """After the launcher created a new profile (or reset one): preserve this
+    tool's base for it (lepton-base/, or the Library's store), then pin it to
+    this tool's runtime. A reset keeps the profile id and its history, and
+    drops the base it replaced only once the new pin is written."""
     paths = tool_paths(compat_tool, rootfs, sysbake, xattrs)
     ident = identity(paths["compat_tool"], rootfs=paths["rootfs"], sysbake=paths["sysbake"], xattrs=paths["xattrs"])
     tool = tool_metadata(paths["compat_tool"])
@@ -1154,12 +1546,18 @@ def record_new(profile, compat_tool=None, package=None, library_id=None, rootfs=
         previous = read_profile(profile)
     except RuntimeError_:
         previous = None
+    store, kind = base_store_of(profile, previous, library_root, managed)
+    directory = preserve_base(store, paths["sysbake"], paths["xattrs"], ident["base_id"], log=log, source=tool)
     data = new_profile(ident, tool, package, library_id,
                        profile_id=previous["profile_id"] if previous else None,
                        history=previous.get("history", []) if previous else ())
+    data["base"] = dict(store=kind, preserved=now())
     if previous:
         data["created"] = previous.get("created", data["created"])
-    return write_profile(profile, data, "reset" if previous else "created", tool=tool.get("tool_id"))
+    data = write_profile(profile, data, "reset" if previous else "created", tool=tool.get("tool_id"))
+    if kind == "profile":
+        _drop_other_profile_bases(profile, ident["base_id"])
+    return dict(data, base_path=str(directory / "sysbake"))
 
 
 # ---------------------------------------------------------------- command line
@@ -1167,7 +1565,7 @@ def record_new(profile, compat_tool=None, package=None, library_id=None, rootfs=
 def shell_lines(result):
     """key=value lines for the launcher; values never contain newlines."""
     lines = []
-    for key in ("status", "reason", "base", "profile_id", "stored", "legacy_fingerprint"):
+    for key in ("status", "reason", "base", "base_id", "base_store", "profile_id", "stored", "legacy_fingerprint"):
         value = result.get(key)
         if value is not None:
             lines.append(f"{key}={str(value).replace(chr(10), ' ')}")
@@ -1191,6 +1589,11 @@ def main(argv=None):
     p.add_argument("--library-root")
     p.add_argument("--library-id")
     p.add_argument("--new", action="store_true", help="the profile holds no Android data yet")
+    p.add_argument("--managed", action="store_true", help="an Android Library launch (base in the Library)")
+    p.add_argument("--prepare", action="store_true",
+                   help="the caller holds the profile lock: acquire a development profile's exact base once")
+    p.add_argument("--recover", action="store_true",
+                   help="with --prepare: the user confirmed recovering a missing or damaged preserved base")
     p = sub.add_parser("record-new")
     p.add_argument("profile")
     p.add_argument("--tool")
@@ -1198,6 +1601,25 @@ def main(argv=None):
     p.add_argument("--sysbake")
     p.add_argument("--package")
     p.add_argument("--library-id")
+    p.add_argument("--library-root")
+    p.add_argument("--managed", action="store_true")
+    p = sub.add_parser("prepare-reset", help="preserve the current tool's base before a confirmed reset")
+    p.add_argument("profile")
+    p.add_argument("--tool")
+    p.add_argument("--rootfs")
+    p.add_argument("--sysbake")
+    p.add_argument("--library-root")
+    p.add_argument("--managed", action="store_true")
+    p = sub.add_parser("recover-base", help="recover a profile's missing or damaged preserved base (confirmed)")
+    p.add_argument("profile")
+    p.add_argument("--tool", help="the tool to check the profile with (default: any installed tool)")
+    p.add_argument("--library-root")
+    p.add_argument("--managed", action="store_true")
+    p.add_argument("--yes", action="store_true", help="confirm: copy the identical base from an installed tool")
+    p = sub.add_parser("hold-base", help="hold a base shared while a launch uses it")
+    p.add_argument("store")
+    p.add_argument("base_id")
+    p.add_argument("--pid", type=int, required=True)
     p = sub.add_parser("hold-lock")
     p.add_argument("profile")
     p.add_argument("--pid", type=int, required=True)
@@ -1218,7 +1640,6 @@ def main(argv=None):
     p = sub.add_parser("report", help="installed runtimes and profiles whose runtime is missing (JSON)")
     p = sub.add_parser("dependents", help="what removing tools means for every profile (JSON)")
     p.add_argument("tools", nargs="+", help="install folders about to be removed or replaced")
-    p.add_argument("--protect", action="store_true", help="store the bases profiles will need")
     p = sub.add_parser("resolve", help="the installed tool that can run a profile's data")
     p.add_argument("profile")
     p.add_argument("--prefer", action="append", default=[])
@@ -1230,16 +1651,48 @@ def main(argv=None):
         elif args.command == "launch-check":
             if not (args.tool or args.rootfs):
                 parser.error("launch-check needs --tool or --rootfs")
-            result = launch_check(args.profile, args.tool, args.package, args.library_root, args.library_id,
-                                  existing=not args.new, log=log, rootfs=args.rootfs, sysbake=args.sysbake)
+            if args.prepare and not args.new:
+                result = prepare_launch(args.profile, args.tool, args.package, args.library_root, args.library_id,
+                                        managed=args.managed, recover=args.recover, log=log, rootfs=args.rootfs,
+                                        sysbake=args.sysbake)
+            else:
+                result = launch_check(args.profile, args.tool, args.package, args.library_root, args.library_id,
+                                      existing=not args.new, log=log, rootfs=args.rootfs, sysbake=args.sysbake,
+                                      managed=args.managed)
             print(shell_lines(result))
             return 0 if result["status"] in ("ok", "new") else 4
         elif args.command == "record-new":
             if not (args.tool or args.rootfs):
                 parser.error("record-new needs --tool or --rootfs")
             data = record_new(args.profile, args.tool, args.package, args.library_id, rootfs=args.rootfs,
-                              sysbake=args.sysbake)
+                              sysbake=args.sysbake, library_root=args.library_root, managed=args.managed, log=log)
+            print(f"base={data['base_path']}")
             print(f"profile_id={data['profile_id']}")
+        elif args.command == "prepare-reset":
+            if not (args.tool or args.rootfs):
+                parser.error("prepare-reset needs --tool or --rootfs")
+            print(prepare_reset(args.profile, args.tool, args.library_root, args.managed, log=log,
+                                rootfs=args.rootfs, sysbake=args.sysbake))
+        elif args.command == "recover-base":
+            data = read_profile(args.profile)
+            if not data:
+                raise RuntimeError_(f"{args.profile} has no profile.json; there is no base to recover")
+            store, _ = base_store_of(args.profile, data, args.library_root, args.managed)
+            found = check_base(store, data["runtime"]["base_id"], full=True)
+            if found["status"] == "ok":
+                print(f"The preserved Android base of {args.profile} is complete and verified; nothing to do.")
+                return 0
+            print(base_refusal(found, data["runtime"]["base_id"], data, log))
+            if not args.yes:
+                print("Run again with --yes to recover it from the identical installed base.")
+                return 4
+            current = _current(tool_paths(Path(args.tool))) if args.tool else None
+            recover_base(args.profile, data, args.library_root, args.managed, current=current, log=log)
+            _record_base(args.profile, read_profile(args.profile),
+                         base_store_of(args.profile, data, args.library_root, args.managed)[1], "base recovered")
+            print("Recovered; the game can be launched again.")
+        elif args.command == "hold-base":
+            return hold_base(args.store, args.base_id, args.pid)
         elif args.command == "hold-lock":
             return hold_lock(args.profile, args.pid, args.container, not args.no_container_check, wait=args.wait)
         elif args.command == "store-base":
@@ -1258,9 +1711,7 @@ def main(argv=None):
             print(json.dumps(runtime_report(log=log), indent=2, sort_keys=True, default=str))
         elif args.command == "dependents":
             entries = dependents(args.tools, discovered_profiles(), log=log)
-            failed = protect(entries, log=log) if args.protect else []
-            print(json.dumps(dict(profiles=entries, failed=failed), indent=2, sort_keys=True, default=str))
-            return 4 if failed else 0
+            print(json.dumps(dict(profiles=entries), indent=2, sort_keys=True, default=str))
         elif args.command == "resolve":
             result = profile_runtime(args.profile, args.prefer, log=log)
             print(json.dumps(result, indent=2, sort_keys=True))

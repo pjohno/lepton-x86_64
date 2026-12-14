@@ -42,7 +42,9 @@ PROFILE_JSON = "profile.json"  # lepton_runtime.py: profile id and runtime pin
 RECEIPT = "lepton-managed.json"
 # What the launcher creates in a profile folder. Nothing else there is ours,
 # except Add Google Game's record of the game (GApps installs), a small file.
-OWNED = ("baked", "internal", "external", "lepton-apkm", "media0")
+# lepton-base holds the profile's own preserved Android base (outside the
+# Library): a reset keeps it, removing the profile removes it.
+OWNED = ("baked", "internal", "external", "lepton-apkm", "media0", "lepton-base")
 GOOGLE_GAME = "lepton-google-game"
 TRASH = ".lepton-removing"
 # Files Proton keeps in compatdata. A folder holding them is not only ours.

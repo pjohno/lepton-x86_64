@@ -192,6 +192,7 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
     else:
         raise ValueError(f"{path} has no Android data to import. Nothing was changed.")
     tool = tools[0] if tools else None
+    base_source = import_base_source(path, data, root)
     busy = runtime.containers_using(path)
     if busy:
         raise ValueError(f"{path} is in use by {', '.join(busy)}. Stop the game first. Nothing was changed.")
@@ -226,7 +227,7 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
                   size=size, free=free, pin=runtime_pin, tool=tool["path"] if tool else None,
                   source_profile_id=(data or {}).get("profile_id"), replace_existing=existing,
                   media_link=link, rewrite_link=bool(link) and link != LINK_TARGET,
-                  history=list((data or {}).get("history") or []))
+                  history=list((data or {}).get("history") or []), base_source=base_source)
     if existing:
         result["backup"] = str(backup_folder(root, package))
     return result
@@ -262,6 +263,54 @@ def summary(result):
     if result.get("backup"):
         lines.append(f"  the library's current profile moves to {result['backup']}")
     return "\n".join(lines + ["  " + note for note in result["notes"]])
+
+
+def import_base_source(path, data, root):
+    """Where the library's store gets the profile's Android base: None when
+    the identical verified base is already there, else [sysbake, xattrs] of the
+    profile's own verified copy, or, for a profile made by a v0.5.0
+    development build (no copy recorded), of an installed tool with exactly
+    that base. A recorded copy that is missing or damaged is refused, as its
+    launch would be; no other base is ever used."""
+    base_id = data["runtime"]["base_id"]
+    if runtime.check_base(runtime.library_base_store(root), base_id)["status"] == "ok":
+        own = runtime.check_base(runtime.profile_base_store(path), base_id)
+        return _base_files(own["path"]) if own["status"] == "ok" else None
+    record = data.get("base") or {}
+    if record.get("store") == "library":
+        found = runtime.check_base(runtime.library_base_store(root), base_id)
+        raise ValueError(f"{path}: {runtime.base_refusal(found, base_id, data)}")
+    own = runtime.check_base(runtime.profile_base_store(path), base_id, full=True)
+    if own["status"] == "ok":
+        return _base_files(own["path"])
+    if record or own["status"] == "corrupt":
+        raise ValueError(f"{path}: {runtime.base_refusal(own, base_id, data)}")
+    sources = runtime.base_sources(base_id)
+    if not sources:
+        raise ValueError(f"{path}: its Android base {base_id[:12]} has not been preserved and no installed Lepton "
+                         "tool has it. Install the tool the profile was made with, then import it. Nothing was "
+                         "changed.")
+    return [str(sources[0][0]), str(sources[0][1])]
+
+
+def _base_files(folder):
+    return [str(Path(folder) / "sysbake"), str(Path(folder) / "sysbake.xattrs")]
+
+
+def commit_base(root, result, log):
+    """The profile's base in the library's store, verified, before the
+    import commits (copied from the planned source when it is not there)."""
+    base_id = result["pin"]["base_id"]
+    store = runtime.library_base_store(root)
+    if result.get("base_source"):
+        sysbake, xattrs = result["base_source"]
+        runtime.preserve_base(store, sysbake, xattrs, base_id, log=log,
+                              source=dict(imported_from=result["source"]))
+    found = runtime.check_base(store, base_id)
+    if found["status"] != "ok":
+        raise ValueError(f"The library's copy of Android base {base_id[:12]} is {found['status']}; nothing was "
+                         "changed. Plan the import again.")
+    return store, base_id
 
 
 # ---------------------------------------------------------------- carry out
@@ -305,23 +354,35 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
                 time=runtime.now(), original=str(target),
                 **(dict(profile_id=replaced["profile_id"], runtime=replaced["runtime"]) if replaced else {})))
             log(f"The library's previous profile is kept in {backup}")
+        store, base_id = commit_base(root, result, log)
         stage.mkdir(mode=0o700)
-        try:
-            log(f"Copying {source} ({result['size'] / 1e6:.0f} MB)")
-            in_namespace(["cp", "-a", "--reflink=auto", "--", f"{source}/.", f"{stage}/"])
-            fix_media_link(stage, result)
-            drop_media_index(stage)
-            write_pin(stage, result, root)
-            for entry in sorted(os.listdir(stage), key=lambda name: name == "baked"):
-                os.rename(stage / entry, target / entry)  # baked last: the profile is complete when it appears
-            stage.rmdir()
-        except BaseException:
-            with contextlib.suppress(ValueError, OSError):
-                remove_in_namespace(stage)
-            raise
+        # Held shared until the pin is written: never reclaimed in between.
+        with runtime.base_lock(store, base_id, wait=runtime.BASE_WAIT):
+            commit_copy(source, stage, target, result, root, log)
         record(root, package, config, {os.path.realpath(source): dict(
             status="imported", time=runtime.now(), into=str(target))})
     return target
+
+
+def commit_copy(source, stage, target, result, root, log):
+    """Copy SOURCE into STAGE (its own lepton-base/ left out: the library
+    shares bases), fix it, pin it and move it into TARGET, baked last."""
+    try:
+        log(f"Copying {source} ({result['size'] / 1e6:.0f} MB)")
+        entries = [entry for entry in os.listdir(source) if entry != runtime.PROFILE_BASES]
+        if entries:
+            in_namespace(["cp", "-a", "--reflink=auto", "--", *[f"{source}/{entry}" for entry in entries],
+                          f"{stage}/"])
+        fix_media_link(stage, result)
+        drop_media_index(stage)
+        write_pin(stage, result, root)
+        for entry in sorted(os.listdir(stage), key=lambda name: name == "baked"):
+            os.rename(stage / entry, target / entry)  # baked last: the profile is complete when it appears
+        stage.rmdir()
+    except BaseException:
+        with contextlib.suppress(ValueError, OSError):
+            remove_in_namespace(stage)
+        raise
 
 
 def fix_media_link(stage, result):
@@ -361,7 +422,8 @@ def write_pin(stage, result, root):
     data = dict(schema=runtime.PROFILE_SCHEMA, profile_id=uuid.uuid4().hex, created=runtime.now(),
                 app=dict(package=result["package"], library_id=result["library_id"]), runtime=result["pin"],
                 tool_hint=dict(tool_id=None, display_name=None), state="ready", operation=None,
-                layout=runtime.LAYOUT, history=history[-runtime.HISTORY_LIMIT:])
+                layout=runtime.LAYOUT, history=history[-runtime.HISTORY_LIMIT:],
+                base=dict(store="library", preserved=runtime.now()))
     if result["tool"]:
         meta = runtime.tool_metadata(Path(result["tool"]) / "compat_tool")
         data["tool_hint"] = dict(tool_id=meta["tool_id"], display_name=meta["display_name"])

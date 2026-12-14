@@ -206,9 +206,13 @@ function lepton_runtime_helper()
 }
 
 # The Android image and base this launch uses against the profile's pin
-# (lepton_runtime.py launch-check): sets LEPTON_RUNTIME_STATUS (ok, new or
-# refused), _REASON, _MESSAGE and _BASE, the sysbake to mount. A failure of
-# the check itself leaves STATUS empty, which callers treat as refused.
+# (lepton_runtime.py launch-check --prepare): sets LEPTON_RUNTIME_STATUS (ok,
+# new or refused), _REASON, _MESSAGE and _BASE, the profile's preserved
+# sysbake to mount, with _BASE_ID and _BASE_STORE. A profile made by a v0.5.0
+# development build acquires its exact base here; LEPTON_RECOVER_BASE=true
+# (the player's confirmation) recovers a missing or damaged one from an
+# installed tool with the identical base. A failure of the check itself leaves
+# STATUS empty, which callers treat as refused.
 function lepton_runtime_check()
 {
     local DIR="$1" MODE="$2" OUTPUT LINE
@@ -216,8 +220,15 @@ function lepton_runtime_check()
                    --rootfs "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}"
                    --sysbake "$BAKED_SYSTEM_DATA_DIR" --package "$(get_app_id)")
     [[ -z "${LEPTON_LIBRARY_ROOT:-}" ]] || ARGS+=(--library-root "$LEPTON_LIBRARY_ROOT")
-    [[ "$MODE" != new ]] || ARGS+=(--new)
+    ! lepton_managed_app || ARGS+=(--managed)
+    if [[ "$MODE" == new ]]; then
+        ARGS+=(--new)
+    else
+        ARGS+=(--prepare)
+        [[ "${LEPTON_RECOVER_BASE:-false}" != true ]] || ARGS+=(--recover)
+    fi
     LEPTON_RUNTIME_STATUS= LEPTON_RUNTIME_REASON= LEPTON_RUNTIME_MESSAGE= LEPTON_RUNTIME_BASE=
+    LEPTON_RUNTIME_BASE_ID= LEPTON_RUNTIME_BASE_STORE=
     OUTPUT="$(lepton_runtime_helper "${ARGS[@]}" 2>&1)" || true
     while IFS= read -r LINE; do
         case "$LINE" in
@@ -225,6 +236,8 @@ function lepton_runtime_check()
             reason=*) LEPTON_RUNTIME_REASON="${LINE#reason=}" ;;
             message=*) LEPTON_RUNTIME_MESSAGE="${LINE#message=}" ;;
             base=*) LEPTON_RUNTIME_BASE="${LINE#base=}" ;;
+            base_id=*) LEPTON_RUNTIME_BASE_ID="${LINE#base_id=}" ;;
+            base_store=*) LEPTON_RUNTIME_BASE_STORE="${LINE#base_store=}" ;;
             profile_id=*|stored=*|legacy_fingerprint=*) ;;
             '') ;;
             *) println "$LINE" ;;
@@ -232,20 +245,38 @@ function lepton_runtime_check()
     done <<< "$OUTPUT"
 }
 
-# A profile pinned to another base than this tool's (after an explicit
-# migration) mounts that base from the store, with its own xattr list.
+# Mount the profile's own preserved base (lepton-base/, or the Library's
+# store), never the tool's sysbake: its attributes were restored once when it
+# was preserved and launch-check verified them. A shared hold on it lasts for
+# this launch, so it is never recovered or reclaimed while mounted; other apps
+# on the same base hold it too and never wait for each other.
 function lepton_use_pinned_base()
 {
-    local BASE="$1"
-    [[ -d "$BASE" && ! -L "$BASE" && -f "$(dirname -- "$BASE")/sysbake.xattrs" ]] || {
-        println "ERROR: pinned Android base is incomplete: $BASE" >&2
+    local BASE="$1" STORE="$2" BASE_ID="$3" LINE=""
+    [[ -n "$STORE" && -n "$BASE_ID" ]] || {
+        println "ERROR: no preserved Android base reported for this profile" >&2
+        return 1
+    }
+    if [[ "${LEPTON_BASE_HOLD:-}" != "$STORE/$BASE_ID" ]]; then
+        exec {LEPTON_BASE_HOLDFD}< <(exec setsid python3 -E \
+            "${LEPTON_RUNTIME_HELPER:-${LEPTON_DIR}/../tools/lepton_runtime.py}" hold-base "$STORE" "$BASE_ID" \
+            --pid "$$" 2>&1)
+        LEPTON_BASE_HOLD_PID=$!
+        IFS= read -r -t 30 -u "$LEPTON_BASE_HOLDFD" LINE || true
+        exec {LEPTON_BASE_HOLDFD}<&-
+        if [[ "$LINE" != locked ]]; then
+            kill "$LEPTON_BASE_HOLD_PID" 2>/dev/null || true
+            LEPTON_BASE_HOLD_PID= LEPTON_BASE_HOLD=
+            println "ERROR: Android base in use by a Lepton operation (${LINE#busy }): $STORE/$BASE_ID" >&2
+            return 1
+        fi
+        LEPTON_BASE_HOLD="$STORE/$BASE_ID"
+    fi
+    [[ -d "$BASE" && ! -L "$BASE" && "$BASE" == "$STORE/$BASE_ID/sysbake" ]] || {
+        println "ERROR: preserved Android base is incomplete: $BASE" >&2
         return 1
     }
     BAKED_SYSTEM_DATA_DIR="$BASE"
-    ( cd -- "$(dirname -- "$BASE")" && setfattr --restore sysbake.xattrs ) || {
-        println "ERROR: cannot restore the pinned base's attributes: $BASE" >&2
-        return 1
-    }
     println "Android base: $BASE"
 }
 
@@ -350,6 +381,18 @@ $RESET"
             MESSAGE="$GAME can't start with this Lepton tool. Nothing has been deleted.
 
 $STORED" ;;
+        base-missing|base-corrupt)
+            MESSAGE="$GAME can't start: its own copy of the Android system it was made with
+is $([[ "$REASON" == base-missing ]] && echo missing || echo damaged). Nothing has been deleted, and a different Android system is
+never used instead.
+
+${STORED}" ;;
+        base-busy|base-space|base-unavailable)
+            MESSAGE="$GAME can't start: ${STORED:-Lepton could not prepare its Android system.}
+Nothing has been deleted.
+
+Close other games and Lepton windows, free some disk space if needed, then
+launch it again." ;;
         installation)
             MESSAGE="$GAME can't start: its APK no longer matches the copy installed in its
 Android data, for example because the game was updated. Lepton can't update an
@@ -365,10 +408,33 @@ Nothing has been deleted." ;;
     lepton_tell_player "$MESSAGE"
 }
 
+# A confirmed reset adopts this tool's base: preserve it where the profile
+# keeps its base before anything is deleted, so a failure (no space, a busy
+# base) leaves the profile as it was.
+function lepton_prepare_reset_base()
+{
+    local DIR="$1" OUTPUT
+    local -a ARGS=(prepare-reset "$(dirname -- "$DIR")"
+                   --rootfs "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}"
+                   --sysbake "$BAKED_SYSTEM_DATA_DIR")
+    [[ -z "${LEPTON_LIBRARY_ROOT:-}" ]] || ARGS+=(--library-root "$LEPTON_LIBRARY_ROOT")
+    ! lepton_managed_app || ARGS+=(--managed)
+    if ! OUTPUT="$(lepton_runtime_helper "${ARGS[@]}" 2>&1)"; then
+        println "ERROR: reset refused; this tool's Android base could not be prepared ($(tail -n 1 <<< "$OUTPUT")); nothing was deleted: $DIR" >&2
+        lepton_tell_player "$(lepton_session_name)'s data was not reset: Lepton could not prepare this tool's Android base for it ($(tail -n 1 <<< "$OUTPUT")). Nothing was deleted." \
+            "Free some disk space or close other games, then try again."
+        return 1
+    fi
+    println "Android base prepared for the reset: $(tail -n 1 <<< "$OUTPUT")"
+}
+
 function check_kept_app_data()
 {
     is_sysbake && return 0
     local DIR FINGERPRINT_FILE CURRENT STORED
+    # Checks start from this tool's own sysbake; the launch then mounts the
+    # profile's preserved copy of its base (lepton_use_pinned_base).
+    BAKED_SYSTEM_DATA_DIR="${LEPTON_TOOL_SYSBAKE:-$BAKED_SYSTEM_DATA_DIR}"
     DIR="$(get_baked_app_data_dir)"
     FINGERPRINT_FILE="$DIR/lepton-runtime-fingerprint"
     APP_REUSE_VALIDATED=""
@@ -381,6 +447,7 @@ function check_kept_app_data()
     [[ "${LEPTON_KEEP_APP_DATA:-true}" != false ]] || println "WARNING: LEPTON_KEEP_APP_DATA=false ignored; use an explicit per-game reset"
     if [[ "${LEPTON_RESET_APP_DATA:-false}" == true ]]; then
         lepton_managed_check_reset
+        lepton_prepare_reset_base "$DIR" || return 1
         clear_baked_app_data "LEPTON_RESET_APP_DATA=true" || return 1
         lepton_reset_notice
     fi
@@ -398,13 +465,20 @@ function check_kept_app_data()
                 println "ERROR: ${LEPTON_RUNTIME_MESSAGE}; profile preserved but not mounted: $DIR" >&2
                 lepton_profile_refused unsupported
                 return 1 ;;
+            refused:base-*)
+                println "ERROR: ${LEPTON_RUNTIME_MESSAGE:-the preserved Android base cannot be used}; profile preserved but not mounted: $DIR" >&2
+                lepton_profile_refused "$LEPTON_RUNTIME_REASON" "$LEPTON_RUNTIME_MESSAGE"
+                return 1 ;;
             *)
                 println "ERROR: ${LEPTON_RUNTIME_MESSAGE:-the runtime identity check failed}; profile preserved but not mounted: $DIR" >&2
                 lepton_profile_refused runtime "${LEPTON_RUNTIME_MESSAGE:-Lepton could not check which Android runtime the data of this game needs.}"
                 return 1 ;;
         esac
-        if [[ -n "$CURRENT" && -n "$LEPTON_RUNTIME_BASE" && "$LEPTON_RUNTIME_BASE" != "$BAKED_SYSTEM_DATA_DIR" ]]; then
-            lepton_use_pinned_base "$LEPTON_RUNTIME_BASE" || return 1
+        if [[ -n "$CURRENT" ]]; then
+            lepton_use_pinned_base "$LEPTON_RUNTIME_BASE" "$LEPTON_RUNTIME_BASE_STORE" "$LEPTON_RUNTIME_BASE_ID" || {
+                lepton_profile_refused base-busy "Lepton could not use this game's preserved Android base."
+                return 1
+            }
             CURRENT="$(lepton_runtime_fingerprint)" || return 1
         fi
         if [[ -z "$STORED" || "$STORED" != "$CURRENT" ]]; then
@@ -428,11 +502,21 @@ function check_kept_app_data()
         println "Existing profile detected: no; creating new profile; runtime fingerprint=$CURRENT"
         mkdir -p "$DIR"
         print "$CURRENT" > "$FINGERPRINT_FILE"
-        local RECORD
-        if RECORD="$(lepton_runtime_helper record-new "$(dirname -- "$DIR")" \
-                --rootfs "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}" \
-                --sysbake "$BAKED_SYSTEM_DATA_DIR" --package "$(get_app_id)" 2>&1)"; then
+        local RECORD BASE
+        local -a ARGS=(record-new "$(dirname -- "$DIR")"
+                       --rootfs "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}"
+                       --sysbake "$BAKED_SYSTEM_DATA_DIR" --package "$(get_app_id)")
+        [[ -z "${LEPTON_LIBRARY_ROOT:-}" ]] || ARGS+=(--library-root "$LEPTON_LIBRARY_ROOT")
+        ! lepton_managed_app || ARGS+=(--managed)
+        # Preserves this tool's base for the profile (verified, before any
+        # Android data exists), then pins the profile to it.
+        if RECORD="$(lepton_runtime_helper "${ARGS[@]}" 2>&1)"; then
             println "Profile pinned to this runtime: $(tail -n 1 <<< "$RECORD")"
+            BASE="$(sed -n 's/^base=//p' <<< "$RECORD" | tail -n 1)"
+            lepton_use_pinned_base "$BASE" "$(dirname -- "$(dirname -- "$BASE")")" "$(basename -- "$(dirname -- "$BASE")")" || {
+                lepton_profile_refused base-busy "Lepton could not use this game's preserved Android base."
+                return 1
+            }
         else
             # Without profile.json the data could never be launched again:
             # stop before Android creates any. The folder (fingerprint only)

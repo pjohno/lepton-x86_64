@@ -6,7 +6,7 @@ source "$repo/tests/lib/assert-status.sh"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"; [[ -z "${LEPTON_PREFIX:-}" ]] || rm -rf -- "$LEPTON_PREFIX"' EXIT
 for fn in profile_has_no_mounts remove_baked_workdirs lepton_runtime_fingerprint existing_app_profile check_kept_app_data \
-          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base \
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base lepton_prepare_reset_base \
           remove_prefix remove_prefix_dir remove_owned_prefix clear_baked_app_data prepare_baked_data_for_removal data_mount_path data_workdir app_workdir app_datadir cleanup_container install_app \
           lepton_tool_for_profile lepton_profile_refused lepton_reset_notice; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
@@ -78,13 +78,13 @@ chmod +x "$work/podman-fake"
 export LEPTON_PODMAN="$work/podman-fake"
 export LEPTON_DIR="$work/tool/liblepton" LEPTON_CONTEXT=steamlaunch-123 SteamAppId=123
 export LEPTON_TEST_ROOTFS="$work/rootfs" STEAM_COMPAT_DATA_PATH="$work/compatdata/123"
-BAKED_SYSTEM_DATA_DIR="$work/sysbake"
+LEPTON_TOOL_SYSBAKE="$work/sysbake" BAKED_SYSTEM_DATA_DIR="$work/sysbake"
 baked="$STEAM_COMPAT_DATA_PATH/baked"
 mkdir -p "$LEPTON_DIR" "$LEPTON_TEST_ROOTFS/system/framework" "$LEPTON_TEST_ROOTFS/vendor" "$BAKED_SYSTEM_DATA_DIR/system" "$STEAM_COMPAT_DATA_PATH"
 echo android > "$LEPTON_TEST_ROOTFS/system/build.prop"
 echo vendor > "$LEPTON_TEST_ROOTFS/vendor/build.prop"
 echo services > "$LEPTON_TEST_ROOTFS/system/framework/services.jar"
-echo packages > "$BAKED_SYSTEM_DATA_DIR/system/packages.xml"
+echo packages > "$LEPTON_TOOL_SYSBAKE/system/packages.xml"
 echo apk > "$work/game.apk"
 code='/data/app/~~92IMBVGz9LPLyu0rqw6EQA==/com.example.game-eL88PbfLTRbkvc0bFKfWAQ=='
 check_kept_app_data
@@ -94,6 +94,15 @@ profile_field() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); p
 [[ "$(profile_field 'd["runtime"]["legacy_fingerprint"]')" == "$(cat "$baked/lepton-runtime-fingerprint")" ]]
 profile_id="$(profile_field 'd["profile_id"]')"
 grep -q 'Profile pinned to this runtime: profile_id=' "$work/messages"
+# Its own verified copy of this tool's base is preserved in lepton-base/
+# before any Android data exists, and the launch mounts that copy, held
+# shared for the launch's lifetime.
+base_id="$(profile_field 'd["runtime"]["base_id"]')"
+preserved="$STEAM_COMPAT_DATA_PATH/lepton-base/$base_id/sysbake"
+[[ "$(profile_field 'd["base"]["store"]')" == profile && "$BAKED_SYSTEM_DATA_DIR" == "$preserved" ]]
+[[ "$(cat "$preserved/system/packages.xml")" == packages && -f "$STEAM_COMPAT_DATA_PATH/lepton-base/$base_id/base.json" ]]
+[[ "$LEPTON_BASE_HOLD" == "$STEAM_COMPAT_DATA_PATH/lepton-base/$base_id" ]] && kill -0 "$LEPTON_BASE_HOLD_PID"
+grep -qx "Android base: $preserved" "$work/messages"
 mkdir -p "$baked/data_overlay/system/users/0" "$baked/data_overlay/user/0/com.example.game/shared_prefs" "$baked/app_overlay" "$STEAM_COMPAT_DATA_PATH/external"
 save="$baked/data_overlay/user/0/com.example.game/shared_prefs/KorgeNativeStorage.xml"
 echo 'board=2048;level=7' > "$save"
@@ -180,7 +189,7 @@ sed -i '$d' "$LEPTON_TEST_ROOTFS/system/build.prop"; check_kept_app_data
 old_tool="$work/data/lepton_x86_64_v0_1_0_alpha"
 mkdir -p "$old_tool/compat_tool/images/rootfs" "$old_tool/compat_tool/sysbake/system"
 cp -a "$LEPTON_TEST_ROOTFS/." "$old_tool/compat_tool/images/rootfs/"
-cp "$BAKED_SYSTEM_DATA_DIR/system/packages.xml" "$old_tool/compat_tool/sysbake/system/"
+cp "$LEPTON_TOOL_SYSBAKE/system/packages.xml" "$old_tool/compat_tool/sysbake/system/"
 echo '{"display_name": "Lepton x86_64 (community) - v0.1.0-alpha"}' > "$old_tool/BUNDLE.json"
 mkdir -p "$work/data/unrelated/compat_tool"; echo '{}' > "$work/data/unrelated/BUNDLE.json"
 echo different >> "$LEPTON_TEST_ROOTFS/system/build.prop"
@@ -246,9 +255,30 @@ json.dump(data, open(sys.argv[2], "w"))
 PY
 msg refuses; grep -q 'leptron profiles recover' "$work/dialog"
 cp "$work/profile.json" "$baked/profile.json"; check_kept_app_data
-cp "$BAKED_SYSTEM_DATA_DIR/system/packages.xml" "$work/sys-packages"
-echo new-sysbake > "$BAKED_SYSTEM_DATA_DIR/system/packages.xml"; refuses
-cp "$work/sys-packages" "$BAKED_SYSTEM_DATA_DIR/system/packages.xml"; check_kept_app_data
+cp "$LEPTON_TOOL_SYSBAKE/system/packages.xml" "$work/sys-packages"
+# Another base in the tool (same image) no longer matters: the profile
+# launches from its own preserved copy, unchanged.
+echo new-sysbake > "$LEPTON_TOOL_SYSBAKE/system/packages.xml"; check_kept_app_data; assert_saved
+[[ "$BAKED_SYSTEM_DATA_DIR" == "$preserved" && "$(cat "$preserved/system/packages.xml")" == packages ]]
+# A missing or damaged preserved base is refused, told apart, and never
+# replaced by a different base; nothing is deleted.
+mv "$STEAM_COMPAT_DATA_PATH/lepton-base/$base_id" "$work/kept-base"
+msg refuses; grep -q 'is missing' "$work/dialog"; grep -q 'A different base is never used' "$work/dialog"
+LEPTON_RECOVER_BASE=true msg refuses   # the tool's base is not identical: no recovery
+[[ ! -e "$preserved" ]]
+cp "$work/sys-packages" "$LEPTON_TOOL_SYSBAKE/system/packages.xml"
+msg refuses; grep -q 'LEPTON_RECOVER_BASE=true %command%' "$work/dialog"
+# Recovery while this launch still holds the base is refused (busy); in a new
+# launch, confirmed, it copies the identical base from the installed tool.
+mv "$work/kept-base" "$STEAM_COMPAT_DATA_PATH/lepton-base/$base_id"
+echo damaged >> "$preserved/system/packages.xml"
+msg refuses; grep -q '^is damaged' "$work/dialog"
+LEPTON_RECOVER_BASE=true msg refuses; grep -qi 'in use' "$work/dialog"
+kill "$LEPTON_BASE_HOLD_PID"; wait "$LEPTON_BASE_HOLD_PID" 2>/dev/null || true; LEPTON_BASE_HOLD=
+LEPTON_RECOVER_BASE=true check_kept_app_data; assert_saved
+[[ "$(cat "$preserved/system/packages.xml")" == packages ]]
+ls -d "$STEAM_COMPAT_DATA_PATH/lepton-base/.damaged-"* >/dev/null   # kept aside, never deleted
+check_kept_app_data
 mv "$LEPTON_TEST_ROOTFS/system/framework/services.jar" "$work/services"; refuses
 mv "$work/services" "$LEPTON_TEST_ROOTFS/system/framework/services.jar"
 # Actual install_app failure via fake ADB (the existing profile remains intact).
@@ -308,6 +338,20 @@ assert_saved
 [[ "$(cat "$work/elsewhere-internal/keep")" == precious ]]
 rm "$STEAM_COMPAT_DATA_PATH/internal"
 [[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
+# The reset's new base is prepared before anything is deleted: when it
+# cannot be (here no space), nothing is.
+cat > "$work/prepare-fails" <<EOF_HELPER
+#!/usr/bin/env python3
+import os, sys
+if sys.argv[1:2] == ["prepare-reset"]:
+    print("ERROR: Not enough free space to preserve the Android base", file=sys.stderr)
+    sys.exit(1)
+os.execv(sys.executable, [sys.executable, "-E", "$repo/compat_tool/tools/lepton_runtime.py", *sys.argv[1:]])
+EOF_HELPER
+chmod +x "$work/prepare-fails"
+LEPTON_RUNTIME_HELPER="$work/prepare-fails" LEPTON_RESET_APP_DATA=true msg assert_status 1 check_kept_app_data
+grep -q "was not reset: .*Not enough free space" "$work/dialog" && grep -q 'Nothing was deleted' "$work/dialog"
+assert_saved; [[ -d "$preserved" ]]
 # A failure in the helper is a failed reset, never a launch.
 lepton_library_helper() { return 1; }
 LEPTON_RESET_APP_DATA=true msg assert_status 1 check_kept_app_data
@@ -327,6 +371,7 @@ LEPTON_MESSAGE_FILE="$work/dialog" LEPTON_RESET_APP_DATA=true check_kept_app_dat
 [[ "$(head -n 1 "$work/dialog")" == '#lepton-notice' ]] && grep -q 'Remove LEPTON_RESET_APP_DATA=true' "$work/dialog"
 # A reset keeps the profile's identity and pins it again to the tool in use.
 [[ "$(profile_field 'd["profile_id"]')" == "$profile_id" && "$(profile_field 'd["history"][-1]["event"]')" == reset ]]
+[[ -d "$preserved" ]]
 # profile.json cannot be written for a new profile: Android is not started
 # (data it created could never be launched again) and the folder, holding
 # only the fingerprint, still counts as new on the next launch.

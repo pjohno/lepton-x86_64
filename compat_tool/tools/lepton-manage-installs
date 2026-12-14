@@ -1153,8 +1153,9 @@ def runtime_dependents(selected):
 
 
 def app_data_removal_warnings(selected, dependents=None):
-    """Warnings for the confirmation: profiles left without a runtime,
-    bases that will be stored, retained data. DEPENDENTS from
+    """Warnings for the confirmation: profiles left without their Android
+    image, development profiles whose base is not preserved yet, retained
+    data. DEPENDENTS from
     runtime_dependents (computed here when omitted)."""
     if dependents is None:
         dependents = runtime_dependents(selected)
@@ -1193,20 +1194,13 @@ def remove_locked(keys, execute, expected=None, keep_if_needed=False):
             removal_guard(Path(entry['dir']))
     dependents = runtime_dependents(selected)
     messages = ['WARNING: '+w for w in app_data_removal_warnings(selected, dependents)]
-    needed = [d for d in dependents[0] if d['status'] in ('stranded', 'damaged')]
+    # Profiles keep their own Android base (lepton-base/ or the Library), so
+    # removal never touches it; only their Android image depends on tools.
+    needed = [d for d in dependents[0] if d['status'] in ('stranded', 'unpreserved', 'damaged')]
     if keep_if_needed and (needed or dependents[1]):
         raise StillNeeded('\n'.join(messages))
     if execute:
         for message in messages:print(message,file=sys.stderr)
-        # Profiles that run on another tool with the same image keep their
-        # base: store it while a tool that has it is still installed.
-        if dependents[0]:
-            import lepton_runtime
-            failed = lepton_runtime.protect(dependents[0], log=lambda m: print(m, file=sys.stderr))
-            if failed:
-                fail('Could not store the Android base that ' + ', '.join(
-                    str(f.get('name') or f['path']) for f in failed) + ' needs (' + failed[0]['error'] +
-                    '). Nothing was removed.')
     for entry in selected:
         note = ""
         if entry["shortcuts"]:

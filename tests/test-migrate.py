@@ -48,7 +48,7 @@ class MigrateCase(imports.ImportCase):
         self.v050_launcher(self.tool / "compat_tool")
         self.new = self.make("tool_b", NEW_PROPS, base="base-2")
         # The library's profile, pinned to tool_a, as a launch leaves it.
-        self.legacy_profile(self.target)
+        self.legacy_profile(self.target, library=True)
         media = self.target / "baked/data_overlay/media"
         media.chmod(0o750)
         (media / "0").unlink()
@@ -116,6 +116,30 @@ class MigrateTests(MigrateCase):
         self.assertEqual((record["reason"], record["runtime"]["image_id"]), ("before migration",
                                                                              self.ident["image_id"]))
         self.assertEqual([item["id"] for item in migrate.backups(self.root)], [f"{PACKAGE}/{backup.name}"])
+
+    def test_the_original_tool_can_go_after_a_migration(self):
+        migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        self.assertEqual(runtime.read_profile(self.target)["base"]["store"], "library")
+        gone = runtime.dependents([self.tool], [dict(path=str(self.target), package=PACKAGE,
+                                                     library_root=str(self.root))])
+        self.assertEqual([item["status"] for item in gone], ["kept"], gone)
+        runtime.remove_tree(self.tool)
+        check = runtime.launch_check(self.target, self.new / "compat_tool", PACKAGE, library_root=self.root,
+                                     managed=True, log=lambda _: None)
+        self.assertEqual(check["status"], "ok", check)
+
+    def test_a_development_profile_records_the_library_base_it_migrates_on(self):
+        data = runtime.read_profile(self.target)
+        data.pop("base")
+        runtime.atomic_json(self.target / "baked" / runtime.PROFILE_JSON, data)
+        runtime.remove_tree(runtime.library_base_store(self.root) / self.ident["base_id"])
+        self.before = management.tree(self.target)
+        result = self.plan()
+        self.assertIn("stored first", migrate.summary(result))
+        migrate.carry_out(self.root, result, log=lambda _: None, boot=self.boot())
+        self.assertEqual(runtime.read_profile(self.target)["base"]["store"], "library")
+        self.assertEqual(runtime.check_base(runtime.library_base_store(self.root), self.ident["base_id"])["status"],
+                         "ok")
 
     def test_failed_boot_puts_the_profile_back(self):
         with self.assertRaisesRegex(migrate.Refused, "put back as it was"):
@@ -238,6 +262,8 @@ class EligibilityTests(MigrateCase):
         with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=1024)):
             self.refused("tool_b", "not enough free space")
         os.rename(self.tool, self.home / "moved-away")  # no longer installed
+        stored = runtime.library_base_store(self.root) / self.ident["base_id"]
+        os.rename(stored, stored.with_name(".lost"))  # and the Library's copy gone
         self.refused("tool_b", "neither stored nor in an installed tool")
 
     def test_interrupted_state_and_missing_library_profile(self):

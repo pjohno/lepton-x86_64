@@ -1,19 +1,23 @@
 # SPDX-License-Identifier: MIT
 """leptron storage: where profile ownership keeps data, and what may be reclaimed.
 
-Image transitions keep data on purpose: the original pinned base of every
-profile (base store), a full backup per migration, restore and import, and
-the Steam or standalone profile an import copied from. This module reports
-all of it with sizes and says what each item is still needed for.
+Profiles keep data on purpose: the Android base every profile runs on (its
+own copy in lepton-base/, part of the profile, or the Library's shared
+store), a full backup per migration, restore and import, and the Steam or
+standalone profile an import copied from. This module reports all of it with
+sizes and says what each item is still needed for.
 
 Only two kinds are ever reclaimed here, and only when nothing needs them:
 
-- stored bases no profile and no backup is pinned to (a launch takes a base
-  other than its tool's own from the store only, never from another tool);
+- bases in the Library's store that no Library profile and no backup is
+  pinned to, and that no launch or operation holds (each base's lock);
 - leftovers of interrupted operations: partial and incomplete backups, a
   profile folder an interrupted restore or rollback moved aside, a base copy
   that never completed. A leftover beside a profile is removed only while
   that profile's lock is free and it is not mid-operation.
+
+The global store of earlier development builds ($XDG_DATA_HOME/lepton/bases)
+is no longer used. It is reported, never deleted automatically.
 
 Profiles and complete backups are reported with the command that removes
 them (leptron profiles remove, leptron profiles discard-backup); they hold
@@ -78,8 +82,8 @@ def _decisions(root):
 
 
 def _stores(root):
-    stores = [("library", runtime.base_store(root))] if root else []
-    return stores + [("user", runtime.base_store())]
+    stores = [("library", runtime.library_base_store(root))] if root else []
+    return stores + [("retired", runtime.retired_global_store())]
 
 
 def report(root=None, sizes=True):
@@ -101,15 +105,20 @@ def report(root=None, sizes=True):
         in_library = bool(root) and os.path.realpath(path).startswith(os.path.realpath(root) + os.sep)
         decision = decisions.get(os.path.realpath(path))
         size, complete = measure(path)
+        record = ((pin or {}).get("base_record") or {}).get("store")
+        own = Path(path) / runtime.PROFILE_BASES / pin["base_id"] if pin and record == "profile" else None
         entry = dict(path=path, package=item.get("package"), id=item.get("id"),
                      kind="library" if in_library else (item.get("location") or "other"),
                      size=size, size_complete=complete, base_id=(pin or {}).get("base_id"),
-                     image_id=(pin or {}).get("image_id"), damaged=damaged, superseded=None)
+                     image_id=(pin or {}).get("image_id"), damaged=damaged, superseded=None,
+                     own_base=str(own) if own else None)
         if decision and decision.get("status") in ("imported", "set-aside") and not in_library:
             entry["superseded"] = dict(status=decision["status"], time=decision.get("time"),
                                        by=decision.get("into") or decision.get("kept"),
                                        remove=f"leptron profiles remove {item.get('id') or path}")
-        if entry["base_id"]:
+        # A profile with its own copy (lepton-base/) needs no stored one; one
+        # with no record yet (a development build's) may take it from there.
+        if entry["base_id"] and not own:
             pinned.setdefault(entry["base_id"], []).append(f"profile {path}")
         result["profiles"].append(entry)
 
@@ -162,23 +171,28 @@ def report(root=None, sizes=True):
                 if BASE_COPY.match(folder.name):
                     old = now - folder.stat().st_mtime > BASE_COPY_AGE
                     size, complete = measure(folder)
+                    retired = store_kind == "retired"
                     result["leftovers"].append(dict(
                         path=str(folder), kind="incomplete base copy", package=None, size=size,
-                        size_complete=complete, reclaimable=old,
-                        why="a base copy that never completed" if old else "possibly still being copied"))
+                        size_complete=complete, reclaimable=old and not retired, store=str(store),
+                        why=("in the retired global store, which is never deleted automatically" if retired else
+                             "a base copy that never completed" if old else "possibly still being copied")))
                     continue
                 if not runtime.HEX64.fullmatch(folder.name):
                     continue
-                needed = pinned.get(folder.name, [])
-                valid = runtime.stored_base(folder.name, root if store_kind == "library" else None)
+                needed = pinned.get(folder.name, []) if store_kind == "library" else []
+                valid = runtime.check_base(store, folder.name)["status"] == "ok"
                 size, complete = measure(folder)
+                kept = None
+                if store_kind == "retired":
+                    kept = ("in the global store of earlier development builds, no longer used by Lepton; it "
+                            "is never deleted automatically (delete it by hand once no profile needs it)")
+                elif damaged and not needed:
+                    # A profile whose pin cannot be read might need any base.
+                    kept = "profiles with unreadable metadata: " + ", ".join(damaged)
                 result["bases"].append(dict(
                     base_id=folder.name, path=str(folder), store=store_kind, size=size, size_complete=complete,
-                    valid=bool(valid and Path(valid[0]).parent == folder), needed_by=needed,
-                    # A profile whose pin cannot be read might need any base.
-                    reclaimable=not needed and not damaged,
-                    kept_because=("profiles with unreadable metadata: " + ", ".join(damaged)) if damaged and
-                    not needed else None))
+                    valid=valid, needed_by=needed, reclaimable=not needed and not kept, kept_because=kept))
 
     def total(items, condition=lambda item: True):
         return sum(item["size"] or 0 for item in items if condition(item))
@@ -194,7 +208,8 @@ def report(root=None, sizes=True):
 
 
 def reclaimable(result):
-    """[(kind, path, size)] that reclaim would delete."""
+    """[(kind, path, size)] that reclaim would delete (each base also only
+    while nothing holds it: see reclaim)."""
     items = [("unused base", item["path"], item["size"]) for item in result["bases"] if item["reclaimable"]]
     items += [(item["kind"], item["path"], item["size"]) for item in result["leftovers"] if item["reclaimable"]]
     return items
@@ -204,14 +219,33 @@ def reclaim(root=None, log=lambda message: None):
     """Delete what report() marks reclaimable, re-checking each item first. Returns [(kind, path)]."""
     done = []
     for kind, path, _ in reclaimable(report(root, sizes=False)):
-        fresh = report(root, sizes=False)  # nothing may have started using it meanwhile
-        if (kind, path) not in {(k, p) for k, p, _ in reclaimable(fresh)}:
-            log(f"Kept {path}: it is needed again")
-            continue
-        lepton_import.remove_in_namespace(path)
+        base_id = _base_id_of(kind, path)
+        with contextlib.ExitStack() as stack:
+            if base_id:
+                try:  # exclusive: no launch mounts it, no operation copies it
+                    stack.enter_context(runtime.base_lock(Path(path).parent, base_id, exclusive=True))
+                except runtime.RuntimeError_:
+                    log(f"Kept {path}: a game or Lepton operation is using it")
+                    continue
+            fresh = report(root, sizes=False)  # nothing may have started using it meanwhile
+            if (kind, path) not in {(k, p) for k, p, _ in reclaimable(fresh)}:
+                log(f"Kept {path}: it is needed again")
+                continue
+            lepton_import.remove_in_namespace(path)
         log(f"Deleted {kind}: {path}")
         done.append((kind, path))
     return done
+
+
+def _base_id_of(kind, path):
+    """The base a stored base or a base copy belongs to, for its lock."""
+    name = Path(path).name
+    if kind == "unused base":
+        return name
+    if kind == "incomplete base copy":
+        match = re.match(r"^\.import-([0-9a-f]{64})-", name)
+        return match.group(1) if match else None
+    return None
 
 
 def human(size):
