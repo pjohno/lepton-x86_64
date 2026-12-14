@@ -189,8 +189,12 @@ rm -rf -- "$TMP"; trap - EXIT
 if [[ -f "$TOOL/tools/lepton_interface.py" ]]; then
     # The tool's own interface sets up Steam's environment for a non-Steam
     # shortcut; every option is an argument (lepton-runtime launch).
+    # The interface ignores inherited one-launch variables, so the player's
+    # own settings (as in Steam's launch options) become options here.
     ARGS=(launch --profile "$DATA" --shader-cache "$SHADERS" --package "$PACKAGE" --app-id "$APP_ID")
-    [[ "$APPLY_ONLY" != true ]] || ARGS+=(--apply-only)
+    [[ "$APPLY_ONLY" != true && "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]] || ARGS+=(--apply-only)
+    [[ "${LEPTON_RESET_APP_DATA:-false}" != true ]] || ARGS+=(--reset)
+    [[ "${LEPTON_RECOVER_BASE:-false}" != true ]] || ARGS+=(--recover-base)
     [[ "$SHARED_FOLDERS_SET" != true ]] || ARGS+=(--shared-folders "$SHARED_FOLDERS")
     exec python3 -E "$TOOL/tools/lepton_interface.py" "${ARGS[@]}" -- "$GAME"
 fi

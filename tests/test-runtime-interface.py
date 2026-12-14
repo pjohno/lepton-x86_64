@@ -343,6 +343,40 @@ class Interface(unittest.TestCase):
         self.assertEqual(record["env"]["LEPTON_RESET_APP_DATA"], "true")
         self.assertEqual(record["env"]["LEPTON_RECOVER_BASE"], "true")
 
+    def test_lepton_play_turns_the_players_settings_into_launch_options(self):
+        """LEPTON_RECOVER_BASE=true, LEPTON_RESET_APP_DATA=true and
+        LEPTON_LIBRARY_APPLY_ONLY=true still work with lepton-play (and so
+        leptron run): it passes them to the interface as options, which
+        ignores inherited variables."""
+        shutil.copy2(TOOLS / "lepton-play", self.tool / "tools/lepton-play")
+        extractor = self.tool / "liblepton/apk_extractor/bin/apk-info-extractor"
+        extractor.parent.mkdir(parents=True)
+        extractor.write_text(f"#!/bin/sh\necho {PACKAGE}\n")
+        extractor.chmod(0o755)
+        apk = self.work / "game.apk"
+        apk.write_bytes(b"")
+        data = self.work / "standalone"
+
+        def play(**settings):
+            record = self.work / "record.json"
+            record.unlink(missing_ok=True)
+            result = subprocess.run(["bash", str(self.tool / "tools/lepton-play"), "--tool", str(self.tool),
+                                     "--data-root", str(data), str(apk)], capture_output=True, text=True,
+                                    env=dict(self.env, **settings), timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(record.read_text())["env"]
+
+        env = play()
+        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(data / PACKAGE))
+        for name in ("LEPTON_RECOVER_BASE", "LEPTON_RESET_APP_DATA", "LEPTON_LIBRARY_APPLY_ONLY"):
+            self.assertNotIn(name, env)
+        env = play(LEPTON_RECOVER_BASE="true", LEPTON_RESET_APP_DATA="true", LEPTON_LIBRARY_APPLY_ONLY="true")
+        for name in ("LEPTON_RECOVER_BASE", "LEPTON_RESET_APP_DATA", "LEPTON_LIBRARY_APPLY_ONLY"):
+            self.assertEqual(env.get(name), "true", f"{name}=true was lost on the way to the launcher")
+        env = play(LEPTON_RECOVER_BASE="1", LEPTON_RESET_APP_DATA="yes")
+        self.assertNotIn("LEPTON_RECOVER_BASE", env)  # only "true" counts, as in the launcher
+        self.assertNotIn("LEPTON_RESET_APP_DATA", env)
+
     def test_launch_defaults_to_the_packages_standalone_profile(self):
         apk = self.work / "game.apk"
         apk.write_bytes(b"")
