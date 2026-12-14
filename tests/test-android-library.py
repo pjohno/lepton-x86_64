@@ -119,7 +119,8 @@ class LibraryTests(LibraryCase):
     def test_configured_location_is_separate_from_availability(self):
         self.assertEqual(lib.library(), self.root)
         self.assertEqual(lib.configured()[0], self.root)
-        self.assertTrue((self.root / lib.STORAGE).is_dir())
+        # Container Storage is no longer created or shared (decision 78).
+        self.assertFalse(core.exists(self.root / lib.STORAGE))
         other = self.home / "Disconnected"
         self.root.rename(other)
         # A disconnected drive: the location is still known, nothing is made.
@@ -135,14 +136,11 @@ class LibraryTests(LibraryCase):
         self.assertEqual(list(self.root.iterdir()), [])
         self.root.rmdir()
         other.rename(self.root)
-        storage = self.root / lib.STORAGE
-        storage.rmdir()
-        storage.symlink_to(self.home, target_is_directory=True)
-        with self.assertRaisesRegex(lib.Unavailable, "unavailable"):
-            lib.library()
+        self.assertEqual(lib.library(), self.root)
 
     def test_forget_keeps_files_and_init_adopts_library(self):
         storage = self.root / lib.STORAGE / "save.txt"
+        storage.parent.mkdir()  # made by earlier versions; kept as it is
         storage.write_text("kept")
         self.install(self.apk("v1.apk"))
         self.assertIn("Stopped using", self.cli("forget").stdout)
@@ -187,7 +185,7 @@ class LibraryTests(LibraryCase):
         self.assertEqual(lib.location_state(missing), "missing")
         result = self.cli("init", "--path", str(missing))
         self.assertIn(f"Created the Android Library at {missing}", result.stdout)
-        self.assertEqual(sorted(p.name for p in missing.iterdir()), sorted([lib.MARKER, lib.STORAGE]))
+        self.assertEqual(sorted(p.name for p in missing.iterdir()), [lib.MARKER])
         self.assertEqual(lib.library(), missing)
         lib.forget()
         empty = self.home / "Empty"
@@ -199,6 +197,7 @@ class LibraryTests(LibraryCase):
 
     def test_init_adopts_a_valid_library_unchanged(self):
         self.install(self.apk("v1.apk"))
+        (self.root / lib.STORAGE).mkdir()
         (self.root / lib.STORAGE / "save.txt").write_text("kept")
         before = self.snapshot(self.root)
         lib.forget()
@@ -241,7 +240,7 @@ class LibraryTests(LibraryCase):
                 after = self.snapshot(path)
                 self.assertEqual({key: value for key, value in after.items() if key in before}, before)
                 added = {key.split("/")[0] for key in set(after) - set(before)}
-                expected = {lib.MARKER, lib.STORAGE} | ({package} if command[0] == "install" else set())
+                expected = {lib.MARKER} | ({package} if command[0] == "install" else set())
                 self.assertEqual(added, expected)
                 lib.forget()
                 (self.home / "Android_Library").rename(self.home / f"done-{command[0]}")
@@ -299,17 +298,16 @@ class LibraryTests(LibraryCase):
                 with self.assertRaisesRegex(ValueError, "damaged"):
                     lib.initialize(self.root, allow_existing_files=True)
                 self.assertIsNone(lib.configured())
-        # A marker that is a directory, or a library without Container Storage.
+        # A marker that is a directory.
         marker.unlink()
         marker.mkdir()
         with self.assertRaisesRegex(ValueError, "damaged"):
             lib.initialize(self.root, allow_existing_files=True)
         marker.rmdir()
+        # A library without Container Storage is complete, and adopted unchanged.
         lib.atomic_json(marker, {"schema_version": 1, "id": "abc"})
-        (self.root / lib.STORAGE).rmdir()
         before = self.snapshot(self.root)
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            lib.initialize(self.root, allow_existing_files=True)
+        lib.initialize(self.root, allow_existing_files=True)
         self.assertEqual(self.snapshot(self.root), before)
 
     def test_init_refuses_a_file_and_keeps_existing_container_storage(self):
@@ -915,6 +913,7 @@ class LibraryTests(LibraryCase):
         profile.mkdir()
         (profile / "save").write_text("save")
         transfer = self.root / lib.STORAGE / "transfer"
+        transfer.parent.mkdir(exist_ok=True)  # an earlier version's Container Storage
         transfer.write_text("transfer")
         self.cli("uninstall", package, "--yes")
         self.assertFalse(directory.exists())
@@ -1455,6 +1454,7 @@ class CommandTests(LibraryCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("Confirm with --yes", refused.stderr)
         self.assertTrue(refused.stderr.startswith("leptron: "), refused.stderr)
+        (self.root / lib.STORAGE).mkdir(exist_ok=True)  # an earlier version's Container Storage
         (self.root / lib.STORAGE / "keep").write_text("kept")
         self.leptron("uninstall", package, "--yes")
         self.assertFalse((self.root / package).exists())

@@ -29,7 +29,7 @@ eval "$(awk '/^LEPTON_SHARED_[A-Z_]*=/ {p=1; arr=/=\(/} p {print} p && (!arr || 
 # The fixtures live under /tmp; only $hidden stands for a path Android hides.
 LEPTON_SHARED_HIDDEN_ROOTS=(/mnt "$hidden")
 eval "$(sed -n '/^function host_path_in_container()/,/^}/p' "$repo/compat_tool/liblepton/liblepton.sh")"
-for fn in lepton_managed_app lepton_managed_mounts lepton_library_storage_entry; do
+for fn in lepton_managed_app lepton_managed_mounts; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/android_library.sh")"
     declare -F "$fn" > /dev/null || { echo "FAIL: $fn not found"; exit 1; }
 done
@@ -583,22 +583,39 @@ link_is /lepton/profile-external "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/med
 
 echo "PASS: shared folders and profile shared storage"
 
-# A configured library shares only the common transfer folder. This also
-# covers a session without an APK, such as the shared Google Play launcher.
+# A managed launch shares nothing from its library automatically: Container
+# Storage is no longer shared (decision 78), and LEPTON_SHARED_FOLDERS=none
+# means no folder at all. An existing Container Storage folder and its files
+# stay on disk, and the link an earlier version made in the profile goes.
 export LEPTON_LIBRARY_ROOT="$work/Managed Android Library"
 storage="$LEPTON_LIBRARY_ROOT/Container Storage"
 mkdir -p "$storage" "$LEPTON_LIBRARY_ROOT/org.example.game/obb"
+printf '{"schema_version": 1, "id": "managed"}\n' > "$LEPTON_LIBRARY_ROOT/.lepton-library.json"
 touch "$LEPTON_LIBRARY_ROOT/org.example.game/org.example.game.apk"
+printf 'mine\n' > "$storage/transfer.txt"
 ln -s "$books" "$storage/nested-link"
+ln -sfnT "/lepton/shared/Container Storage" "$ext/Container Storage"   # left by an earlier version
 LEPTON_SHARED_FOLDERS=none assert_status 0 run_mounts
-shared "Container Storage" "$storage" || fail "common storage missing"
-[[ "$(count_mounts)" == 1 ]] || fail "optional or nested folders were mounted"
-! grep -qF "source=$LEPTON_LIBRARY_ROOT," "$work/mounts" || fail "entire library was exposed"
+[[ "$(count_mounts)" == 0 ]] || fail "a folder was shared with LEPTON_SHARED_FOLDERS=none"
+not_shared "Container Storage" || fail "Container Storage still shared"
+grep -qx mine "$storage/transfer.txt" && [[ -L "$storage/nested-link" ]] || fail "Container Storage contents changed"
+! grep -qF "source=$LEPTON_LIBRARY_ROOT" "$work/mounts" || fail "library exposed"
+unset LEPTON_SHARED_FOLDERS
+assert_status 0 run_mounts
+shared Documents "$HOME/Documents" || fail "default folders missing for a managed launch"
+not_shared "Container Storage" || fail "Container Storage shared by default"
+# Users who relied on it share it explicitly, like any folder; it is the one
+# folder of a library that may be shared. The name is no longer reserved.
+LEPTON_SHARED_FOLDERS="Container Storage=$storage" assert_status 0 run_mounts
+shared "Container Storage" "$storage" || fail "explicit Container Storage not shared"
+[[ "$(count_mounts)" == 6 ]] || fail "expected the defaults and the explicit folder, got $(count_mounts)"
+LEPTON_SHARED_FOLDERS="container storage=$books" assert_status 0 run_mounts
+shared "container storage" "$books" || fail "the name Container Storage is still reserved"
 snapshot > "$work/links.good"
-invalid "container storage=$books" "Container Storage is reserved"
-invalid "Whole=$LEPTON_LIBRARY_ROOT" "holds Lepton's own data"
+invalid "Whole=$LEPTON_LIBRARY_ROOT" "holds an Android Library"
+invalid "Game=$LEPTON_LIBRARY_ROOT/org.example.game" "holds an Android Library"
 
-# With a library configured, the same alias is used for a hidden profile.
+# With a managed launch, the same alias is used for a hidden profile.
 # The backing host directory and its files are kept.
 export STEAM_COMPAT_DATA_PATH="$hidden/lepton-compat-data/org.example.library"
 mkdir -p "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media" "$STEAM_COMPAT_DATA_PATH/external"
@@ -612,7 +629,7 @@ link_is /lepton/profile-external "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/med
 grep -qx kept "$ext/keep.txt" || fail "existing profile storage was changed"
 
 # leptron run's profile inside the library (ROOT/compatdata/PACKAGE, since
-# v0.4.0-beta.1): Container Storage and the default folders as for any game,
+# v0.4.0-beta.1): the default folders as for any game,
 # the profile's own storage mounted, the library itself never; neither the
 # library, its compatdata nor the profile can be shared.
 export STEAM_COMPAT_DATA_PATH="$LEPTON_LIBRARY_ROOT/compatdata/org.example.game"
@@ -620,7 +637,7 @@ mkdir -p "$STEAM_COMPAT_DATA_PATH/baked/data_overlay/media" "$STEAM_COMPAT_DATA_
 printf 'in library\n' > "$STEAM_COMPAT_DATA_PATH/external/keep.txt"
 ext="$STEAM_COMPAT_DATA_PATH/external"
 assert_status 0 run_mounts
-shared "Container Storage" "$storage" || fail "Container Storage missing for a profile in the library"
+not_shared "Container Storage" || fail "Container Storage shared for a profile in the library"
 shared Documents "$HOME/Documents" || fail "default folders missing for a profile in the library"
 ! grep -qF "source=$LEPTON_LIBRARY_ROOT," "$work/mounts" || fail "entire library was exposed"
 ! grep -qF "source=$LEPTON_LIBRARY_ROOT/compatdata," "$work/mounts" || fail "every leptron run profile was exposed"
@@ -641,4 +658,4 @@ done
     LEPTON_SHARED_FOLDERS=none assert_status 0 run_mounts
     [[ "$(count_mounts)" == 0 ]] || fail "sysbake received a shared-folder mount"
 )
-echo "PASS: managed Container Storage, optional override, reserved name, protected library, leptron run profile inside the library, and sysbake exclusion"
+echo "PASS: no automatic Container Storage (contents kept, explicit sharing, name free), LEPTON_SHARED_FOLDERS=none, protected library, leptron run profile inside the library, and sysbake exclusion"

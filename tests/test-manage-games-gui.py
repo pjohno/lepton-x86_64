@@ -257,6 +257,7 @@ class ManageGamesTests(ManageGamesCase):
 
     def test_library_reset_keeps_container_storage_unless_asked(self):
         self.world()
+        (self.root / "Container Storage").mkdir()  # an earlier version's Container Storage
         (self.root / "Container Storage/mine.txt").write_text("mine")
         self.gui([{"kind": "list", "match": "What would you like", "output": "library"},
                   {"kind": "list", "match": "Android Library:", "output": "reset"},

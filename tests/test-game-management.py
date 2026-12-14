@@ -135,6 +135,7 @@ class GameTests(F.ProfileCase):
 
     def test_library_reset_removes_owned_menu_and_preserves_unrelated_entries(self):
         self.world();self.tool();self.leptron('add-to-menu',F.PACKAGE,'--tool-id','game_runtime')
+        (self.root/F.lib.STORAGE).mkdir(exist_ok=True)  # an earlier version's Container Storage: kept
         unrelated=menu.applications()/'my-game.desktop';unrelated.write_text('user launcher')
         self.leptron('library','reset','--yes')
         self.assertEqual(menu.records(),[]);self.assertEqual(unrelated.read_text(),'user launcher')

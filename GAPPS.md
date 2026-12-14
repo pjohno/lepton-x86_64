@@ -175,8 +175,7 @@ game installed from it". "Find and clean orphaned profiles" never offers it,
 even when its shortcut was deleted. Resetting or deleting it asks a second
 time, saying that it holds every game installed from Google Play, their
 saves and the Google sign-in (`leptron profiles reset|remove` need
-`--shared`). It is never offered in "Delete several profiles". While the
-Android Library is available, Google Play shares its Container Storage too.
+`--shared`). It is never offered in "Delete several profiles".
 
 ### Artwork (optional)
 
@@ -292,8 +291,7 @@ for Google games:
 It installs the game from the file you pick, in the shortcut's own profile,
 not in the library, so the library's data-preserving updates and `leptron
 update` do not apply to it, and the downloaded file must stay where it is.
-Container Storage is shared with it like with every other game while the
-library is available. To update such a game, use the Play
+To update such a game, use the Play
 Store inside it, or add the newer file again with Add Google Game. Leptron:
 Manage Games lists these profiles as "Google game (Add Google Game, outside
 the library)" and can reset or delete them: reset keeps the game's entry for

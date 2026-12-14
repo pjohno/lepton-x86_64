@@ -300,13 +300,16 @@ Your library apps and their updates don't change that.
 
 ### Container Storage
 
-`Android_Library/Container Storage` is one folder shared with every Lepton
-game while the library's drive is connected. Android apps see it as
-`Container Storage` in their storage, and you can open it in Dolphin or
-Nautilus to move files in and out. It stays shared when optional shared
-folders are off (`LEPTON_SHARED_FOLDERS=none`). If the drive is missing,
-library apps stop with a message, and other games and Google Play start
-without Container Storage.
+Earlier versions shared `Android_Library/Container Storage` with every
+Lepton game automatically. They no longer do: `LEPTON_SHARED_FOLDERS=none`
+now shares no folder at all, and new libraries don't have one. An existing
+Container Storage folder and its files are kept. To go on using it, share it
+like any folder, for example in a game's launch options:
+
+    LEPTON_SHARED_FOLDERS="Container Storage=~/Android_Library/Container Storage" %command%
+
+If a library's drive is missing, its games stop with a message asking you to
+reconnect it; other games and Google Play start as usual.
 
 ### Shared folders per app
 

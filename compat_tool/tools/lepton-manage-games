@@ -600,9 +600,12 @@ def library_page():
                             "their app is no longer in the library.")
         elif choice in ("reset", "remove"):
             # Closing this question keeps Container Storage: only an explicit choice deletes it.
-            delete_storage = ask("Also delete Container Storage? It is shared with every game and may hold "
-                                 "your own files (documents, downloads). It is kept unless you choose "
-                                 "Delete it too.", "Delete it too", "Keep it")
+            # Earlier versions shared it with every game; it is asked about only where it exists.
+            storage = Path(status["path"]) / "Container Storage"
+            delete_storage = (storage.is_dir() and not storage.is_symlink()) and ask(
+                "Also delete Container Storage? Earlier versions shared it with every game, and it may hold "
+                "your own files (documents, downloads). It is kept unless you choose Delete it too.",
+                "Delete it too", "Keep it")
             args = ["library", choice] + (["--delete-container-storage"] if delete_storage else [])
             intro = ("Reset the Android Library: uninstall every game with its profiles, Steam shortcuts and "
                      "artwork. The empty library stays usable." if choice == "reset" else

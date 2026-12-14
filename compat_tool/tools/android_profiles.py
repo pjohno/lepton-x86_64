@@ -921,9 +921,9 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
     plan = Plan(f"library {mode}", str(root))
     library_id = core.marker_id(root)
     if library_id is None:
-        plan.refuse(f"{root} is not a connected Android Library (no valid {core.MARKER} and "
-                    f"\"{core.STORAGE}\"). If it is on a removable drive, connect it. An empty mount point "
-                    "is never taken for the library. Nothing was changed.")
+        plan.refuse(f"{root} is not a connected Android Library (no valid {core.MARKER}). If it is on a "
+                    "removable drive, connect it. An empty mount point is never taken for the library. "
+                    "Nothing was changed.")
         return plan
     if os.path.realpath(root) != str(root) or Path(root).is_symlink():
         plan.refuse(f"{root} must be given as a real path, without symbolic links")
@@ -944,15 +944,19 @@ def library_plan(env, profiles, root, mode, delete_storage=False, keep_shortcuts
     for profile in belong:
         if profile["package"] not in packages:
             profile_actions(plan, profile, env, "remove")
+    # Container Storage: shared automatically before decision 78, kept on
+    # disk since; deleted only when asked.
     storage = root / core.STORAGE
-    if delete_storage:
+    if not core.exists(storage):
+        pass
+    elif delete_storage:
         with contextlib.suppress(OSError):
             for entry in sorted(storage.iterdir()):
                 plan.delete(entry, root, "Container Storage contents")
         if mode == "remove":
             plan.add("rmdir", path=str(storage), label="Container Storage folder")
     else:
-        plan.keep(storage, "Container Storage (shared files; add --delete-container-storage to delete it)")
+        plan.keep(storage, "Container Storage (your files, no longer shared automatically; add --delete-container-storage to delete it)")
     with contextlib.suppress(OSError):
         for entry in sorted(Path(root).iterdir()):
             if entry.name == TRASH or ROOT_TEMPORARY.fullmatch(entry.name):

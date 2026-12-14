@@ -151,8 +151,9 @@ resets the game again.
 - **More or fewer:** `LEPTON_SHARED_FOLDERS` adds any host folder (`:ro` for
   read-only) or shares fewer (`none` shares none). Clear popups explain a
   folder that can't be shared.
-- **Container Storage:** a folder in the Android Library, shared with every
-  game while the library is available, for exchanging files.
+- **Container Storage:** no longer shared automatically; an existing folder
+  and its files are kept. Share it explicitly with
+  `LEPTON_SHARED_FOLDERS="Container Storage=~/Android_Library/Container Storage"`.
 
 **Several Steam accounts on one computer**
 ([#43](https://github.com/pjohno/lepton-x86_64/issues/43)). Install Game no

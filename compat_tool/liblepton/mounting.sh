@@ -292,7 +292,8 @@ function lepton_array_has()
 function lepton_shared_protected_paths()
 {
     local P
-    for P in "${LEPTON_LIBRARY_ROOT:-}" "${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64" "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
+    # Android Libraries are found by their marker (lepton_shared_library_at).
+    for P in "${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64" "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
              "${LEPTON_DIR:+${LEPTON_DIR}/..}" "${LEPTON_DATA_DIR:-}" \
              "${XDG_DATA_HOME:-${HOME}/.local/share}/lepton-compat-data"; do
         [[ -n "${P}" ]] && PROTECTED+=("$(realpath -m -- "${P}")")
@@ -445,10 +446,6 @@ function lepton_shared_name_ok()
         ERRORS+=("'${ITEM}': '${NAME}' can't be a shared-storage folder name. Give a plain name, as Name=/path (no / \\ : * ? \" < > |, not starting with . or -, at most 64 characters)")
         return 1
     fi
-    if [[ -n "${LEPTON_LIBRARY_ROOT:-}" && "${NAME,,}" == "container storage" ]]; then
-        ERRORS+=("'${ITEM}': Container Storage is reserved by the Android Library")
-        return 1
-    fi
     if lepton_array_has "${NAME,,}" "${LEPTON_SHARED_RESERVED_NAMES[@]}"; then
         ERRORS+=("'${ITEM}': ${NAME} is kept for Android's app data; give it another name, as Books=/path")
         return 1
@@ -525,12 +522,15 @@ function lepton_shared_host_ok()
 }
 
 # lepton_shared_host_ok helper: print the Android Library at REAL, above it
-# or directly inside it, and fail; succeed silently when there is none.
+# or directly inside it, and fail; succeed silently when there is none. A
+# library's Container Storage, which earlier versions shared automatically,
+# may still be shared explicitly: it holds only the user's files.
 function lepton_shared_library_at()
 {
     local REAL="$1" P="$1" FOUND
     while :; do
         if [[ -e "${P}/.lepton-library.json" || -L "${P}/.lepton-library.json" ]]; then
+            [[ "${REAL}" == "${P}/Container Storage" || "${REAL}" == "${P}/Container Storage/"* ]] && return 0
             print "${P}"
             return 1
         fi
@@ -609,10 +609,6 @@ function setup_shared_folders()
     local TARGET="$1" ENTRY NAME HOST GUEST MODE STATE KIND LINK
     local SHARED_FOLDER_ENTRIES=() ACTIVE=() PROBLEMS=() DEFAULT_NAMES=() PAIR
     lepton_shared_folder_entries || die "Launch stopped: fix the LEPTON_SHARED_FOLDERS launch option. Shared folders unchanged."
-    # Container Storage, independent of the optional folders above.
-    local LIBRARY_ENTRY
-    LIBRARY_ENTRY="$(lepton_library_storage_entry)"
-    [[ -z "${LIBRARY_ENTRY}" ]] || SHARED_FOLDER_ENTRIES+=("${LIBRARY_ENTRY}")
     for PAIR in "${LEPTON_SHARED_FOLDER_DEFAULTS[@]}"; do DEFAULT_NAMES+=("${PAIR%%:*}"); done
 
     # A link that is not Lepton's, where a folder is to be shared, would stop

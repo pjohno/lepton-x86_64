@@ -138,14 +138,6 @@ function lepton_managed_launch_rc()
     println "    exec -- /system/bin/cmd lepton mount_vulkan_layers"
 }
 
-# Container Storage, as a shared-folder entry, while the library is available.
-function lepton_library_storage_entry()
-{
-    [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]] || return 0
-    printf '%s\t%s\t%s\trw\tok\tlibrary\n' "Container Storage" "${LEPTON_LIBRARY_ROOT}/Container Storage" \
-        "${LEPTON_SHARED_GUEST_ROOT}/Container Storage"
-}
-
 # Will this launch install or replace the app's code? An install is followed
 # by NDK preparation, so the previous translator choice does not apply.
 function lepton_managed_install_pending()

@@ -785,6 +785,7 @@ class UninstallTests(ProfileCase):
 
     def test_purge_reclaims_everything_of_one_app(self):
         apk = self.world()
+        (self.root / lib.STORAGE).mkdir()  # an earlier version's Container Storage: kept
         other = self.app("org.example.other", "Other")
         other_appid = self.shortcut(self.user, self.steam_appid(other, "Other"), "Other", other)
         self.shortcut(self.other_user, self.steam_appid(apk, PACKAGE), PACKAGE, apk)  # another account
@@ -847,6 +848,7 @@ class UninstallTests(ProfileCase):
 class LibraryTests(ProfileCase):
     def test_reset_leaves_an_empty_usable_library(self):
         self.world()
+        (self.root / lib.STORAGE).mkdir()  # an earlier version's Container Storage
         (self.root / lib.STORAGE / "my document").write_text("mine")
         (self.root / (".removed-" + "0" * 32)).mkdir()
         self.leptron("library", "reset", "--yes")
@@ -948,6 +950,7 @@ class LibraryTests(ProfileCase):
 
     def test_dry_runs_change_nothing(self):
         self.world()
+        (self.root / lib.STORAGE).mkdir()  # an earlier version's Container Storage
         (self.root / lib.STORAGE / "doc").write_text("doc")
         commands = [("profiles", "reset", f"steam-{self.appid}"), ("profiles", "remove", f"steam-{self.appid}"),
                     ("profiles", "clean"), ("uninstall", PACKAGE, "--purge"),

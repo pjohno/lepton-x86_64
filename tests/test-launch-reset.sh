@@ -106,6 +106,7 @@ lib.atomic_json(app / "config.json", dict(
     schema_version=1, package="org.example.game", format=".apkm", name="Game", version_name="1",
     version_code=1, sha256=digest, revision="r1", signers=None, apks={"base.apk": digest},
     launchable_activity=".Play", shared_folders={"defaults": [], "custom": []}))
+(root / "Container Storage").mkdir()  # an earlier version's Container Storage
 (root / "Container Storage/mine.txt").write_text("container storage")
 library_id = lib.marker_id(root)
 for profile in map(Path, sys.argv[3:5]):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # LEPTRON_LIBRARY_CLI_SOURCE=1
-"""Manage sideloaded Android apps and the common Container Storage folder.
+"""Manage sideloaded Android apps in the Android Library.
 
 Routine use:
   leptron install ~/Downloads/game.apk    copy an APK, APKM or XAPK into the library
@@ -295,7 +295,6 @@ def print_info(report):
         print(f"  Previous APK:   {previous['version_name'] or '-'} ({previous['version_code']}), "
               "kept for leptron restore-apk")
     print(f"  Shared folders: {report['saved_sharing'] or 'Lepton defaults'} (saved for this app)")
-    print("  Container Storage is shared across games while the library is available.")
     if not report["profiles"]:
         print("  App data:       none yet. Launch the game to create it.")
     for profile in report["profiles"]:
@@ -431,10 +430,13 @@ def print_status(found):
         print(f"Android Library:   {root} (UNAVAILABLE)")
         print(f"                   {exc}")
         print("Managed apps cannot start until it is available. Other Android apps and Google Play still "
-              "start, without Container Storage.")
+              "start.")
     if available:
         print(f"Android Library:   {root} (available)")
-        print(f"Container Storage: {root / core.STORAGE} (shared with every Lepton profile)")
+        if core.exists(root / core.STORAGE):
+            # Shared automatically before v0.5.0's runtime separation (decision 78).
+            print(f"Container Storage: {root / core.STORAGE} (kept; no longer shared automatically. To keep "
+                  f"sharing it, add Container Storage={root / core.STORAGE} to LEPTON_SHARED_FOLDERS)")
         print(f"leptron run data:  {root / core.PROFILES}/<package>")
     try:
         tool = lib.apksigner()
@@ -1156,9 +1158,9 @@ def make_parser():
                       help="Print the location and its state (missing, empty, library, occupied or mount-root) "
                            "as JSON; with --dry-run an occupied directory or the top folder of a drive is "
                            "reported instead of refused")
-    commands.add_parser("status", help="Show the library, Container Storage and apps").add_argument(
+    commands.add_parser("status", help="Show the library and its apps").add_argument(
         "--json", action="store_true", help="Print only the library location, whether it is available and "
-                                            "the disk space its apps and Container Storage use")
+                                            "the disk space its apps (and any Container Storage folder) use")
     inspect = commands.add_parser("inspect", help="Show an APK, APKM or XAPK file's identity and how it relates to "
                                   "the library; changes nothing")
     inspect.add_argument("file", type=Path)

@@ -121,7 +121,6 @@ def check_available(root, settings):
     drive. Never creates anything."""
     try:
         core.real_dir(root)
-        core.real_dir(root / core.STORAGE)
         if core.read_json(root / core.MARKER)["id"] != settings["id"]:
             raise ValueError("library identity changed")
     except (ValueError, OSError) as exc:
@@ -214,7 +213,6 @@ def location_state(path):
             state = core.read_json(marker)
             if not isinstance(state.get("id"), str) or not state["id"]:
                 raise ValueError("it has no library identity")
-            core.real_dir(path / core.STORAGE)
         except (ValueError, OSError) as exc:
             raise ValueError(f"{path} has a damaged or incomplete Android Library marker ({core.MARKER}): {exc}. "
                              "Nothing was changed. Restore the library from a backup, or choose another "
@@ -234,16 +232,15 @@ class NeedsConfirmation(ValueError):
         self.path = path
         super().__init__(
             f"{path} already contains files and is not an Android Library ({len(names)} item(s): {shown}). "
-            f"Initialising it adds {core.MARKER} and a \"{core.STORAGE}\" folder that every Android app can read and "
-            "write; existing files are not moved, changed or deleted.")
+            f"Initialising it adds {core.MARKER}; existing files are not moved, changed or deleted.")
 
 
 def initialize(path, dry_run=False, allow_existing_files=False):
     """Create or adopt the library at PATH and remember it. An existing
     library is adopted unchanged. A directory holding other files raises
     NeedsConfirmation unless ALLOW_EXISTING_FILES; nothing is changed then.
-    Only the directory itself, the marker and Container Storage are ever
-    created, so existing files are never deleted, replaced or moved."""
+    Only the directory itself and the marker are ever created, so existing
+    files are never deleted, replaced or moved."""
     path = Path(os.path.abspath(path.expanduser()))
     validate_root(path)
     if path != path.resolve() or path.is_symlink():
@@ -292,10 +289,6 @@ def initialize(path, dry_run=False, allow_existing_files=False):
                 if check_location() == "library":
                     state = core.read_json(path / core.MARKER)
                 else:
-                    if not core.exists(path / core.STORAGE):
-                        (path / core.STORAGE).mkdir(mode=0o700)
-                        created.append(path / core.STORAGE)
-                    core.real_dir(path / core.STORAGE)
                     state = {"schema_version": 1, "id": uuid.uuid4().hex}
                     marker = path / core.MARKER
                     # Never replaces a marker: link fails if one appeared.

@@ -45,7 +45,7 @@ PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
-STORAGE = "Container Storage"
+STORAGE = "Container Storage"  # shared automatically before decision 78; kept on disk
 
 
 # leptron run's Android profiles: ROOT/compatdata/PACKAGE. Reserved: it is
@@ -163,7 +163,6 @@ def marker_id(root):
     library (missing, an empty mount point, or a damaged marker)."""
     try:
         real_dir(root)
-        real_dir(root / STORAGE)
         value = read_json(root / MARKER).get("id")
     except (OSError, ValueError):
         return None

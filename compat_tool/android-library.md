@@ -66,7 +66,7 @@ an APK you already play creates a separate profile.
 
 ```text
 ROOT/.lepton-library.json        identity marker, matched against the settings file
-ROOT/Container Storage/          common folder
+ROOT/Container Storage/          (earlier versions) your files; kept, no longer shared
 ROOT/compatdata/PACKAGE/         leptron run's Android profile (reserved; not an app)
 ROOT/PACKAGE/PACKAGE.apk|.apkm   active APK, the stable Steam shortcut target
 ROOT/PACKAGE/config.json         active metadata and the user's per-app settings
@@ -238,21 +238,19 @@ folder holding a library marker.
 
 ## Container Storage
 
-`ROOT/Container Storage` is a real directory, shared through the
-shared-folder mechanism (`lepton_library_storage_entry`) at
-`/lepton/shared/Container Storage`, and linked as `Container Storage` in the
-profile's shared storage. It is independent of the five optional folders and
-stays shared with `LEPTON_SHARED_FOLDERS=none`. Nested symlinks inside it
-aren't followed or mounted.
+Earlier versions created `ROOT/Container Storage` and shared it with every
+Lepton profile, even with `LEPTON_SHARED_FOLDERS=none`. That automatic
+sharing is gone (decision 78): `LEPTON_SHARED_FOLDERS=none` now means no
+folder at all, and new libraries have no Container Storage. An existing
+folder and its files stay on disk, untouched; the profile's old link to it
+is removed at the next launch like any shared folder that is off. To keep
+using it, share it explicitly, the one folder of a library that may be
+shared:
+
+    LEPTON_SHARED_FOLDERS="Container Storage=~/Android_Library/Container Storage" %command%
 
 Other cases:
 
-- **A profile with its own real `Container Storage` folder.** Empty, it is
-  replaced by the link. With files, it is kept, not linked, and the log says
-  so.
-- **Library unavailable, then back.** While it is unavailable, Lepton removes
-  its own link and nothing is mounted. Apps can't write into a stand-in. The
-  link returns on the next launch with the library.
 - **Removing or renaming an app.** `uninstall` deletes only the library's
   files in `ROOT/PACKAGE`. Container Storage and profiles are kept unless
   `--remove-profiles` or `--purge` is given ([below](#profiles-uninstalling-and-cleaning-up)).
@@ -268,14 +266,14 @@ the location first:
 | --- | --- |
 | Does not exist | Created (only that directory; its parent must exist) |
 | Empty directory | Initialised |
-| Valid library (marker and Container Storage) | Adopted; nothing in it changes |
+| Valid library (marker) | Adopted; nothing in it changes |
 | Other files, no marker | Warning listing what is there. On a terminal it asks; otherwise it refuses unless `--yes` is given. Without confirmation nothing changes |
-| Marker unreadable, wrong schema, no identity, or no Container Storage | Error; the marker is never replaced |
+| Marker unreadable, wrong schema or no identity | Error; the marker is never replaced |
 | On FAT32, exFAT or NTFS (including `fuseblk`) | Error before anything is created |
 | The top folder of a drive or partition (a mount point, such as `/run/media/deck/MySDCard`), empty or not | Error naming a folder inside it (`.../Android_Library`); `--yes` does not override it. An existing library there is still adopted |
 
-Initialising only ever adds the marker and `Container Storage` (an existing
-real `Container Storage` folder is kept as it is). Existing files are never
+Initialising only ever adds the marker (an existing `Container Storage`
+folder is kept as it is). Existing files are never
 moved, changed or deleted. The marker is written with a hard link, which fails
 rather than replace a marker that appeared meanwhile. If initialisation fails
 part way, it removes only the directories and marker it created.
@@ -711,7 +709,7 @@ could not be taken into account).
 
 `library reset|remove --path DIR` works on a library that is not the
 configured one, such as an old library at the top of an SD card that was
-forgotten. It requires a valid marker and Container Storage at `DIR`, so an
+forgotten. It requires a valid marker at `DIR`, so an
 empty mount point is refused. The root itself is never deleted
 recursively: only app folders (`is_app_entry`), the marker, Container
 Storage when asked and the known leftovers. Everything else, a Steam library
@@ -851,7 +849,7 @@ Each has a focused test:
 | Change | Why | Prerequisite for the library? |
 | --- | --- | --- |
 | `podman_attach` runs Podman with a controlled environment (`test-podman-attach-env.sh`) | `env -i PATH=<Android path>` gave Podman Android's PATH, no `HOME`/`XDG_*`/`CONTAINERS_*`, needed `which`, and never passed the PATH into the container. Removing `env -i` entirely exposed Podman to Steam's `LD_PRELOAD` and runtime paths. Now Podman gets its own settings and the container gets Android's PATH with `--env` | No; a general fix |
-| `/lepton/profile-external` alias for profiles under `/mnt` and `/tmp` (`test-shared-folders.sh`) | Android's init mounts tmpfs over both, so a profile there (such as a secondary Steam library on a `/mnt` drive) had dangling shared storage. Previously aliased only when a library was configured | No; needed for Container Storage to be reachable in such profiles |
+| `/lepton/profile-external` alias for profiles under `/mnt` and `/tmp` (`test-shared-folders.sh`) | Android's init mounts tmpfs over both, so a profile there (such as a secondary Steam library on a `/mnt` drive) had dangling shared storage. Previously aliased only when a library was configured | No; needed for shared folders to be reachable in such profiles |
 | Streamed install when Android can't read the Steam APK path (`test-steamlaunch-install-route.sh`) | Valve's `pm install` shortcut fails for APKs under a hidden `/mnt` library | No; legacy route |
 | Vulkan layers remounted after a failed legacy install (`system/bin/cmd`) | The wrapper unmounts every app's layers before installing; a failed install left them unmounted | No; legacy route |
 | Shared APKM unpacking (`android-library-runtime unpack`) | One implementation of the ABI split choice, used by legacy APKM launches and the library's split selection | Shared code |
