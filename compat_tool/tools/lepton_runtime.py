@@ -12,8 +12,9 @@ Identities, kept apart (notes: image-transitions-assessment.md section 2):
 - base id: digest of the first-boot /data (sysbake) and its xattr list.
 - runtime: (image id, base id), what a profile needs to boot.
 - legacy fingerprint: the four-file digest every release since v0.4.3 keeps
-  in baked/lepton-runtime-fingerprint. Still written and checked, so older
-  tools refuse what they cannot run, and used to adopt existing profiles.
+  in baked/lepton-runtime-fingerprint. Still written and checked next to the
+  pin. A profile with Android data but no profile.json was made before the
+  v0.5.0 baseline: it is refused as unsupported, never adopted.
 
 Content digests are expensive (1-2 GB), so they are cached per installed tool
 together with a stat stamp of every file (path, type, mode, size, mtime, link
@@ -446,7 +447,24 @@ def installed_tool_roots():
     return roots
 
 
-def tools_for(image_id=None, base_id=None, legacy=None, log=None):
+UNSUPPORTED = ("Its Android data was made by a Lepton build from before v0.5.0 (it has no profile.json). This "
+               "Lepton version cannot use it and does not convert it. Nothing was changed.")
+
+
+def unpinned_data(profile):
+    """True when PROFILE holds Android data but no profile.json: made before
+    the v0.5.0 baseline, so unsupported. A folder holding only the runtime
+    fingerprint has no Android data yet (as liblepton's existing_app_profile)."""
+    baked = Path(profile) / "baked"
+    if not baked.is_dir() or baked.is_symlink() or (baked / PROFILE_JSON).exists():
+        return False
+    try:
+        return any(entry.name not in (FINGERPRINT, PROFILE_JSON) for entry in baked.iterdir())
+    except OSError:
+        return True  # unreadable: never treated as empty
+
+
+def tools_for(image_id=None, base_id=None, log=None):
     """Installed tools whose runtime matches the given parts."""
     found = []
     for root in installed_tool_roots():
@@ -458,8 +476,6 @@ def tools_for(image_id=None, base_id=None, legacy=None, log=None):
             continue
         if base_id and ident["base_id"] != base_id:
             continue
-        if legacy and ident["legacy_fingerprint"] != legacy:
-            continue
         found.append(dict(tool_metadata(root / "compat_tool"), identity=ident))
     return found
 
@@ -470,9 +486,9 @@ def profile_runtime(profile, preferred=(), log=None):
 
     Returns {"status", "tool", "message", "pin"}: status "new" (no Android
     data yet, any tool may create it), "found" (tool is the install folder of
-    a tool whose image matches the profile's pin, or whose legacy fingerprint
-    matches an unpinned profile), "missing" (no installed tool matches) or
-    "damaged" (profile.json cannot be read). PREFERRED install folders win
+    a tool whose image matches the profile's pin), "missing" (no installed
+    tool matches), "unsupported" (Android data without profile.json, made
+    before the v0.5.0 baseline) or "damaged" (profile.json cannot be read). PREFERRED install folders win
     among matching tools, then a tool with the pinned base, so a choice is
     deterministic. Never changes anything."""
     profile = Path(profile)
@@ -483,25 +499,16 @@ def profile_runtime(profile, preferred=(), log=None):
         data = read_profile(profile)
     except RuntimeError_ as exc:
         return dict(status="damaged", tool=None, message=str(exc), pin=None)
-    legacy_path = baked / FINGERPRINT
-    legacy = ""
-    with contextlib.suppress(OSError):
-        if legacy_path.is_file() and not legacy_path.is_symlink():
-            legacy = legacy_path.read_text().strip()
-    if data:
-        pin = data["runtime"]
-        candidates = tools_for(image_id=pin["image_id"], log=log)
-        hint = (data.get("tool_hint") or {})
-        creator = hint.get("display_name") or hint.get("tool_id") or "the tool that created it"
-        manifest = pin.get("android_fingerprint")
-        wanted = f"image {pin['image_id'][:12]}" + (f" (Android {manifest})" if manifest else "")
-    elif legacy:
-        pin = dict(legacy_fingerprint=legacy)
-        candidates = tools_for(legacy=legacy, log=log)
-        creator = "the tool that created it"
-        wanted = f"runtime fingerprint {legacy[:12]}"
-    else:
+    if not data:
+        if unpinned_data(profile):
+            return dict(status="unsupported", tool=None, message=UNSUPPORTED, pin=None)
         return dict(status="new", tool=None, message=None, pin=None)
+    pin = data["runtime"]
+    candidates = tools_for(image_id=pin["image_id"], log=log)
+    hint = (data.get("tool_hint") or {})
+    creator = hint.get("display_name") or hint.get("tool_id") or "the tool that created it"
+    manifest = pin.get("android_fingerprint")
+    wanted = f"image {pin['image_id'][:12]}" + (f" (Android {manifest})" if manifest else "")
     if not candidates:
         return dict(status="missing", tool=None, pin=pin,
                     message=(f"The Android data of this game needs {wanted}, made by {creator}, and no installed "
@@ -626,7 +633,6 @@ def runtime_report(profiles=None, log=None):
             entry.update(error=str(exc))
         tools.append(entry)
     images = {t.get("image_id") for t in tools}
-    legacies = set()
     missing = []
     for item in discovered_profiles() if profiles is None else profiles:
         try:
@@ -634,16 +640,8 @@ def runtime_report(profiles=None, log=None):
         except RuntimeError_ as exc:
             missing.append(dict(item, problem=str(exc)))
             continue
-        if not pin:
+        if not pin or pin["image_id"] in images:
             continue
-        if "image_id" in pin:
-            if pin["image_id"] in images:
-                continue
-        else:
-            if not legacies:
-                legacies = {t["legacy"] for t in installed_runtimes(log=log)} or {None}
-            if pin["legacy_fingerprint"] in legacies:
-                continue
         missing.append(dict(item, pin=pin))
     return dict(tools=tools, missing=missing)
 
@@ -651,7 +649,7 @@ def runtime_report(profiles=None, log=None):
 # ---------------------------------------------------------------- dependents
 
 def installed_runtimes(roots=None, log=None):
-    """[{path, tool_id, display_name, image_id, base_id, legacy}] of installed tools (readable ones)."""
+    """[{path, tool_id, display_name, image_id, base_id}] of installed tools (readable ones)."""
     found = []
     for root in installed_tool_roots() if roots is None else roots:
         root = Path(root)
@@ -659,26 +657,22 @@ def installed_runtimes(roots=None, log=None):
             ident = identity(root / "compat_tool", log=log)
         except RuntimeError_:
             continue
-        found.append(dict(tool_metadata(root / "compat_tool"), image_id=ident["image_id"], base_id=ident["base_id"],
-                          legacy=ident["legacy_fingerprint"]))
+        found.append(dict(tool_metadata(root / "compat_tool"), image_id=ident["image_id"], base_id=ident["base_id"]))
     return found
 
 
 def profile_pin(profile):
-    """The runtime PROFILE's data needs: its profile.json pin, {"legacy_fingerprint"} for an
-    older profile, None when it has no Android data yet. RuntimeError_ when damaged."""
+    """The runtime PROFILE's data needs: its profile.json pin, None when it has
+    no Android data yet. RuntimeError_ when damaged, or when it has Android
+    data but no profile.json (unsupported: made before the v0.5.0 baseline)."""
     profile = Path(profile)
     if not (profile / "baked").is_dir() or (profile / "baked").is_symlink():
         return None
     data = read_profile(profile)
     if data:
         return dict(data["runtime"], tool_hint=data.get("tool_hint"), profile_id=data["profile_id"])
-    legacy = profile / "baked" / FINGERPRINT
-    with contextlib.suppress(OSError):
-        if legacy.is_file() and not legacy.is_symlink():
-            value = legacy.read_text().strip()
-            if HEX64.fullmatch(value):
-                return dict(legacy_fingerprint=value)
+    if unpinned_data(profile):
+        raise RuntimeError_(UNSUPPORTED)
     return None
 
 
@@ -701,8 +695,8 @@ def dependents(removing, profiles, installed=None, log=None):
     status "kept": another installed tool has the same image and base;
     "base": another tool has the image, and the profile's base must be (or
     already is) in the base store; "stranded": no other installed tool has
-    the image (or the legacy fingerprint); "damaged": profile.json cannot be
-    read, so nothing can be promised. Profiles none of them can run are not
+    the image; "damaged": profile.json cannot be read (or the profile is
+    unsupported), so nothing can be promised. Profiles none of them can run are not
     listed."""
     installed = installed_runtimes(log=log) if installed is None else installed
     removing = {os.path.realpath(path) for path in removing}
@@ -718,18 +712,14 @@ def dependents(removing, profiles, installed=None, log=None):
             continue
         if not pin:
             continue
-        if "image_id" in pin:
-            served = [t for t in going if t["image_id"] == pin["image_id"]]
-            after = [t for t in staying if t["image_id"] == pin["image_id"]]
-        else:
-            served = [t for t in going if t["legacy"] == pin["legacy_fingerprint"]]
-            after = [t for t in staying if t["legacy"] == pin["legacy_fingerprint"]]
+        served = [t for t in going if t["image_id"] == pin["image_id"]]
+        after = [t for t in staying if t["image_id"] == pin["image_id"]]
         if not served:
             continue
         entry = dict(item, pin=pin, tools=[t["path"] for t in served])
         if not after:
             entry["status"] = "stranded"
-        elif "image_id" not in pin or any(t["base_id"] == pin["base_id"] for t in after):
+        elif any(t["base_id"] == pin["base_id"] for t in after):
             entry["status"] = "kept"
         else:
             source = [t for t in served if t["base_id"] == pin["base_id"]]
@@ -744,9 +734,7 @@ def describe_dependent(entry):
     pin = entry.get("pin") or {}
     if entry["status"] == "stranded":
         hint = (pin.get("tool_hint") or {}).get("display_name") or "the tool being removed"
-        image = f"image {pin['image_id'][:12]}" if pin.get("image_id") else \
-            f"runtime fingerprint {pin['legacy_fingerprint'][:12]}"
-        return (f"{who}: no other installed tool has its Android {image} ({hint}). Its data is kept but cannot "
+        return (f"{who}: no other installed tool has its Android image {pin['image_id'][:12]} ({hint}). Its data is kept but cannot "
                 f"run until a tool with that image is installed again. Profile: {entry['path']}")
     if entry["status"] == "base":
         state = "already stored" if entry["stored"] else (
@@ -1089,13 +1077,14 @@ def hold_lock(profile, pid, own_container=None, check_containers=True, out=sys.s
 # ---------------------------------------------------------------- launch check
 
 def launch_check(profile, compat_tool=None, package=None, library_root=None, library_id=None, existing=True,
-                 log=lambda message: print(message, file=sys.stderr), rootfs=None, sysbake=None, xattrs=None, adopt=True):
+                 log=lambda message: print(message, file=sys.stderr), rootfs=None, sysbake=None, xattrs=None):
     """Decide whether the launcher may mount PROFILE with this tool.
 
     Returns {"status": "ok"|"new"|"refused", "reason", "message", "base"}.
     "base" is the sysbake folder to mount (the tool's own, or a stored base
-    when the profile is pinned to another one). Never changes Android data;
-    it may write profile.json (adoption of a legacy profile)."""
+    when the profile is pinned to another one). Never changes anything. A
+    profile with Android data but no profile.json is refused as unsupported
+    (reason "unsupported": made before the v0.5.0 baseline)."""
     paths = tool_paths(compat_tool, rootfs, sysbake, xattrs)
     try:
         ident = identity(paths["compat_tool"], log=log, rootfs=paths["rootfs"], sysbake=paths["sysbake"],
@@ -1116,19 +1105,9 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
     except OSError:
         stored = ""
     if data is None:
-        if stored and stored == ident["legacy_fingerprint"]:
-            data = new_profile(ident, tool, package, library_id, event="adopted")
-            try:
-                if adopt:
-                    data = write_profile(profile, data, "adopted", tool=tool.get("tool_id"),
-                                         note="existing profile recognised by its runtime fingerprint")
-            except OSError as exc:
-                return dict(status="refused", reason="metadata", message=f"Cannot record profile.json: {exc}")
-            if adopt:
-                log(f"Profile adopted: id {data['profile_id']}; image {ident['image_id'][:12]}; base {ident['base_id'][:12]}")
-            return dict(status="ok", base=own_base, profile_id=data["profile_id"])
-        return dict(status="refused", reason="fingerprint", stored=stored,
-                    message="The profile's runtime fingerprint does not match this tool")
+        if unpinned_data(profile):
+            return dict(status="refused", reason="unsupported", stored=stored, message=UNSUPPORTED)
+        return dict(status="new", base=own_base, image_id=ident["image_id"], base_id=ident["base_id"])
     pin = data["runtime"]
     operation = data.get("operation") if isinstance(data.get("operation"), dict) else {}
     # leptron migrate's validation boot is the one launch a migrating profile allows.

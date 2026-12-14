@@ -224,10 +224,13 @@ def prepare(argv, compat_tool, environ):
                 result = dict(status='new')
             else:
                 result = runtime.launch_check(profile, compat_tool, package, str(root), lib.marker_id(root),
-                                              existing=has_data(profile), adopt=False)
+                                              existing=has_data(profile))
             if result['status'] not in ('ok', 'new'):
                 message = result['message']
-                if result.get('reason') in ('image', 'fingerprint'):
+                if result.get('reason') == 'unsupported':
+                    message += (f"\nTo start this game afresh, delete its Android data explicitly: "
+                                f"leptron profiles reset {shlex.quote(package)}")
+                if result.get('reason') == 'image':
                     import lepton_migrate as migrate
                     key = runtime.tool_metadata(compat_tool)['tool_id']
                     try:

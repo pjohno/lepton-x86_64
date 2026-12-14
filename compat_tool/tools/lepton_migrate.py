@@ -6,8 +6,8 @@ versioned launcher offers the assessed migration, or refuses incompatibility.
 `leptron migrate PACKAGE --runtime TOOL` does it on request:
 
   1. Checks (nothing changes): the library's profile of PACKAGE has data and
-     is not running; its runtime pin is known (a legacy profile is adopted
-     through the installed tool with its fingerprint); its base is in the
+     is not running; its runtime pin is known (a profile without
+     profile.json, made before v0.5.0, is unsupported); its base is in the
      base store or can be stored from an installed tool; the destination is
      eligible (RULES); there is room for a backup copy.
   2. Under the profile's lock: the base is stored, the whole profile is
@@ -307,15 +307,8 @@ def plan(root, package, runtime_key):
         raise Refused(f"The Android Library has no profile with data for {package} ({profile}). A profile "
                       f"in Steam must be imported first: leptron profiles import {package}. Nothing was changed.")
     data = runtime.read_profile(profile)
-    adopt = None
     if data is None:
-        legacy = (runtime.profile_pin(profile) or {}).get("legacy_fingerprint")
-        tools = runtime.tools_for(legacy=legacy) if legacy else []
-        if not tools:
-            raise Refused(f"{profile} has no runtime pin and no installed tool has its fingerprint; it cannot be "
-                          "migrated until that tool is installed again. Nothing was changed.")
-        adopt = tools[0]
-        source_pin = runtime.runtime_pin(adopt["identity"])
+        raise Refused(f"{profile}: {runtime.UNSUPPORTED}")
     else:
         if data["state"] != "ready":
             raise Refused(f"{profile} is '{data['state']}' (an interrupted operation). Run leptron profiles recover "
@@ -364,7 +357,7 @@ def plan(root, package, runtime_key):
                 source=source_pin, destination=new_pin, destination_tool=str(destination_root),
                 destination_name=runtime.tool_metadata(destination_root / "compat_tool")["display_name"],
                 base_stored=base is not None, base_source=base_source,
-                adopt=adopt["path"] if adopt else None, profile_id=(data or {}).get("profile_id"),
+                profile_id=data["profile_id"],
                 classification=assessment["classification"], warnings=assessment["unverified"],
                 basis=assessment["basis"])
 
@@ -423,13 +416,7 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         if runtime.containers_using(profile):
             raise Refused("The game started meanwhile; nothing was changed.")
         data = runtime.read_profile(profile)
-        if data is None:
-            data = runtime.new_profile(dict(image_id=result["source"]["image_id"], base_id=result["source"]["base_id"],
-                                            legacy_fingerprint=result["source"]["legacy_fingerprint"],
-                                            manifest={}), runtime.tool_metadata(Path(result["adopt"]) / "compat_tool"),
-                                       result["package"], lib.marker_id(root), event="adopted")
-            data["runtime"] = dict(result["source"])
-        elif data["state"] != "ready" or data["runtime"]["image_id"] != result["source"]["image_id"]:
+        if data is None or data["state"] != "ready" or data["runtime"]["image_id"] != result["source"]["image_id"]:
             raise Refused("The profile changed since the plan was made; nothing was changed.")
         if not result["base_stored"]:
             log(f"Storing the profile's Android base {result['source']['base_id'][:12]}")

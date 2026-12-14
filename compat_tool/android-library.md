@@ -472,9 +472,10 @@ package and library, the image and base IDs, the legacy fingerprint, the
 Android build fingerprint, SDK, security patch, build type and tags, GApps,
 translator, the platform signing certificate (SHA-256 of
 `framework-res.apk`'s certificate) and the declared KeyMint HALs, a state (`ready`, or an operation in progress), and a short
-history. A profile without one (made by v0.4.x) is adopted on its first
-launch with a matching runtime. A launch is refused, and nothing is mounted
-or changed, when `profile.json` is damaged or from a newer Lepton, when the
+history. Android data without one was made before v0.5.0: it is
+unsupported, and a launch refuses it with an explanation and the explicit
+reset (nothing is converted or deleted). A launch is also refused, and
+nothing is mounted or changed, when `profile.json` is damaged or from a newer Lepton, when the
 profile is in the middle of an operation, or when the image differs. When
 only the base differs, the launch uses the profile's own base, kept in the
 base store (`ROOT/.lepton/bases/<base ID>` for library profiles, otherwise
@@ -540,10 +541,10 @@ launcher infrastructure; they are not additional Steam compatibility tools.
   versioned tool. `tools runtimes` lists profiles whose runtime is missing;
   reinstalling a compatible bundle preserves their data.
 
-### Importing a v0.4.x profile into the library
+### Importing a profile into the library
 
-Before v0.5.0, a library game launched from Steam kept its Android data in
-Steam's `compatdata/<AppID>`, and `leptron run` in
+A game's Android data can live outside the library: in Steam's
+`compatdata/<AppID>`, or for `leptron run` in
 `~/.local/share/lepton-compat-data/PACKAGE`. To give a game the library's
 single profile, import one of those:
 
@@ -565,8 +566,9 @@ leptron profiles import PACKAGE --from steam --replace-existing   # the library'
   absolute host path, which breaks once the profile is elsewhere.
 - MediaProvider's `internal.db` (an index of the system image's own media,
   which can hold the old host path) is left out; Android rebuilds it.
-- The copy is pinned to the runtime the profile already used. A profile with
-  only the legacy fingerprint needs a tool with that fingerprint installed.
+- The copy is pinned to the runtime the profile already used (its
+  `profile.json`). Android data without `profile.json` was made before v0.5.0
+  and is not imported.
 - There must be room for one copy plus 10 %.
 - Nothing is merged and nothing is chosen silently: several candidate
   profiles, or a library profile that already holds data, stop the import
@@ -595,8 +597,8 @@ Only the library's profile (`ROOT/compatdata/PACKAGE`) is migrated; import a
 Steam profile first. A migration:
 
 1. checks, changing nothing: the profile has data, is not running and is not
-   in the middle of another operation; its runtime is known (an older profile
-   is adopted through the installed tool with its fingerprint); its base is in
+   in the middle of another operation; its runtime is known (a profile
+   without `profile.json`, made before v0.5.0, is refused); its base is in
    the base store or in an installed tool; there is room for a full backup
    copy plus 10 %; the destination tool's launcher honours runtime pins
    (v0.5.0 or later); and the move between the two images is not known to be

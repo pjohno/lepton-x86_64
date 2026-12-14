@@ -568,9 +568,8 @@ def runtimes_text(report):
                 continue
             pin = item["pin"]
             hint = (pin.get("tool_hint") or {})
-            needs = (f"image {pin['image_id'][:12]}" + (f" (Android {pin['android_fingerprint']})"
-                                                        if pin.get("android_fingerprint") else "")
-                     if pin.get("image_id") else f"runtime fingerprint {pin['legacy_fingerprint'][:12]}")
+            needs = f"image {pin['image_id'][:12]}" + (f" (Android {pin['android_fingerprint']})"
+                                                       if pin.get("android_fingerprint") else "")
             made = f", made by {hint.get('display_name') or hint.get('tool_id')}" if hint else ""
             lines.append(f"  {who}: needs {needs}{made}\n    {item['path']}")
         lines.append("Install that tool again (the same bundle) and they run as before.")
@@ -732,15 +731,7 @@ def migrate_command(args):
             pin = lepton_runtime.profile_pin(profile)
         except lepton_runtime.RuntimeError_ as exc:
             raise ValueError(str(exc)) from None
-        if pin and "image_id" not in pin and pin.get("legacy_fingerprint"):
-            # A v0.4.x profile: migrate adopts it through the tool with its fingerprint.
-            tools = lepton_runtime.tools_for(legacy=pin["legacy_fingerprint"])
-            if not tools:
-                raise ValueError(f"{profile} is a v0.4.x profile and no installed tool has its fingerprint "
-                                 f"({pin['legacy_fingerprint'][:12]}); install that tool again to migrate it")
-            pin = lepton_runtime.runtime_pin(tools[0]["identity"])
-            print(f"{args.package} has a v0.4.x profile, made with {tools[0]['tool_id']}; migrate records its pin.")
-        if not pin or "image_id" not in pin:
+        if not pin:
             raise ValueError(f"{profile} has no runtime pin yet; launch it once (or import it) first")
         print(f"{args.package} uses image {pin['image_id'][:12]} (Android {pin.get('android_fingerprint')}).")
         for tool, ident, assessment in migrate.candidates(pin):

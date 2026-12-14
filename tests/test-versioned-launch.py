@@ -102,15 +102,18 @@ class ProfileRuntimeTests(DispatchCase):
         self.assertIn("data is kept", result["message"])
         self.assertEqual((profile / "baked/profile.json").read_bytes(), before)
 
-    def test_legacy_profile_is_matched_by_its_fingerprint(self):
+    def test_profile_without_profile_json_is_unsupported(self):
         a = self.tool("tool_a")
-        self.tool("tool_b", image="image-2")
         profile = self.work / "legacy"
-        (profile / "baked/data_overlay").mkdir(parents=True)
+        (profile / "baked").mkdir(parents=True)
         (profile / "baked/lepton-runtime-fingerprint").write_text(
             runtime.identity(a / "compat_tool")["legacy_fingerprint"] + "\n")
+        # Only the fingerprint, no Android data yet: a new profile.
+        self.assertEqual(runtime.profile_runtime(profile)["status"], "new")
+        (profile / "baked/data_overlay").mkdir()
         result = runtime.profile_runtime(profile)
-        self.assertEqual((result["status"], result["tool"]), ("found", str(a)))
+        self.assertEqual((result["status"], result["tool"]), ("unsupported", None))
+        self.assertIn("before v0.5.0", result["message"])
         self.assertFalse((profile / "baked/profile.json").exists(), "resolving must not adopt")
 
     def test_damaged_metadata_is_refused(self):

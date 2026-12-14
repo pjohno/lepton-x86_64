@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"; [[ -z "${LEPTON_PREFIX:-}" ]] || rm -rf -- "$LEPTON_PRE
 for fn in profile_has_no_mounts should_keep_app_data remove_baked_workdirs lepton_runtime_fingerprint existing_app_profile check_kept_app_data \
           lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base \
           remove_prefix remove_prefix_dir remove_owned_prefix clear_baked_app_data prepare_baked_data_for_removal data_mount_path data_workdir app_workdir app_datadir cleanup_container install_app \
-          lepton_tool_for_fingerprint lepton_tool_for_profile lepton_profile_refused lepton_reset_notice; do
+          lepton_tool_for_profile lepton_profile_refused lepton_reset_notice; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
 for fn in get_baked_app_data_dir app_install_complete_path app_apk_set_matches is_app_baked app_install_needed; do
@@ -188,10 +188,10 @@ rm -f "$work/dialog"; refuses; [[ ! -e "$work/dialog" ]]   # no bridge: log only
 msg refuses
 grep -q 'com.example.game can.t start with this Lepton tool. Nothing has been deleted.' "$work/dialog"
 grep -qx 'Lepton x86_64 (community) - v0.1.0-alpha' "$work/dialog"
-grep -q "select that tool in the game's Properties > Compatibility" "$work/dialog"
+grep -q "select that versioned tool in the game's Properties > Compatibility" "$work/dialog"
 grep -qx 'LEPTON_RESET_APP_DATA=true %command%' "$work/dialog"
 grep -q 'permanently deletes' "$work/dialog"
-grep -q 'Profile was created by installed tool: Lepton x86_64 (community) - v0.1.0-alpha' "$work/messages"
+grep -q "Profile's Android image is in installed tool: Lepton x86_64 (community) - v0.1.0-alpha" "$work/messages"
 [[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" && -d "$old_tool/compat_tool/sysbake" ]]
 # The creating tool is not installed: reinstall it, or reset (with the warning).
 rm -rf "$old_tool"
@@ -227,11 +227,14 @@ grep -q 'its APK no longer matches the copy installed' "$work/dialog"
 grep -q 'put back the original APK' "$work/dialog" && grep -q 'permanently deletes' "$work/dialog"
 sed -i '$d' "$work/game.apk"
 msg check_kept_app_data; [[ ! -s "$work/dialog" ]]   # valid profile: no message
-# Profiles made before profile.json are adopted by their runtime fingerprint
-# (same id rules); damaged metadata or an unfinished operation never mounts.
+# Android data made before profile.json (before v0.5.0) is unsupported: it is
+# refused with an explanation and the explicit reset, never adopted; damaged
+# metadata or an unfinished operation never mounts either.
 mv "$baked/profile.json" "$work/profile.json"
-check_kept_app_data; grep -q '^Profile adopted: id ' "$work/messages"
-[[ "$(profile_field 'd["history"][-1]["event"]')" == adopted ]]
+msg refuses
+grep -q 'made by a Lepton build from' "$work/dialog" && grep -q 'Nothing has been' "$work/dialog"
+grep -qx 'LEPTON_RESET_APP_DATA=true %command%' "$work/dialog"
+[[ ! -e "$baked/profile.json" && "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
 mv "$work/profile.json" "$baked/profile.json"
 echo '{"schema": 1' > "$work/damaged.json"; cp "$baked/profile.json" "$work/profile.json"
 cp "$work/damaged.json" "$baked/profile.json"
@@ -324,6 +327,21 @@ LEPTON_MESSAGE_FILE="$work/dialog" LEPTON_RESET_APP_DATA=true check_kept_app_dat
 [[ "$(head -n 1 "$work/dialog")" == '#lepton-notice' ]] && grep -q 'Remove LEPTON_RESET_APP_DATA=true' "$work/dialog"
 # A reset keeps the profile's identity and pins it again to the tool in use.
 [[ "$(profile_field 'd["profile_id"]')" == "$profile_id" && "$(profile_field 'd["history"][-1]["event"]')" == reset ]]
+# profile.json cannot be written for a new profile: Android is not started
+# (data it created could never be launched again) and the folder, holding
+# only the fingerprint, still counts as new on the next launch.
+cat > "$work/record-fails" <<EOF_HELPER
+#!/usr/bin/env python3
+import os, sys
+if sys.argv[1:2] == ["record-new"]:
+    print("ERROR: disk full", file=sys.stderr)
+    sys.exit(1)
+os.execv(sys.executable, [sys.executable, "-E", "$repo/compat_tool/tools/lepton_runtime.py", *sys.argv[1:]])
+EOF_HELPER
+STEAM_COMPAT_DATA_PATH="$work/compatdata/789" LEPTON_RUNTIME_HELPER="$work/record-fails" msg assert_status 1 check_kept_app_data
+grep -q 'could not record which Android runtime' "$work/dialog" && grep -q 'disk full' "$work/dialog"
+[[ ! -e "$work/compatdata/789/baked/profile.json" ]]
+! STEAM_COMPAT_DATA_PATH="$work/compatdata/789" existing_app_profile
 # Source invariant: a single deletion caller, solely under explicit reset.
 [[ "$(rg -c 'clear_baked_app_data "' "$repo/compat_tool/liblepton/liblepton.sh")" == 1 ]]
 ! rg -q 'clear_baked_app_data|rm -rf /data/data' "$repo/compat_tool/lepton" "$repo/compat_tool/liblepton/mounting.sh"

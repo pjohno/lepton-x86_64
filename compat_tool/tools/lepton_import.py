@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT
 """leptron profiles import: bring a game's existing profile into the Android Library.
 
-Before v0.5.0 a library game launched from Steam kept its Android data in
-Steam's compatdata/<AppID>, and leptron run in ~/.local/share/lepton-compat-data.
-v0.5.0 keeps one profile per game in the library (ROOT/compatdata/PACKAGE),
-shared by Steam's versioned launcher, the menu and leptron run.
+A game's profile can live outside the library (Steam's compatdata/<AppID>,
+or ~/.local/share/lepton-compat-data for leptron run). The library keeps one
+profile per game (ROOT/compatdata/PACKAGE), shared by Steam's versioned
+launcher, the menu and leptron run. Only profiles with a runtime pin
+(profile.json) are imported; those made before v0.5.0 are unsupported.
 
 An import copies a profile there and leaves the original exactly as it was,
 so it can always be used again or removed later (leptron profiles remove).
@@ -182,20 +183,14 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
     if data and data["state"] != "ready":
         raise ValueError(f"{path} is in the middle of an operation ({data['state']}). Run leptron profiles "
                          "recover first. Nothing was changed.")
-    if pin and "image_id" in pin:
+    if pin:
         runtime_pin = {key: pin.get(key) for key in data["runtime"]}
         tools = runtime.tools_for(image_id=pin["image_id"])
         if not tools:
             result["notes"].append(f"No installed tool has its Android image {pin['image_id'][:12]}; it will run "
                                    "once that tool is installed again.")
     else:
-        legacy = (pin or {}).get("legacy_fingerprint")
-        tools = runtime.tools_for(legacy=legacy) if legacy else []
-        if not tools:
-            raise ValueError(f"{path} was made by a Lepton tool that is no longer installed (runtime fingerprint "
-                             f"{(legacy or 'unknown')[:12]}). Install that tool again, then import. Nothing was "
-                             "changed.")
-        runtime_pin = runtime.runtime_pin(tools[0]["identity"])
+        raise ValueError(f"{path} has no Android data to import. Nothing was changed.")
     tool = tools[0] if tools else None
     busy = runtime.containers_using(path)
     if busy:

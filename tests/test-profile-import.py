@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""leptron profiles import (Phase 4): v0.4.x Steam and standalone profiles of
+"""leptron profiles import (Phase 4): pinned Steam and standalone profiles of
 an Android Library game are copied into the library, the original kept
 unchanged, finding E's media/0 link rewritten, MediaProvider's internal.db
 left out, and no profile ever chosen silently. Disposable home, fake Steam,
@@ -49,8 +49,10 @@ class ImportCase(management.ProfileCase):
         self.target = self.root / lib.PROFILES / PACKAGE
 
     def legacy_profile(self, path):
-        """A v0.4.x profile: legacy fingerprint only, media/0 linked to its own host path, a media index."""
+        """A profile outside the library, pinned as a launch leaves it (profile.json), with media/0 linked
+        to its own host path (finding E) and a media index."""
         self.profile(path, managed=True, fingerprint=self.ident["legacy_fingerprint"])
+        runtime.record_new(path, self.tool / "compat_tool", PACKAGE)
         (path / "baked/data_overlay/data/locked").chmod(0o700)  # the stand-in namespace is not root
         (path / "baked/data_overlay/media").mkdir()
         os.symlink(str(path / "external"), path / "baked/data_overlay/media/0")
@@ -147,11 +149,13 @@ class ImportTests(ImportCase):
 
     def test_refusals_change_nothing(self):
         before = management.tree(self.steam_profile)
-        # A runtime that is no longer installed: the image cannot be recorded.
-        (self.steam_profile / "baked/lepton-runtime-fingerprint").write_text("cd" * 32 + "\n")
-        with self.assertRaisesRegex(ValueError, "no longer installed"):
+        # Android data without profile.json (made before v0.5.0): unsupported, never adopted.
+        pin_file = self.steam_profile / "baked/profile.json"
+        pinned = pin_file.read_bytes()
+        pin_file.unlink()
+        with self.assertRaisesRegex(ValueError, "before v0.5.0"):
             self.plan(source="steam")
-        (self.steam_profile / "baked/lepton-runtime-fingerprint").write_text(self.ident["legacy_fingerprint"] + "\n")
+        pin_file.write_bytes(pinned)
         # A receipt for another game.
         receipt = self.steam_profile / "baked" / management.profiles.RECEIPT
         original = receipt.read_text()

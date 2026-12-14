@@ -286,25 +286,6 @@ function lepton_lock_profile()
     return 1
 }
 
-# Prints the display name of an installed Lepton tool whose Android runtime
-# has fingerprint $1 (the tool that created a refused profile), if any.
-function lepton_tool_for_fingerprint()
-{
-    local WANT="$1" ROOT SUM
-    [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || return 1
-    for ROOT in "${XDG_DATA_HOME:-$HOME/.local/share}"/*/; do
-        [[ -f "${ROOT}BUNDLE.json" && -d "${ROOT}compat_tool/sysbake" ]] || continue
-        SUM="$(LEPTON_TEST_ROOTFS="${ROOT}compat_tool/images/rootfs" \
-               BAKED_SYSTEM_DATA_DIR="${ROOT}compat_tool/sysbake" \
-               lepton_runtime_fingerprint 2>/dev/null)" || continue
-        [[ "$SUM" == "$WANT" ]] || continue
-        python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["display_name"])' \
-            "${ROOT}BUNDLE.json" 2>/dev/null || basename -- "$ROOT"
-        return 0
-    done
-    return 1
-}
-
 # The installed tool with the Android image PROFILE ($1) is pinned to (after
 # leptron migrate its stored fingerprint names no single tool), if any.
 function lepton_tool_for_profile()
@@ -343,18 +324,14 @@ saves and the Google sign-in. Your files in its shared storage (Documents,
 Download...) are kept."
     fi
     case "$REASON" in
+        unsupported)
+            MESSAGE="$GAME can't start: its Android data was made by a Lepton build from
+before v0.5.0, which this version cannot use or convert. Nothing has been
+deleted.
+
+$RESET" ;;
         fingerprint)
-            if TOOL="$(lepton_tool_for_fingerprint "$STORED")"; then
-                println "Profile was created by installed tool: $TOOL"
-                MESSAGE="$GAME can't start with this Lepton tool. Nothing has been deleted.
-
-Its Android data was created by another Lepton tool:
-$TOOL
-
-To keep your data, select that tool in the game's Properties > Compatibility.
-
-$RESET"
-            elif TOOL="$(lepton_tool_for_profile "$PROFILE")"; then
+            if TOOL="$(lepton_tool_for_profile "$PROFILE")"; then
                 println "Profile's Android image is in installed tool: $TOOL"
                 MESSAGE="$GAME can't start with this Lepton tool. Nothing has been deleted.
 
@@ -420,9 +397,13 @@ function check_kept_app_data()
         lepton_runtime_check "$DIR" existing
         case "${LEPTON_RUNTIME_STATUS}:${LEPTON_RUNTIME_REASON}" in
             ok:*) ;;
-            # Not this tool's runtime: the existing refusal below names the
-            # installed tool that has it, from the stored fingerprint.
-            refused:fingerprint|refused:image) CURRENT="" ;;
+            # Not this tool's image: the refusal below names the installed
+            # tool that has it (lepton_tool_for_profile).
+            refused:image) CURRENT="" ;;
+            refused:unsupported)
+                println "ERROR: ${LEPTON_RUNTIME_MESSAGE}; profile preserved but not mounted: $DIR" >&2
+                lepton_profile_refused unsupported
+                return 1 ;;
             *)
                 println "ERROR: ${LEPTON_RUNTIME_MESSAGE:-the runtime identity check failed}; profile preserved but not mounted: $DIR" >&2
                 lepton_profile_refused runtime "${LEPTON_RUNTIME_MESSAGE:-Lepton could not check which Android runtime the data of this game needs.}"
@@ -459,9 +440,12 @@ function check_kept_app_data()
                 --sysbake "$BAKED_SYSTEM_DATA_DIR" --package "$(get_app_id)" 2>&1)"; then
             println "Profile pinned to this runtime: $(tail -n 1 <<< "$RECORD")"
         else
-            # The fingerprint above still identifies the profile; the next
-            # launch adopts it and records its pin then.
-            println "WARNING: profile.json not written ($(tail -n 1 <<< "$RECORD")); the runtime fingerprint identifies the profile"
+            # Without profile.json the data could never be launched again:
+            # stop before Android creates any. The folder (fingerprint only)
+            # still counts as new on the next launch.
+            println "ERROR: profile.json not written ($(tail -n 1 <<< "$RECORD")); not starting Android: $DIR" >&2
+            lepton_profile_refused runtime "Lepton could not record which Android runtime this game's data uses: $(tail -n 1 <<< "$RECORD")"
+            return 1
         fi
         lepton_managed_profile "$DIR" new || return 1
     fi

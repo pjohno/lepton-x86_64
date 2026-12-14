@@ -78,8 +78,10 @@ def set_app(root, package, config, tool_id, dry_run=False):
             raise ValueError('The Android data folder is a symbolic link. Nothing was changed.')
         if (profile / 'baked').exists():
             result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
-                                          str(root), lib.marker_id(root), adopt=False)
+                                          str(root), lib.marker_id(root))
             if result['status'] not in ('ok', 'new'):
+                if result.get('reason') == 'unsupported':
+                    raise ValueError(result['message'])
                 raise ValueError(result['message'] + f' Review migration with: leptron migrate {package} --runtime {tool_id}')
     value = dict(tool_id=tool_id, runtime_fingerprint=profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')) if entry else None
     if not dry_run:
@@ -120,10 +122,12 @@ def select(root, package, config, tool_id=None, tool=None, remember=False, profi
     entry, source = _select(root, package, config, tool_id, tool)
     if profile is not None and (Path(profile) / 'baked').exists():
         import lepton_runtime as runtime
-        # Selection is read-only; the actual launcher adopts a matching legacy profile.
+        # Selection is read-only.
         result = runtime.launch_check(profile, Path(entry['dir']) / 'compat_tool', package,
-                                      str(root), lib.marker_id(root), adopt=False)
+                                      str(root), lib.marker_id(root))
         if result['status'] not in ('ok', 'new'):
+            if result.get('reason') == 'unsupported':
+                raise ValueError(result['message'])
             raise ValueError(result['message'] + f' Review migration with: leptron migrate {package} --runtime {entry["id"]}')
     if remember and source == 'automatic':
         set_app(root, package, config, entry['id'])

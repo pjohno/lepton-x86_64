@@ -228,7 +228,7 @@ class SigningAndKeystoreTests(RuntimeCase):
 
 
 class ProfileTests(RuntimeCase):
-    def test_new_adopted_and_matching_profiles(self):
+    def test_new_matching_and_unsupported_profiles(self):
         tool = make_tool(self.work)
         profile = self.profile(data=False)
         result = runtime.launch_check(profile, tool, existing=False, log=self.log)
@@ -239,13 +239,15 @@ class ProfileTests(RuntimeCase):
         result = runtime.launch_check(profile, tool, package="com.example.game", log=self.log)
         self.assertEqual((result["status"], result["base"]), ("ok", str(tool / "sysbake")))
         self.assertEqual(result["profile_id"], created["profile_id"])
-        # A profile from an older Lepton (fingerprint only) is adopted, once.
+        # Android data without profile.json was made before the v0.5.0
+        # baseline: refused as unsupported, never adopted, nothing written.
         os.unlink(profile / "baked/profile.json")
         result = runtime.launch_check(profile, tool, log=self.log)
-        self.assertEqual(result["status"], "ok")
-        adopted = runtime.read_profile(profile)
-        self.assertEqual(adopted["history"][-1]["event"], "adopted")
-        self.assertEqual(runtime.launch_check(profile, tool)["profile_id"], adopted["profile_id"])
+        self.assertEqual((result["status"], result["reason"]), ("refused", "unsupported"))
+        self.assertIn("before v0.5.0", result["message"])
+        self.assertFalse((profile / "baked/profile.json").exists())
+        with self.assertRaisesRegex(runtime.RuntimeError_, "before v0.5.0"):
+            runtime.profile_pin(profile)
 
     def test_refusals_change_nothing(self):
         tool = make_tool(self.work)
@@ -274,8 +276,8 @@ class ProfileTests(RuntimeCase):
         self.assertEqual(runtime.launch_check(profile, tool)["reason"], "metadata")
         os.unlink(profile / "baked/profile.json")
         (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(other)["legacy_fingerprint"])
-        self.assertEqual(runtime.launch_check(profile, tool)["reason"], "fingerprint")
-        self.assertFalse((profile / "baked/profile.json").exists(), "a mismatch is never adopted")
+        self.assertEqual(runtime.launch_check(profile, tool)["reason"], "unsupported")
+        self.assertFalse((profile / "baked/profile.json").exists(), "an unpinned profile is never adopted")
 
     def test_profile_pinned_to_a_stored_base_mounts_that_base(self):
         old = make_tool(self.work, name="old")
