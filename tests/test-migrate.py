@@ -462,5 +462,56 @@ class LockAcrossReplacementTests(MigrateCase):
         self.assertEqual(management.tree(self.target), self.before)
 
 
+class ValidationBootTests(unittest.TestCase):
+    """The validation boot runs the destination tool's own launch, so a
+    migration works with a tool that has no Leptron files (runtime-only)."""
+
+    def setUp(self):
+        import tempfile
+        self.temp = Path(tempfile.mkdtemp(prefix="lepton-boot-"))
+        self.addCleanup(subprocess.call, ["rm", "-rf", str(self.temp)])
+        self.tool = self.temp / "tool"
+        (self.tool / "compat_tool/tools").mkdir(parents=True)
+        self.record = self.temp / "record.txt"
+        self.result = dict(destination_tool=str(self.tool), profile=str(self.temp / "Library/compatdata" / PACKAGE),
+                           package=PACKAGE, apk=str(self.temp / "Library" / PACKAGE / f"{PACKAGE}.apk"))
+
+    def recorder(self, path):
+        # A shell script: lepton-play is run with bash, lepton-runtime directly.
+        path.write_text("#!/bin/bash\n"
+                        f"{{ printf '%s\\n' \"$@\"; echo ==; env | grep ^LEPTON_ | sort; }} > {self.record}\n")
+        path.chmod(0o755)
+
+    def seen(self):
+        argv, _, env = self.record.read_text().partition("==\n")
+        return argv.splitlines(), dict(line.split("=", 1) for line in env.splitlines())
+
+    def test_boot_uses_the_destination_tools_interface(self):
+        self.recorder(self.tool / "lepton-runtime")
+        with mock.patch.dict(os.environ, {"LEPTON_LIBRARY_APPLY_ONLY": "false"}):
+            ok, _ = migrate.boot(self.result, "token-1", lambda _: None)
+        self.assertTrue(ok)
+        argv, env = self.seen()
+        self.assertEqual(argv, ["launch", "--apply-only", "--profile", self.result["profile"],
+                                            "--package", PACKAGE, "--", self.result["apk"]])
+        self.assertEqual(env.get(migrate.TOKEN_VARIABLE), "token-1")
+
+    def test_a_runtime_only_tool_needs_no_lepton_play(self):
+        self.recorder(self.tool / "lepton-runtime")
+        self.assertFalse((self.tool / "compat_tool/tools/lepton-play").exists())
+        ok, detail = migrate.boot(self.result, "token-2", lambda _: None)
+        self.assertTrue(ok, detail)
+
+    def test_a_tool_without_the_interface_still_boots_with_lepton_play(self):
+        # Tools from before interface 1.0 have only lepton-play.
+        self.recorder(self.tool / "compat_tool/tools/lepton-play")
+        ok, _ = migrate.boot(self.result, "token-3", lambda _: None)
+        self.assertTrue(ok)
+        argv, env = self.seen()
+        self.assertIn("--data-root", argv)
+        self.assertEqual(env.get("LEPTON_LIBRARY_APPLY_ONLY"), "true")
+        self.assertEqual(env.get(migrate.TOKEN_VARIABLE), "token-3")
+
+
 if __name__ == "__main__":
     unittest.main()

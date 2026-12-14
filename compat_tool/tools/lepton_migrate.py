@@ -392,11 +392,18 @@ def summary(result):
 # ---------------------------------------------------------------- carry out
 
 def boot(result, token, log):
-    """The validation boot: the destination tool's lepton-play in leptron apply's mode."""
+    """The validation boot: the destination tool's own launch in apply-only
+    mode (installs the app, then stops). It needs none of Leptron's files."""
     tool = Path(result["destination_tool"])
-    environment = dict(os.environ, LEPTON_LIBRARY_APPLY_ONLY="true", **{TOKEN_VARIABLE: token})
-    command = ["bash", str(tool / "compat_tool/tools/lepton-play"), "--tool", str(tool),
-               "--data-root", str(Path(result["profile"]).parent), result["apk"]]
+    environment = dict(os.environ, **{TOKEN_VARIABLE: token})
+    if (tool / "lepton-runtime").is_file():
+        command = [str(tool / "lepton-runtime"), "launch", "--apply-only", "--profile", result["profile"],
+                   "--package", result["package"], "--", result["apk"]]
+    else:
+        # A tool from before interface 1.0 has only lepton-play.
+        environment["LEPTON_LIBRARY_APPLY_ONLY"] = "true"
+        command = ["bash", str(tool / "compat_tool/tools/lepton-play"), "--tool", str(tool),
+                   "--data-root", str(Path(result["profile"]).parent), result["apk"]]
     log("Starting Android on the new image (this takes a few minutes)…")
     status = subprocess.call(command, env=environment)
     return status == 0, f"exit status {status}"
