@@ -30,6 +30,7 @@ management = load("profile_management_tests", REPO / "tests/test-profile-managem
 runtime_tests = load("runtime_identity_tests", REPO / "tests/test-runtime-identity.py")
 import android_library as lib  # noqa: E402
 import lepton_launch as dispatch  # noqa: E402
+import android_profiles  # noqa: E402
 import lepton_import  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
@@ -66,7 +67,7 @@ class ImportCase(management.ProfileCase):
         return path
 
     def plan(self, **options):
-        return lepton_import.plan(self.root, PACKAGE, discovered=lepton_import.profiles.runtime_profiles(), **options)
+        return lepton_import.plan(self.root, PACKAGE, discovered=android_profiles.runtime_profiles(), **options)
 
     def config(self):
         return json.loads((self.root / PACKAGE / "config.json").read_text())
@@ -105,6 +106,26 @@ class ImportTests(ImportCase):
         profile, standalone, note = dispatch.choose_profile(self.steam_profile, PACKAGE, self.root)
         self.assertEqual((profile, standalone), (self.target, True))
         self.assertIn("imported into it", note)
+
+    def test_lepton_runtime_profile_copy_needs_no_discovery_and_confirms(self):
+        # Phase 2b: the runtime's own copy (lepton-runtime profile copy) takes
+        # the folder; it needs no Leptron discovery or settings.
+        import contextlib
+        import io
+        import lepton_interface
+        args = ["--json", "profile", "copy", "--from", str(self.steam_profile), "--library", str(self.root),
+                "--package", PACKAGE]
+        with mock.patch.object(android_profiles, "runtime_profiles", side_effect=AssertionError("discovery")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(lepton_interface.main(args), 5)
+            self.assertEqual(json.loads(out.getvalue())["plan"]["source"], str(self.steam_profile))
+            self.assertFalse(self.target.exists(), "copied without confirmation")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(lepton_interface.main(args + ["--yes"]), 0, out.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["profile"], str(self.target))
+        self.assertEqual(runtime.read_profile(self.target)["history"][-1]["event"], "imported")
 
     def test_several_candidates_are_never_chosen_between(self):
         self.legacy_profile(management.profiles.standalone_root() / PACKAGE)

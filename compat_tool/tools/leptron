@@ -859,11 +859,13 @@ def lepton_profiles_size(path):
 
 def import_command(args):
     """leptron profiles import: see lepton_import.py."""
+    import android_profiles as profiles
     import lepton_import
     root = lib.library()
     if root is None:
         raise ValueError("No Android Library is configured")
-    result = lepton_import.plan(root, args.package, args.source, args.replace_existing, args.keep)
+    result = lepton_import.plan(root, args.package, args.source, args.replace_existing, args.keep,
+                                discovered=profiles.runtime_profiles())
     if args.json:
         print(json.dumps(result, indent=4, default=str))
     else:

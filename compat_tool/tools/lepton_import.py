@@ -34,9 +34,8 @@ import subprocess
 import sys
 import uuid
 
-import android_library as lib
 import lepton_library_core as core
-import android_profiles as profiles
+import lepton_reset
 import lepton_runtime as runtime
 import lepton_host as host
 
@@ -115,7 +114,10 @@ def resolve_source(package, source, discovered, root):
     if source not in (None, "steam", "standalone"):
         if os.sep in source or source.startswith("."):
             return Path(os.path.abspath(os.path.expanduser(source)))
-        return Path(profiles.find(discovered, source)["path"])
+        matches = [item for item in discovered or () if source in (item.get("id"), item["path"])]
+        if not matches:
+            raise ValueError(f"No Lepton profile {source}. Name its folder, or see leptron profiles list.")
+        return Path(matches[0]["path"])
     found = source_candidates(package, source, discovered, root)
     if not found:
         where = {"steam": "Steam", "standalone": "the old leptron run folder", None: "Steam or the old leptron run "
@@ -144,8 +146,9 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
     """Everything an import (or --keep) would do, and why it may not, without changing anything."""
     root = Path(root)
     _, config, _ = core.load_app(root, package)
-    if discovered is None:
-        discovered = profiles.runtime_profiles()
+    # DISCOVERED: the profiles the caller found (Leptron's discovery, for
+    # --from steam, standalone or a profile ID); a folder needs none.
+    discovered = discovered or []
     target = root / core.PROFILES / package
     result = dict(package=package, target=str(target), library_id=core.marker_id(root), notes=[])
     if keep is not None:
@@ -165,13 +168,13 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
         raise ValueError(f"{path} is not a profile folder with Android data. Nothing was changed.")
     if os.path.realpath(path) == os.path.realpath(target):
         raise ValueError(f"{path} is already the library's profile of {package}. Nothing was changed.")
-    found = profiles.identify(path)
+    found = lepton_reset.identify(path)
     if not found or found.get("blockers"):
         raise ValueError(f"{path} cannot be imported: " + "; ".join((found or {}).get("blockers") or
                                                                     ["it is not a Lepton profile"]))
     receipt = {}
     with contextlib.suppress(OSError, ValueError):
-        receipt = core.read_json(path / "baked" / profiles.RECEIPT)
+        receipt = core.read_json(path / "baked" / lepton_reset.RECEIPT)
     owner = receipt.get("package")
     if owner != package:
         raise ValueError(f"{path} does not record that it belongs to {package} "
