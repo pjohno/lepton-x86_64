@@ -20,6 +20,9 @@
 # pinned SHA256 and version, before anything is moved into place. Keep this
 # pin identical to image-14/scripts/internal/provision-deck-tools.sh.
 set -Eeuo pipefail
+# The bundle's own Python tools run from the folder being installed: never
+# leave bytecode there (it is not reproducible, and not part of the bundle).
+export PYTHONDONTWRITEBYTECODE=1
 
 ADB_URL='https://dl.google.com/android/repository/platform-tools_r37.0.1-linux.zip'
 ADB_SHA256='a902be8f45c6c62e76c9efaf6947a0fa747c9cabd89a2ac8e0d16ecb30b3ed01'
@@ -275,9 +278,31 @@ drop_inherited_acl() {
 TEMP="$(mktemp -d "$DATA_HOME/.lepton-install.XXXXXXXX")"
 drop_inherited_acl "$TEMP"
 
+# The extraction stays private to the installing user (umask 077, no
+# archived permissions) until every entry has been checked against the
+# verified archive and given its canonical installed mode: archived mode &
+# 0755 (lepton_bundle_lib.INSTALLED_PERMISSIONS), whatever the umask, ACLs
+# or filesystem. Equal archives therefore always give equal image and base
+# IDs.
 info 'Extracting bundle'
-tar -xzf "$ARCHIVE" -C "$TEMP" --no-same-owner
+( umask 077 && tar -xzf "$ARCHIVE" -C "$TEMP" --no-same-owner --no-same-permissions ) ||
+    fail 'Could not extract the bundle; nothing was changed'
 [[ -f "$TEMP/BUNDLE.json" && -x "$TEMP/compat_tool/lepton" ]] || fail 'Archive is not a Lepton x86_64 bundle'
+[[ -f "$TEMP/compat_tool/tools/lepton_bundle_lib.py" && -f "$TEMP/compat_tool/tools/lepton_runtime.py" ]] ||
+    fail 'Bundle lacks the runtime verification tools (made before the v0.5.0 baseline); use a matching installer and bundle'
+ARCHIVE_SHA256="$(ARCHIVE_NAME="$(basename -- "$ARCHIVE")" awk '
+    ($2 == ENVIRON["ARCHIVE_NAME"] || $2 == "*" ENVIRON["ARCHIVE_NAME"]) && $1 ~ /^[0-9a-fA-F]+$/ &&
+    length($1) == 64 { print tolower($1); exit }' "$CHECKSUM")"
+[[ ${#ARCHIVE_SHA256} -eq 64 ]] || fail 'Checksum file does not list this archive'
+info 'Verifying the extracted files against the archive'
+if ! installed_ids="$(python3 -E -B "$TEMP/compat_tool/tools/lepton_bundle_lib.py" install-verify \
+        "$ARCHIVE" "$TEMP" "$ARCHIVE_SHA256")"; then
+    fail 'Installed files do not match the verified archive; nothing was changed'
+fi
+read -r EXPECT_IMAGE EXPECT_BASE <<<"$installed_ids"
+[[ ${#EXPECT_IMAGE} -eq 64 && ${#EXPECT_BASE} -eq 64 ]] ||
+    fail 'Installed files do not match the verified archive; nothing was changed'
+pass 'Extracted files match the archive (canonical permissions)'
 
 # Read and validate bundle metadata (tool ID, display name, directory).
 # Steam shows the version first: "lepton VERSION x86_64 (community)". Names
@@ -689,12 +714,12 @@ PROMOTED=true
 pass "Installed to $DEST"
 
 # Record the Android image and base as installed: later launches use the
-# cached identity, and a changed install can be told from the original.
-if [[ -f "$DEST/compat_tool/tools/lepton_runtime.py" ]]; then
-    info 'Recording the Android runtime identity (reads the whole image once)'
-    python3 -E "$DEST/compat_tool/tools/lepton_runtime.py" seal "$DEST/compat_tool" >/dev/null ||
-        rollback 'The installed Android image could not be verified'
-fi
+# cached identity, and a changed install can be told from the original. The
+# promoted copy must have exactly the IDs the verified archive gives.
+info 'Recording the Android runtime identity (reads the whole image once)'
+python3 -E -B "$DEST/compat_tool/tools/lepton_runtime.py" seal "$DEST/compat_tool" \
+    --expect-image "$EXPECT_IMAGE" --expect-base "$EXPECT_BASE" >/dev/null ||
+    rollback 'The installed Android image could not be verified'
 
 if [[ "$STEAM_AVAILABLE" == true ]]; then
     register_args=(--execute)

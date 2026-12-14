@@ -66,6 +66,7 @@ tests/test-keep-app-data.sh
 tests/test-runtime-identity.py
 tests/test-versioned-launch.py
 tests/test-runtime-protection.py
+tests/test-install-permissions.py
 tests/test-profile-import.py
 tests/test-migrate.py
 tests/test-lock-uninherit.sh

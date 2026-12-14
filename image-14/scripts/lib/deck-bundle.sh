@@ -407,6 +407,8 @@ done
     fi
     printf 'Bundle ID: %s\nTool ID: %s\n' "$bundle_id" "$tool_id"
     printf 'Android artifacts: staged rootfs (packaging does not rebuild Android)\n'
+    # Archived and installed image/base IDs (write-metadata computed them).
+    python3 "$repo/compat_tool/tools/lepton_bundle_lib.py" identity-provenance "$tmp/payload/BUNDLE.json"
     for path in system/build.prop system/framework/services.jar; do
         if [[ -f "$tmp/payload/compat_tool/images/rootfs/$path" ]]; then
             (cd "$tmp/payload/compat_tool/images/rootfs" && sha256sum "$path")

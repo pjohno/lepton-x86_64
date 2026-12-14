@@ -68,6 +68,9 @@ class InstallProfiles(unittest.TestCase):
             target = self.payload / 'compat_tool/tools' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(TOOLS / name, target)
+        # Every Python module, as in a real bundle (the installer verifies with them).
+        for module in TOOLS.glob('*.py'):
+            shutil.copy2(module, self.payload / 'compat_tool/tools' / module.name)
         shutil.copy2(ROOT / 'compat_tool/lepton-x86_64-entry',
                      self.payload / 'compat_tool/lepton-x86_64-entry')
         manifest = (ROOT / 'compat_tool/toolmanifest.vdf').read_text()

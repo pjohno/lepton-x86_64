@@ -507,10 +507,17 @@ launcher infrastructure; they are not additional Steam compatibility tools.
 
 ### Installing, replacing and removing tools never strands a profile
 
-- **Install** records the tool's image and base IDs
-  (`compat_tool/.lepton-runtime-seal.json`; reading the whole image once also
-  fills the identity cache). A customised bundle whose image does not match
-  the digest it declares is not installed. `leptron tools runtimes` shows each
+- **Install** extracts the bundle privately and checks every Android rootfs
+  and sysbake entry against the verified archive. It then gives each entry
+  its canonical mode, the archived mode limited to `0755` (no setuid, setgid
+  or sticky bits, and no group or other write). The same bundle therefore
+  always installs with the same image and base IDs, whatever the umask,
+  inherited ACLs or filesystem. Any difference from the archive stops the
+  installation before anything is replaced. The tool's IDs are recorded in
+  `compat_tool/.lepton-runtime-seal.json`, and reading the whole image once
+  also fills the identity cache. `compat_tool/tools/lepton_runtime.py verify
+  TOOL/compat_tool` reports whether an installed tool still matches that
+  record, and what differs; it never changes anything. `leptron tools runtimes` shows each
   tool's image, base and Android build, whether it still matches what was
   installed (a changed image is reported, and named when a launch is
   refused), and every profile whose runtime is no longer installed, with

@@ -158,12 +158,9 @@ def file_digest(path):
 
 def base_digest(sysbake, xattrs):
     """Base id: the sysbake tree and its xattr list (ownership and SELinux
-    labels Android sees live there, not in the files)."""
-    combined = hashlib.sha256()
-    combined.update(content_digest(sysbake).encode())
-    combined.update(b"\0")
-    combined.update((file_digest(xattrs) or "no-xattrs").encode())
-    return combined.hexdigest()
+    labels Android sees live there, not in the files); the same definition
+    lepton_bundle_lib records for bundles."""
+    return bundle.base_identity(content_digest(sysbake), file_digest(xattrs))
 
 
 def legacy_fingerprint(rootfs, sysbake):
@@ -531,34 +528,84 @@ def profile_runtime(profile, preferred=(), log=None):
 SEAL = ".lepton-runtime-seal.json"
 
 
-def seal(compat_tool, log=None):
+SEAL_SCHEMA = 2
+
+
+def seal(compat_tool, log=None, expect_image=None, expect_base=None):
     """Record the tool's image and base IDs as installed (lepton-install-bundle
-    runs this), hashing everything afresh; it also fills the identity cache.
-    A bundle that declares its rootfs digest (customised bundles) must match it."""
+    runs this after promoting a verified extraction), hashing everything
+    afresh; it also fills the identity cache. EXPECT_IMAGE and EXPECT_BASE are
+    the installed ids computed from the verified archive: the installed tool
+    must have exactly those, or nothing is recorded."""
     compat_tool = Path(compat_tool)
     ident = identity(compat_tool, refresh=True, log=log)
-    declared = None
-    with contextlib.suppress(OSError, ValueError, AttributeError):
-        declared = json.loads((compat_tool.parent / "BUNDLE.json").read_text()).get("android", {}).get(
-            "rootfs_tree_sha256")
-    if declared and declared != ident["image_id"]:
-        raise RuntimeError_(f"The installed Android image ({ident['image_id'][:12]}) is not the one this bundle "
-                            f"declares ({declared[:12]}); the installation is damaged. Install it again.")
-    record = dict(schema=1, image_id=ident["image_id"], base_id=ident["base_id"],
-                  legacy_fingerprint=ident["legacy_fingerprint"], sealed=now())
+    for part, expected in (("image", expect_image), ("base", expect_base)):
+        if expected and expected != ident[f"{part}_id"]:
+            raise RuntimeError_(f"The installed Android {part} ({ident[part + '_id'][:12]}) is not the one the "
+                                f"verified archive gives ({expected[:12]}); the installation is damaged. "
+                                "Install it again.")
+    record = dict(schema=SEAL_SCHEMA, image_id=ident["image_id"], base_id=ident["base_id"],
+                  legacy_fingerprint=ident["legacy_fingerprint"], permissions=bundle.INSTALLED_PERMISSIONS,
+                  verified=bool(expect_image and expect_base), sealed=now())
     atomic_json(compat_tool / SEAL, record)
     return record
+
+
+def read_seal(compat_tool):
+    try:
+        record = json.loads((Path(compat_tool) / SEAL).read_text())
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def non_canonical_paths(compat_tool, limit=10):
+    """Entries of the tool's rootfs and sysbake whose mode has bits that no
+    canonical installation gives (setuid/setgid/sticky, group/other write)."""
+    paths = tool_paths(compat_tool)
+    found = []
+    for key in ("rootfs", "sysbake"):
+        top = paths[key]
+        for parent, dirs, files in os.walk(top, followlinks=False):
+            for path in ([parent] if parent == str(top) else []) + [os.path.join(parent, n) for n in dirs + files]:
+                with contextlib.suppress(OSError):
+                    info = os.lstat(path)
+                    if not stat.S_ISLNK(info.st_mode) and stat.S_IMODE(info.st_mode) & ~bundle.INSTALLED_MODE_MASK:
+                        found.append(f"{os.path.relpath(path, paths['compat_tool'].parent)} "
+                                     f"(mode {stat.S_IMODE(info.st_mode):04o})")
+                        if len(found) == limit:
+                            return found
+    return found
+
+
+def verify_tool(compat_tool, log=None):
+    """D5 diagnostics: problems that make an installed tool non-canonical, as
+    lines a person can act on ([] when it is canonical). Never repairs."""
+    record = read_seal(compat_tool)
+    reinstall = "Reinstall this tool from its bundle; no profile or app data is affected."
+    if record is None:
+        return ["This tool has no installation record (it was not installed by lepton-install-bundle, or the "
+                "record was removed). Its Android image cannot be verified. " + reinstall]
+    if record.get("permissions") != bundle.INSTALLED_PERMISSIONS or record.get("schema") != SEAL_SCHEMA:
+        return ["This tool was installed by a build from before the v0.5.0 baseline, which did not give its "
+                "files canonical permissions. " + reinstall]
+    ident = identity(compat_tool, refresh=True, log=log)
+    problems = []
+    for part in ("image", "base"):
+        if record.get(f"{part}_id") != ident[f"{part}_id"]:
+            problems.append(f"The Android {part} changed after installation (installed "
+                            f"{str(record.get(part + '_id'))[:12]}, now {ident[part + '_id'][:12]}).")
+    if problems:
+        problems += [f"Non-canonical permissions: {path}" for path in non_canonical_paths(compat_tool)]
+        problems.append(reinstall + " Nothing was changed.")
+    return problems
 
 
 def seal_changes(compat_tool, ident=None, log=None):
     """None when the tool has no seal (installed before v0.5.0), else the
     parts that changed since installation: [] or a subset of ["image", "base"]."""
-    path = Path(compat_tool) / SEAL
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(record, dict):
+    record = read_seal(compat_tool)
+    if record is None:
         return None
     ident = ident or identity(compat_tool, log=log)
     return [part for part in ("image", "base") if record.get(f"{part}_id") != ident[f"{part}_id"]]
@@ -1093,8 +1140,8 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
                             "restore). Run: leptron profiles recover. Nothing was changed.")
     if pin["image_id"] != ident["image_id"]:
         changed = seal_changes(paths["compat_tool"], ident) if compat_tool else None
-        modified = (" This tool's Android image was changed after it was installed; install it again."
-                    if changed and "image" in changed else "")
+        modified = (" This tool's Android image was changed after it was installed; install it again "
+                    "(lepton_runtime.py verify shows what differs)." if changed and "image" in changed else "")
         return dict(status="refused", reason="image", stored=pin.get("legacy_fingerprint"),
                     pinned_image=pin["image_id"],
                     message=f"The profile needs Android image {pin['image_id'][:12]}; this tool has "
@@ -1186,6 +1233,10 @@ def main(argv=None):
     p.add_argument("profile")
     p = sub.add_parser("seal", help="record a tool's image and base as installed")
     p.add_argument("compat_tool")
+    p.add_argument("--expect-image", help="installed image id the verified archive gives")
+    p.add_argument("--expect-base", help="installed base id the verified archive gives")
+    p = sub.add_parser("verify", help="report whether an installed tool is canonical (never repairs)")
+    p.add_argument("compat_tool")
     p = sub.add_parser("report", help="installed runtimes and profiles whose runtime is missing (JSON)")
     p = sub.add_parser("dependents", help="what removing tools means for every profile (JSON)")
     p.add_argument("tools", nargs="+", help="install folders about to be removed or replaced")
@@ -1218,7 +1269,13 @@ def main(argv=None):
         elif args.command == "show":
             print(json.dumps(read_profile(args.profile), indent=2, sort_keys=True))
         elif args.command == "seal":
-            print(json.dumps(seal(args.compat_tool, log=log), indent=2, sort_keys=True))
+            print(json.dumps(seal(args.compat_tool, log=log, expect_image=args.expect_image,
+                                  expect_base=args.expect_base), indent=2, sort_keys=True))
+        elif args.command == "verify":
+            problems = verify_tool(args.compat_tool, log=log)
+            for line in problems or [f"{args.compat_tool}: canonical installation, matches its installation record"]:
+                print(line)
+            return 1 if problems else 0
         elif args.command == "report":
             print(json.dumps(runtime_report(log=log), indent=2, sort_keys=True, default=str))
         elif args.command == "dependents":

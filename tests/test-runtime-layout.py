@@ -59,6 +59,14 @@ class RuntimeLayoutTests(unittest.TestCase):
         local, local_root = self.install_fixture()
         steam, steam_root = self.install_fixture(steam=True)
         a, b = tree(local_root), tree(steam_root)
+        # The installation record differs only in when it was made.
+        seals = [json.loads((root / 'compat_tool/.lepton-runtime-seal.json').read_text())
+                 for root in (local_root, steam_root)]
+        for seal in seals:
+            seal.pop('sealed')
+        self.assertEqual(seals[0], seals[1])
+        for record in (a, b):
+            record.pop('compat_tool/.lepton-runtime-seal.json')
         self.assertEqual(set(a), set(b), 'location must not add/remove tool files')
         self.assertEqual(a, b, 'contents, modes and symlink targets must match too')
         for root in (local_root, steam_root):
