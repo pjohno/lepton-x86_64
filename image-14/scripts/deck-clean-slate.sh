@@ -106,7 +106,12 @@ for path in "$steam"/compatibilitytools.d/*; do
         add "$path"
     fi
 done
-for path in "$steam"/compatibilitytools.d/lepton*.vdf "$HOME"/.local/bin/lepton-* "$HOME"/.local/bin/leptron \
+# ~/.local/bin/leptron only while it is a Lepton tool's link: an
+# independently installed Leptron's command is not Lepton's to remove.
+if [[ -L "$HOME/.local/bin/leptron" && "$(readlink -- "$HOME/.local/bin/leptron")" == */compat_tool/tools/leptron ]]; then
+    add "$HOME/.local/bin/leptron"
+fi
+for path in "$steam"/compatibilitytools.d/lepton*.vdf "$HOME"/.local/bin/lepton-* \
             "$share"/applications/lepton-x86_64-*.desktop "$share"/applications/lepton-release-manager.desktop \
             "$HOME"/Desktop/lepton-*.desktop \
             "$HOME"/Downloads/lepton-x86_64-*.tar.gz* \

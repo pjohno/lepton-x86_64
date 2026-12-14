@@ -762,6 +762,24 @@ def default_links():
             [(BIN / name, relative) for name, relative in PUBLIC_LINKS.items()])
 
 
+def lepton_command(link, relative):
+    """Whether LINK is a command link a Lepton tool made: a symbolic link to
+    RELATIVE inside a Lepton install, or dangling where a removed install
+    was. Anything else at that name (an independent Leptron install's
+    command, another program, a file of the user's) is not Lepton's."""
+    if not link.is_symlink():
+        return False
+    try:
+        target = Path(os.readlink(link))
+    except OSError:
+        return False
+    target = target if target.is_absolute() else link.parent / target
+    parts = Path(relative).parts
+    if target.parts[-len(parts):] != parts:
+        return False
+    return not target.exists() or is_lepton_dir(target.parents[len(parts) - 1])
+
+
 def remove_obsolete_commands():
     """Remove the lepton-* commands earlier installers put in ~/.local/bin."""
     removed = []
@@ -880,6 +898,12 @@ def set_default(entry):
         updates = {CONFIG / 'default.env': Path(entry['env']).name if entry else None,
                    CONFIG / '.default-pin': None}
         for link, relative in default_links():
+            if link.parent == BIN and os.path.lexists(link) and not lepton_command(link, relative):
+                # Never replace or remove another program's command, such as
+                # an independently installed Leptron's (Phase 2b, R6).
+                print('Kept ' + str(link) + ': it is not a Lepton tool\'s command (an independently installed '
+                      'Leptron, or another program). Lepton does not replace it.', file=sys.stderr)
+                continue
             target = Path(entry['dir']) / relative if entry else None
             updates[link] = str(target) if target and target.exists() else None
         original = {}

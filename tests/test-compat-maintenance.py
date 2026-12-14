@@ -199,9 +199,36 @@ class InstallCase(unittest.TestCase):
         self.manager.BIN.mkdir(parents=True)
         command = self.manager.BIN / 'leptron'
         command.write_text('user command')
-        with self.assertRaisesRegex(ValueError, 'non-symlink'):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
             self.manager.set_default(self.entry('lepton_a'))
+        self.assertIn('Lepton does not replace it', err.getvalue())
         self.assertEqual(command.read_text(), 'user command')
+        self.assertEqual(self.manager.default_tool(), 'lepton_a')
+        self.assertEqual((self.manager.PRIVATE_BIN / 'lepton-add-game').resolve(),
+                         self.a / 'compat_tool/tools/lepton-add-game')
+
+    def test_an_independent_leptron_command_is_never_replaced_or_removed(self):
+        # Phase 2b, R6: Leptron installed on its own (versioned folders, a
+        # current link, ~/.local/bin/leptron) keeps its command.
+        app = self.home / '.local/share/leptron/0.1.0/bin/leptron'
+        app.parent.mkdir(parents=True)
+        app.write_text('#!/bin/sh\n')
+        (self.home / '.local/share/leptron/current').symlink_to('0.1.0')
+        self.manager.BIN.mkdir(parents=True)
+        command = self.manager.BIN / 'leptron'
+        command.symlink_to(self.home / '.local/share/leptron/current/bin/leptron')
+        before = os.readlink(command)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.manager.set_default(self.entry('lepton_a'))
+            self.manager.set_default(self.entry('lepton_b'))
+            self.manager.set_default(None)
+        self.assertEqual(os.readlink(command), before)
+        self.assertTrue(app.is_file())
+        # A link of Lepton's own, even to an install that is gone, is still updated.
+        command.unlink()
+        command.symlink_to(self.home / 'removed_tool/compat_tool/tools/leptron')
+        self.manager.set_default(self.entry('lepton_a'))
+        self.assertEqual(command.resolve(), self.a / 'compat_tool/tools/leptron')
 
     def test_removing_current_default_preserves_other_install(self):
         self.manager.set_default(self.entry('lepton_a'))
