@@ -71,6 +71,7 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(recovery.containers,'stop') as stop:
             with self.assertRaises(ValueError) as error:recovery.recover(self.snapshot,'Metrolist')
             self.assertIn('Metrolist',str(error.exception))
+            self.assertIn('lepton-runtime stop lepton-steamlaunch-123',str(error.exception))
             self.assertIn('leptron containers stop lepton-steamlaunch-123',str(error.exception))
             self.assertIn('Leptron: Manage Games',str(error.exception));stop.assert_not_called()
 
@@ -86,7 +87,7 @@ class RecoveryTests(unittest.TestCase):
                 patch.object(sys,'argv',argv), contextlib.redirect_stderr(stderr):
             self.assertEqual(recovery.main(),1)
         text=stderr.getvalue()
-        self.assertIn('leptron containers stop lepton-steamlaunch-3000000001',text)
+        self.assertIn('lepton-runtime stop lepton-steamlaunch-3000000001',text)
         self.assertNotIn('4084590530',text)
 
     def test_exited_container_requires_no_confirmation_or_stop(self):

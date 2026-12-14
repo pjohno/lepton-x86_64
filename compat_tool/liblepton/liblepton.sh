@@ -311,6 +311,13 @@ function lepton_lock_profile()
     return 1
 }
 
+# This tool's own interface (TOOL_ROOT/lepton-runtime), for messages that
+# must work without Leptron (R12).
+function lepton_runtime_command()
+{
+    printf '%s/lepton-runtime' "$(realpath -m -- "${LEPTON_DIR}/../..")"
+}
+
 # The installed tool with the Android image PROFILE ($1) is pinned to, if any.
 function lepton_tool_for_profile()
 {
@@ -493,7 +500,7 @@ function check_kept_app_data()
         APP_REUSE_VALIDATED=yes
     else
         if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
-            die "No installed managed profile at $DIR. Launch the app with leptron run first."
+            die "No installed managed profile at $DIR. Launch the app once first (it installs the app)."
         fi
         CURRENT="$(lepton_runtime_fingerprint)" || return 1
         println "Existing profile detected: no; creating new profile; runtime fingerprint=$CURRENT"
@@ -636,9 +643,9 @@ function setup_container()
             RECOVERY_STATUS=0
             python3 -E "$RECOVERY_HELPER" "${RECOVERY_ARGS[@]}" --check || RECOVERY_STATUS=$?
         fi
-        (( RECOVERY_STATUS == 0 )) || die "Profile availability could not be verified; no second instance started. The message above names the container using the profile; leptron containers list shows them all, or use Leptron: Manage Games → Running games and containers"
+        (( RECOVERY_STATUS == 0 )) || die "Profile availability could not be verified; no second instance started. The message above names the container using the profile; $(lepton_runtime_command) sessions shows them all (or Leptron: Manage Games → Running games and containers)"
     elif lepton_managed_app && is_context_live; then
-        die "Managed profile is already running. Run: leptron containers stop lepton-${LEPTON_CONTEXT}; or use Leptron: Manage Games → Running games and containers"
+        die "Managed profile is already running. Run: $(lepton_runtime_command) stop lepton-${LEPTON_CONTEXT} (or use Leptron: Manage Games → Running games and containers)"
     fi
     lepton_lock_profile || die "Profile is in use; existing data preserved"
     check_kept_app_data || die "Profile safety check failed; existing data preserved"

@@ -62,12 +62,16 @@ def probe(name, data):
                 state=item.get('State',{}))
 
 
+# This tool's own interface (R12): the guidance works without Leptron.
+RUNTIME_COMMAND=Path(__file__).resolve().parents[2]/'lepton-runtime'
+
 def guidance(name, application):
     return (application+' cannot start while its previous profile is in use.\n'
             'Container: '+name+'\n\n'
             'To stop it after checking that the session can be interrupted, run:\n'
-            'leptron containers stop '+shlex.quote(name)+'\n\n'
-            'Or open Leptron: Manage Games → Running games and containers, select '+name+', '
+            +shlex.quote(str(RUNTIME_COMMAND))+' stop '+shlex.quote(name)+'\n\n'
+            'Or, with Leptron: leptron containers stop '+shlex.quote(name)+', or open Leptron: Manage Games → '
+            'Running games and containers, select '+name+', '
             'and choose Stop. Wait for shutdown to finish, then launch again. '
             'Do not reset or delete app data.')
 
@@ -183,7 +187,7 @@ def main():
         text=str(exc) or 'Recovery cancelled'
         # Guidance for this launch's own container, unless the message already
         # names the container to stop (another entry point's, for example).
-        if 'leptron containers stop ' not in text:
+        if ' stop lepton-' not in text:
             text+='\n\n'+guidance(args.name,application)
         print(text,file=sys.stderr);write_message(text)
         return 1

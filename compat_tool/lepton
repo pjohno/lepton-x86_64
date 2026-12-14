@@ -211,7 +211,7 @@ case "${COMMAND}" in
 
         lepton_library_resolve "${3:-}"
         if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]] && ! lepton_managed_app; then
-            die "leptron apply works only for an Android Library APK"
+            die "Applying an update (leptron apply, lepton-runtime launch --apply-only) works only for an Android Library APK"
         fi
         determine_app --start "${3:-}"
 
@@ -379,7 +379,7 @@ case "${COMMAND}" in
             local TEARDOWN_LOCK_WAIT="${LEPTON_LOCK_TIMEOUT:-10}"
             [[ -z "${LEPTON_LIFECYCLE_RECORD:-}" ]] || TEARDOWN_LOCK_WAIT=1
             if ! lepton_try_acquire_lock "$TEARDOWN_LOCK_WAIT"; then
-                println "ERROR: shutdown lock unavailable; container/prefix retained. Use leptron containers stop after the current lifecycle operation finishes" >&2
+                println "ERROR: shutdown lock unavailable; container/prefix retained. Stop it with lepton-runtime stop lepton-${LEPTON_CONTEXT:-SESSION} (in this tool's folder) after the current lifecycle operation finishes" >&2
                 return 1
             fi
 

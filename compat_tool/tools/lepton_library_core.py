@@ -310,7 +310,8 @@ def load_app(root, package, verify=False):
     directory = root / package
     real_dir(directory)
     if exists(directory / JOURNAL):
-        raise Interrupted(f"Interrupted library update for {package}. Run leptron recover {package}.")
+        raise Interrupted(f"Interrupted library update for {package}. Launching the game finishes it (or run "
+                          f"leptron recover {package}).")
     config = check_metadata(read_json(directory / "config.json"), package, "application metadata")
     apk = directory / (package + config["format"])
     regular(apk)

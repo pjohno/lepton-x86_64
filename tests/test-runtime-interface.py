@@ -205,6 +205,16 @@ class Interface(unittest.TestCase):
         self.assertFalse(data["busy"])
         self.assertEqual(data["containers"], [])
 
+    def test_an_interrupted_library_migration_names_the_runtimes_recovery(self):
+        # R12: the refusal says how to recover without Leptron.
+        library = self.library()
+        profile = self.profile(PACKAGE, library / "compatdata", managed=True, library=library)
+        data = runtime.read_profile(profile)
+        runtime.write_profile(profile, dict(data, state="migrating", operation=dict(kind="migrate")), "test")
+        code, data, _ = self.run_interface("check", "--profile", str(profile), "--package", PACKAGE)
+        self.assertEqual((code, data["reason"]), (REFUSED, "state"), data)
+        self.assertIn(f"lepton-runtime migrate recover --library {library} --package {PACKAGE}", data["message"])
+
     # ------------------------------------------------------------ reset
 
     def test_reset_needs_confirmation_and_keeps_the_users_files(self):

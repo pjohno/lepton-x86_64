@@ -26,7 +26,8 @@ source "$LEPTON_DIR/utils.sh"
 source "$LEPTON_DIR/android_library.sh"
 for fn in profile_has_no_mounts clear_baked_app_data lepton_reset_notice lepton_runtime_fingerprint \
           existing_app_profile check_kept_app_data lepton_tool_for_profile lepton_profile_refused \
-          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base lepton_prepare_reset_base; do
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base lepton_prepare_reset_base \
+          lepton_runtime_command; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/liblepton.sh")"
 done
 eval "$(sed -n "/^function get_baked_app_data_dir()/,/^}/p" "$LEPTON_DIR/baking.sh")"
@@ -226,7 +227,7 @@ unchanged "link"
 # leptron apply never resets.
 LEPTON_LIBRARY_APPLY_ONLY=true LEPTON_RESET_APP_DATA=true assert_status 3 launch > "$work/refusal"
 out="$(cat "$work/refusal")"
-grep -q 'leptron apply does not reset game data' <<< "$out" || fail "unclear apply refusal: $out"
+grep -q 'leptron apply, lepton-runtime launch --apply-only) does not reset game data' <<< "$out" || fail "unclear apply refusal: $out"
 unchanged "apply"
 
 # Leptron is changing the library (exclusive lock): the launch stops first.

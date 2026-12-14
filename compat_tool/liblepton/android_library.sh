@@ -62,7 +62,7 @@ function lepton_managed_resolve()
     local DETAILS
     exec {LEPTON_LIBRARY_LOCKFD}<"$LEPTON_LIBRARY_ROOT"
     flock -sn "$LEPTON_LIBRARY_LOCKFD" ||
-        die "The Android Library is busy (leptron is changing it). Try again when it has finished."
+        die "The Android Library is busy (another Lepton operation is changing it). Try again when it has finished."
     # Values come on stdout, one per line; messages on stderr are logged
     # (for example a finished interrupted update), and the last one explains
     # a failure.
@@ -103,7 +103,7 @@ function lepton_managed_profile()
     if ! lepton_managed_app; then
         [[ ! -e "$DIR/lepton-managed.json" ]] && return 0
         die "This profile belongs to an Android Library app, but the launch is not a library launch. Nothing was changed." \
-            "Launch it from its library shortcut, or run leptron status to check the library location."
+            "Launch it from its library shortcut (its APK in the Android Library), or check that the library's drive is connected."
     fi
     lepton_library_helper profile "$DIR" "$(get_app_id)" "$MODE"
 }
@@ -118,8 +118,8 @@ function lepton_managed_check_reset()
 {
     lepton_managed_app || return 0
     [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]] ||
-        die "leptron apply does not reset game data, and LEPTON_RESET_APP_DATA=true is set. Nothing was changed." \
-            "Unset LEPTON_RESET_APP_DATA, or use leptron profiles reset."
+        die "Applying an update (leptron apply, lepton-runtime launch --apply-only) does not reset game data, and LEPTON_RESET_APP_DATA=true is set. Nothing was changed." \
+            "Unset LEPTON_RESET_APP_DATA, or reset the profile with: $(lepton_runtime_command) reset --profile PROFILE"
     [[ -n "${LEPTON_LIBRARY_LOCKFD:-}" ]] ||
         die "The Android Library is not locked for this launch, so its game data was not reset. Nothing was changed."
     println "Android Library: resetting the profile of $LEPTON_MANAGED_APP; the library files are kept"
@@ -160,9 +160,9 @@ function lepton_managed_install()
     REASON="$(sed -n 's/^Android Library: //p' "$ERR" | tail -n 1)"
     rm -f -- "$OUT" "$ERR"
     if ((STATUS != 0 || ${#RESULT[@]} != 2)); then
-        println "ERROR: Android Library installation failed; profile preserved. See leptron info $(get_app_id)." >&2
+        println "ERROR: Android Library installation failed; profile preserved (the reason is above)." >&2
         lepton_tell_player "$(get_app_id) can't start: ${REASON:-its installation failed}" \
-            "Nothing has been deleted. Run leptron info $(get_app_id) for details."
+            "Nothing has been deleted. The game's launch log has the details."
         return 1
     fi
     if declare -F ndk_prepare_managed_app >/dev/null; then

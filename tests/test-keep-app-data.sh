@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"; [[ -z "${LEPTON_PREFIX:-}" ]] || rm -rf -- "$LEPTON_PRE
 for fn in profile_has_no_mounts remove_baked_workdirs lepton_runtime_fingerprint existing_app_profile check_kept_app_data \
           lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base lepton_prepare_reset_base \
           remove_prefix remove_prefix_dir remove_owned_prefix clear_baked_app_data prepare_baked_data_for_removal data_mount_path data_workdir app_workdir app_datadir cleanup_container install_app \
-          lepton_tool_for_profile lepton_profile_refused lepton_reset_notice; do
+          lepton_tool_for_profile lepton_profile_refused lepton_reset_notice lepton_runtime_command; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
 for fn in get_baked_app_data_dir app_install_complete_path app_apk_set_matches is_app_baked app_install_needed; do

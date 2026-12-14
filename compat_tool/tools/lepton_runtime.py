@@ -515,7 +515,7 @@ def profile_runtime(profile, preferred=(), log=None):
     if not candidates:
         return dict(status="missing", tool=None, pin=pin,
                     message=(f"The Android data of this game needs {wanted}, made by {creator}, and no installed "
-                             "Lepton tool has it. Reinstall that tool (leptron tools list shows what is installed). "
+                             "Lepton tool has it. Reinstall that tool (lepton-runtime describe, in a tool's folder, shows its image). "
                              "The data is kept."))
     order = [str(Path(path)) for path in preferred if path]
 
@@ -1429,7 +1429,8 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
     if data["state"] != "ready" and not migration_boot:
         return dict(status="refused", reason="state", state=data["state"],
                     message=f"The profile is marked '{data['state']}' (an interrupted migration, import or "
-                            "restore). Run: leptron profiles recover. Nothing was changed.")
+                            "restore). " + state_hint(data["state"], library_root, (data.get("app") or {}).get("package") or package)
+                            + " Nothing was changed.")
     if pin["image_id"] != ident["image_id"]:
         changed = seal_changes(paths["compat_tool"], ident) if compat_tool else None
         modified = (" This tool's Android image was changed after it was installed; install it again "
@@ -1437,7 +1438,7 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
         return dict(status="refused", reason="image", stored=pin.get("legacy_fingerprint"),
                     pinned_image=pin["image_id"],
                     message=f"The profile needs Android image {pin['image_id'][:12]}; this tool has "
-                            f"{ident['image_id'][:12]}. Select a tool with that image, or migrate the app explicitly (leptron migrate). Nothing was changed." + modified)
+                            f"{ident['image_id'][:12]}. Select a tool with that image, or migrate the app explicitly (lepton-runtime migrate plan for an Android Library app, or leptron migrate). Nothing was changed." + modified)
     try:
         store, kind = base_store_of(profile, data, library_root, managed)
     except BaseError as exc:
@@ -1459,6 +1460,15 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
                     message=f"This profile belongs to {data['app']['package']}, not {package}; nothing was changed")
     return dict(status="ok", base=base, base_id=pin["base_id"], base_store=str(store), profile_id=data["profile_id"],
                 legacy_fingerprint=expected)
+
+
+def state_hint(state, library_root=None, package=None):
+    """How to finish or undo an interrupted operation, without Leptron where
+    the runtime can (a Library app's migration)."""
+    if state == "migrating" and library_root and package:
+        return (f"Recover it with: lepton-runtime migrate recover --library {shlex.quote(str(library_root))} "
+                f"--package {package} (in this tool's folder), or leptron profiles recover {package}.")
+    return "Recover it with: leptron profiles recover."
 
 
 def recover_hint(profile=None, tool=None):

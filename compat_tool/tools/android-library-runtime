@@ -417,8 +417,7 @@ def profile_install(root, package, baked, context, obb):
                 installed = state.get("installed")
                 kept = f"version {installed['code']['version_code']}" if installed else "the previous state"
                 raise ValueError(f"Android refused the update to {describe(chosen)}: {exc}. {package} "
-                                 f"{kept} and its data are unchanged; launch again to play it. Run "
-                                 f"leptron info {package} for details.") from exc
+                                 f"{kept} and its data are unchanged; launch again to play it.") from exc
             if result == "newer":
                 print(f"WARNING: this profile keeps {package} version {state['installed']['code']['version_code']}, "
                       f"which is newer than the library's {describe(chosen)}. Android does not downgrade apps.",
