@@ -96,7 +96,7 @@ def report(root=None, sizes=True):
     result = dict(library=str(root) if root else None, profiles=[], backups=[], bases=[], leftovers=[])
     pinned = {}  # base id -> [what needs it]
 
-    for item in runtime.discovered_profiles():
+    for item in profiles.runtime_profiles():
         path = item["path"]
         try:
             pin = runtime.profile_pin(path)

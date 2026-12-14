@@ -145,7 +145,7 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
     root = Path(root)
     _, config, _ = core.load_app(root, package)
     if discovered is None:
-        discovered = runtime.discovered_profiles()
+        discovered = profiles.runtime_profiles()
     target = root / core.PROFILES / package
     result = dict(package=package, target=str(target), library_id=core.marker_id(root), notes=[])
     if keep is not None:

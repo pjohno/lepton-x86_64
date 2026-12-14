@@ -1414,7 +1414,8 @@ def main(argv=None):
             return 0
         if args.action == "runtimes":
             import lepton_runtime
-            report = lepton_runtime.runtime_report()
+            import android_profiles
+            report = lepton_runtime.runtime_report(android_profiles.runtime_profiles())
             if args.json:
                 print(json.dumps(report, indent=2, sort_keys=True, default=str))
                 return 0

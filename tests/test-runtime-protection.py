@@ -64,13 +64,13 @@ class RuntimeProtection(unittest.TestCase):
         seal = json.loads((self.dest / 'compat_tool/.lepton-runtime-seal.json').read_text())
         identity = json.loads(self.runtime('identity', str(self.dest / 'compat_tool')).stdout)
         self.assertEqual((seal['image_id'], seal['base_id']), (identity['image_id'], identity['base_id']))
-        report = json.loads(self.runtime('report').stdout)
+        report = json.loads(self.runtime('report', '--profile', str(self.profile)).stdout)
         self.assertEqual([t['changed'] for t in report['tools']], [[]])
         # A changed image is reported as a modified install, and named in a refusal.
         jar = self.dest / 'compat_tool/images/rootfs/system/framework/services.jar'
         pin = self.pin_profile()
         jar.write_text('edited by hand\n')
-        report = json.loads(self.runtime('report').stdout)
+        report = json.loads(self.runtime('report', '--profile', str(self.profile)).stdout)
         self.assertEqual(report['tools'][0]['changed'], ['image'])
         self.assertEqual([m['path'] for m in report['missing']], [str(self.profile)])
         check = self.runtime('launch-check', str(self.profile), '--tool', str(self.dest / 'compat_tool'))
@@ -131,13 +131,13 @@ class RuntimeProtection(unittest.TestCase):
                                  capture_output=True, text=True)
         self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
         self.assertFalse(self.dest.exists())
-        report = json.loads(self.runtime('report').stdout)
+        report = json.loads(self.runtime('report', '--profile', str(self.profile)).stdout)
         [missing] = report['missing']
         self.assertEqual(missing['pin']['image_id'], pin['image_id'])
         self.assertEqual(missing['pin']['tool_hint']['tool_id'], 'lepton_test')
         # Reinstalling the same bundle brings the runtime back; the data was never touched.
         self.install()
-        self.assertEqual(json.loads(self.runtime('report').stdout)['missing'], [])
+        self.assertEqual(json.loads(self.runtime('report', '--profile', str(self.profile)).stdout)['missing'], [])
         self.assertEqual(json.loads(self.runtime('resolve', str(self.profile)).stdout)['tool'], str(self.dest))
         self.assertEqual((self.profile / 'baked/data_overlay/data/save').read_text(), 'progress')
 
@@ -146,7 +146,7 @@ class RuntimeProtection(unittest.TestCase):
         pin = self.pin_profile()
         before = sorted(str(p.relative_to(self.profile)) for p in self.profile.rglob('*'))
         fixture.shutil.rmtree(self.dest / 'compat_tool/images/rootfs')
-        report = json.loads(self.runtime('report').stdout)
+        report = json.loads(self.runtime('report', '--profile', str(self.profile)).stdout)
         self.assertIn('error', report['tools'][0])
         [missing] = report['missing']
         self.assertEqual(missing['pin']['image_id'], pin['image_id'])

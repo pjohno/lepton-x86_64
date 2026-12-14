@@ -638,7 +638,9 @@ def runtime_report(profiles=None, log=None):
         tools.append(entry)
     images = {t.get("image_id") for t in tools}
     missing = []
-    for item in discovered_profiles() if profiles is None else profiles:
+    # The profiles to check are the caller's: finding them (Steam, the
+    # Library, standalone) is management (android_profiles.runtime_profiles).
+    for item in profiles or ():
         try:
             pin = profile_pin(item["path"])
         except RuntimeError_ as exc:
@@ -681,18 +683,6 @@ def profile_pin(profile):
     if unpinned_data(profile):
         raise RuntimeError_(UNSUPPORTED)
     return None
-
-
-def discovered_profiles():
-    """[{path, package, library_root}] of every Lepton profile android_profiles finds."""
-    import android_profiles
-    found = []
-    for item in android_profiles.discover(android_profiles.Environment(sizes=False, tools=False))[0]:
-        library = item.get("library") if isinstance(item.get("library"), dict) else {}
-        found.append(dict(path=item["path"], package=item.get("package"), name=item.get("name"),
-                          id=item.get("id"), location=item.get("location"),
-                          library_root=library.get("path") if library.get("available", True) else None))
-    return found
 
 
 def base_preserved(profile, pin, library_root=None):
@@ -1666,9 +1656,12 @@ def main(argv=None):
     p.add_argument("--expect-base", help="installed base id the verified archive gives")
     p = sub.add_parser("verify", help="report whether an installed tool is canonical (never repairs)")
     p.add_argument("compat_tool")
-    p = sub.add_parser("report", help="installed runtimes and profiles whose runtime is missing (JSON)")
-    p = sub.add_parser("dependents", help="what removing tools means for every profile (JSON)")
+    p = sub.add_parser("report", help="installed runtimes and, of the given profiles, those whose runtime is "
+                       "missing (JSON)")
+    p.add_argument("--profile", action="append", default=[], help="a profile to check (repeatable)")
+    p = sub.add_parser("dependents", help="what removing tools means for the given profiles (JSON)")
     p.add_argument("tools", nargs="+", help="install folders about to be removed or replaced")
+    p.add_argument("--profile", action="append", default=[], help="a profile to check (repeatable)")
     p = sub.add_parser("resolve", help="the installed tool that can run a profile's data")
     p.add_argument("profile")
     p.add_argument("--prefer", action="append", default=[])
@@ -1737,9 +1730,10 @@ def main(argv=None):
                 print(line)
             return 1 if problems else 0
         elif args.command == "report":
-            print(json.dumps(runtime_report(log=log), indent=2, sort_keys=True, default=str))
+            print(json.dumps(runtime_report([dict(path=os.path.abspath(path)) for path in args.profile], log=log),
+                             indent=2, sort_keys=True, default=str))
         elif args.command == "dependents":
-            entries = dependents(args.tools, discovered_profiles(), log=log)
+            entries = dependents(args.tools, [dict(path=os.path.abspath(path)) for path in args.profile], log=log)
             print(json.dumps(dict(profiles=entries), indent=2, sort_keys=True, default=str))
         elif args.command == "resolve":
             result = profile_runtime(args.profile, args.prefer, log=log)

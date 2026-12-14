@@ -1144,10 +1144,11 @@ def runtime_dependents(selected):
     means; problem). See lepton_runtime.dependents."""
     try:
         import lepton_runtime
+        import android_profiles
     except ImportError:
         return [], None  # an older tool without image identities: the fingerprint warnings below apply
     try:
-        return lepton_runtime.dependents([e['dir'] for e in selected], lepton_runtime.discovered_profiles()), None
+        return lepton_runtime.dependents([e['dir'] for e in selected], android_profiles.runtime_profiles()), None
     except Exception as exc:  # noqa: BLE001 - any failure means: promise nothing, remove nothing silently
         return [], 'Could not check which profiles need these runtimes: ' + str(exc) + '. App data is not removed.'
 

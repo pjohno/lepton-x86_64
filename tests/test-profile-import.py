@@ -66,7 +66,7 @@ class ImportCase(management.ProfileCase):
         return path
 
     def plan(self, **options):
-        return lepton_import.plan(self.root, PACKAGE, discovered=runtime.discovered_profiles(), **options)
+        return lepton_import.plan(self.root, PACKAGE, discovered=lepton_import.profiles.runtime_profiles(), **options)
 
     def config(self):
         return json.loads((self.root / PACKAGE / "config.json").read_text())

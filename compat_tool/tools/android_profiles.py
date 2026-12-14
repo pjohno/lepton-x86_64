@@ -840,3 +840,16 @@ def print_plan(plan, dry_run):
         print("Nothing to do.")
     for refusal in plan.refusals:
         print(f"REFUSED: {refusal}")
+
+
+def runtime_profiles():
+    """[{path, package, name, id, location, library_root}] of every Lepton
+    profile discover() finds, for the runtime's per-profile reports
+    (lepton_runtime.runtime_report and dependents)."""
+    found = []
+    for item in discover(Environment(sizes=False, tools=False))[0]:
+        library = item.get("library") if isinstance(item.get("library"), dict) else {}
+        found.append(dict(path=item["path"], package=item.get("package"), name=item.get("name"),
+                          id=item.get("id"), location=item.get("location"),
+                          library_root=library.get("path") if library.get("available", True) else None))
+    return found

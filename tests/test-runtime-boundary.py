@@ -29,7 +29,6 @@ PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set(), "lepton_dialog
 
 # (runtime module, management module): the phase that removes the dependency.
 TEMPORARY = {
-    ("lepton_runtime", "android_profiles"): "2b: profile listing for stop/sessions moves to the runtime",
     ("lepton_launch", "lepton_retention"): "2b: retention lookups leave the launch path (R11)",
     ("lepton_migrate", "lepton_import"): "2b: profile copy and base commit move into the runtime",
     ("lepton_interface", "lepton_import"): "2b: profile copy and base commit move into the runtime",
