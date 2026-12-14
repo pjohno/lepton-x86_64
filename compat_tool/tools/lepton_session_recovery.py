@@ -104,7 +104,7 @@ def interface():
     # whose outer window is already tagged for Steam. No desktop switch needed.
     if os.environ.get('SteamAppId') and os.environ.get('DISPLAY') and tool=='kdialog':
         environment.update(QT_QPA_PLATFORM='xcb',QT_SCALE_FACTOR='2')
-    return lepton_dialogs.Dialogs(tool,'Leptron: previous session',
+    return lepton_dialogs.Dialogs(tool,'Lepton: previous session',
                                   lambda args: host.run_bounded(args,timeout=180,env=environment))
 
 

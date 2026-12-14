@@ -46,7 +46,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue(ui.ask('Stop it?','Stop previous session'))
         self.assertEqual(type(ui).__module__,'lepton_dialogs')
         self.assertEqual([args[0] for args in calls],['zenity','zenity'])
-        self.assertIn('--title=Leptron: previous session',calls[1])
+        self.assertIn('--title=Lepton: previous session',calls[1])
         self.assertFalse({name for name in set(sys.modules)-before if 'manage' in name or 'dialogs'==name})
 
     def test_active_and_abandoned_sessions_both_require_confirmation(self):

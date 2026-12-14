@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -124,6 +125,27 @@ class StaticDependencies(unittest.TestCase):
                     missing.append(f"{path.name} imports {target}")
         self.assertEqual(sorted(missing), [], "a runtime-only tool would fail to import these")
         self.assertEqual(sorted(set(EXCEPTIONS) - used), [], "remove exceptions that no longer exist")
+
+    def test_runtime_dialogs_do_not_assume_leptron(self):
+        """R12: what the runtime shows a player names Lepton, and never offers
+        a Leptron menu entry as the only remedy."""
+        found = []
+        roots = [self.tools, ROOT / "compat_tool/liblepton", ROOT / "compat_tool/lepton"]
+        for root in roots:
+            paths = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+            for path in paths:
+                if path.name in BUILD_TOOLS or path.suffix not in ("", ".py", ".sh"):
+                    continue
+                try:
+                    text = path.read_text()
+                except UnicodeDecodeError:
+                    continue
+                for number, line in enumerate(text.splitlines(), 1):
+                    if re.search(r"--title=Leptron|Dialogs\([^,]+,\s*'Leptron", line):
+                        found.append(f"{path.name}:{number}: {line.strip()}")
+                    if re.search(r'with \\"Leptron: Tool Update\\"', line) and "if Leptron" not in line:
+                        found.append(f"{path.name}:{number}: {line.strip()}")
+        self.assertEqual(found, [])
 
     def test_every_runtime_module_imports_without_management(self):
         modules = ["lepton_interface", "lepton_launch", "lepton_runtime", "lepton_reset", "lepton_import",

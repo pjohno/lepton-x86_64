@@ -135,7 +135,7 @@ def tell_player(message):
     print(f"ERROR: {message}", file=sys.stderr)
     if shutil.which("zenity") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(["zenity", "--error", "--title=Leptron", "--no-markup", "--width=480",
+            subprocess.run(["zenity", "--error", "--title=Lepton", "--no-markup", "--width=480",
                             f"--text={message}"], timeout=120, stderr=subprocess.DEVNULL, check=False)
 
 
