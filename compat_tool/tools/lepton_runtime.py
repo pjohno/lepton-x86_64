@@ -367,7 +367,10 @@ def keymint_hals(rootfs):
 def tool_paths(compat_tool=None, rootfs=None, sysbake=None, xattrs=None):
     """The runtime parts of a tool (its compat_tool folder); the launcher
     passes the rootfs and sysbake it actually uses."""
-    compat_tool = Path(compat_tool) if compat_tool else Path(rootfs).parent.parent
+    # The launcher passes paths such as compat_tool/liblepton/../images/rootfs:
+    # normalise them, or the tool root (and its BUNDLE.json identity) would be
+    # taken from the wrong folder (it was recorded as "liblepton").
+    compat_tool = Path(os.path.abspath(compat_tool if compat_tool else Path(rootfs).parent.parent))
     sysbake = Path(sysbake) if sysbake else compat_tool / "sysbake"
     return dict(compat_tool=compat_tool, rootfs=Path(rootfs) if rootfs else compat_tool / "images/rootfs",
                 sysbake=sysbake, xattrs=Path(xattrs) if xattrs else sysbake.parent / "sysbake.xattrs")
@@ -418,7 +421,9 @@ def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=Non
 
 
 def tool_metadata(compat_tool):
-    root = Path(compat_tool).parent
+    """The tool's identity from its verified installation metadata
+    (BUNDLE.json in the tool root); the folder name only without it."""
+    root = Path(os.path.abspath(compat_tool)).parent
     with contextlib.suppress(OSError, ValueError):
         data = json.loads((root / "BUNDLE.json").read_text())
         if isinstance(data, dict):
