@@ -171,8 +171,11 @@ def edit_config(args, root, directory, config):
         return
     settings = config.setdefault("shared_folders", {})
     if args.action == "defaults":
-        if not args.names or args.names == ["all"]:
+        # Lepton shares nothing unless asked: no names goes back to that.
+        if not args.names:
             settings.pop("defaults", None)
+        elif args.names == ["all"]:
+            settings["defaults"] = list(core.DEFAULTS)
         elif args.names == ["none"]:
             settings["defaults"] = []
         elif all(core.default_share(name) for name in args.names):
@@ -182,7 +185,7 @@ def edit_config(args, root, directory, config):
                              " (optionally with :ro or :rw)")
     elif args.action == "share-add":
         custom = settings.setdefault("custom", [])
-        custom.append(dict(name=args.name, path=str(args.path.expanduser().absolute()), read_only=args.read_only))
+        custom.append(dict(name=args.name, path=str(args.path.expanduser().absolute()), read_only=not args.read_write))
     elif args.action == "share-remove":
         custom = settings.setdefault("custom", [])
         selected = [item for item in custom if item["name"].casefold() != args.name.casefold()]
@@ -294,7 +297,7 @@ def print_info(report):
         previous = report["previous"]
         print(f"  Previous APK:   {previous['version_name'] or '-'} ({previous['version_code']}), "
               "kept for leptron restore-apk")
-    print(f"  Shared folders: {report['saved_sharing'] or 'Lepton defaults'} (saved for this app)")
+    print(f"  Shared folders: {report['saved_sharing'] or 'none (Lepton shares no host folder unless asked)'} (saved for this app)")
     if not report["profiles"]:
         print("  App data:       none yet. Launch the game to create it.")
     for profile in report["profiles"]:
@@ -1268,7 +1271,9 @@ def make_parser():
             add = actions.add_parser("share-add")
             add.add_argument("--name", required=True)
             add.add_argument("--path", type=Path, required=True)
-            add.add_argument("--read-only", action="store_true")
+            mode = add.add_mutually_exclusive_group()
+            mode.add_argument("--read-only", action="store_true", help="the default")
+            mode.add_argument("--read-write", action="store_true", help="let the game change the folder's files")
             actions.add_parser("share-remove").add_argument("name")
     reset=commands.add_parser('reset',help='Reset selected game app data; keep library files and launchers')
     reset.add_argument('package');choice=reset.add_mutually_exclusive_group()

@@ -355,7 +355,7 @@ def custom_share(item):
 
 def sharing(config):
     """The LEPTON_SHARED_FOLDERS value for the app's saved settings, or None
-    when the app keeps Lepton's defaults."""
+    when the app keeps Lepton's default (no folder shared)."""
     settings = config.get("shared_folders", {})
     if not isinstance(settings, dict):
         raise ValueError("Invalid shared-folder configuration")

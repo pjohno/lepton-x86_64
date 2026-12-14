@@ -893,6 +893,29 @@ class LibraryTests(LibraryCase):
         with self.assertRaisesRegex(ValueError, "Invalid custom"):
             lib.sharing(config)
 
+    def test_sharing_settings_command(self):
+        # Lepton shares nothing unless asked; a folder is read-only unless :rw.
+        self.install(self.apk("v1.apk"))
+        for args, saved, option in (
+                (("defaults", "all"), {"defaults": list(core.DEFAULTS)}, ",".join(core.DEFAULTS)),
+                (("defaults", "Music", "Pictures:rw"), {"defaults": ["Music", "Pictures:rw"]}, "Music,Pictures:rw"),
+                (("defaults", "none"), {"defaults": []}, "none"),
+                (("defaults",), {}, None)):
+            self.cli("config", package, *args)
+            config = lib.load_app(self.root, package)[1]
+            self.assertEqual({k: v for k, v in config["shared_folders"].items() if k != "custom"}, saved, args)
+            self.assertEqual(lib.sharing(config), option, args)
+        (self.home / "Saves").mkdir()
+        (self.home / "Books").mkdir()
+        self.cli("config", package, "share-add", "--name", "Saves", "--path", str(self.home / "Saves"), "--read-write")
+        self.cli("config", package, "share-add", "--name", "Books", "--path", str(self.home / "Books"))
+        config = lib.load_app(self.root, package)[1]
+        self.assertEqual(lib.sharing(config), f"Saves={self.home / 'Saves'}:rw,Books={self.home / 'Books'}:ro")
+        result = self.cli("config", package, "share-add", "--name", "X", "--path", str(self.home / "Books"),
+                          "--read-only", "--read-write", check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not allowed with", result.stderr)
+
     def test_obb_and_removal_preserve_external_data(self):
         path = self.apk("v1.apk")
         obb = self.home / f"main.1.{package}.obb"
