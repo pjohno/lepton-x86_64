@@ -140,3 +140,54 @@ def table(apps, columns=None, short=False):
             sizes[index] -= 1
     return '\n'.join('  '.join(clip(cell, sizes[i]) + ' ' * max(0, sizes[i] - width(clip(cell, sizes[i])))
                                 for i, cell in enumerate(row)).rstrip() for row in rows)
+
+
+def container_info(identifier, row=None):
+    """leptron containers info: a container with the tool and game it belongs to
+    (management discovery; the runtime's own view is lepton-runtime sessions)."""
+    import lepton_stale_resources as containers
+    matches = [row] if row else [r for r in containers.inventory() if r['id'] == identifier or r['name'] == identifier]
+    if len(matches) != 1:
+        raise ValueError('Select an exact Lepton container ID or name from containers list')
+    row = matches[0]
+    item = containers.inspect_owned(row)
+    result = dict(row, tool_id=None, tool_directory=None, package=None, application=None, launch=None)
+    found = profiles.identify(Path(row['data']))
+    if found:
+        result['package'] = (found.get('managed') or {}).get('package')
+        result['launch'] = 'steam' if Path(row['data']).name.isdigit() else 'standalone'
+    rootfs = item.get('Rootfs', '')
+    create = item.get('Config', {}).get('CreateCommand', [])
+    if '--rootfs' in create:
+        index = create.index('--rootfs')
+        if len(create) > index + 1:
+            rootfs = create[index + 1]
+    manager = lepton_steam.manage_module()
+    for tool in manager.discover(read_only=True):
+        directory = Path(tool['dir'])
+        if rootfs and host.inside(rootfs, directory):
+            problems = manager.validation(tool)
+            result.update(tool_id=tool['id'], tool_directory=str(directory), tool_available=not problems, tool_problems=problems)
+            break
+    if result['package']:
+        configured = lib.configured()
+        if configured:
+            try:
+                _, config, _ = core.load_app(configured[0], result['package'])
+                result['application'] = config['name']
+            except (ValueError, OSError):
+                pass
+    result['tool_status'] = ('available' if result.get('tool_available') else 'unavailable') if result['tool_id'] else 'unavailable or unknown (container profile retained)'
+    return result
+
+
+def container_listing():
+    """leptron containers list: every Lepton container with container_info."""
+    import lepton_stale_resources as containers
+    result = []
+    for row in containers.inventory():
+        try:
+            result.append(container_info(row['id'], row=row))
+        except (OSError, ValueError) as exc:
+            result.append(dict(row, ownership_error=str(exc)))
+    return result

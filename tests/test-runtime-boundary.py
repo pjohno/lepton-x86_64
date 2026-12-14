@@ -31,9 +31,6 @@ PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set(), "lepton_dialog
 TEMPORARY = {
     ("lepton_runtime", "android_profiles"): "2b: profile listing for stop/sessions moves to the runtime",
     ("lepton_launch", "lepton_retention"): "2b: retention lookups leave the launch path (R11)",
-    ("lepton_stale_resources", "android_library"): "2b: uses lepton_library_core",
-    ("lepton_stale_resources", "android_profiles"): "2b: uses lepton_host",
-    ("lepton_stale_resources", "lepton_steam"): "2b: tool names from BUNDLE.json, not Steam discovery",
     ("lepton_migrate", "lepton_import"): "2b: profile copy and base commit move into the runtime",
     ("lepton_interface", "lepton_import"): "2b: profile copy and base commit move into the runtime",
     ("lepton-register-tool", "lepton-manage-installs"): "2b: Steam-root resolution moves into the runtime",

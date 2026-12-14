@@ -547,8 +547,8 @@ class ContainerTests(unittest.TestCase):
         item=dict(Config=dict(CreateCommand=['podman','run','--rootfs','/tools/old/compat_tool/images/rootfs']))
         manager=types.SimpleNamespace(discover=lambda **_: [dict(id='old',dir='/tools/old')],validation=lambda _: ['missing runtime'])
         import lepton_steam
-        with patch.object(containers,'inspect_owned',return_value=item),patch.object(containers.profiles,'identify',return_value=dict(managed=dict(package='org.example.game'))),patch.object(lepton_steam,'manage_module',return_value=manager),patch.object(lib,'configured',return_value=None):
-            report=containers.info('id',row=row)
+        with patch.object(containers,'inspect_owned',return_value=item),patch.object(games.profiles,'identify',return_value=dict(managed=dict(package='org.example.game'))),patch.object(lepton_steam,'manage_module',return_value=manager),patch.object(lib,'configured',return_value=None):
+            report=games.container_info('id',row=row)
         self.assertEqual(report['package'],'org.example.game')
         self.assertEqual(report['tool_id'],'old')
         self.assertFalse(report['tool_available'])

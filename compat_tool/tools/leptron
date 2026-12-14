@@ -1385,10 +1385,12 @@ def main(argv=None):
     if cmd == "containers":
         import lepton_stale_resources as resources
         if args.action == 'list':
-            print(json.dumps(resources.listing(), indent=2))
+            import lepton_games
+            print(json.dumps(lepton_games.container_listing(), indent=2))
             return 0
         if args.action == 'info':
-            print(json.dumps(resources.info(args.id), indent=2)); return 0
+            import lepton_games
+            print(json.dumps(lepton_games.container_info(args.id), indent=2)); return 0
         if args.action == 'stop':
             return resources.stop(args.id, args.all, args.dry_run, args.yes)
         if args.action in ('shell', 'logs'):

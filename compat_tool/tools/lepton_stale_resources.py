@@ -8,7 +8,6 @@ import sys
 import time
 from pathlib import Path
 
-import android_profiles as profiles
 import lepton_host as host
 
 
@@ -126,45 +125,6 @@ def inspect_owned(row, running=False, missing_ok=False):
     return item
 
 
-def info(identifier, row=None):
-    matches = [row] if row else [r for r in inventory() if r['id'] == identifier or r['name'] == identifier]
-    if len(matches) != 1:
-        raise ValueError('Select an exact Lepton container ID or name from containers list')
-    row = matches[0]
-    item = inspect_owned(row)
-    result = dict(row, tool_id=None, tool_directory=None, package=None, application=None, launch=None)
-    found = profiles.identify(Path(row['data']))
-    if found:
-        result['package'] = (found.get('managed') or {}).get('package')
-        result['launch'] = 'steam' if Path(row['data']).name.isdigit() else 'standalone'
-    rootfs = item.get('Rootfs', '')
-    create = item.get('Config', {}).get('CreateCommand', [])
-    if '--rootfs' in create:
-        index = create.index('--rootfs')
-        if len(create) > index + 1:
-            rootfs = create[index + 1]
-    import lepton_steam
-    manager = lepton_steam.manage_module()
-    for tool in manager.discover(read_only=True):
-        directory = Path(tool['dir'])
-        if rootfs and host.inside(rootfs, directory):
-            problems = manager.validation(tool)
-            result.update(tool_id=tool['id'], tool_directory=str(directory), tool_available=not problems, tool_problems=problems)
-            break
-    if result['package']:
-        import android_library as lib
-        import lepton_library_core as core
-        configured = lib.configured()
-        if configured:
-            try:
-                _, config, _ = core.load_app(configured[0], result['package'])
-                result['application'] = config['name']
-            except (ValueError, OSError):
-                pass
-    result['tool_status'] = ('available' if result.get('tool_available') else 'unavailable') if result['tool_id'] else 'unavailable or unknown (container profile retained)'
-    return result
-
-
 def stop(identifier=None, all_=False, dry_run=False, yes=False):
     rows = [r for r in inventory() if eligible(r['name'], r['data'])]
     if not all_:
@@ -270,13 +230,3 @@ def diagnostics(identifier, shell=False):
     if response.stderr:
         print(response.stderr, end='', file=sys.stderr)
     return response.returncode
-
-
-def listing():
-    result = []
-    for row in inventory():
-        try:
-            result.append(info(row['id'], row=row))
-        except (OSError, ValueError) as exc:
-            result.append(dict(row, ownership_error=str(exc)))
-    return result
