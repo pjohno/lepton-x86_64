@@ -691,15 +691,18 @@ def dependents(removing, profiles, installed=None, log=None):
     status "kept": another installed tool has the same image and base;
     "base": another tool has the image, and the profile's base must be (or
     already is) in the base store; "stranded": no other installed tool has
-    the image; "damaged": profile.json cannot be read (or the profile is
-    unsupported), so nothing can be promised. Profiles none of them can run are not
-    listed."""
+    the image; "damaged": profile.json cannot be read, so nothing can be
+    promised. Profiles none of them can run are not listed; nor are unsupported
+    ones (made before the v0.5.0 baseline), which no tool can run and whose
+    data removing a tool never touches."""
     installed = installed_runtimes(log=log) if installed is None else installed
     removing = {os.path.realpath(path) for path in removing}
     going = [tool for tool in installed if os.path.realpath(tool["path"]) in removing]
     staying = [tool for tool in installed if os.path.realpath(tool["path"]) not in removing]
     results = []
     for item in profiles:
+        if unpinned_data(item["path"]):
+            continue
         try:
             pin = profile_pin(item["path"])
         except RuntimeError_ as exc:

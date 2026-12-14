@@ -478,8 +478,8 @@ class InstallGameTests(unittest.TestCase):
         self.menu_launcher()
         android=library_tests.FakeAndroid();self.launch(android)
         standalone=self.library/lib.PROFILES/PACKAGE/'baked';standalone.mkdir(parents=True)
-        import android_profiles
-        (standalone/'lepton-runtime-fingerprint').write_text(android_profiles.runtime_fingerprint(self.install_root/'compat_tool'))
+        import lepton_runtime
+        lepton_runtime.record_new(standalone.parent,self.install_root/'compat_tool',PACKAGE)
         (standalone/'account-state').write_text('preserve standalone sign-in and progress')
         paths=(self.steam,Path(self.env['XDG_DATA_HOME']),self.base/'profiles',standalone)
         for version,state in enumerate(('both','steam','none','menu'),2):
