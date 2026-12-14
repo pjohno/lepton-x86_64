@@ -18,9 +18,7 @@ import sys
 import time
 import uuid
 
-import android_library as lib
 import lepton_library_core as core
-import android_profiles as profiles
 import lepton_stale_resources as containers
 import lepton_host as host
 

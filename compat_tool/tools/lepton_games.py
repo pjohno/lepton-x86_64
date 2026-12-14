@@ -7,6 +7,7 @@ import android_profiles as profiles
 import lepton_menu as menu
 import lepton_steam
 import lepton_host as host
+from lepton_host import display_text  # noqa: F401  shared with the runtime's messages
 
 def inventory(root):
     env=profiles.Environment();found,_=profiles.discover(env)
@@ -100,12 +101,6 @@ def describe(app):
 
 COLUMNS = {'name': 'Name', 'application': 'Application ID', 'version': 'Version',
            'origin': 'Origin', 'installation': 'Installation Location'}
-
-
-def display_text(value):
-    # No embedded line breaks, control sequences or bidi formatting from APK labels.
-    import unicodedata
-    return ''.join(c for c in str(value) if not unicodedata.category(c).startswith('C') or c == '\u200d')
 
 
 def width(value):

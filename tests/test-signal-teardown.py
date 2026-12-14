@@ -88,7 +88,7 @@ while true; do sleep .1; done
             self.assertIsNone(lifecycle.lookup(record))
 
     def test_diagnostic_write_failure_does_not_abort_shutdown(self):
-        with patch.object(lifecycle,'read_record',return_value={'token':'fixture'}), patch.object(lifecycle.lib,'atomic_json',side_effect=OSError('disk full')), patch('builtins.print',side_effect=OSError('closed output')):
+        with patch.object(lifecycle,'read_record',return_value={'token':'fixture'}), patch.object(lifecycle.core,'atomic_json',side_effect=OSError('disk full')), patch('builtins.print',side_effect=OSError('closed output')):
             lifecycle.status(Path('/unused'),'stopping','shutdown must continue')
 
     def test_process_identity_uses_start_time_and_detects_exit(self):

@@ -20,7 +20,6 @@ import sys
 import time
 import zipfile
 
-import android_library as lib
 import lepton_host as host
 import lepton_library_core as core
 

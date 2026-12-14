@@ -41,9 +41,7 @@ import subprocess
 import sys
 import uuid
 
-import android_library as lib
 import lepton_library_core as core
-import android_profiles as profiles
 import lepton_import
 import lepton_runtime as runtime
 import lepton_host as host

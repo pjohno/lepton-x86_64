@@ -313,3 +313,7 @@ def remove_tree(path):
         os.unlink(path)
 
 
+def display_text(value):
+    # No embedded line breaks, control sequences or bidi formatting from APK labels.
+    import unicodedata
+    return ''.join(c for c in str(value) if not unicodedata.category(c).startswith('C') or c == '\u200d')

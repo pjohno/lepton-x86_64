@@ -33,6 +33,22 @@ class RecoveryTests(unittest.TestCase):
     def ui(self,choice='stop',confirmed=True):
         return types.SimpleNamespace(choose=Mock(return_value=choice),ask=Mock(return_value=confirmed),show=Mock())
 
+    def test_dialogs_come_from_the_runtime_not_leptrons_gui(self):
+        # Phase 2b: a launch never loads lepton-manage-games to ask the player.
+        before=set(sys.modules)
+        calls=[]
+        with patch.dict(os.environ,{'DISPLAY':':9','LEPTON_DIALOG':'zenity'}), \
+                patch.object(recovery.shutil,'which',return_value='/usr/bin/zenity'), \
+                patch.object(recovery.host,'run_bounded',side_effect=lambda args,**_: calls.append(args) or
+                             types.SimpleNamespace(returncode=0,stdout='stop\n')):
+            ui=recovery.interface()
+            self.assertEqual(ui.choose('Pick',[('details','Details'),('stop','Stop')]),'stop')
+            self.assertTrue(ui.ask('Stop it?','Stop previous session'))
+        self.assertEqual(type(ui).__module__,'lepton_dialogs')
+        self.assertEqual([args[0] for args in calls],['zenity','zenity'])
+        self.assertIn('--title=Leptron: previous session',calls[1])
+        self.assertFalse({name for name in set(sys.modules)-before if 'manage' in name or 'dialogs'==name})
+
     def test_active_and_abandoned_sessions_both_require_confirmation(self):
         for activity in ('active session','abandoned running session','owner unknown'):
             self.snapshot['activity']=activity

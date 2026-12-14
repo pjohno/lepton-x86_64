@@ -21,27 +21,19 @@ TOOLS = Path(__file__).resolve().parents[1] / "compat_tool/tools"
 RUNTIME = {
     "lepton_host", "lepton_library_core", "lepton_bundle_lib", "lepton_runtime", "lepton_launch",
     "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources", "lepton_migrate",
-    "android-library-runtime", "lepton-register-tool", "lepton_reset", "lepton_interface",
+    "android-library-runtime", "lepton-register-tool", "lepton_reset", "lepton_interface", "lepton_dialogs",
 }
 
 # Primitives: they import no tool module except each other.
-PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set()}
+PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set(), "lepton_dialogs": set()}
 
 # (runtime module, management module): the phase that removes the dependency.
 TEMPORARY = {
-    ("android-library-runtime", "android_library"): "2b: launch-time Library operations use lepton_library_core",
     ("lepton_runtime", "android_profiles"): "2b: profile listing for stop/sessions moves to the runtime",
     ("lepton_launch", "lepton_retention"): "2b: retention lookups leave the launch path (R11)",
-    ("lepton_lifecycle", "android_library"): "2b: uses lepton_library_core",
-    ("lepton_lifecycle", "android_profiles"): "2b: uses lepton_host",
-    ("lepton_session_recovery", "android_profiles"): "2b: uses lepton_host",
-    ("lepton_session_recovery", "lepton_games"): "2b: display names from the profile, not the inventory",
-    ("lepton_session_recovery", "lepton-manage-games"): "2b: no management GUI from the runtime",
     ("lepton_stale_resources", "android_library"): "2b: uses lepton_library_core",
     ("lepton_stale_resources", "android_profiles"): "2b: uses lepton_host",
     ("lepton_stale_resources", "lepton_steam"): "2b: tool names from BUNDLE.json, not Steam discovery",
-    ("lepton_migrate", "android_library"): "2b: uses lepton_library_core",
-    ("lepton_migrate", "android_profiles"): "2b: uses lepton_host",
     ("lepton_migrate", "lepton_import"): "2b: profile copy and base commit move into the runtime",
     ("lepton_interface", "lepton_import"): "2b: profile copy and base commit move into the runtime",
     ("lepton-register-tool", "lepton-manage-installs"): "2b: Steam-root resolution moves into the runtime",

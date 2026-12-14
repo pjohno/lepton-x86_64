@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Confirmed recovery of a previous game session, using central container stop."""
 import argparse
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,8 +12,6 @@ import subprocess
 import sys
 import time
 
-import android_profiles as profiles
-import lepton_games as games
 import lepton_lifecycle as lifecycle
 import lepton_stale_resources as containers
 import lepton_host as host
@@ -87,10 +83,10 @@ def display_name(directory, package):
     try:
         value=json.loads((Path(directory)/'config.json').read_text()).get('name')
         if isinstance(value,str) and value:
-            return games.display_text(value)
+            return host.display_text(value)
     except (OSError,ValueError):
         pass
-    return games.display_text(package or 'This application')
+    return host.display_text(package or 'This application')
 
 
 def interface():
@@ -102,17 +98,14 @@ def interface():
     tool=tool or next((name for name in ('kdialog','zenity') if shutil.which(name)),None)
     if not tool or not shutil.which(tool):
         return None
-    path=Path(__file__).resolve().parent/'lepton-manage-games'
-    loader=importlib.machinery.SourceFileLoader('session_dialogs',str(path))
-    ui=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader));loader.exec_module(ui)
-    ui.UI=tool;ui.TITLE='Leptron: previous session'
+    import lepton_dialogs
     environment=dict(os.environ)
     # Inside the existing Gamescope bridge this is the nested game's display,
     # whose outer window is already tagged for Steam. No desktop switch needed.
     if os.environ.get('SteamAppId') and os.environ.get('DISPLAY') and tool=='kdialog':
         environment.update(QT_QPA_PLATFORM='xcb',QT_SCALE_FACTOR='2')
-    ui.run_dialog=lambda args: host.run_bounded(args,timeout=180,env=environment)
-    return ui
+    return lepton_dialogs.Dialogs(tool,'Leptron: previous session',
+                                  lambda args: host.run_bounded(args,timeout=180,env=environment))
 
 
 def recover(snapshot, application, ui=None):
