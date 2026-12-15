@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# A dialog for the player from Lepton's launch checks, which run before the
+# Gamescope bridge: the same route as the bridge's own popups, which work in
+# Gaming Mode (a scaled kdialog on Steam's X11 display, tagged with the game's
+# AppID), and a regular dialog on a desktop.
+#
+#   lepton-launch-dialog KIND TITLE MESSAGE [OK_LABEL [CANCEL_LABEL]]
+#
+# KIND: error, info or question. Exit 0: the player chose OK (Yes);
+# 1: anything else (No, closed, timed out, not shown); 2: usage;
+# 3: there is no display or dialog tool to show it with.
+set -uo pipefail
+if [[ $# -lt 3 || $# -gt 5 ]]; then
+    echo "usage: lepton-launch-dialog KIND TITLE MESSAGE [OK_LABEL [CANCEL_LABEL]]" >&2
+    exit 2
+fi
+here="$(cd -- "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")" && pwd -P)"
+# shellcheck source=compat_tool/tools/lepton-dialog-common.sh
+source "$here/lepton-dialog-common.sh"
+
+[[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || exit 3
+display_mode="${LEPTON_DISPLAY_MODE:-auto}"
+case "$display_mode" in
+    desktop|gaming) ;;
+    *) display_mode=auto ;;
+esac
+# As lepton-x86_64-entry: a local-desktop installation outside SteamOS always
+# runs on the desktop.
+if [[ -f "$here/../install-profile" && "$(cat "$here/../install-profile")" == local-desktop ]] &&
+        ! grep -Eq '^ID=("steamos"|steamos)$' /etc/os-release 2>/dev/null; then
+    display_mode=desktop
+fi
+[[ "$display_mode" != auto ]] || display_mode="$(lepton_auto_display_mode)"
+outer_display="${DISPLAY:-}"
+app_id="$(lepton_app_id)" || app_id=""
+# Without Steam's X11 display or an AppID nothing can be tagged: show an
+# ordinary window instead.
+if [[ "$display_mode" == gaming && ( -z "$outer_display" || -z "$app_id" ) ]]; then
+    display_mode=desktop
+fi
+
+lepton_dialog_kind "$1" "$2" "$3" "${LEPTON_LAUNCH_DIALOG_TIMEOUT:-300s}" "${4:-}" "${5:-}"
+case $? in
+    0) exit 0 ;;
+    2) exit 2 ;;
+    3) exit 3 ;;
+    *) exit 1 ;;
+esac

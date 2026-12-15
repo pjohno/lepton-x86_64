@@ -433,8 +433,12 @@ direct launch naming another (`--data-root`, or `lepton-runtime launch
 migrating and resetting other profiles still work.
 
 Old Steam or CLI data is preserved. If it has not been imported or explicitly set
-aside, launching stops with the appropriate `leptron profiles import` procedure;
-two profiles with data are never silently merged or chosen. Old CLI data that
+aside, launching stops. When the Library's profile is empty, the launch offers
+to copy the old data into it (`lepton-launch-dialog`, which also works in Gaming
+Mode); after the copy it ends, and the game is started again. Old data without
+`profile.json` (made before v0.5.0) is unsupported: the launch says so and keeps
+it. Without a display, the refusal names the `leptron profiles import`
+procedure. Two profiles with data are never silently merged or chosen. Old CLI data that
 positively belongs to another Library is left alone. Import copies data into the
 Library with confirmation and retains its source.
 

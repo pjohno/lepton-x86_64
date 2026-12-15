@@ -784,9 +784,13 @@ holds the APKs, OBB files, per-app settings and each app's one Android
 profile, in `compatdata/<package>`. Steam shortcuts, the desktop menu and
 `leptron run` all use that profile; another `--data-root` is refused for a
 Library app. Older data, in Steam's `steamapps/compatdata/<AppID>` or in
-`~/.local/share/lepton-compat-data/<package>`, is kept where it is: a launch
-stops and explains how to bring it in with `leptron profiles import`, or to
-keep the Library's with `--keep library`. Nothing is moved or merged
+`~/.local/share/lepton-compat-data/<package>`, is kept where it is. When the
+Library's profile is still empty, a launch asks, in Gaming Mode too, whether
+to copy the older data into it. After the copy the launch ends; start the
+game again. Data made before v0.5.0 cannot be used or copied: the launch
+says so, and choosing the Lepton tool that made it keeps it playable. From a
+terminal, `leptron profiles import` does the same, and `--keep library`
+keeps the Library's when both have data. Nothing is moved or merged
 silently.
 
 **Library on an SD card.** The card must use a Linux filesystem: ext4, which

@@ -70,9 +70,8 @@ Select a Lepton GApps tool in the game's Properties > Compatibility."
     [[ "$google_play_target" == false ]] || message="Google Play needs Google services, but this Lepton tool has none.
 Select a Lepton GApps tool in its Properties > Compatibility. Nothing has been deleted."
     printf 'ERROR: %s\n' "$message" >&2
-    if command -v zenity >/dev/null 2>&1 && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
-        timeout 120 zenity --error --title='Lepton' --no-markup --width=480 --text="$message" 2>/dev/null || true
-    fi
+    # Before the bridge: its Gaming Mode dialog route, through the launch checks' helper.
+    "$TOOL/tools/lepton-launch-dialog" error 'Lepton' "$message" Exit || true
     exit 1
 fi
 

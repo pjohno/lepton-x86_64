@@ -338,8 +338,12 @@ all use the game's one Android profile, in the library at
 Earlier development versions kept a library game's Steam saves in the
 shortcut's own `compatdata/<AppID>`, and `leptron run` saves in
 `~/.local/share/lepton-compat-data`. Lepton never merges, overwrites or
-deletes such saves, and never chooses between them. If one still holds data,
-starting the game stops and explains the choice:
+deletes such saves, and never chooses between them. If only the older place
+holds data, starting the game asks whether to copy it into the library's
+profile (also in Gaming Mode). Copying keeps the original, and the launch
+then ends: start the game again to play. Data made before v0.5.0 (without a
+`profile.json`) cannot be used or copied; the launch says so and keeps it.
+From a terminal:
 - `leptron profiles import com.example.game --from steam` (or
   `--from standalone`) copies the older saves into the library's profile and
   keeps the original;

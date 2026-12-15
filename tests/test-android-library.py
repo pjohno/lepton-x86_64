@@ -1465,6 +1465,13 @@ class CommandTests(LibraryCase):
         # An older profile must be explicitly imported, never silently reused.
         old = self.old_profile(dict(schema_version=1, package=package, installed=None, pending=None,
                                     library={"id": library_id, "path": str(self.root)}))
+        # Data without profile.json (before v0.5.0): kept, never imported (MT-005).
+        _, _, run = self.data_roots(check=False)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('before v0.5.0', run.stderr)
+        self.assertNotIn('profiles import', run.stderr)
+        # Pinned (v0.5.0) data: the explicit import procedure.
+        (old / 'baked/profile.json').write_text('{}')
         _, _, run = self.data_roots(check=False)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn('profiles import', run.stderr)

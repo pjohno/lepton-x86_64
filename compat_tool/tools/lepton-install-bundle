@@ -632,7 +632,8 @@ fi
 rm -f -- "$TEMP/compat_tool/install-profile"
 if [[ "$INSTALL_PROFILE" == local-desktop ]]; then
     if [[ ! -x "$TEMP/compat_tool/tools/lepton-direct-wayland" ||
-          ! -f "$TEMP/compat_tool/tools/lepton-display-common.sh" ]] ||
+          ! -f "$TEMP/compat_tool/tools/lepton-display-common.sh" ||
+          ! -f "$TEMP/compat_tool/tools/lepton-dialog-common.sh" ]] ||
        ! grep -q 'TOOL/install-profile' "$TEMP/compat_tool/lepton-x86_64-entry"; then
         fail 'Bundle lacks local-desktop launcher support; repackage with updated launcher scripts (no Android rebuild required)'
     fi

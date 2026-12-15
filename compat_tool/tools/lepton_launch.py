@@ -29,6 +29,23 @@ class MigrationRequired(Refused):
         self.package, self.tool_id, self.plan, self.root = package, tool_id, plan, root
 
 
+class ImportOffered(Refused):
+    """A Library app's only data is in another profile (Steam's own for the
+    shortcut, or the old leptron run folder). The message is for a terminal;
+    a launch with a display offers to copy it instead (offer_import)."""
+    def __init__(self, message, package, source, root, origin):
+        super().__init__(message)
+        self.package, self.source, self.root, self.origin = package, Path(source), Path(root), origin
+
+
+class OldProfileData(Refused):
+    """The same, but the data was made before the v0.5.0 baseline (no
+    profile.json): it is never used or converted (unsupported), only kept."""
+    def __init__(self, message, package, source, origin, made_by=None):
+        super().__init__(message)
+        self.package, self.source, self.origin, self.made_by = package, Path(source), origin, made_by
+
+
 
 def read_json(path):
     with contextlib.suppress(OSError, ValueError):
@@ -83,7 +100,33 @@ def choose_profile(steam_profile, package, root):
     return library_profile, True, None
 
 
-def standalone_profile(root, package):
+def import_needed(source, root, package, compat_tool, origin):
+    """The refusal for a Library app whose only data is in SOURCE: an offer to
+    copy it, or, for data from before v0.5.0, an explanation."""
+    where = {"steam": "Steam's profile for this shortcut", "standalone": "the old leptron run folder"}[origin]
+    if runtime.unpinned_data(source):
+        import lepton_reset
+        receipt = read_json(Path(source) / 'baked' / lepton_reset.RECEIPT) or {}
+        made_by = receipt.get('original_tool_version') or receipt.get('original_tool_id')
+        return OldProfileData(
+            f"{package}'s data in {where} ({source}) was made by a Lepton build from before v0.5.0"
+            f"{' (' + made_by + ')' if isinstance(made_by, str) else ''}. This Lepton Runtime cannot use or copy it; "
+            "it is kept unchanged. Nothing was changed.", package, source, origin,
+            made_by if isinstance(made_by, str) else None)
+    if origin == "steam":
+        runtime_command = (f"{shlex.quote(str(compat_tool.parent))}/lepton-runtime" if compat_tool
+                           else "lepton-runtime")
+        message = (f"Import this game's existing Steam profile first: leptron profiles import {package} --from steam, "
+                   f"or {runtime_command} profile copy --from {shlex.quote(str(source))} --library "
+                   f"{shlex.quote(str(root))} --package {package}. "
+                   "Review the import and confirm it; the source data is preserved.")
+    else:
+        message = (f"Import the existing profile {source} first: leptron profiles import {package} --from standalone. "
+                   "Review and confirm the import; its source is preserved. Nothing was changed.")
+    return ImportOffered(message, package, source, root, origin)
+
+
+def standalone_profile(root, package, compat_tool=None):
     """Resolve old CLI data through the same explicit-import decisions as Steam."""
     import lepton_reset
     old = host.standalone_root() / package
@@ -96,8 +139,7 @@ def standalone_profile(root, package):
     except Refused as exc:
         raise Refused(str(exc).replace("Steam's", "the old CLI profile's").replace('--from steam', '--from standalone')) from None
     if not shared:
-        raise Refused(f"Import the existing profile {old} first: leptron profiles import {package} --from standalone. "
-                      "Review and confirm the import; its source is preserved. Nothing was changed.")
+        raise import_needed(old, root, package, compat_tool, "standalone")
     return profile, note
 
 
@@ -131,12 +173,29 @@ def make_private_dir(path, check_acl=True):
                       f"ACL (setfacl -k '{path}'). Nothing was changed.")
 
 
-def tell_player(message):
+DIALOG = HERE / "lepton-launch-dialog"
+SHOWN, DECLINED, NO_DIALOG = "shown", "declined", "unavailable"
+
+
+def player_dialog(kind, title, text, ok=None, cancel=None):
+    """Show the player a dialog through lepton-launch-dialog: the bridge's
+    Gaming Mode route, which these checks run before. SHOWN when the player
+    chose OK (Yes), DECLINED for anything else, NO_DIALOG when nothing could
+    be shown (no display or dialog tool)."""
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return NO_DIALOG
+    command = [str(DIALOG), kind, title, text] + [label for label in (ok, cancel) if label is not None]
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, check=False)
+    except OSError as exc:
+        print(f"Lepton: no dialog could be shown: {exc}", file=sys.stderr)
+        return NO_DIALOG
+    return {0: SHOWN, 3: NO_DIALOG}.get(result.returncode, DECLINED)
+
+
+def tell_player(message, title="Lepton: game could not start"):
     print(f"ERROR: {message}", file=sys.stderr)
-    if shutil.which("zenity") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(["zenity", "--error", "--title=Lepton", "--no-markup", "--width=480",
-                            f"--text={message}"], timeout=120, stderr=subprocess.DEVNULL, check=False)
+    player_dialog("error", title, message)
 
 
 def prepare(argv, compat_tool, environ):
@@ -174,12 +233,9 @@ def prepare(argv, compat_tool, environ):
             raise Refused(f'Expected the authoritative Library APK at {apk}. Nothing was changed.')
         profile, shared, note = choose_profile(environ.get("STEAM_COMPAT_DATA_PATH"), package, root)
         if not shared:
-            raise Refused(f"Import this game's existing Steam profile first: leptron profiles import {package} --from steam, "
-                          f"or {shlex.quote(str(compat_tool.parent))}/lepton-runtime profile copy --from "
-                          f"{shlex.quote(str(profile))} --library {shlex.quote(str(root))} --package {package}. "
-                          "Review the import and confirm it; the source data is preserved.")
+            raise import_needed(profile, root, package, compat_tool, "steam")
         # Steam must not silently create a second profile beside old CLI data.
-        standalone_profile(root, package)
+        standalone_profile(root, package, compat_tool)
         try:
             import lepton_retention
         except ImportError:
@@ -241,24 +297,19 @@ def prepare(argv, compat_tool, environ):
 
 def offer_migration(request, compat_tool):
     """Ask outside locks, then let the migration CLI revalidate and keep a backup."""
-    if not shutil.which('zenity') or not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
-        return False
     import lepton_migrate as migrate
     question = str(request) + "\n\nMigrate this application's existing data now?"
     try:
-        result = subprocess.run(['zenity', '--question', '--no-markup', '--title=Lepton migration',
-                                 '--width=560', '--text=' + question], check=False)
-        if result.returncode:
+        if player_dialog('question', 'Lepton migration', question, 'Migrate', 'Cancel') != SHOWN:
             return False
         # This tool's own interface: the migration needs no Leptron.
         command = [sys.executable, '-E', str(compat_tool / 'tools/lepton_interface.py'), 'migrate', 'apply',
                    '--library', str(request.root), '--package', request.package, '--runtime',
                    str(compat_tool.parent), '--yes', '--expect', migrate.plan_digest(request.plan)]
         if request.plan['classification'] == migrate.UNVERIFIED:
-            result = subprocess.run(['zenity', '--question', '--no-markup', '--title=Unverified migration',
-                                     '--width=560', '--text=This migration is unverified. Existing saves or sign-in may '
-                                     'stop working. A backup will be retained. Accept this risk?'], check=False)
-            if result.returncode:
+            if player_dialog('question', 'Unverified migration',
+                             'This migration is unverified. Existing saves or sign-in may stop working. A backup '
+                             'will be retained. Accept this risk?', 'Accept the risk', 'Cancel') != SHOWN:
                 return False
             command.append('--accept-unverified')
         result = subprocess.run(command, check=False, capture_output=True, text=True)
@@ -271,10 +322,77 @@ def offer_migration(request, compat_tool):
         return False
 
 
+def app_name(root, package):
+    config = read_json(Path(root) / package / "config.json") or {}
+    name = config.get("name")
+    return name if isinstance(name, str) and name and name != package else package
+
+
+def old_profile_data(request):
+    """Data from before v0.5.0: say so, keep it, end the launch. One window."""
+    print(f"ERROR: {request}", file=sys.stderr)
+    where = "Steam's profile for this shortcut" if request.origin == "steam" else "the old leptron run folder"
+    back = (f"Lepton {request.made_by}" if request.made_by else "the Lepton Runtime it was made with")
+    player_dialog("error", "Lepton: older game data",
+                  f"This game's data in {where} was made by an older Lepton (before v0.5.0). This Lepton Runtime "
+                  "cannot use or copy it. It is kept unchanged.\n\n"
+                  f"To keep playing with it, choose {back} again in the game's Properties > Compatibility.",
+                  "Exit")
+    return 1
+
+
+def offer_import(request, compat_tool):
+    """Offer to copy the only data a Library app has into its App Profile,
+    then end the launch either way: the player starts the game again."""
+    where = "Steam's profile for this shortcut" if request.origin == "steam" else "the old leptron run folder"
+    name = app_name(request.root, request.package)
+    answer = player_dialog(
+        "question", "Lepton: copy game data",
+        f"{name} has data in {where}, from an earlier Lepton Runtime. This Lepton Runtime keeps each Android "
+        "Library app's data in its own App Profile, which is still empty.\n\n"
+        "Copy the data into the App Profile now? The original is kept unchanged. The game does not start this "
+        "time: start it again after the copy.", "Copy data", "Exit")
+    if answer == NO_DIALOG:
+        print(f"ERROR: {request}", file=sys.stderr)
+        return 1
+    if answer != SHOWN:
+        print(f"Lepton: {request.package}: the data in {request.source} was not copied (the player chose Exit).",
+              file=sys.stderr)
+        return 1
+    print(f"Lepton: copying {request.source} into the App Profile of {request.package}", file=sys.stderr)
+    # This tool's own interface, as for a migration: the same checks as
+    # lepton-runtime profile copy, the source kept and the decision recorded.
+    command = [sys.executable, '-E', str(compat_tool / 'tools/lepton_interface.py'), 'profile', 'copy', '--json',
+               '--from', str(request.source), '--library', str(request.root), '--package', request.package, '--yes']
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+        outcome = json.loads(result.stdout or "{}")
+    except (OSError, ValueError) as exc:
+        result, outcome = None, dict(message=str(exc))
+    if result is None or result.returncode or outcome.get("status") != "ok":
+        reason = outcome.get("message") or (result.stderr.strip() if result else "") or "unknown error"
+        print(f"ERROR: copying {request.source} failed: {reason}", file=sys.stderr)
+        # The first line only: the rest names commands, which belong in the log.
+        first = reason.strip().splitlines()[0].rstrip(":. ")
+        player_dialog("error", "Lepton: game data not copied",
+                      f"The data could not be copied: {first}.\n\nNothing was changed; the original is kept. "
+                      "The details are in Steam's console log.", "Exit")
+        return 1
+    print(f"Lepton: copied into {outcome.get('profile')}; the original {request.source} is kept", file=sys.stderr)
+    player_dialog("info", "Lepton: game data copied",
+                  f"{name}'s data was copied into its App Profile. The original is kept unchanged.\n\n"
+                  "Start the game again to play.", "Exit")
+    return 0
+
+
 def entry(argv):
     compat_tool = Path(argv[0]).resolve()
     try:
         environment = prepare(argv[1:], compat_tool, os.environ)
+    except ImportOffered as exc:
+        return offer_import(exc, compat_tool)
+    except OldProfileData as exc:
+        return old_profile_data(exc)
     except MigrationRequired as exc:
         if not offer_migration(exc, compat_tool):
             tell_player(str(exc))

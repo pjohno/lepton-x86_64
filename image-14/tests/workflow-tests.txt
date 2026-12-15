@@ -52,6 +52,7 @@ tests/test-tool-entry.sh
 tests/test-direct-wayland.sh
 tests/test-gamescope-bridge.sh
 tests/test-player-messages.sh
+tests/test-launch-dialog.sh
 tests/test-version-paths.sh
 tests/test-debug-port-exposure.sh
 tests/test-adb-keys.sh

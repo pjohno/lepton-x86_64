@@ -293,5 +293,69 @@ class ImportBaseTests(ImportCase):
         self.assertEqual(runtime.check_base(runtime.library_base_store(self.root), self.base_id())["status"], "ok")
 
 
+class LaunchImportOfferTests(ImportCase):
+    """MT-005: a Library app whose only data is in Steam's profile. The launch
+    offers to copy it into the App Profile; on Copy it copies (the original
+    kept, the decision recorded), says so with one Exit button and ends the
+    launch: the game does not start in the same launch."""
+
+    def offer(self):
+        request = dispatch.import_needed(self.steam_profile, self.root, PACKAGE, REPO / "compat_tool", "steam")
+        self.assertIsInstance(request, dispatch.ImportOffered)
+        self.assertIn("profiles import", str(request))  # the terminal text is unchanged
+        return request
+
+    def test_copy_then_one_success_dialog_with_exit_and_no_launch(self):
+        before = management.tree(self.steam_profile)
+        shown = []
+
+        def dialog(kind, title, text, ok=None, cancel=None):
+            shown.append((kind, title, text, ok, cancel))
+            return dispatch.SHOWN
+
+        with mock.patch.object(dispatch, "player_dialog", side_effect=dialog), \
+                mock.patch.object(dispatch.os, "execve", side_effect=AssertionError("the game must not start")):
+            self.assertEqual(dispatch.offer_import(self.offer(), REPO / "compat_tool"), 0)
+        self.assertEqual([(kind, ok, cancel) for kind, _, _, ok, cancel in shown],
+                         [("question", "Copy data", "Exit"), ("info", "Exit", None)])
+        self.assertIn("Example Game", shown[0][2])
+        self.assertNotIn("lepton-runtime", shown[0][2] + shown[1][2])   # no commands in the dialogs
+        self.assertIn("Start the game again", shown[1][2])
+        self.assertEqual(management.tree(self.steam_profile), before, "the original is unchanged")
+        self.assertEqual(runtime.read_profile(self.target)["history"][-1]["event"], "imported")
+        # The next launch uses the App Profile without asking again.
+        profile, standalone, _ = dispatch.choose_profile(self.steam_profile, PACKAGE, self.root)
+        self.assertEqual((profile, standalone), (self.target, True))
+
+    def test_exit_copies_nothing(self):
+        with mock.patch.object(dispatch, "player_dialog", return_value=dispatch.DECLINED) as dialog, \
+                mock.patch.object(dispatch.subprocess, "run", side_effect=AssertionError("no copy")):
+            self.assertEqual(dispatch.offer_import(self.offer(), REPO / "compat_tool"), 1)
+        self.assertEqual(dialog.call_count, 1)
+        self.assertFalse(self.target.exists())
+
+    def test_without_a_display_only_the_terminal_message(self):
+        with mock.patch.dict(os.environ, {}, clear=False) as env:
+            env.pop("DISPLAY", None)
+            env.pop("WAYLAND_DISPLAY", None)
+            with mock.patch.object(dispatch.subprocess, "run", side_effect=AssertionError("nothing run")):
+                self.assertEqual(dispatch.offer_import(self.offer(), REPO / "compat_tool"), 1)
+        self.assertFalse(self.target.exists())
+
+    def test_a_failed_copy_says_so_with_exit_and_keeps_the_original(self):
+        before = management.tree(self.steam_profile)
+        (self.target / "baked").mkdir(parents=True)   # the App Profile got data meanwhile: refused
+        (self.target / "baked/data").write_text("other")
+        shown = []
+        with mock.patch.object(dispatch, "player_dialog",
+                               side_effect=lambda kind, title, text, ok=None, cancel=None:
+                               shown.append((kind, title, text, ok)) or dispatch.SHOWN):
+            self.assertEqual(dispatch.offer_import(self.offer(), REPO / "compat_tool"), 1)
+        self.assertEqual([(kind, ok) for kind, _, _, ok in shown], [("question", "Copy data"), ("error", "Exit")])
+        self.assertIn("could not be copied: The library already has a profile of", shown[1][2])
+        self.assertNotIn("leptron", shown[1][2])
+        self.assertEqual(management.tree(self.steam_profile), before)
+
+
 if __name__ == "__main__":
     unittest.main()

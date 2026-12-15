@@ -424,9 +424,31 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         (steam / 'baked/data_overlay').mkdir(parents=True)
         save = steam / 'baked/data_overlay/save'
         save.write_bytes(b'old save')
-        with self.assertRaisesRegex(dispatch.Refused, 'profiles import'):
+        (steam / 'baked/profile.json').write_text('{}')   # pinned: a v0.5.0 profile
+        with self.assertRaisesRegex(dispatch.ImportOffered, 'profiles import') as caught:
             self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        self.assertEqual((caught.exception.source, caught.exception.origin), (steam, 'steam'))
         self.assertEqual(save.read_bytes(), b'old save')
+        self.assertFalse(self.profile.exists())
+
+    def test_steam_data_from_before_v050_is_kept_and_never_offered_for_copying(self):
+        # MT-005: dev.18 left data but no profile.json (unsupported, 2026-12-14 policy).
+        steam = self.home / 'steam-profile'
+        (steam / 'baked/data_overlay').mkdir(parents=True)
+        (steam / 'baked/data_overlay/save').write_bytes(b'old save')
+        (steam / 'baked/lepton-managed.json').write_text(json.dumps(
+            dict(package=self.package, original_tool_version='v0.5.0-dev.18')))
+        with self.assertRaisesRegex(dispatch.OldProfileData, 'before v0.5.0 \\(v0.5.0-dev.18\\)') as caught:
+            self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        self.assertNotIsInstance(caught.exception, dispatch.ImportOffered)
+        with mock.patch.object(dispatch, 'player_dialog', return_value=dispatch.SHOWN) as dialog, \
+             mock.patch.object(dispatch.subprocess, 'run', side_effect=AssertionError('nothing is copied')):
+            self.assertEqual(dispatch.old_profile_data(caught.exception), 1)
+        (kind, title, text, ok), = [call[0] for call in dialog.call_args_list]
+        self.assertEqual((kind, ok), ('error', 'Exit'))
+        self.assertIn('Lepton v0.5.0-dev.18', text)
+        self.assertNotIn('leptron', text)
+        self.assertEqual((steam / 'baked/data_overlay/save').read_bytes(), b'old save')
         self.assertFalse(self.profile.exists())
 
     def test_non_launch_verbs_and_unmanaged_targets_are_passed_through(self):
@@ -477,30 +499,28 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
                                                dict(classification=lepton_migrate.UNVERIFIED))
         with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
-             mock.patch.object(dispatch.shutil, 'which', return_value='/fake/zenity'), \
              mock.patch.object(dispatch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as run:
             self.assertFalse(dispatch.offer_migration(request, self.b))
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args[0][0][0], 'zenity')
+        # The Gaming Mode dialog route (lepton-launch-dialog), not a bare zenity.
+        self.assertEqual(run.call_args[0][0][:2], [str(dispatch.DIALOG), 'question'])
 
     def test_unverified_migration_requires_second_risk_confirmation(self):
         import lepton_migrate
         request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
                                                dict(classification=lepton_migrate.UNVERIFIED))
         with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
-             mock.patch.object(dispatch.shutil, 'which', return_value='/fake/zenity'), \
              mock.patch.object(dispatch.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 0),
                                                                        subprocess.CompletedProcess([], 1)]) as run:
             self.assertFalse(dispatch.offer_migration(request, self.b))
         self.assertEqual(run.call_count, 2)
-        self.assertTrue(all(call[0][0][0] == 'zenity' for call in run.call_args_list))
+        self.assertTrue(all(call[0][0][:2] == [str(dispatch.DIALOG), 'question'] for call in run.call_args_list))
 
     def test_accepted_unverified_migration_runs_the_selected_versions_own_interface(self):
         import lepton_migrate
         request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
                                                dict(classification=lepton_migrate.UNVERIFIED), self.root)
         with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
-             mock.patch.object(dispatch.shutil, 'which', return_value='/fake/zenity'), \
              mock.patch.object(dispatch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0,
                                                                                                    stdout='', stderr='')) as run:
             self.assertTrue(dispatch.offer_migration(request, self.b))
@@ -546,8 +566,9 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         old = android_profiles.standalone_root() / self.package
         (old / 'baked').mkdir(parents=True)
         (old / 'baked/save').write_bytes(b'legacy data')
+        (old / 'baked/profile.json').write_text('{}')   # pinned: a v0.5.0 profile
         before = self.config_bytes()
-        with self.assertRaisesRegex(dispatch.Refused, '--from standalone'):
+        with self.assertRaisesRegex(dispatch.ImportOffered, '--from standalone'):
             self.prepare()
         self.assertEqual(self.config_bytes(), before)
         self.assertFalse(self.profile.exists())

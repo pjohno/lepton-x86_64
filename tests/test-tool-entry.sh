@@ -10,6 +10,8 @@ trap 'rm -rf -- "$work"' EXIT
 root="$work/install"
 mkdir -p "$root/compat_tool/tools" "$root/tools/platform-tools" "$root/tools/bin" "$work/old"
 cp "$repo/compat_tool/lepton-x86_64-entry" "$root/compat_tool/"
+# The real dialog helper: refusals before the bridge use its Gaming Mode route.
+cp "$repo/compat_tool/tools/lepton-launch-dialog" "$repo/compat_tool/tools/lepton-dialog-common.sh" "$root/compat_tool/tools/"
 printf '#!/bin/sh\n' > "$root/tools/platform-tools/adb"
 # Fake Valve lepton: record arguments and the relevant environment.
 cat > "$root/compat_tool/lepton" <<'SH'
@@ -38,7 +40,7 @@ mkdir -p "$work/bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$DIALOG_LOG"\n' > "$work/bin/zenity"
 chmod +x "$work/bin/zenity"
 run() { rm -f "$work/log"; env -u LEPTON_ADB -u APP_WANTS_FLATSCREEN -u LEPTON_BRIDGE_ACTIVE -u LEPTON_NO_BRIDGE \
-    -u LEPTON_LOCAL_USE_GAMESCOPE -u LEPTON_INSTALL_PROFILE -u LEPTON_DESKTOP_DIRECT -u DISPLAY -u WAYLAND_DISPLAY PATH="$work/bin:$PATH" DIALOG_LOG="$work/dialog.log" LOG="$work/log" "$@"; }
+    -u LEPTON_LOCAL_USE_GAMESCOPE -u LEPTON_INSTALL_PROFILE -u LEPTON_DESKTOP_DIRECT -u DISPLAY -u WAYLAND_DISPLAY LEPTON_DIALOG=zenity PATH="$work/bin:$PATH" DIALOG_LOG="$work/dialog.log" LOG="$work/log" "$@"; }
 
 # Game launch: bridge first, then Valve's lepton with the original arguments.
 run "$entry" waitforexitandrun -- /games/My\ Game.apk
@@ -87,7 +89,7 @@ if run env STEAM_COMPAT_DATA_PATH="$work/compat/1" LEPTON_NO_BRIDGE=true WAYLAND
     echo 'FAIL: Google game started without Google services'; exit 1
 fi
 grep -q 'needs Google services' "$work/google.err"
-grep -q -- '--error --title=Lepton' "$work/dialog.log" && grep -q 'needs Google services' "$work/dialog.log"
+grep -q -- '--error --ok-label=Exit --no-markup --title=Lepton --text=' "$work/dialog.log" && grep -q 'needs Google services' "$work/dialog.log"
 [[ ! -e "$work/log" ]]
 # The Google Play launcher (a .lepton-launch target) is refused the same way,
 # whatever its compatdata holds.

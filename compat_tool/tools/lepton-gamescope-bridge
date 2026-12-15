@@ -10,30 +10,10 @@ export LEPTON_BRIDGE_ACTIVE=1
 # shellcheck source=compat_tool/tools/lepton-display-common.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lepton-display-common.sh"
 
-# Gaming Mode must keep its tested SDL/X11 fullscreen path. A KDE Plasma
-# Wayland desktop can instead use Gamescope's native Wayland window backend.
-# Wayland variables alone are not sufficient: Gaming Mode is also Wayland.
-# SteamOS's Gaming Mode session exports GAMESCOPE_WAYLAND_DISPLAY. Without that
-# or a KDE session, prefer a desktop window: a fullscreen Gaming Mode window on
-# a desktop has no way out on a Steam Deck.
+# auto: see lepton_auto_display_mode (lepton-dialog-common.sh).
 display_mode="${LEPTON_DISPLAY_MODE:-auto}"
 case "$display_mode" in
-    auto)
-        session_hint="${XDG_CURRENT_DESKTOP:-} ${XDG_SESSION_DESKTOP:-} ${DESKTOP_SESSION:-}"
-        session_hint="${session_hint,,}"
-        if [[ "${XDG_SESSION_TYPE:-}" == wayland &&
-              " $session_hint " =~ (kde|plasma) ]]; then
-            display_mode=desktop
-        elif [[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]]; then
-            display_mode=gaming
-        elif [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-            echo "WARNING: display mode uncertain (no KDE or Gamescope session found); using a desktop window. Set LEPTON_DISPLAY_MODE=gaming to override." >&2
-            display_mode=desktop
-        else
-            echo "WARNING: display mode uncertain and no Wayland display; using the Gaming Mode (X11) path. Set LEPTON_DISPLAY_MODE to override." >&2
-            display_mode=gaming
-        fi
-        ;;
+    auto) display_mode="$(lepton_auto_display_mode)" ;;
     desktop|gaming) ;;
     *)
         echo "ERROR: LEPTON_DISPLAY_MODE must be auto, desktop or gaming" >&2

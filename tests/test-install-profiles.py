@@ -64,7 +64,7 @@ class InstallProfiles(unittest.TestCase):
         self.payload = self.work / 'payload'
         for name in ('lepton-install-bundle', 'lepton-host-check',
                      'lepton-manage-installs', 'lepton-desktop-launch', 'lepton_steam.py', 'lepton_legacy_tools.py', 'lepton-register-tool',
-                     'lepton-direct-wayland', 'lepton-display-common.sh'):
+                     'lepton-direct-wayland', 'lepton-display-common.sh', 'lepton-dialog-common.sh'):
             target = self.payload / 'compat_tool/tools' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(TOOLS / name, target)
