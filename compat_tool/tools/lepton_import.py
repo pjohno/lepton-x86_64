@@ -232,7 +232,8 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
                   size=size, free=free, pin=runtime_pin, tool=tool["path"] if tool else None,
                   source_profile_id=(data or {}).get("profile_id"), replace_existing=existing,
                   media_link=link, rewrite_link=bool(link) and link != LINK_TARGET,
-                  history=list((data or {}).get("history") or []), base_source=base_source)
+                  history=list((data or {}).get("history") or []),
+                  reconstruction=(data or {}).get("reconstruction"), base_source=base_source)
     if existing:
         result["backup"] = str(backup_folder(root, package))
     return result
@@ -339,6 +340,10 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
     with runtime.profile_lock(source), runtime.profile_lock(target):
         if runtime.containers_using(source) or runtime.containers_using(target):
             raise ValueError("A game container started meanwhile; nothing was changed.")
+        data = runtime.read_profile(source)
+        if not data or data["state"] != "ready" or data["profile_id"] != result["source_profile_id"] or \
+                data["runtime"] != result["pin"] or data.get("reconstruction") != result["reconstruction"]:
+            raise ValueError("The source profile changed meanwhile. Plan the import again.")
         if has_data(target) and not result.get("backup"):
             raise ValueError(f"{target} got Android data meanwhile; nothing was changed.")
         stage = target / STAGE
@@ -363,6 +368,7 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
         stage.mkdir(mode=0o700)
         # Held shared until the pin is written: never reclaimed in between.
         with runtime.base_lock(store, base_id, wait=runtime.BASE_WAIT):
+            runtime.consume_reconstruction_undo(source, data)
             commit_copy(source, stage, target, result, root, log)
         record(root, package, config, {os.path.realpath(source): dict(
             status="imported", time=runtime.now(), into=str(target))})
@@ -429,6 +435,8 @@ def write_pin(stage, result, root):
                 tool_hint=dict(tool_id=None, display_name=None), state="ready", operation=None,
                 layout=runtime.LAYOUT, history=history[-runtime.HISTORY_LIMIT:],
                 base=dict(store="library", preserved=runtime.now()))
+    if result.get("reconstruction"):
+        data["reconstruction"] = result["reconstruction"]
     if result["tool"]:
         meta = runtime.tool_metadata(Path(result["tool"]) / "compat_tool")
         data["tool_hint"] = dict(tool_id=meta["tool_id"], display_name=meta["display_name"])

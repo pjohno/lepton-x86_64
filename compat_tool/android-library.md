@@ -310,6 +310,9 @@ folders whose names merely look like package names (`notes.txt`,
 
 ## Profiles, uninstalling and cleaning up
 
+See [Recovering an App Profile](app-profile-recovery.md) for older data or
+profiles with missing or damaged metadata.
+
 `leptron profiles`, `uninstall --purge`, `remove-from-steam` and `library
 reset|remove` let a user reclaim storage without knowing where Lepton keeps
 anything. Leptron: Manage Games is their front end. All of them are in

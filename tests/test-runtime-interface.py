@@ -476,7 +476,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 1})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 2})
         for capability in ("describe-1.1", "library-profile"):
             self.assertIn(capability, data["capabilities"])
         self.assertIn("release", data["android"])

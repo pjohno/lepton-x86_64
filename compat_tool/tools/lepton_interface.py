@@ -20,18 +20,19 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 1}
+INTERFACE = {"major": 1, "minor": 2}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
                 "recover-base", "recover-base-source", "base-remove", "sessions", "stop", "migrate",
-                "describe-1.1", "library-profile")
+                "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -75,7 +76,7 @@ def profile_path(value):
     return path
 
 
-def library_of(profile, given=None):
+def library_of(profile, given=None, *, namespace=True):
     """(library root or None, managed): the library a profile belongs to. An
     explicit ROOT must hold a valid marker. Otherwise a leptron run profile
     (ROOT/compatdata/PACKAGE) belongs to the library around it, and a Steam
@@ -93,7 +94,8 @@ def library_of(profile, given=None):
         return profile.parent.parent, True
     with contextlib.suppress(OSError, ValueError, AttributeError):
         import lepton_reset
-        recorded = json.loads(lepton_reset.read_small(profile / "baked" / lepton_reset.RECEIPT, 1 << 20)
+        recorded = json.loads(lepton_reset.read_small(profile / "baked" / lepton_reset.RECEIPT, 1 << 20,
+                                                     namespace=namespace)
                               or "{}").get("library") or {}
         location = recorded.get("path")
         if isinstance(location, str) and core.marker_id(Path(location)) == recorded.get("id"):
@@ -450,6 +452,44 @@ def profile_copy(args):
     return dict(status="ok", profile=str(target), plan=plan)
 
 
+def profile_reconstruction(args):
+    import lepton_reconstruct as recovery
+
+    requested = profile_path(args.profile)
+    if requested.is_symlink():
+        raise Refusal("profile", "Name the App Profile directory directly, rather than a symbolic link.")
+    profile = requested.resolve()
+    library, _ = library_of(profile, args.library, namespace=False)
+    library = library.resolve() if library else None
+    named = [Path(path).expanduser().resolve() for path in args.source_runtime]
+    report = dict(profile=str(profile), library=str(library) if library else None, candidates=[], preserved_bases=[],
+                  backups=[])
+    applying = args.action == "reconstruct" and args.yes
+    try:
+        if getattr(args, "undo", False):
+            if named or args.package or args.backup or args.accept_asserted:
+                raise Usage("--undo takes only --profile, --library, --yes and --json")
+            recovery.undo(profile, applying, report)
+        elif applying:
+            backup = Path(args.backup).expanduser().resolve() if args.backup else None
+            recovery.reconstruct(profile, named, tool_root().resolve(), library, args.package, backup,
+                                 args.accept_asserted, report, log)
+        else:
+            recovery.inspect(profile, named, tool_root().resolve(), library, args.package, report)
+    except recovery.Refused as exc:
+        report.update(verdict="refused", reasons=[str(exc)])
+        raise Refusal(exc.reason, str(exc), BUSY if exc.reason == "busy" else REFUSED, inspection=report) from None
+    if args.action == "reconstruct" and not applying:
+        evidence = report.get("evidence")
+        message = ("Review the reconstruction plan, then confirm with --yes." if evidence else
+                   "Undo is available. Confirm with --yes.")
+        if evidence and evidence["level"] == "asserted":
+            message += " Asserted recovery also requires --accept-asserted and --backup PATH."
+        raise Refusal("confirmation-required", (json.dumps(report, indent=2, sort_keys=True) + "\n" + message
+                                                if not args.json else message), CONFIRM, inspection=report)
+    return dict(status="ok", **report)
+
+
 # ---------------------------------------------------------------- sessions
 
 def sessions(_args):
@@ -537,7 +577,7 @@ def parser():
     sub.add_argument("--recover-base", action="store_true", help="recover a missing or damaged base (confirmed)")
     sub.add_argument("--shared-folders", help="LEPTON_SHARED_FOLDERS for this launch")
     sub.add_argument("target", help="the APK or APKM (a library app's for a library launch)")
-    profile = command("profile", None, "profile status and copy")
+    profile = command("profile", None, "profile status, copy, inspection and reconstruction")
     actions = profile.add_subparsers(dest="action", required=True)
     sub = actions.add_parser("status")
     sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
@@ -552,6 +592,21 @@ def parser():
     sub.add_argument("--replace-existing", action="store_true")
     sub.add_argument("--yes", action="store_true")
     sub.set_defaults(function=profile_copy)
+    for action in ("inspect", "reconstruct"):
+        sub = actions.add_parser(action, help="inspect recovery evidence" if action == "inspect" else
+                                 "reconstruct missing or damaged profile metadata")
+        sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        sub.add_argument("--profile", required=True)
+        sub.add_argument("--library")
+        sub.add_argument("--package")
+        sub.add_argument("--source-runtime", action="append", default=[], metavar="PATH",
+                         help="installed or extracted Runtime root (repeatable)")
+        sub.set_defaults(function=profile_reconstruction)
+        if action == "reconstruct":
+            sub.add_argument("--yes", action="store_true")
+            sub.add_argument("--accept-asserted", action="store_true")
+            sub.add_argument("--backup", help="complete profile copy to verify for asserted recovery")
+            sub.add_argument("--undo", action="store_true")
     sub = command("reset", reset, "reset a profile's Android data")
     sub.add_argument("--profile", required=True)
     sub.add_argument("--library")

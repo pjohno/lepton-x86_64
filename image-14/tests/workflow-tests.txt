@@ -70,6 +70,7 @@ tests/test-runtime-protection.py
 tests/test-install-permissions.py
 tests/test-base-preservation.py
 tests/test-profile-import.py
+tests/test-profile-reconstruction.py
 tests/test-migrate.py
 tests/test-lock-uninherit.sh
 tests/test-storage.py

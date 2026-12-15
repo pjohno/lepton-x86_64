@@ -107,19 +107,20 @@ class PairedInterface(unittest.TestCase):
                     os.chmod(path, 0o700)
         shutil.rmtree(str(self.work), ignore_errors=True)
 
-    def test_describe_is_interface_1_1_with_the_captured_fields(self):
+    def test_describe_is_interface_1_2_with_the_captured_fields(self):
         result = self.runtime.describe(self.tool, timeout=120)
         self.assertEqual(result["status"], "ok", result)
         data = result["result"]
-        self.assertEqual(data["interface"], {"major": 1, "minor": 1})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 2})
         self.assertEqual(data["tool_id"], "lepton_x86_64_paired")
         with open(str(LEPTRON / "tests/fixtures/interface/describe.json")) as handle:
             captured = json.load(handle)["stdout"]
-        # Leptron's 1.0 fixture keeps the shape of the real interface; 1.1
-        # only adds fields and capabilities, never changes a 1.0 one.
+        # The 1.x updates add fields and capabilities to Leptron's 1.0 fixture.
         self.assertEqual(captured["interface"], {"major": 1, "minor": 0})
         self.assertEqual(sorted(data), sorted(set(captured) | {"translator_info", "location"}))
-        self.assertEqual(data["capabilities"], captured["capabilities"] + ["describe-1.1", "library-profile"])
+        self.assertEqual(data["capabilities"], captured["capabilities"] + [
+            "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",
+        ])
         self.assertEqual(sorted(data["android"]), sorted(set(captured["android"]) | {"release"}))
 
     def test_verify_gives_one_classified_result(self):

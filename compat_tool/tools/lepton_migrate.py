@@ -431,8 +431,10 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
             log(f"Storing the profile's Android base {result['source']['base_id'][:12]}")
             runtime.store_base(Path(result["base_source"]) / "compat_tool", root)
         log(f"Backing up {profile} to {backup}")
+        data = runtime.consume_reconstruction_undo(profile, data)
         make_backup(profile, backup, dict(reason="before migration", runtime=result["source"],
-                                          migrated_to=result["destination"], profile_id=data["profile_id"]))
+                                          migrated_to=result["destination"], profile_id=data["profile_id"],
+                                          validation="pending"))
         operation = dict(kind="migrate", token=token, backup=str(backup), pid=os.getpid(), started=runtime.now(),
                          source=result["source"], destination=result["destination"],
                          classification=result.get("classification", VERIFIED),
@@ -461,6 +463,10 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         if (data.get("operation") or {}).get("token") != token:
             raise Refused("The profile was changed by something else during the migration; check it with "
                           "leptron profiles info.")
+        # Keep proof of the completed validation with the backup. The new
+        # fingerprint is written before boot and cannot prove completion.
+        record = backup / "backup.json"
+        runtime.atomic_json(record, dict(json.loads(record.read_text()), validation="complete"))
         data = dict(data, state="ready", operation=None)
         runtime.write_profile(profile, data, "migrated", source=result["source"]["image_id"],
                               destination=result["destination"]["image_id"], backup=str(backup),

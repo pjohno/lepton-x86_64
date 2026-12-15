@@ -387,7 +387,7 @@ def identity_cache(paths):
     return cache_home() / "lepton/runtime-identity" / f"{key}.json"
 
 
-def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=None, xattrs=None):
+def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=None, xattrs=None, *, write_cache=True):
     """Identity of a tool's runtime: {image_id, base_id, legacy_fingerprint,
     manifest, stamps, ...}.
 
@@ -418,7 +418,10 @@ def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=Non
                   legacy_fingerprint=legacy_fingerprint(paths["rootfs"], paths["sysbake"]),
                   manifest=image_manifest(paths["rootfs"]))
     # The stamps must not have moved while hashing; otherwise do not cache.
-    if stat_stamp(paths["rootfs"]) == stamps["rootfs"] and stat_stamp(paths["sysbake"]) == stamps["sysbake"]:
+    if stat_stamp(paths["rootfs"]) != stamps["rootfs"] or stat_stamp(paths["sysbake"]) != stamps["sysbake"] or \
+            file_digest(paths["xattrs"]) != stamps["xattrs"]:
+        raise RuntimeError_("The Android image or base changed while computing its identity")
+    if write_cache:
         with contextlib.suppress(OSError):
             cache.parent.mkdir(parents=True, exist_ok=True)
             atomic_json(cache, result)
@@ -930,7 +933,7 @@ def _base_record(directory):
     return record if isinstance(record, dict) else None
 
 
-def check_base(store, base_id, full=False):
+def check_base(store, base_id, full=False, *, refresh_record=True):
     """{"status": "ok"|"missing"|"corrupt", "path", "problem"} of the preserved
     base BASE_ID in STORE. Read-only, except that a base whose content and
     attributes verify in full gets a fresh stat stamp in base.json (after a
@@ -963,7 +966,7 @@ def check_base(store, base_id, full=False):
             return corrupt("its files differ from the base it was preserved from")
     except RuntimeError_ as exc:
         return corrupt(str(exc))
-    if stamp != record.get("stamp"):
+    if refresh_record and stamp != record.get("stamp"):
         with contextlib.suppress(OSError):
             atomic_json(directory / "base.json", dict(record, stamp=stamp, verified=now()))
     return result
@@ -1223,6 +1226,15 @@ def write_profile(profile, data, event=None, **details):
         data["history"] = history[-HISTORY_LIMIT:]
     validate_profile(data)
     atomic_json(profile_json_path(profile), data)
+    return data
+
+
+def consume_reconstruction_undo(profile, data):
+    """Keep the provenance, but close the undo window before using the data."""
+    if data and "reconstruction_undo" in data:
+        data = dict(data)
+        del data["reconstruction_undo"]
+        write_profile(profile, data)
     return data
 
 
@@ -1521,7 +1533,7 @@ def prepare_launch(profile, compat_tool=None, package=None, library_root=None, l
     result = launch_check(profile, compat_tool, **check)
     if result.get("reason") not in ("base-missing", "base-corrupt"):
         if result["status"] == "ok":
-            data = read_profile(profile)
+            data = consume_reconstruction_undo(profile, read_profile(profile))
             if not data.get("base"):
                 _record_base(profile, data, base_store_of(profile, data, library_root, managed)[1], "base preserved")
         return result
@@ -1534,7 +1546,8 @@ def prepare_launch(profile, compat_tool=None, package=None, library_root=None, l
     except BaseError as exc:
         return dict(result, reason=exc.reason if exc.reason == "base-busy" else result["reason"],
                     message=str(exc))
-    _record_base(profile, read_profile(profile), base_store_of(profile, data, library_root, managed)[1],
+    data = consume_reconstruction_undo(profile, read_profile(profile))
+    _record_base(profile, data, base_store_of(profile, data, library_root, managed)[1],
                  "base preserved" if acquire else "base recovered")
     log("Android base " + ("preserved" if acquire else "recovered") + f" for {profile}")
     return launch_check(profile, compat_tool, **check)

@@ -312,7 +312,7 @@ install -m 755 "$repo/compat_tool/lepton" "$tmp/payload/compat_tool/lepton"
 python3 "$repo/image-14/scripts/internal/package-host-tools.py" "$repo" "$tmp/payload"
 # Older validated stages predate the host recovery/library documentation, and
 # the launch-option reference changes with the launcher.
-for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/configuration.md compat_tool/container-recovery.md compat_tool/lepton-runtime.md; do
+for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/app-profile-recovery.md compat_tool/configuration.md compat_tool/container-recovery.md compat_tool/lepton-runtime.md; do
     install -m 644 "$repo/$document" "$tmp/payload/$document"
 done
 # The Leptron icon for the desktop and menu entries the installer adds, and

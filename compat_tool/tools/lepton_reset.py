@@ -52,7 +52,7 @@ PROTON = ("pfx", "version", "config_info", "tracked_files", "pfx.lock")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
-def read_small(path, limit=4096):
+def read_small(path, limit=4096, *, namespace=True):
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             return None
@@ -75,7 +75,7 @@ def read_small(path, limit=4096):
         # Android can own even the metadata via subordinate UIDs. Read in
         # Podman's user namespace; never chmod the live profile to inspect it.
         # Walk each component without following links, including the parents.
-        if host.podman_available() and path.is_absolute():
+        if namespace and host.podman_available() and path.is_absolute():
             reader = '''import os, stat, sys
 p = sys.argv[1].split('/')[1:]
 fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
@@ -126,7 +126,7 @@ def legacy_layout(baked):
     return found >= 2
 
 
-def identify(directory):
+def identify(directory, *, namespace=True):
     """What is in DIRECTORY, as far as Lepton is concerned, or None when it
     holds nothing Lepton creates.
 
@@ -158,7 +158,7 @@ def identify(directory):
             blockers.append(f"{name} is not a real folder (a file or symbolic link), which Lepton never follows")
     fingerprint = managed = evidence = metadata = None
     if "baked" in owned and host.is_real_dir(directory / "baked"):
-        value = read_small(directory / "baked" / FINGERPRINT, 200)
+        value = read_small(directory / "baked" / FINGERPRINT, 200, namespace=namespace)
         fingerprint = value if value and HEX64.fullmatch(value) else None
         if fingerprint is not None:
             evidence = "runtime fingerprint"
@@ -169,7 +169,7 @@ def identify(directory):
         else:
             problems.append("baked/ has no Lepton runtime fingerprint and not the layout of an earlier Lepton "
                             "release")
-        profile_data = read_small(directory / "baked" / PROFILE_JSON, 1 << 20)
+        profile_data = read_small(directory / "baked" / PROFILE_JSON, 1 << 20, namespace=namespace)
         if profile_data is not None or os.path.lexists(directory / "baked" / PROFILE_JSON):
             import lepton_runtime
             try:
@@ -180,7 +180,7 @@ def identify(directory):
             else:
                 if evidence is None and not problems:
                     evidence = "profile metadata"
-        receipt_data = read_small(directory / "baked" / RECEIPT, 1 << 20)
+        receipt_data = read_small(directory / "baked" / RECEIPT, 1 << 20, namespace=namespace)
         if receipt_data is not None:
             try:
                 managed = json.loads(receipt_data)

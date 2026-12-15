@@ -52,12 +52,15 @@ Interface 1.0 capabilities:
 - `sessions`, `stop`;
 - `migrate`.
 
-Interface 1.1 (this version) adds:
+Interface 1.1 adds:
 - `describe-1.1`: `describe` also reports `android.release`,
   `translator_info` and `location` (below). The 1.0 field `translator` keeps
   its meaning and type.
 - `library-profile`: `launch` of a Library app always uses the app's own App
   Profile (below).
+
+Interface 1.2 adds `profile-inspect`, `profile-reconstruct` and
+`profile-reconstruct-undo`. See [Recovering an App Profile](app-profile-recovery.md).
 
 ## Commands
 
@@ -68,6 +71,9 @@ Interface 1.1 (this version) adds:
 | `check --profile P [--package PKG] [--library L]` | Read-only: reports whether this tool may run the profile. Result `ok` or `new`, or a refusal. |
 | `profile status --profile P [--library L]` | Reports the profile's metadata, the state of its preserved base, whether a launch holds it, and the containers that use it. |
 | `profile copy --from P --library L --package PKG [--replace-existing] [--yes]` | Copies a profile into a Library app's profile, with its base preserved in the Library. |
+| `profile inspect --profile P [--source-runtime TOOL]... [--library L] [--package PKG]` | Reads recovery evidence and reports whether missing or damaged metadata can be reconstructed. |
+| `profile reconstruct --profile P --source-runtime TOOL [--library L] [--package PKG] [--yes]` | Previews or reconstructs metadata. Asserted recovery also requires `--accept-asserted --backup PATH`. |
+| `profile reconstruct --profile P --undo [--yes]` | Restores the original metadata state while reconstruction is still unused and unchanged. |
 | `launch [options] TARGET` | Starts an APK or APKM the way Steam would. Replaces the calling process. |
 | `reset --profile P [--library L] [--expect DIGEST] [--yes]` | Resets the profile's Android data, as `LEPTON_RESET_APP_DATA=true` does. |
 | `recover-base --profile P [--library L] [--source TOOL] [--yes]` | Preserves a missing or damaged pinned base again, from an identical verified base. |
