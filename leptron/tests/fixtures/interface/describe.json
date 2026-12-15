@@ -1,0 +1,50 @@
+{
+  "captured": {
+    "command": "lepton-runtime --json describe",
+    "exit_code": 0,
+    "from": "lepton-runtime of v0.5.0-separation-storage.1 (lepton-x86_64 2f8de12)",
+    "note": "The tool folder is replaced by a neutral path."
+  },
+  "stdout": {
+    "android": {
+      "android_fingerprint": "Linux-PC/aosp_lepton_x86_64/lepton_x86_64:14/AP2A.240805.005.S4/eng.lepton.20261210.091308:userdebug/test-keys",
+      "sdk": 34,
+      "security_patch": "2024-08-05"
+    },
+    "base_id": "5f508176093e183d2f83421cc181016ad104214fe0502935edb3ca50cd6ea571",
+    "capabilities": [
+      "describe",
+      "verify",
+      "check",
+      "launch",
+      "launch-profile",
+      "launch-apply-only",
+      "launch-reset",
+      "launch-recover-base",
+      "launch-shared-folders",
+      "profile-status",
+      "profile-copy",
+      "reset",
+      "recover-base",
+      "recover-base-source",
+      "base-remove",
+      "sessions",
+      "stop",
+      "migrate"
+    ],
+    "display_name": "Lepton v0.5.0-separation-storage.1 (Phase 2b.1)",
+    "image_id": "04cc9ce53d31440138f5857d561e67c5ec208f34e51fe30b917976a190124e91",
+    "interface": {
+      "major": 1,
+      "minor": 0
+    },
+    "product": "lepton-x86_64",
+    "root": "/home/user/.local/share/lepton/compatibilitytools.d/lepton_x86_64_v0_5_0_separation_storage_1",
+    "status": "ok",
+    "steam_registered": false,
+    "tool_id": "lepton_x86_64_v0_5_0_separation_storage_1",
+    "translator": "leptronator",
+    "variant": null,
+    "version": "v0.5.0-separation-storage.1"
+  }
+}

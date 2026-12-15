@@ -1,0 +1,12 @@
+{
+  "captured": {
+    "command": "lepton-runtime --json verify",
+    "exit_code": 0,
+    "from": "lepton-runtime of v0.5.0-separation-storage.1 (lepton-x86_64 2f8de12)",
+    "note": "The tool folder is replaced by a neutral path."
+  },
+  "stdout": {
+    "message": "/home/user/.local/share/lepton/compatibilitytools.d/lepton_x86_64_v0_5_0_separation_storage_1: canonical installation, matches its installation record",
+    "status": "ok"
+  }
+}

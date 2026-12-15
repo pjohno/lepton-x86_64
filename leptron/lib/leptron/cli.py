@@ -59,6 +59,54 @@ def cmd_status(args):
     return EXIT_OK
 
 
+def describe_text(result):
+    data = result["result"]
+    interface = data.get("interface", {})
+    android = data.get("android") if isinstance(data.get("android"), dict) else {}
+    lines = [
+        "{} ({})".format(data.get("display_name") or data.get("tool_id"), data.get("tool_id")),
+        "  Version:     {}".format(data.get("version")),
+        "  Folder:      {}".format(data.get("root") or result["tool"]),
+        "  Interface:   {}.{}".format(interface.get("major"), interface.get("minor")),
+        "  Android:     SDK {} (security patch {})".format(android.get("sdk"), android.get("security_patch")),
+        "  Image:       {}".format(str(data.get("image_id"))[:12]),
+        "  Base:        {}".format(str(data.get("base_id"))[:12]),
+        "  Translator:  {}".format(data.get("translator")),
+        "  Steam:       {}".format("registered here" if data.get("steam_registered") else "not registered here"),
+    ]
+    return "\n".join(lines)
+
+
+def runtime_exit(result):
+    if result["status"] in ("ok", "new"):
+        return EXIT_OK
+    if result["status"] in ("refused", "busy", "confirmation-required"):
+        return EXIT_REFUSED
+    return EXIT_ERROR
+
+
+def runtime_failure_text(result):
+    label = {"refused": "Refused", "busy": "Busy", "confirmation-required": "Confirmation required"}.get(
+        result["status"], "Error")
+    return "{} ({}): {}".format(label, result["reason"], result["message"])
+
+
+def cmd_runtime(args):
+    from leptron import runtime
+    if args.runtime_command == "describe":
+        result = runtime.describe(args.tool, timeout=args.timeout or runtime.DESCRIBE_TIMEOUT)
+        text = describe_text(result) if result["status"] == "ok" else None
+    else:
+        result = runtime.verify(args.tool, timeout=args.timeout or runtime.VERIFY_TIMEOUT)
+        text = (result["message"] or "ok") if result["status"] == "ok" else None
+    code = runtime_exit(result)
+    if code != EXIT_OK and not args.json:
+        sys.stderr.write("leptron: " + runtime_failure_text(result) + "\n")
+        return code
+    emit(result, args.json, text)
+    return code
+
+
 def build_parser():
     parser = Parser(prog="leptron", description=DESCRIPTION,
                     formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -68,6 +116,16 @@ def build_parser():
     status = commands.add_parser("status", help="show Leptron's installation, command and folders")
     add_json(status)
     status.set_defaults(handler=cmd_status)
+    rt = commands.add_parser("runtime", help="ask a Lepton tool about itself, through its lepton-runtime")
+    rt_commands = rt.add_subparsers(dest="runtime_command", metavar="COMMAND", parser_class=Parser)
+    rt_commands.required = True
+    for name, text in (("describe", "show the tool's identity and interface"),
+                       ("verify", "check the tool's Android image and base against its installation record")):
+        sub = rt_commands.add_parser(name, help=text)
+        sub.add_argument("tool", metavar="PATH", help="the tool's folder (the one holding lepton-runtime)")
+        sub.add_argument("--timeout", type=float, help="seconds to wait for the tool")
+        add_json(sub)
+        sub.set_defaults(handler=cmd_runtime)
     return parser
 
 

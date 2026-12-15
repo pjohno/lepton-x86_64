@@ -6,6 +6,9 @@ Leptron is developed in leptron/ until it moves to its own repository. These
 tests copy leptron/ alone to a scratch folder, away from this checkout, and
 run its own suite there, so that nothing in it can depend on the parent.
 """
+import importlib.machinery
+import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +20,18 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 LEPTRON = ROOT / "leptron"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "dist")
+TOOLS = ROOT / "compat_tool/tools"
+
+spec = importlib.util.spec_from_file_location("base_preservation", ROOT / "tests/test-base-preservation.py")
+fixtures = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixtures)
+
+
+def register_module():
+    loader = importlib.machinery.SourceFileLoader("lepton_register_tool", str(TOOLS / "lepton-register-tool"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
 
 
 def isolated_copy(work):
@@ -54,6 +69,66 @@ class IndependentLeptron(unittest.TestCase):
                 if os.path.isfile(path):
                     with open(path, "rb") as handle:
                         self.assertNotIn(str(ROOT).encode(), handle.read(), path)
+
+
+class PairedInterface(unittest.TestCase):
+    """Leptron's client against this commit's real lepton-runtime, in the
+    host-fixture tool (no podman needed for describe and verify)."""
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="leptron-paired-"))
+        self.addCleanup(self.cleanup)
+        if not fixtures.xattrs_supported(self.work):
+            self.skipTest("this filesystem has no user extended attributes")
+        compat = fixtures.make_tool(self.work / "data", name="lepton_x86_64_paired")
+        self.tool = compat.parent
+        shutil.copytree(str(TOOLS), str(compat / "tools"), symlinks=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        entry = self.tool / "lepton-runtime"
+        entry.write_text(register_module().RUNTIME_INTERFACE)
+        entry.chmod(0o755)
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith(("LEPTON_", "STEAM"))}
+        self.env.update(HOME=str(self.work), XDG_DATA_HOME=str(self.work / "data"),
+                        XDG_CACHE_HOME=str(self.work / "cache"), XDG_CONFIG_HOME=str(self.work / "config"))
+        saved = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(self.env)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        sys.path.insert(0, str(LEPTRON / "lib"))
+        self.addCleanup(sys.path.remove, str(LEPTRON / "lib"))
+        from leptron import runtime
+        self.runtime = runtime
+
+    def cleanup(self):
+        for parent, dirs, files in os.walk(str(self.work)):
+            for name in dirs + files:
+                path = os.path.join(parent, name)
+                if not os.path.islink(path):
+                    os.chmod(path, 0o700)
+        shutil.rmtree(str(self.work), ignore_errors=True)
+
+    def test_describe_is_interface_1_with_the_captured_fields(self):
+        result = self.runtime.describe(self.tool, timeout=120)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(result["result"]["interface"]["major"], 1)
+        self.assertEqual(result["result"]["tool_id"], "lepton_x86_64_paired")
+        with open(str(LEPTRON / "tests/fixtures/interface/describe.json")) as handle:
+            captured = json.load(handle)["stdout"]
+        # Leptron's fixtures must keep the shape of the real interface.
+        self.assertEqual(sorted(result["result"]), sorted(captured))
+        self.assertEqual(sorted(result["result"]["capabilities"]), sorted(captured["capabilities"]))
+
+    def test_verify_gives_one_classified_result(self):
+        result = self.runtime.verify(self.tool, timeout=120)
+        self.assertIn(result["status"], ("ok", "refused"), result)
+        self.assertEqual(result["source"], "runtime")
+        if result["status"] == "refused":
+            self.assertIsInstance(result["reason"], str)
+
+    def test_a_tool_without_the_interface_is_refused_by_leptron(self):
+        (self.tool / "lepton-runtime").unlink()
+        result = self.runtime.describe(self.tool)
+        self.assertEqual((result["status"], result["reason"]), ("refused", "no-interface"))
 
 
 if __name__ == "__main__":
