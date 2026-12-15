@@ -21,6 +21,9 @@ Leptron uses semantic versioning. Builds before the first release are
   folder, Steam's folder, one extra folder and Steam's external registrations,
   and runs a Runtime's `lepton-runtime` only when its files are the user's
   alone. Older Runtimes without the interface are listed, never run.
+- Lepton Runtime interface 1.1: `info` shows the Android release and the ARM64
+  Translator's name and version (or source revision) when the Runtime reports
+  them; 1.0 Runtimes keep working.
 
 ## 0.1.0-dev.1 (unreleased)
 

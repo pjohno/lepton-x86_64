@@ -385,6 +385,135 @@ class Interface(unittest.TestCase):
         self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(profile))
         self.assertTrue(profile.is_dir())
 
+    # ------------------------------------------------------------ interface 1.1: one profile per Library app
+
+    def library_app(self):
+        library = self.library()
+        apk = library / PACKAGE / (PACKAGE + ".apk")
+        apk.parent.mkdir()
+        apk.write_bytes(b"")
+        return library, apk
+
+    def test_launch_of_a_library_app_uses_its_own_profile(self):
+        library, apk = self.library_app()
+        canonical = library / "compatdata" / PACKAGE
+        record = self.launch(str(apk))
+        self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(canonical))
+        self.assertEqual(record["cwd"], str(canonical))
+        self.assertFalse((self.work / "data/lepton-compat-data").exists())
+        # Naming that same profile is accepted, also through another path to it.
+        record = self.launch("--profile", str(canonical), str(apk))
+        self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(canonical))
+
+    def test_launch_of_a_library_app_refuses_another_profile(self):
+        library, apk = self.library_app()
+        other = self.work / "profiles/elsewhere"
+        for args in (["--profile", str(other)], ["--profile", str(other), "--apply-only"],
+                     ["--profile", str(self.work / "data/lepton-compat-data" / PACKAGE)]):
+            code, _, result = self.run_interface("launch", *args, str(apk), json_output=False)
+            self.assertEqual(code, REFUSED, result.stderr)
+            self.assertIn("always uses its own App Profile", result.stderr)
+            self.assertIn("Nothing was changed", result.stderr)
+        self.assertFalse((self.work / "record.json").exists())
+        self.assertFalse((self.work / "profiles").exists())
+        self.assertFalse((self.work / "data/lepton-compat-data").exists())
+        self.assertFalse((library / "compatdata").exists())
+        code, _, result = self.run_interface("launch", "--package", "com.example.other", str(apk), json_output=False)
+        self.assertEqual(code, REFUSED, result.stderr)
+        self.assertIn("is the Library app com.example.game", result.stderr)
+
+    def test_maintenance_of_other_profiles_still_works_for_a_library_app(self):
+        library, apk = self.library_app()
+        old = self.profile("old", where=self.work / "data/lepton-compat-data")
+        code, data, _ = self.run_interface("check", "--profile", str(old), "--package", PACKAGE)
+        self.assertEqual(code, OK, data)
+        code, data, _ = self.run_interface("profile", "status", "--profile", str(old))
+        self.assertEqual(code, OK, data)
+        code, data, _ = self.run_interface("reset", "--profile", str(old))
+        self.assertEqual(code, CONFIRM, data)
+
+    def test_an_external_app_with_the_same_package_keeps_its_own_profile(self):
+        # Decision 140: App Profiles are independent, also with one package.
+        library, _ = self.library_app()
+        canonical = library / "compatdata" / PACKAGE
+        canonical.mkdir(parents=True)
+        external = self.work / "Downloads/game.apk"
+        external.parent.mkdir()
+        external.write_bytes(b"")
+        mine = self.work / "profiles/mine"
+        with runtime.profile_lock(canonical):
+            record = self.launch("--package", PACKAGE, "--profile", str(mine), str(external))
+            self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(mine))
+            code, data, _ = self.run_interface("check", "--profile", str(mine), "--package", PACKAGE)
+            self.assertEqual((code, data["status"]), (OK, "new"))
+        record = self.launch("--package", PACKAGE, str(external))
+        self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(self.work / "data/lepton-compat-data" / PACKAGE))
+
+    def test_lepton_play_leaves_a_library_apps_profile_to_the_tool(self):
+        library, apk = self.library_app()
+        shutil.copy2(TOOLS / "lepton-play", self.tool / "tools/lepton-play")
+        extractor = self.tool / "liblepton/apk_extractor/bin/apk-info-extractor"
+        extractor.parent.mkdir(parents=True)
+        extractor.write_text(f"#!/bin/sh\necho {PACKAGE}\n")
+        extractor.chmod(0o755)
+
+        def play(*args):
+            return subprocess.run(["bash", str(self.tool / "tools/lepton-play"), "--tool", str(self.tool), *args,
+                                   str(apk)], capture_output=True, text=True, env=self.env, timeout=60)
+        result = play()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = json.loads((self.work / "record.json").read_text())["env"]
+        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(library / "compatdata" / PACKAGE))
+        self.assertFalse((self.work / "data/lepton-compat-data").exists())
+        (self.work / "record.json").unlink()
+        result = play("--data-root", str(self.work / "elsewhere"))
+        self.assertEqual(result.returncode, REFUSED, result.stderr)
+        self.assertIn("always uses its own App Profile", result.stderr)
+        self.assertFalse((self.work / "elsewhere").exists())
+        self.assertFalse((self.work / "record.json").exists())
+        result = play("--data-root", str(library / "compatdata"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_describe_1_1_fields(self):
+        code, data, _ = self.run_interface("describe")
+        self.assertEqual(data["interface"], {"major": 1, "minor": 1})
+        for capability in ("describe-1.1", "library-profile"):
+            self.assertIn(capability, data["capabilities"])
+        self.assertIn("release", data["android"])
+        self.assertIn("translator", data)  # the 1.0 string stays
+        self.assertIn("translator_info", data)
+        self.assertEqual(data["location"], "other")
+        import lepton_interface
+        self.assertEqual(lepton_interface.android_release(
+            "Linux-PC/aosp_lepton_x86_64/lepton_x86_64:14/AP2A.240805.005.S4/eng.x:userdebug/test-keys"), "14")
+        for broken in (None, "", "no colons", "a:b"):
+            self.assertIsNone(lepton_interface.android_release(broken))
+
+    def test_translator_info(self):
+        import lepton_interface
+        with mock.patch.object(lepton_interface, "compat_tool", return_value=self.tool):
+            self.assertIsNone(lepton_interface.translator_info(None))
+            self.assertIsNone(lepton_interface.translator_info("none"))
+            self.assertEqual(lepton_interface.translator_info("ndk"),
+                             {"name": "Google NDK translation", "version": None, "revision": None})
+            self.assertEqual(lepton_interface.translator_info("leptronator"),
+                             {"name": "Leptronator", "version": None, "revision": None})
+            provenance = self.tool / "leptronator-provenance"
+            provenance.mkdir()
+            (provenance / "payload-PROVENANCE.txt").write_text(
+                "Source setup:\n  mode=production\n  leptronator=https://example.invalid/l.git " + "a" * 40 + "\n")
+            self.assertEqual(lepton_interface.translator_info("leptronator")["revision"], "a" * 40)
+
+    def test_location(self):
+        for where, expected in (("data/lepton/compatibilitytools.d", "standalone"), ("steam/compatibilitytools.d", "steam")):
+            with self.subTest(where=where):
+                tool = fixtures.make_tool(self.work / where, name="lepton_x86_64_place")
+                install(tool, self.work)
+                if expected == "steam":
+                    (tool.parent / "compatibilitytool.vdf").write_text("")
+                code, data, result = self.run_interface("describe", tool=tool)
+                self.assertEqual(data["location"], expected, result.stderr)
+
     def test_launch_refuses_an_invalid_package(self):
         code, _, result = self.run_interface("launch", "--package", "not a package", "/x.apk", json_output=False)
         self.assertEqual(code, REFUSED)

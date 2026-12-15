@@ -45,6 +45,10 @@ Before asking a Runtime anything else, Leptron runs `describe` and checks:
 - `interface.major` is one it supports. This build supports interface 1.
 - `capabilities` lists the operation it needs.
 
+Interface 1.1 adds fields to `describe` (`android.release`,
+`translator_info`, `location`). Leptron shows them when a Runtime gives
+them, and works without them with a 1.0 Runtime.
+
 A Runtime with another major is refused (`unsupported-interface`). A missing
 capability is refused too (`unsupported-capability`). Product versions are
 never compared.

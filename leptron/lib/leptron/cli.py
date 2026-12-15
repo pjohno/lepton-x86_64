@@ -151,7 +151,13 @@ def android_text(android):
 def translator_text(data):
     info = data.get("translator_info")
     if isinstance(info, dict) and info.get("name"):
-        return " ".join(str(v) for v in (info.get("name"), info.get("version")) if v)
+        if info.get("version"):
+            return "{} {}".format(info["name"], info["version"])
+        if isinstance(info.get("revision"), str) and info["revision"]:
+            return "{} (source {})".format(info["name"], info["revision"][:12])
+        return str(info["name"])
+    if "translator_info" in data and data.get("translator_info") is None and data.get("translator") in (None, "none"):
+        return "none"
     return str(data.get("translator") or "not recorded")
 
 

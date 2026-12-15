@@ -1252,8 +1252,8 @@ def make_parser():
             action.add_argument("--library-path",type=Path,help=argparse.SUPPRESS)
             action.add_argument("--library-id",help=argparse.SUPPRESS)
             action.add_argument("--data-root", type=Path,
-                                help="Folder holding the app's profile folder (default: the library's "
-                                     "compatdata)")
+                                help="Folder holding the app's profile folder. A Library app always "
+                                     "uses the library's compatdata; another folder is refused")
             action.add_argument("--shared-folders")
         if name == "add-to-steam":
             action.add_argument("--name")

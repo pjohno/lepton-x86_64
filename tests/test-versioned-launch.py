@@ -373,13 +373,18 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.prepare(self.b, LEPTON_STANDALONE_PROFILE='1', STEAM_COMPAT_DATA_PATH=str(self.profile))
         self.assertEqual(self.config_bytes(), before)
 
-    def test_explicit_cli_data_root_is_preserved_without_changing_assignment(self):
+    def test_another_profile_for_a_library_app_is_refused_and_nothing_changes(self):
+        # Decision 141: one App Profile per Library app, for every launch.
         supplied = self.home / 'explicit-profile'
         before = self.config_bytes()
-        env = self.prepare(LEPTON_STANDALONE_PROFILE='1', STEAM_COMPAT_DATA_PATH=str(supplied))
-        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(supplied))
+        with self.assertRaisesRegex(dispatch.Refused, 'always uses its own App Profile'):
+            self.prepare(LEPTON_STANDALONE_PROFILE='1', STEAM_COMPAT_DATA_PATH=str(supplied))
         self.assertEqual(self.config_bytes(), before)
         self.assertFalse(self.profile.exists())
+        self.assertFalse(supplied.exists())
+        # The Library's own profile, named explicitly, is accepted.
+        env = self.prepare(LEPTON_STANDALONE_PROFILE='1', STEAM_COMPAT_DATA_PATH=str(self.profile))
+        self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
 
     def test_internal_play_never_uses_its_management_install_as_an_app_default(self):
         tools = self.b / 'tools'

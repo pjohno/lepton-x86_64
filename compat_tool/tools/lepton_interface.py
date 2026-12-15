@@ -25,10 +25,14 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 0}
+INTERFACE = {"major": 1, "minor": 1}
+# 1.1 added describe-1.1 (android.release, translator_info, location) and
+# library-profile (a Library app always launches with its own profile).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
-                "recover-base", "recover-base-source", "base-remove", "sessions", "stop", "migrate")
+                "recover-base", "recover-base-source", "base-remove", "sessions", "stop", "migrate",
+                "describe-1.1", "library-profile")
+TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
 BUSY_REASONS = {"busy", "base-busy", "locked"}
@@ -99,6 +103,48 @@ def library_of(profile, given=None):
 
 # ---------------------------------------------------------------- describe, verify
 
+def android_release(fingerprint):
+    """"14" from BRAND/PRODUCT/DEVICE:RELEASE/ID/INCREMENTAL:TYPE/TAGS."""
+    parts = str(fingerprint or "").split(":")
+    release = parts[1].split("/")[0] if len(parts) == 3 else ""
+    return release or None
+
+
+def translator_info(name):
+    """{name, version, revision} of the ARM64 Translator, or None without one.
+    Bundles record no translator version yet; the Leptronator source revision
+    comes from the payload's provenance record when present."""
+    if name not in TRANSLATOR_NAMES:
+        return None
+    revision = None
+    if name == "leptronator":
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            text = (compat_tool() / "leptronator-provenance/payload-PROVENANCE.txt").read_text()[:65536]
+            for line in text.splitlines():
+                key, _, value = line.strip().partition("=")
+                if key == "leptronator" and value.split()[-1:]:
+                    candidate = value.split()[-1]
+                    if len(candidate) == 40 and all(c in "0123456789abcdef" for c in candidate):
+                        revision = candidate
+                    break
+    return dict(name=TRANSLATOR_NAMES[name], version=None, revision=revision)
+
+
+def location():
+    """Where this tool is installed, as far as the tool itself can tell:
+    "steam" (self-registered in Steam's folder), "standalone" (Lepton's
+    standalone folder) or "other". External Steam registrations are found by
+    the caller, which reads Steam's folder."""
+    root = tool_root()
+    if root.parent.name == "compatibilitytools.d" and (root / "compatibilitytool.vdf").is_file() \
+            and root.parent != host.data_home() / "lepton/compatibilitytools.d":
+        return "steam"
+    with contextlib.suppress(OSError):
+        if os.path.realpath(root.parent) == os.path.realpath(host.data_home() / "lepton/compatibilitytools.d"):
+            return "standalone"
+    return "other"
+
+
 def describe(_args):
     ident = runtime.identity(compat_tool(), log=log)
     meta = runtime.tool_metadata(compat_tool())
@@ -107,13 +153,14 @@ def describe(_args):
         bundle = json.loads((tool_root() / "BUNDLE.json").read_text())
     manifest = ident.get("manifest") or {}
     steam = tool_root().parent.name == "compatibilitytools.d" and (tool_root() / "compatibilitytool.vdf").is_file()
+    android = {key: manifest.get(key) for key in ("android_fingerprint", "sdk", "security_patch") if key in manifest}
+    android["release"] = android_release(android.get("android_fingerprint"))
     return dict(status="ok", interface=INTERFACE, capabilities=list(CAPABILITIES),
                 product=bundle.get("product") or "lepton-x86_64", version=bundle.get("bundle_id"),
                 tool_id=meta["tool_id"], display_name=meta["display_name"], root=str(tool_root()),
-                image_id=ident["image_id"], base_id=ident["base_id"],
-                android={key: manifest.get(key) for key in ("android_fingerprint", "sdk", "security_patch")
-                         if key in manifest},
+                image_id=ident["image_id"], base_id=ident["base_id"], android=android,
                 variant=bundle.get("variant"), translator=bundle.get("translator"),
+                translator_info=translator_info(bundle.get("translator")), location=location(),
                 steam_registered=steam)
 
 
@@ -180,11 +227,25 @@ def launch(args):
     a non-Steam shortcut, then the tool's own entry point. Replaces this
     process; the launch's exit status is the result."""
     target = args.target
-    package = args.package or package_of(target)
+    library_app = library_app_of(target)
+    package = args.package or (library_app[1] if library_app else package_of(target))
     if not core.PACKAGE.fullmatch(package or ""):
         raise Refusal("package", f"Cannot read a valid Android package name from {target}. Nothing was changed.")
     appid = args.app_id if args.app_id is not None else host.standalone_appid(package)
-    profile = profile_path(args.profile) if args.profile else host.standalone_root() / package
+    if library_app:
+        # A Library app has one App Profile for every launch (decision 141).
+        root, recognised = library_app
+        if package != recognised:
+            raise Refusal("package", f"{target} is the Library app {recognised}, not {package}. Nothing was changed.")
+        canonical = root / core.PROFILES / package
+        if args.profile and os.path.realpath(profile_path(args.profile)) != os.path.realpath(canonical):
+            raise Refusal("library-profile",
+                          f"{package} is a Library app: it always uses its own App Profile, {canonical}. "
+                          f"Another profile ({args.profile}) is not used for launches; to bring its data into "
+                          "the Library app, copy or import it. Nothing was changed.")
+        profile = canonical
+    else:
+        profile = profile_path(args.profile) if args.profile else host.standalone_root() / package
     shaders = Path(args.shader_cache) if args.shader_cache else host.standalone_shaders() / package
     import lepton_launch
     try:
@@ -211,6 +272,16 @@ def launch(args):
     os.chdir(profile)
     sys.stdout.flush()
     os.execve(str(entry), [str(entry), "waitforexitandrun", "--", target], environment)
+
+
+def library_app_of(target):
+    """(library root, package) when TARGET is a Library app's APK, else None."""
+    try:
+        return core.recognise(target)
+    except core.Missing as exc:
+        raise Refusal("package", str(exc)) from None
+    except core.InvalidMarker as exc:
+        raise Refusal("library", str(exc)) from None
 
 
 def package_of(target):

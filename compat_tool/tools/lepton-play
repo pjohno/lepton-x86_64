@@ -30,8 +30,10 @@ Options:
   --tool ID|DIR      Explicit Lepton install to use (required).
                      Use leptron run PACKAGE for the app's recorded assignment.
   --data-root DIR    Parent of the per-game folders
-                     (default: ~/.local/share/lepton-compat-data; leptron run
-                     and apply pass the Android Library's compatdata)
+                     (default: ~/.local/share/lepton-compat-data). An Android
+                     Library app always uses its Library's App Profile,
+                     LIBRARY/compatdata/<package>; another --data-root is
+                     refused for it
   --shared-folders LIST
                      Override optional folder sharing for this launch
   --apply-only       Install the Android Library app's pending update into
@@ -40,7 +42,7 @@ Options:
   --list             List games that have a folder under the data root
   -h, --help         This help
 
-The game's folder is DATA_ROOT/<package>, for example
+Any other game's folder is DATA_ROOT/<package>, for example
 ~/.local/share/lepton-compat-data/org.andstatus.game2048. Delete it to reset
 the game. Stop a running game with Ctrl-C in this terminal, or by quitting
 the game itself. (Closing its window on a desktop does not yet stop it.)
@@ -52,6 +54,7 @@ info() { printf 'lepton-play: %s\n' "$*"; }
 
 TOOL_ARG=''
 DATA_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/lepton-compat-data"
+DATA_ROOT_SET=false
 CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/lepton-shadercache"
 DRY_RUN=false
 APPLY_ONLY=false
@@ -62,7 +65,7 @@ GAME=''
 while (($#)); do
     case "$1" in
         --tool) [[ $# -ge 2 ]] || fail "--tool needs a value"; TOOL_ARG="$2"; shift 2 ;;
-        --data-root) [[ $# -ge 2 ]] || fail "--data-root needs a value"; DATA_ROOT="$2"; shift 2 ;;
+        --data-root) [[ $# -ge 2 ]] || fail "--data-root needs a value"; DATA_ROOT="$2"; DATA_ROOT_SET=true; shift 2 ;;
         --shared-folders) [[ $# -ge 2 ]] || fail "--shared-folders needs a value"; SHARED_FOLDERS="$2"; SHARED_FOLDERS_SET=true; shift 2 ;;
         --apply-only) APPLY_ONLY=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
@@ -148,7 +151,12 @@ if [[ "$DRY_RUN" == true ]]; then
     printf 'Tool:        %s\n' "$INSTALL_ROOT"
     printf 'Game:        %s\n' "$GAME"
     printf 'Package:     %s\n' "$PACKAGE"
-    printf 'Data:        %s%s\n' "$DATA" "$([[ -d "$DATA" ]] && echo ' (exists)' || echo ' (new)')"
+    if [[ "$DATA_ROOT_SET" == true ]]; then
+        printf 'Data:        %s%s\n' "$DATA" "$([[ -d "$DATA" ]] && echo ' (exists)' || echo ' (new)')"
+    else
+        printf 'Data:        %s%s (the Library'"'"'s App Profile instead, for an Android Library app)\n' \
+            "$DATA" "$([[ -d "$DATA" ]] && echo ' (exists)' || echo ' (new)')"
+    fi
     printf 'Shaders:     %s\n' "$SHADERS"
     printf 'Container:   lepton-steamlaunch-%s\n' "$APP_ID"
     exit 0
@@ -174,16 +182,22 @@ make_private_dir() {
 }
 has_default_acl() { command -v getfacl >/dev/null && getfacl -p -- "$1" 2>/dev/null | grep -q '^default:'; }
 
-make_private_dir "$DATA_ROOT"
-make_private_dir "$DATA"
-make_private_dir "$SHADERS"
-for dir in "$DATA" "$SHADERS"; do
-    ! has_default_acl "$dir" ||
-        fail "$dir has a default ACL, which Android cannot use. Choose another --data-root, or remove only that folder's default ACL (setfacl -k '$dir'; it changes no permissions). Don't strip ACLs with setfacl -b: it narrows the permissions of Android's files."
-done
+# With the tool's interface, the interface makes and checks the folders,
+# after refusing a profile a Library app must not use; without --data-root
+# it chooses the profile itself (the Library's App Profile for a Library app,
+# DATA otherwise). Only an older tool needs them made here.
+if [[ ! -f "$TOOL/tools/lepton_interface.py" ]]; then
+    make_private_dir "$DATA_ROOT"
+    make_private_dir "$DATA"
+    make_private_dir "$SHADERS"
+    for dir in "$DATA" "$SHADERS"; do
+        ! has_default_acl "$dir" ||
+            fail "$dir has a default ACL, which Android cannot use. Choose another --data-root, or remove only that folder's default ACL (setfacl -k '$dir'; it changes no permissions). Don't strip ACLs with setfacl -b: it narrows the permissions of Android's files."
+    done
+fi
 
 info "$PACKAGE with $(basename -- "$INSTALL_ROOT")"
-info "data: $DATA"
+[[ "$DATA_ROOT_SET" != true && -f "$TOOL/tools/lepton_interface.py" ]] || info "data: $DATA"
 
 rm -rf -- "$TMP"; trap - EXIT
 if [[ -f "$TOOL/tools/lepton_interface.py" ]]; then
@@ -191,7 +205,8 @@ if [[ -f "$TOOL/tools/lepton_interface.py" ]]; then
     # shortcut; every option is an argument (lepton-runtime launch).
     # The interface ignores inherited one-launch variables, so the player's
     # own settings (as in Steam's launch options) become options here.
-    ARGS=(launch --profile "$DATA" --shader-cache "$SHADERS" --package "$PACKAGE" --app-id "$APP_ID")
+    ARGS=(launch --shader-cache "$SHADERS" --package "$PACKAGE" --app-id "$APP_ID")
+    [[ "$DATA_ROOT_SET" != true ]] || ARGS+=(--profile "$DATA")
     [[ "$APPLY_ONLY" != true && "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]] || ARGS+=(--apply-only)
     [[ "${LEPTON_RESET_APP_DATA:-false}" != true ]] || ARGS+=(--reset)
     [[ "${LEPTON_RECOVER_BASE:-false}" != true ]] || ARGS+=(--recover-base)

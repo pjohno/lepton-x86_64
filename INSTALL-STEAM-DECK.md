@@ -780,15 +780,14 @@ Lepton bundle: no Java and no Android SDK.
 `~/.config/lepton-x86_64/android-library.json`. Keep the drive mounted at
 the same path; Steam shortcuts point to the APK inside it. Choose a location
 outside Steam's library folders and Lepton's profile folders. The library
-holds the APKs, OBB files, per-app settings, Container Storage and the
-profiles of `leptron run`, in `compatdata/<package>`. A Steam shortcut's
-profile stays in Steam's `steamapps/compatdata/<AppID>`. Each is a separate
-Android installation and updates when it next launches. `leptron run
---data-root DIR` uses `DIR/<package>` instead. A `leptron run` profile made
-before v0.4.0-beta.1 in `~/.local/share/lepton-compat-data/<package>` is
-used where it is if it belongs to this library and app, and nothing is
-moved. If Leptron can't tell, `leptron run` stops and explains how to choose
-with `--data-root`.
+holds the APKs, OBB files, per-app settings and each app's one Android
+profile, in `compatdata/<package>`. Steam shortcuts, the desktop menu and
+`leptron run` all use that profile; another `--data-root` is refused for a
+Library app. Older data, in Steam's `steamapps/compatdata/<AppID>` or in
+`~/.local/share/lepton-compat-data/<package>`, is kept where it is: a launch
+stops and explains how to bring it in with `leptron profiles import`, or to
+keep the Library's with `--keep library`. Nothing is moved or merged
+silently.
 
 **Library on an SD card.** The card must use a Linux filesystem: ext4, which
 is what SteamOS's own Format SD card uses, or btrfs. A FAT32, exFAT or NTFS

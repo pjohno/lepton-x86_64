@@ -52,11 +52,18 @@ Interface 1.0 capabilities:
 - `sessions`, `stop`;
 - `migrate`.
 
+Interface 1.1 (this version) adds:
+- `describe-1.1`: `describe` also reports `android.release`,
+  `translator_info` and `location` (below). The 1.0 field `translator` keeps
+  its meaning and type.
+- `library-profile`: `launch` of a Library app always uses the app's own App
+  Profile (below).
+
 ## Commands
 
 | Command | Does |
 |---|---|
-| `describe` | Reports the tool's identity: tool ID, display name, root, image and base IDs, Android version, variant and translator. Also reports whether Steam registers it here. |
+| `describe` | Reports the tool's identity: tool ID, display name, root, image and base IDs, Android version, variant and translator. Also reports whether Steam registers it here, and where it is installed. |
 | `verify` | Checks the tool's Android image and base, and its installation record, against what was installed (reason `modified`). Launcher scripts are not covered. It never repairs anything. |
 | `check --profile P [--package PKG] [--library L]` | Read-only: reports whether this tool may run the profile. Result `ok` or `new`, or a refusal. |
 | `profile status --profile P [--library L]` | Reports the profile's metadata, the state of its preserved base, whether a launch holds it, and the containers that use it. |
@@ -77,7 +84,7 @@ the caller. Inherited `LEPTON_LIBRARY_APPLY_ONLY`, `LEPTON_RESET_APP_DATA`,
 
 | Option | Effect |
 |---|---|
-| `--profile DIR` | The profile to use. The default is the package's standalone profile, `~/.local/share/lepton-compat-data/PACKAGE`. |
+| `--profile DIR` | The profile to use. For a Library app, the only accepted profile is its own (below). Otherwise the default is the package's standalone profile, `~/.local/share/lepton-compat-data/PACKAGE`. |
 | `--shader-cache DIR` | The shader cache. The default is `~/.cache/lepton-shadercache/PACKAGE`. |
 | `--package PKG` | The app's package. The default is read from TARGET. |
 | `--app-id N` | Names the container. The default is derived from the package, as for `lepton-play`. |
@@ -88,6 +95,25 @@ the caller. Inherited `LEPTON_LIBRARY_APPLY_ONLY`, `LEPTON_RESET_APP_DATA`,
 
 A Library app's APK (`LIBRARY/PACKAGE/PACKAGE.apk`) is recognised from the
 target and the Library marker. No settings are needed.
+
+**One App Profile per Library app (1.1).** A Library app always launches
+with `LIBRARY/compatdata/PACKAGE`, whichever way it is started: Steam,
+`leptron run`, `lepton-play` or this command. Without `--profile` that
+profile is used; the same profile given explicitly is accepted; any other
+`--profile` is refused (reason `library-profile`) and nothing is created or
+changed. `check`, `profile status`, `profile copy`, `reset`, `recover-base`
+and `migrate` still work on any profile, so older data can be inspected and
+brought into the Library app. An External App (any other APK) is unchanged,
+also when it has the same package as a Library app: App Profiles are
+independent, and only one launch at a time may use any one App Profile.
+
+### describe fields added in 1.1
+
+| Field | Content |
+|---|---|
+| `android.release` | The Android release, such as `"14"`, from the image's build fingerprint; null when unknown |
+| `translator_info` | `{name, version, revision}` of the ARM64 Translator, or null without one. `name` is `Leptronator` or `Google NDK translation`. Bundles do not record a translator version yet, so `version` is null; `revision` is the Leptronator source commit when the bundle's provenance records it |
+| `location` | `steam` (registered by its own `compatibilitytool.vdf` in Steam's folder), `standalone` (in `$XDG_DATA_HOME/lepton/compatibilitytools.d`) or `other`. External Steam registrations are read by the caller from Steam's folder |
 
 ### Library recognition
 
@@ -105,6 +131,7 @@ Commands that take a profile find its Android Library in this order:
 | `profile` | 3 | Not a usable profile folder (`/` or the home folder, for example). |
 | `library` | 3 | Invalid Android Library marker. |
 | `package` | 3 | The profile belongs to another package, or the package cannot be read. |
+| `library-profile` | 3 | A launch of a Library app named another profile than the app's own (1.1). |
 | `unsupported` | 3 | Android data from before the v0.5.0 baseline, without `profile.json`. |
 | `metadata` | 3 | Damaged profile metadata. |
 | `state` | 3 | An interrupted migration, import or restore. |

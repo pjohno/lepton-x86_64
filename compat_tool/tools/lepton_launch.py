@@ -157,14 +157,16 @@ def prepare(argv, compat_tool, environ):
     if found is None:
         return dict(environ)
     root, package = found
-    # leptron run/apply normally supply the authoritative profile. Retain an
-    # explicit advanced CLI --data-root override; the normal launcher still
-    # validates and locks that profile before mounting it. Never save it as a
-    # Steam selection.
+    # A Library app has one App Profile for every launch method (decision
+    # 141): a direct launch naming another profile is refused, not obeyed.
+    # Copying, importing, migrating and resetting profiles stay possible.
     supplied = environ.get('STEAM_COMPAT_DATA_PATH')
+    canonical = root / core.PROFILES / package
     if environ.get('LEPTON_STANDALONE_PROFILE') == '1' and supplied and \
-            os.path.realpath(supplied) != os.path.realpath(root / 'compatdata' / package):
-        return dict(environ)
+            os.path.realpath(supplied) != os.path.realpath(canonical):
+        raise Refused(f"{package} is a Library app: it always uses its own App Profile, {canonical}. "
+                      f"Another profile ({supplied}) is not used for launches; to bring its data into the "
+                      "Library app, copy or import it. Nothing was changed.")
     with host.launcher_lock(), core.lock(root, False), core.lock(root / package, True):
         core.check_marker(root)
         _, _, apk = core.load_app(root, package, verify=True)

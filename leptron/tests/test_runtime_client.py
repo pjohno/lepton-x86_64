@@ -242,6 +242,14 @@ class Command(FakeTool):
         code, out, err = self.leptron("runtime", "info", self.tool, check=0)
         self.assertIn("Android System:    Android 14 (API 34)", out)
         self.assertIn("ARM64 Translator:  Leptronator 0.1.2", out)
+        for info, text in (({"name": "Leptronator", "version": None, "revision": "2d1dae94b7860eb710f9"},
+                             "Leptronator (source 2d1dae94b786)"),
+                            ({"name": "Google NDK translation", "version": None, "revision": None},
+                             "Google NDK translation"),
+                            (None, "none")):
+            self.behave(describe={"json": dict(data, translator_info=info, translator=None if info is None else "x")})
+            code, out, err = self.leptron("runtime", "info", self.tool, check=0)
+            self.assertIn("ARM64 Translator:  " + text, out)
 
     def test_check_text(self):
         code, out, err = self.leptron("runtime", "check", self.tool, check=0)

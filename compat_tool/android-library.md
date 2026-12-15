@@ -427,8 +427,10 @@ is ever unmounted by force.
 
 Steam, the desktop menu, `leptron run` and `leptron apply` use
 `ROOT/compatdata/PACKAGE`. The versioned launcher resolves this profile before
-Android starts. An explicit CLI `--data-root` remains an advanced override;
-normal launches use the authoritative Library profile.
+Android starts. Every launch of a Library app uses this one profile: a
+direct launch naming another (`--data-root`, or `lepton-runtime launch
+--profile`) is refused and changes nothing. Inspecting, copying, importing,
+migrating and resetting other profiles still work.
 
 Old Steam or CLI data is preserved. If it has not been imported or explicitly set
 aside, launching stops with the appropriate `leptron profiles import` procedure;
