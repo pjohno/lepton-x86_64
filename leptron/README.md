@@ -1,28 +1,28 @@
 # Leptron
 
 Leptron is the Android application manager for
-[Lepton](https://github.com/pjohno/lepton-x86_64) runtimes. Lepton runs Android
-apps in a container. Leptron is a separate program that will:
+[Lepton](https://github.com/pjohno/lepton-x86_64) Runtimes. A Lepton Runtime
+runs Android apps in a container. Leptron is a separate program that will:
 - manage the Android Library and its apps;
-- find, download and install Lepton runtimes;
-- assign a runtime to each app;
-- create Steam shortcuts and desktop entries.
+- find, download and install Lepton Runtimes;
+- assign a Lepton Runtime to each app;
+- create Steam Shortcuts and desktop entries.
 
 Lepton works without Leptron. Leptron installs and starts without any Lepton
-runtime, and offers one when none is installed. Leptron uses a runtime only
-through that runtime's own command, `TOOL_ROOT/lepton-runtime`. It never
-implements migration, recovery or other profile safety logic itself.
+Runtime, and offers one when none is installed. Leptron uses a Lepton Runtime
+only through its own command, `TOOL_ROOT/lepton-runtime`. It never implements
+migration, recovery or other App Profile safety logic itself.
 
 ## Status
 
 **Development build (0.1.0-dev).** It can:
 - report its version, installation and folders (`leptron status`);
-- describe and verify a Lepton tool you name
-  (`leptron runtime describe|verify PATH`);
+- show and check a Lepton Runtime you name
+  (`leptron runtime info|check PATH`);
 - install, upgrade, roll back and uninstall itself.
 
-Runtime discovery and downloads, the Android Library, apps, Steam and desktop
-integration follow in later development phases.
+Finding and downloading Lepton Runtimes, the Android Library, apps, Steam and
+desktop integration follow in later development phases.
 
 ## Requirements
 
@@ -40,14 +40,15 @@ sh leptron-VERSION.install.sh
 ## Use
 
 ```
-leptron --version
+leptron version
+leptron help runtime
 leptron status
-leptron runtime describe ~/.steam/root/compatibilitytools.d/TOOL_ID
-leptron runtime verify ~/.local/share/lepton/compatibilitytools.d/TOOL_ID
+leptron runtime info ~/.steam/root/compatibilitytools.d/TOOL_ID
+leptron runtime check ~/.local/share/lepton/compatibilitytools.d/TOOL_ID
 ```
 
 Every command takes `--json` and then prints one JSON object. Exit codes:
-0 done, 1 error, 2 usage, 3 refused.
+0 done, 1 error, 2 usage, 3 refused. See [docs/cli.md](docs/cli.md).
 
 ## Development
 
@@ -57,6 +58,7 @@ sh scripts/build-dist.sh          # dist/leptron-VERSION.tar.gz, .sha256, .insta
 ```
 
 More detail:
+- [docs/cli.md](docs/cli.md): commands, results and words;
 - [docs/layout.md](docs/layout.md): the files Leptron installs and uses;
 - [docs/runtime-interface.md](docs/runtime-interface.md): how Leptron calls Lepton.
 

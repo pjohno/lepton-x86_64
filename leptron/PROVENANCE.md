@@ -21,6 +21,7 @@ from this list.
 | `README.md` | Original | MIT, The Leptron contributors |
 | `VERSION` | Original | MIT, The Leptron contributors |
 | `bin/leptron` | Original | MIT, The Leptron contributors |
+| `docs/cli.md` | Original | MIT, The Leptron contributors |
 | `docs/layout.md` | Original | MIT, The Leptron contributors |
 | `docs/runtime-interface.md` | Original | MIT, The Leptron contributors |
 | `lib/leptron/__init__.py` | Original | MIT, The Leptron contributors |
@@ -43,6 +44,7 @@ from this list.
 | `tests/test_install.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_client.py` | Original | MIT, The Leptron contributors |
 | `tests/test_self_contained.py` | Original | MIT, The Leptron contributors |
+| `tests/test_terms.py` | Original | MIT, The Leptron contributors |
 
 ## Background
 

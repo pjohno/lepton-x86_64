@@ -95,7 +95,7 @@ class Installer(HomeTestCase):
 
     def installed_version(self):
         code, out, err = self.leptron("--version", program=self.command, check=0)
-        return out.split()[-1]
+        return out.split()[1]
 
     def current(self):
         return os.readlink(str(self.data / "current"))
@@ -328,12 +328,12 @@ class CommandLink(Installer):
     def test_lepton_tool_command_is_kept_by_default(self):
         target = self.make_lepton_tool_link()
         out = self.install()
-        self.assertIn("left as it is: it is a Lepton tool's own leptron command", out)
+        self.assertIn("left as it is: it is a Lepton Runtime's own leptron command", out)
         self.assertIn("--take-over-command", out)
         self.assertEqual(os.readlink(str(self.command)), str(target))
         self.assertEqual(self.current(), "versions/" + V1)
         code, out, err = self.leptron("status", "--json", program=self.data / "current/bin/leptron", check=0)
-        self.assertEqual(json.loads(out)["command"]["state"], "lepton-tool")
+        self.assertEqual(json.loads(out)["command"]["state"], "lepton-runtime")
 
     def test_take_over_records_and_uninstall_restores(self):
         target = self.make_lepton_tool_link()
@@ -342,7 +342,7 @@ class CommandLink(Installer):
         self.assertEqual(self.installed_version(), V1)
         record = json.loads((self.data / "command.json").read_text())
         self.assertEqual(record["replaced_target"], str(target))
-        self.assertEqual(record["replaced_state"], "lepton-tool")
+        self.assertEqual(record["replaced_state"], "lepton-runtime")
         # An upgrade keeps the original record.
         self.install(version=V2)
         out = self.install("--uninstall", version=V2)
@@ -504,6 +504,29 @@ class Purge(Installer):
         before = inventory(self.home)
         code, out = self.run_installer("--uninstall", "--purge", "--yes")
         self.assertEqual(code, 3, out)
+        self.assertEqual(inventory(self.home), before)
+
+    def test_purge_removes_downloaded_bundles_in_its_cache(self):
+        self.install()
+        downloads = self.home / ".cache/leptron/downloads/0.5.1"
+        downloads.mkdir(parents=True)
+        (downloads / "lepton-x86_64-v0.5.1.tar.gz").write_text("archive")
+        (downloads / "lepton-x86_64-v0.5.1.install.sh").write_text("#!/bin/sh\n")
+        self.install("--uninstall", "--purge", "--yes")
+        self.assertFalse(os.path.lexists(str(self.home / ".cache/leptron")))
+
+    def test_purge_refuses_a_folder_overlapping_leptons_own(self):
+        # XDG_CACHE_HOME inside Lepton's data folder puts Leptron's cache
+        # within the standalone Runtimes' folder: refuse, remove nothing.
+        self.install()
+        lepton = self.home / ".local/share/lepton"
+        (lepton / "leptron").mkdir(parents=True)
+        (lepton / "leptron/file").write_text("x")
+        env = dict(self.env, XDG_CACHE_HOME=str(lepton))
+        before = inventory(self.home)
+        code, out = self.run_installer("--uninstall", "--purge", "--yes", env=env)
+        self.assertEqual(code, 3, out)
+        self.assertIn("overlaps Lepton's own folder", out)
         self.assertEqual(inventory(self.home), before)
 
     def test_purge_refuses_a_linked_folder_and_keeps_its_target(self):

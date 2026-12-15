@@ -75,7 +75,7 @@ class SelfContained(unittest.TestCase):
                     self.assertIn(top, STDLIB | OWN, "{} imports {}".format(path.relative_to(ROOT), name))
 
     def test_code_names_nothing_of_the_parent_checkout(self):
-        # Shipped code only: tests may build fake Lepton tools.
+        # Shipped code only: tests may build fake Lepton Runtimes.
         pattern = re.compile(r"compat_tool|liblepton|lepton_[a-z_]+\.py|android_(library|profiles)|\.\./\.\.")
         for path in code_files():
             if path.relative_to(ROOT).parts[0] not in ("bin", "lib", "scripts"):

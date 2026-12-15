@@ -35,11 +35,12 @@ none of them.
 
 Leptron never writes into these. Uninstalling or purging Leptron never
 removes them:
-- Lepton tools in `~/.local/share/lepton/compatibilitytools.d/` or Steam's
-  `compatibilitytools.d/`;
+- Lepton Runtimes in `~/.local/share/lepton/compatibilitytools.d/` or
+  Steam's `compatibilitytools.d/`;
 - Android Libraries (default `~/Android_Library/`);
-- profiles (`~/.local/share/lepton-compat-data/`, Steam's `compatdata/`);
+- App Profiles (`ROOT/compatdata/PACKAGE` in a Library,
+  `~/.local/share/lepton-compat-data/`, Steam's `compatdata/`);
 - Lepton's own settings and caches.
 
-Leptron uses a Lepton tool only through `TOOL_ROOT/lepton-runtime` (see
+Leptron uses a Lepton Runtime only through `TOOL_ROOT/lepton-runtime` (see
 [runtime-interface.md](runtime-interface.md)).

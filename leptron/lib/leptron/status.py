@@ -6,13 +6,13 @@ import os
 import leptron
 from leptron import installation, paths
 
-RUNTIMES_MESSAGE = ("Runtime discovery is not part of this development build. "
-                    "Use 'leptron runtime describe PATH' for a Lepton tool.")
+RUNTIMES_MESSAGE = ("Finding Lepton Runtimes is not part of this development build. "
+                    "Use 'leptron runtime info PATH' for a Lepton Runtime you name.")
 
 COMMAND_TEXT = {
     "absent": "not installed",
     "leptron": "this Leptron",
-    "lepton-tool": "a Lepton tool's own leptron command (left as it is)",
+    "lepton-runtime": "a Lepton Runtime's own leptron command (left as it is)",
     "dangling": "a broken link (left as it is)",
     "other-link": "another program (left as it is)",
     "other-file": "another program (left as it is)",

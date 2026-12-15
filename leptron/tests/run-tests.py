@@ -5,7 +5,7 @@
 
 Every test gets its own temporary HOME. No display, XDG variable, Python
 path or Lepton/Leptron variable from the caller reaches the tests, and the
-tests need no network, no Steam and no Lepton tool.
+tests need no network, no Steam and no Lepton Runtime.
 """
 import argparse
 import os

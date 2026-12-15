@@ -26,7 +26,7 @@ sh leptron-VERSION.install.sh
 - The command is `~/.local/bin/leptron`. If that file already exists and is
   not Leptron's, the installer leaves it as it is and tells you how to run
   Leptron instead:
-  - If it is a Lepton tool's own `leptron` command, or a broken link,
+  - If it is a Lepton Runtime's own `leptron` command, or a broken link,
     `--take-over-command` replaces it. The installer records the old link,
     and uninstalling Leptron puts it back.
   - Another program's `leptron` is never replaced.
@@ -65,12 +65,16 @@ This also removes Leptron's own folders (`~/.config/leptron`,
 after you type `purge` (`--yes` skips the question). Before removing
 anything, it checks every folder. It refuses, and removes nothing, if one of
 them:
-- holds an Android Library, a Lepton tool, an Android profile or a Steam
-  tool;
+- holds an Android Library, a Lepton Runtime, an App Profile or a Steam
+  compatibility tool;
+- is, or is inside, Lepton's own folder `~/.local/share/lepton`;
 - is a link;
 - reaches into another filesystem.
 
-Neither form touches your Android Libraries, app profiles, Lepton tools,
+Leptron's cache, including any Lepton Runtime bundles it downloaded, is
+Leptron's own and is removed.
+
+Neither form touches your Android Libraries, App Profiles, Lepton Runtimes,
 Steam or any other file.
 
 ## Trying Leptron without touching your own setup

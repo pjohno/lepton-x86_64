@@ -76,14 +76,14 @@ class CommandState(HomeTestCase):
         tool, target = self.make_tool()
         self.command.symlink_to(target)
         state = self.state()
-        self.assertEqual(state["state"], "lepton-tool")
+        self.assertEqual(state["state"], "lepton-runtime")
         self.assertEqual(state["tool"], str(tool))
 
     def test_older_tool_without_interface_is_recognised_by_its_manifest(self):
         tool, target = self.make_tool()
         (tool / "lepton-runtime").unlink()
         self.command.symlink_to(target)
-        self.assertEqual(self.state()["state"], "lepton-tool")
+        self.assertEqual(self.state()["state"], "lepton-runtime")
         self.assertEqual(self.state()["tool"], str(tool / "compat_tool"))
 
     def test_dangling_other_link_and_other_file(self):
@@ -130,7 +130,7 @@ class Status(HomeTestCase):
         self.assertIn("source tree", out)
         self.assertIn(str(self.home / ".config/leptron"), out)
         self.assertIn("(not created yet)", out)
-        self.assertIn("leptron runtime describe PATH", out)
+        self.assertIn("leptron runtime info PATH", out)
 
     def test_xdg_runtime_dir_is_reported_not_created(self):
         runtime = self.work / "run"

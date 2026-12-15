@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
-"""The client of a Lepton tool's interface, TOOL_ROOT/lepton-runtime.
+"""The client of a Lepton Runtime's interface, TOOL_ROOT/lepton-runtime.
 
-Leptron reaches a Lepton tool only through this command: never through the
-tool's internal files. Each call runs `lepton-runtime --json COMMAND ...`
-and expects exactly one JSON object on stdout. The tool's interface major
+Leptron reaches a Lepton Runtime only through this command: never through
+its internal files. Each call runs `lepton-runtime --json COMMAND ...` and
+expects exactly one JSON object on stdout. The Runtime's interface major
 version is checked (`describe`) before anything else is asked of it.
 
 Every call returns an outcome dictionary:
   status     ok | new | refused | busy | confirmation-required | error
-  source     "runtime" when the tool decided, "leptron" when Leptron did
+  source     "runtime" when the Runtime decided, "leptron" when Leptron did
   reason     a stable code, or None
   message    text for a person
-  exit_code  the tool's exit code, or None when it did not finish
-  result     the tool's JSON object, or None
-  tool       the tool folder as given
+  exit_code  the Runtime's exit code, or None when it did not finish
+  result     the Runtime's JSON object, or None
+  tool       the Runtime's folder as given
 """
 import json
 import os
@@ -28,7 +28,7 @@ ENTRY = "lepton-runtime"
 # The interface's exit codes (lepton-runtime.md, "Results").
 EXIT_STATUS = {0: "ok", 1: "error", 2: "usage", 3: "refused", 4: "busy", 5: "confirmation-required"}
 
-DESCRIBE_TIMEOUT = 600   # the first describe of a tool reads its whole image once
+DESCRIBE_TIMEOUT = 600   # the first describe of a Runtime reads its whole image once
 VERIFY_TIMEOUT = 1800    # verify reads the image and base completely
 KILL_GRACE = 5
 
@@ -39,17 +39,17 @@ def outcome(tool, status, reason=None, message="", source="leptron", exit_code=N
 
 
 def entry_point(tool):
-    """The tool's lepton-runtime, or a refusal outcome explaining why not."""
+    """The Runtime's lepton-runtime, or a refusal outcome explaining why not."""
     tool = str(tool)
     if not os.path.lexists(tool):
         return None, outcome(tool, "refused", "not-found", "No such folder: {}".format(tool))
     if not os.path.isdir(tool):
-        return None, outcome(tool, "refused", "not-a-tool", "Not a folder: {}".format(tool))
+        return None, outcome(tool, "refused", "not-a-folder", "Not a folder: {}".format(tool))
     entry = os.path.join(tool, ENTRY)
     if not os.path.lexists(entry):
         return None, outcome(tool, "refused", "no-interface",
-                             "{} has no {}: it is not a Lepton tool, or a tool from before "
-                             "interface 1.0.".format(tool, ENTRY))
+                             "{} has no {}: it is not a Lepton Runtime, or it is an older "
+                             "Runtime without the management interface.".format(tool, ENTRY))
     if os.path.islink(entry) or not os.path.isfile(entry):
         return None, outcome(tool, "refused", "entry-not-regular",
                              "{} is not a regular file; Leptron does not follow it.".format(entry))
@@ -121,7 +121,7 @@ def call(tool, args, timeout):
                        message or "{} ended with exit code {}.".format(ENTRY, code),
                        source="runtime", exit_code=code, result=data)
     if status == "ok":
-        # The tool's own status distinguishes "ok" from "new"; anything else
+        # The Runtime's own status distinguishes "ok" from "new"; anything else
         # with exit code 0 breaks the interface.
         reported = data.get("status", "ok")
         if reported not in ("ok", "new"):
@@ -130,8 +130,8 @@ def call(tool, args, timeout):
                            exit_code=code, result=data)
         status = reported
     if status == "usage":
-        # Leptron sent a request the tool does not accept: Leptron's error.
-        return outcome(tool, "error", "usage", message or "The tool rejected the request.",
+        # Leptron sent a request the Runtime does not accept: Leptron's error.
+        return outcome(tool, "error", "usage", message or "The Runtime rejected the request.",
                        source="runtime", exit_code=code, result=data)
     reason = data.get("reason") if isinstance(data.get("reason"), str) else None
     if status in ("refused", "busy", "confirmation-required") and reason is None:
@@ -140,21 +140,21 @@ def call(tool, args, timeout):
 
 
 def check_interface(described):
-    """Refuse a described tool whose interface this Leptron does not speak."""
+    """Refuse a described Runtime whose interface this Leptron does not speak."""
     data = described["result"]
     interface = data.get("interface")
     major = interface.get("major") if isinstance(interface, dict) else None
     capabilities = data.get("capabilities")
     tool = described["tool"]
     if not isinstance(major, int) or isinstance(major, bool):
-        return outcome(tool, "error", "malformed-output", "The tool's description has no interface version.",
+        return outcome(tool, "error", "malformed-output", "The Runtime's description has no interface version.",
                        exit_code=described["exit_code"], result=data)
     if not isinstance(capabilities, list) or not all(isinstance(c, str) for c in capabilities):
-        return outcome(tool, "error", "malformed-output", "The tool's description has no list of capabilities.",
+        return outcome(tool, "error", "malformed-output", "The Runtime's description has no list of capabilities.",
                        exit_code=described["exit_code"], result=data)
     if major not in INTERFACE_MAJORS:
         return outcome(tool, "refused", "unsupported-interface",
-                       "The tool speaks lepton-runtime interface {}; this Leptron supports {}.".format(
+                       "This Lepton Runtime uses interface {}; this Leptron supports interface {}.".format(
                            major, ", ".join(str(m) for m in INTERFACE_MAJORS)),
                        exit_code=described["exit_code"], result=data)
     return None
@@ -172,7 +172,7 @@ def require(described, capability):
     if capability in described["result"]["capabilities"]:
         return None
     return outcome(described["tool"], "refused", "unsupported-capability",
-                   "The tool does not offer '{}'.".format(capability), result=described["result"])
+                   "This Lepton Runtime does not offer '{}'.".format(capability), result=described["result"])
 
 
 def verify(tool, timeout=VERIFY_TIMEOUT, describe_timeout=DESCRIBE_TIMEOUT):

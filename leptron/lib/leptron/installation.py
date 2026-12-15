@@ -12,7 +12,7 @@ import leptron
 from leptron import paths
 
 RECORD = "INSTALL-RECORD.json"
-# A Lepton tool's root holds its runtime interface; its monolithic management
+# A Lepton Runtime's root holds its runtime interface; its monolithic management
 # command lives inside it until Leptron replaces it.
 TOOL_MARKERS = ("lepton-runtime", "toolmanifest.vdf")
 
@@ -47,8 +47,8 @@ def program_state(program=None):
 
 
 def tool_root_of(path):
-    """The Lepton tool folder that contains PATH, if any. The interface entry
-    marks a tool's root; older tools are recognised by their manifest."""
+    """The Lepton Runtime folder that contains PATH, if any. The interface entry
+    marks a Runtime's root; older Runtimes are recognised by their manifest."""
     candidates = [Path(path)] + list(Path(path).parents)
     for marker in TOOL_MARKERS:
         for parent in candidates:
@@ -68,8 +68,8 @@ def within(path, folder):
 def command_state(path=None):
     """What ~/.local/bin/leptron is.
 
-    state: absent; leptron (this Leptron's own link); lepton-tool (a link
-    into a Lepton tool, the monolithic command); dangling (a link to nothing);
+    state: absent; leptron (this Leptron's own link); lepton-runtime (a link
+    into a Lepton Runtime, the monolithic command); dangling (a link to nothing);
     other-link; other-file.
     """
     path = Path(path or paths.command_path())
@@ -91,7 +91,7 @@ def command_state(path=None):
         return result
     tool = tool_root_of(_real(absolute))
     if tool is not None:
-        result["state"] = "lepton-tool"
+        result["state"] = "lepton-runtime"
         result["tool"] = str(tool)
     else:
         result["state"] = "other-link"

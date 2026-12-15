@@ -15,17 +15,17 @@ Layout (XDG_DATA_HOME, default ~/.local/share):
   ~/.local/bin/leptron        -> ../share/leptron/current/bin/leptron
 
 Rules:
-- Nothing outside these paths is written. Lepton tools, Android Libraries,
+- Nothing outside these paths is written. Lepton Runtimes, Android Libraries,
   profiles and Steam are never touched.
 - An existing command is never replaced silently: ~/.local/bin/leptron is
   created when absent, or replaced when it is already Leptron's. A Lepton
-  tool's link or a broken link is replaced only with --take-over-command, and
+  Runtime's link or a broken link is replaced only with --take-over-command, and
   restored on uninstall. Another program's file or link is never replaced.
 - An installed version is never replaced silently: a different build with
   the same version needs --reinstall.
 - --purge removes Leptron's own folders after a typed confirmation, and
   refuses (removing nothing) if any of them holds an Android Library, a
-  Lepton tool or a profile, crosses into another filesystem, or is a link.
+  Lepton Runtime or a profile, crosses into another filesystem, or is a link.
 """
 import datetime
 import errno
@@ -48,11 +48,11 @@ VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
 MANIFEST = "MANIFEST.sha256"
 RECORD = "INSTALL-RECORD.json"
 # Signs that a folder holds something purge must never delete.
-PROTECTED_FILES = {".lepton-library.json": "an Android Library", "lepton-runtime": "a Lepton tool",
-                   "toolmanifest.vdf": "a Lepton or Steam tool", "compatibilitytool.vdf": "a Steam tool",
-                   "lepton-x86_64-entry": "a Lepton tool"}
+PROTECTED_FILES = {".lepton-library.json": "an Android Library", "lepton-runtime": "a Lepton Runtime",
+                   "toolmanifest.vdf": "a Lepton Runtime or a Steam compatibility tool", "compatibilitytool.vdf": "a Steam compatibility tool",
+                   "lepton-x86_64-entry": "a Lepton Runtime"}
 PROTECTED_DIRS = {"compatdata": "Android profiles", "baked": "an Android profile",
-                  "compatibilitytools.d": "Steam or Lepton tools"}
+                  "compatibilitytools.d": "Steam or Lepton Runtimes"}
 
 
 class Refused(Exception):
@@ -264,7 +264,7 @@ def verify_manifest(folder):
 # The command link
 
 def command_state(layout):
-    """absent | leptron | lepton-tool | dangling | other-link | other-file."""
+    """absent | leptron | lepton-runtime | dangling | other-link | other-file."""
     path = layout.command
     if not os.path.lexists(path):
         return "absent", None
@@ -283,7 +283,7 @@ def command_state(layout):
     while folder and folder != os.path.dirname(folder):
         if os.path.isfile(os.path.join(folder, "lepton-runtime")) or \
                 os.path.isfile(os.path.join(folder, "toolmanifest.vdf")):
-            return "lepton-tool", target
+            return "lepton-runtime", target
         folder = os.path.dirname(folder)
     return "other-link", target
 
@@ -301,7 +301,7 @@ def plan_command(layout, take_over):
         return "keep", "unwritable", target
     if state in ("absent", "leptron"):
         return "link", state, target
-    if state in ("lepton-tool", "dangling"):
+    if state in ("lepton-runtime", "dangling"):
         return ("link" if take_over else "keep"), state, target
     if take_over:
         raise Refused("{} belongs to another program ({}); Leptron never replaces it. Move it away "
@@ -311,7 +311,7 @@ def plan_command(layout, take_over):
 
 def link_command(layout, state, old_target):
     os.makedirs(os.path.dirname(layout.command), exist_ok=True)
-    if state in ("lepton-tool", "dangling") and not os.path.exists(layout.command_record):
+    if state in ("lepton-runtime", "dangling") and not os.path.exists(layout.command_record):
         record = {"path": layout.command, "replaced_target": old_target, "replaced_state": state,
                   "replaced_at": now()}
         write_json(layout.command_record, record)
@@ -332,7 +332,7 @@ def write_json(path, data):
 
 KEEP_TEXT = {
     "unwritable": "its folder is not writable",
-    "lepton-tool": "it is a Lepton tool's own leptron command",
+    "lepton-runtime": "it is a Lepton Runtime's own leptron command",
     "dangling": "it is a broken link",
     "other-link": "it belongs to another program",
     "other-file": "it belongs to another program",
@@ -418,7 +418,7 @@ def install(layout, archive, take_over, reinstall, script):
         say("The previous version, {}, is kept: 'install.sh --rollback' returns to it.".format(previous_version))
     if action == "link":
         say("Command: {}".format(layout.command))
-        if state in ("lepton-tool", "dangling"):
+        if state in ("lepton-runtime", "dangling"):
             say("  It replaced {} ({}); uninstalling Leptron restores it.".format(old_target, state))
         if os.path.dirname(layout.command) not in os.environ.get("PATH", "").split(os.pathsep):
             say("  {} is not on your PATH yet; log in again, or run the command by its full path."
@@ -426,7 +426,7 @@ def install(layout, archive, take_over, reinstall, script):
     else:
         say("{} was left as it is: {}.".format(layout.command, KEEP_TEXT[state]))
         say("Run Leptron as {}".format(os.path.join(layout.current, "bin", "leptron")))
-        if state in ("lepton-tool", "dangling"):
+        if state in ("lepton-runtime", "dangling"):
             say("To make 'leptron' start this Leptron, run the installer again with --take-over-command.")
     return EXIT_OK
 
@@ -468,6 +468,16 @@ def points_into(layout, target):
     return os.path.normpath(absolute).startswith(os.path.normpath(layout.root) + os.sep)
 
 
+def lepton_data_dir():
+    """Lepton's own data folder (its standalone Runtimes): never purged."""
+    return os.path.join(xdg("XDG_DATA_HOME", ".local/share"), "lepton")
+
+
+def overlaps(path, other):
+    path, other = os.path.realpath(path), os.path.realpath(other)
+    return path == other or path.startswith(other + os.sep) or other.startswith(path + os.sep)
+
+
 def purge_problems(folder, skip=()):
     """Why FOLDER must not be removed, or None. SKIP: subfolders already
     known to be Leptron's own (the installed versions)."""
@@ -475,6 +485,8 @@ def purge_problems(folder, skip=()):
         return "it is a link to {}".format(os.readlink(folder))
     if not os.path.isdir(folder):
         return "it is not a folder"
+    if overlaps(folder, lepton_data_dir()):
+        return "it overlaps Lepton's own folder {}".format(lepton_data_dir())
     device = os.lstat(folder).st_dev
     for parent, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if os.path.join(parent, d) not in skip]
@@ -562,7 +574,7 @@ Installs Leptron {version} for this user: ~/.local/share/leptron/ and the
 command ~/.local/bin/leptron. ARCHIVE defaults to leptron-{version}.tar.gz
 beside this script.
 
-  --take-over-command  replace a Lepton tool's leptron command, or a broken
+  --take-over-command  replace a Lepton Runtime's leptron command, or a broken
                        link, with Leptron's (uninstalling restores it)
   --reinstall          replace a different build of the same version
   --rollback           return to the previous installed version

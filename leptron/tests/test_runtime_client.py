@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The Leptron contributors
 """The lepton-runtime client against a fake tool: the interface contract.
 
-The fake answers with output captured from a real Lepton tool
+The fake answers with output captured from a real Lepton Runtime
 (fixtures/interface/), or with deliberately broken output.
 """
 import copy
@@ -190,7 +190,7 @@ class ToolFolder(FakeTool):
     def test_missing_folder_and_not_a_folder(self):
         self.assertEqual(runtime.describe(self.work / "nothing")["reason"], "not-found")
         (self.work / "file").write_text("")
-        self.assertEqual(runtime.describe(self.work / "file")["reason"], "not-a-tool")
+        self.assertEqual(runtime.describe(self.work / "file")["reason"], "not-a-folder")
 
     def test_folder_without_interface(self):
         (self.tool / "lepton-runtime").unlink()
@@ -217,39 +217,80 @@ class ToolFolder(FakeTool):
 
 
 class Command(FakeTool):
-    def test_describe_text_and_json(self):
-        code, out, err = self.leptron("runtime", "describe", self.tool, check=0)
+    def test_info_text_and_json(self):
+        code, out, err = self.leptron("runtime", "info", self.tool, check=0)
         self.assertIn(DESCRIBE["display_name"], out)
-        self.assertIn("Interface:   1.0", out)
-        data = self.leptron_json("runtime", "describe", self.tool, "--json")
+        self.assertIn("Lepton Runtime:    " + DESCRIBE["version"], out)
+        self.assertIn("Android System:    Android (API 34) security patch 2024-08-05", out)
+        self.assertIn("ARM64 Translator:  leptronator", out)
+        self.assertIn("Interface:         1.0", out)
+        self.assertNotIn(DESCRIBE["image_id"], out)
+        data = self.leptron_json("runtime", "info", self.tool, "--json")
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["result"]["tool_id"], DESCRIBE["tool_id"])
 
-    def test_verify_text(self):
-        code, out, err = self.leptron("runtime", "verify", self.tool, check=0)
-        self.assertIn("canonical installation", out)
+    def test_info_verbose_adds_identity(self):
+        code, out, err = self.leptron("runtime", "info", self.tool, "--verbose", check=0)
+        for value in (DESCRIBE["tool_id"], DESCRIBE["root"], DESCRIBE["image_id"], DESCRIBE["base_id"]):
+            self.assertIn(value, out)
 
-    def test_refusal_exits_3_with_reason(self):
+    def test_info_shows_interface_1_1_fields_when_present(self):
+        data = self.describe_with(interface={"major": 1, "minor": 1},
+                                  translator_info={"name": "Leptronator", "version": "0.1.2"})
+        data["android"] = dict(DESCRIBE["android"], release="14")
+        self.behave(describe={"json": data})
+        code, out, err = self.leptron("runtime", "info", self.tool, check=0)
+        self.assertIn("Android System:    Android 14 (API 34)", out)
+        self.assertIn("ARM64 Translator:  Leptronator 0.1.2", out)
+
+    def test_check_text(self):
+        code, out, err = self.leptron("runtime", "check", self.tool, check=0)
+        self.assertIn("complete and unchanged", out)
+
+    def test_refusal_exits_3_with_title_message_and_actions(self):
         self.behave(describe={"json": DESCRIBE},
-                    verify={"json": {"status": "refused", "reason": "modified", "message": "differs"}, "exit": 3})
-        code, out, err = self.leptron("runtime", "verify", self.tool)
+                    verify={"json": {"status": "refused", "reason": "modified", "message": "differs",
+                                     "problems": ["differs"]}, "exit": 3})
+        code, out, err = self.leptron("runtime", "check", self.tool)
         self.assertEqual(code, 3)
-        self.assertIn("Refused (modified): differs", err)
-        data = self.leptron_json("--json", "runtime", "verify", self.tool, check=3)
-        self.assertEqual(data["reason"], "modified")
+        self.assertEqual(out, "")
+        self.assertIn("This Lepton Runtime is not as it was installed\ndiffers\nNext: Nothing was changed.", err)
+        data = self.leptron_json("--json", "runtime", "check", self.tool, check=3)
+        self.assertEqual((data["status"], data["reason"], data["source"]), ("refused", "modified", "runtime"))
+        self.assertEqual(data["title"], "This Lepton Runtime is not as it was installed")
+        self.assertEqual(data["message"], "differs")
+        self.assertEqual(data["data"], {"runtime": str(self.tool), "problems": ["differs"]})
+        self.assertEqual(len(data["actions"]), 1)
+        self.assertEqual(set(data["actions"][0]), {"text", "command"})
+
+    def test_leptron_refusal_has_the_fields_too(self):
+        data = self.leptron_json("runtime", "info", self.work / "nothing", "--json", check=3)
+        self.assertEqual((data["status"], data["reason"], data["source"]), ("refused", "not-found", "leptron"))
+        self.assertEqual(data["title"], "Leptron could not read this Lepton Runtime")
+        self.assertEqual(data["data"], {"runtime": str(self.work / "nothing")})
+        self.assertTrue(data["actions"])
 
     def test_error_exits_1(self):
         self.behave(describe={"stdout": "garbage"})
-        code, out, err = self.leptron("runtime", "describe", self.tool)
+        code, out, err = self.leptron("runtime", "info", self.tool)
         self.assertEqual(code, 1)
-        self.assertIn("malformed-output", err)
+        self.assertIn("Leptron could not read this Lepton Runtime", err)
+        self.assertIn("gave no usable result", err)
+        data = self.leptron_json("runtime", "info", self.tool, "--json", check=1)
+        self.assertEqual((data["status"], data["reason"]), ("error", "malformed-output"))
+        self.assertEqual(data["actions"], [])
 
     def test_usage(self):
         self.assertEqual(self.leptron("runtime")[0], 2)
-        self.assertEqual(self.leptron("runtime", "describe")[0], 2)
+        self.assertEqual(self.leptron("runtime", "info")[0], 2)
         self.assertEqual(self.leptron("runtime", "launch", self.tool)[0], 2)
 
-    def test_describe_writes_nothing_in_home(self):
+    def test_retired_names_are_gone(self):
+        for name in ("describe", "verify"):
+            self.assertEqual(self.leptron("runtime", name, self.tool)[0], 2, name)
+        self.assertEqual(self.calls(), [])
+
+    def test_info_writes_nothing_in_home(self):
         before = sorted(os.listdir(str(self.home)))
-        self.leptron("runtime", "describe", self.tool, check=0)
+        self.leptron("runtime", "info", self.tool, check=0)
         self.assertEqual(sorted(os.listdir(str(self.home))), before)

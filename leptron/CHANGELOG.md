@@ -3,6 +3,19 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.2 (unreleased)
+
+- `runtime describe` and `runtime verify` are now `runtime info` and
+  `runtime check`. `info` shows the Lepton Runtime, Android System and ARM64
+  Translator versions; `--verbose` adds the identity.
+- `leptron version` and `leptron help [COMMAND]`. `--version` prints
+  `Leptron VERSION (Lepton Runtime interface 1)`.
+- Refusals and errors carry `title`, `message`, `data` and `actions`, in text
+  and in JSON. Exit codes and reasons are unchanged, apart from `not-a-tool`,
+  now `not-a-folder`.
+- Wording: "Lepton Runtime" throughout; a test keeps retired terms out.
+- `--purge` refuses a folder that overlaps Lepton's own `~/.local/share/lepton`.
+
 ## 0.1.0-dev.1 (unreleased)
 
 - First development build: `--version`, `status`, and `runtime describe` and
