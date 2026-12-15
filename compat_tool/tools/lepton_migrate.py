@@ -405,7 +405,8 @@ def boot(result, token, log):
         command = ["bash", str(tool / "compat_tool/tools/lepton-play"), "--tool", str(tool),
                    "--data-root", str(Path(result["profile"]).parent), result["apk"]]
     log("Starting Android on the new image (this takes a few minutes)…")
-    status = subprocess.call(command, env=environment)
+    # Reserve stdout for the Runtime interface's result, including with --json.
+    status = subprocess.call(command, env=environment, stdout=2)
     return status == 0, f"exit status {status}"
 
 

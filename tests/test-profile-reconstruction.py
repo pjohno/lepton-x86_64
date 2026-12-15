@@ -139,6 +139,15 @@ class Reconstruction(unittest.TestCase):
         self.assertEqual(self.cli("reconstruct", "--undo", "--yes", sources=[])[0], 0)
         self.assertFalse(self.path.exists())
 
+    def test_structurally_damaged_state_can_be_reconstructed(self):
+        runtime.atomic_json(self.path, {"schema": 1, "state": {"damaged": True}})
+        original = self.path.read_bytes()
+        code, report = self.cli("reconstruct", "--yes")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(runtime.read_profile(self.profile)["state"], "ready")
+        archive = self.path.with_name(report["evidence"]["damaged_metadata"])
+        self.assertEqual(archive.read_bytes(), original)
+
     def test_launch_preparation_consumes_undo_even_without_history_change(self):
         self.assertEqual(self.cli("reconstruct", "--yes")[0], 0)
         before = runtime.read_profile(self.profile)["history"]

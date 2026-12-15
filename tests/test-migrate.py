@@ -502,6 +502,13 @@ class ValidationBootTests(unittest.TestCase):
         ok, detail = migrate.boot(self.result, "token-2", lambda _: None)
         self.assertTrue(ok, detail)
 
+    def test_validation_boot_routes_launcher_output_to_stderr(self):
+        self.recorder(self.tool / "lepton-runtime")
+        with mock.patch.object(migrate.subprocess, "call", return_value=0) as call:
+            ok, _ = migrate.boot(self.result, "token-logs", lambda _: None)
+        self.assertTrue(ok)
+        self.assertEqual(call.call_args.kwargs["stdout"], 2)
+
     def test_a_tool_without_the_interface_still_boots_with_lepton_play(self):
         # Tools from before interface 1.0 have only lepton-play.
         self.recorder(self.tool / "compat_tool/tools/lepton-play")

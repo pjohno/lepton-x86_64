@@ -81,7 +81,7 @@ def profile_evidence(profile, library, package, report):
             # Truncated or invalid JSON can be replaced, after preserving its bytes.
             pass
         if partial:
-            if partial.get("operation") or partial.get("state") in {"migrating", "importing", "restoring"}:
+            if partial.get("operation") or partial.get("state") in ("migrating", "importing", "restoring"):
                 refuse("interrupted", "The metadata records an unfinished operation. Recover or restore it first.")
             schema = partial.get("schema")
             if isinstance(schema, int) and schema > runtime.PROFILE_SCHEMA:
