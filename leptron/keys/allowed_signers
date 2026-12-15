@@ -1,0 +1,8 @@
+# The Lepton release signing key that Leptron trusts (OpenSSH allowed_signers).
+#
+# A signed Lepton Runtime release must carry a valid signature of its .sha256
+# file by this key, in the "lepton-release" namespace; an invalid signature is
+# always refused. The public key is copied unchanged from Lepton's
+# compat_tool/release-keys/allowed_signers (see PROVENANCE.md). Never put a
+# private key here.
+lepton-release namespaces="lepton-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF2amudmzGr0yA3WJkFeT3LLGwnl7lIK4+2h7vc0e9wA lepton-release-2026

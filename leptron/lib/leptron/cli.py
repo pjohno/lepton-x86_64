@@ -13,7 +13,7 @@ import os
 import sys
 
 import leptron
-from leptron import discovery, paths, runtime
+from leptron import discovery, paths, releases, runtime
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 
@@ -88,11 +88,13 @@ NEXT_STEPS = {
     "registration-target-missing": [action("Remove the Steam registration, or reinstall the Runtime.")],
     "not-a-runtime": [action("Remove the Steam registration if you no longer need it.")],
 }
+NEXT_STEPS["network"] = [action("Check the internet connection, then try again.", "leptron runtime available")]
 NEXT_STEPS["unknown-runtime"] = [action("See the Lepton Runtimes Leptron found.", "leptron runtime list --all")]
 
 TITLES = {
     "info": "Leptron could not read this Lepton Runtime",
     "check": "Leptron could not check this Lepton Runtime",
+    "available": "Leptron could not list Lepton Runtime releases",
 }
 
 CHECK_REFUSED_TITLES = {
@@ -237,6 +239,8 @@ def find(wanted):
 def cmd_runtime(args):
     if args.runtime_command == "list":
         return cmd_runtime_list(args)
+    if args.runtime_command == "available":
+        return cmd_runtime_available(args)
     wanted = args.runtime
     entry = None
     if not discovery.looks_like_path(wanted):
@@ -336,6 +340,53 @@ def cmd_runtime_list(args):
     return EXIT_OK
 
 
+def installed_versions():
+    """Versions of the Lepton Runtimes Leptron finds, from its cache when it can."""
+    found = set()
+    for entry in discovery.discover()["runtimes"]:
+        version = releases.parse_version(entry.get("version"))
+        if version is not None:
+            found.add(version)
+    return found
+
+
+def available_text(result):
+    shown = result["releases"]
+    if not shown:
+        return "No Lepton Runtime release is published yet."
+    rows = [("Lepton Runtime", "Published", "")]
+    for item in shown:
+        notes = [note for note, wanted in (("prerelease", item["prerelease"]), ("signed", item["signed"]),
+                                           ("installed", item["installed"])) if wanted]
+        rows.append((item["version"].lstrip("v"), item["published"] or "?", ", ".join(notes)))
+    lines = table(rows)
+    if result["prerelease_period"]:
+        lines += ["", "No stable release is published yet, so prereleases are shown."]
+    elif result["hidden_prereleases"]:
+        lines += ["", "{} prerelease{} not shown: leptron runtime available --prereleases".format(
+            result["hidden_prereleases"], "" if result["hidden_prereleases"] == 1 else "s")]
+    return "\n".join(lines)
+
+
+def cmd_runtime_available(args, transport=None):
+    try:
+        found, skipped = releases.fetch(transport)
+    except releases.ReleaseError as exc:
+        result = runtime.outcome(releases.REPOSITORY, "error", exc.reason, exc.message)
+        return finish(args, result, None)
+    installed = installed_versions()
+    shown = releases.offered(found, args.prereleases)
+    items = [dict(r.as_dict(), installed=r.version in installed) for r in shown]
+    result = {
+        "status": "ok", "repository": releases.REPOSITORY, "releases": items,
+        "prerelease_period": not any(not r.prerelease for r in found),
+        "hidden_prereleases": len(found) - len(shown),
+        "skipped": [{"version": tag, "reason": reason} for tag, reason in skipped],
+    }
+    emit(result, args.json, available_text(result))
+    return EXIT_OK
+
+
 def cmd_help(args):
     parser = args.parsers.get(tuple(args.topic))
     if parser is None:
@@ -371,6 +422,13 @@ def build_parser():
     add_json(listing)
     listing.set_defaults(handler=cmd_runtime)
     parsers[("runtime", "list")] = listing
+    available = rt_commands.add_parser("available", help="list the published Lepton Runtime releases",
+                                       description="List the published Lepton Runtime releases, newest first. "
+                                       "This reads GitHub's release list; it downloads nothing.")
+    available.add_argument("--prereleases", action="store_true", help="also list prereleases")
+    add_json(available)
+    available.set_defaults(handler=cmd_runtime)
+    parsers[("runtime", "available")] = available
     for name, text in (("info", "show a Lepton Runtime's version, Android System and ARM64 Translator"),
                        ("check", "check that a Lepton Runtime is complete and unchanged (never repairs)")):
         sub = rt_commands.add_parser(name, help=text, description=text[0].upper() + text[1:] + ".")

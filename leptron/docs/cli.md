@@ -7,6 +7,7 @@ leptron status [--json]
 leptron runtime list [--all] [--json]
 leptron runtime info R [--verbose] [--timeout SECONDS] [--json]
 leptron runtime check R [--timeout SECONDS] [--json]
+leptron runtime available [--prereleases] [--json]
 leptron version [--json]          # also: leptron --version
 leptron help [COMMAND ...]        # also: leptron COMMAND --help
 ```
@@ -26,10 +27,29 @@ candidates; one that fits none is refused (`unknown-runtime`).
   image and Android Base.
 - `runtime check` asks the Runtime whether its files are complete and
   unchanged. It never repairs anything, and never uses the cache.
+- `runtime available` lists the published Lepton Runtime releases, newest
+  first, with the date and whether each is a prerelease, signed, or already
+  installed. Prereleases are shown with `--prereleases`, or while no stable
+  release exists. It reads GitHub's release list and downloads nothing.
 - `status` adds Steam's folder, the number of Runtimes found and anything
   needing attention. It runs no Runtime: Runtimes not yet read are counted
   as such.
 - `--json` may come before or after the command.
+
+## Releases and trust
+
+Leptron reads releases from the Lepton project on GitHub, anonymously, over
+`https` only and only from GitHub's release hosts, also after redirects.
+When it downloads a release (`runtime install`, from the next step of this
+phase), the files go to `$XDG_CACHE_HOME/leptron/downloads/VERSION/`, a
+private folder; a file is kept only once it matches the release's `.sha256`
+file, which must list exactly the archive and the installer.
+
+Leptron ships the Lepton release key (`keys/allowed_signers`). A signed
+release must carry a valid signature by that key; an invalid signature is
+refused (`signature-invalid`) and can never be overridden. A release without
+a signature is **unsigned**: its checksums only show that the files were not
+damaged, so Leptron asks before installing it.
 
 ## Results
 

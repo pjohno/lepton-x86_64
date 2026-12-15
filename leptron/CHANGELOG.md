@@ -24,6 +24,10 @@ Leptron uses semantic versioning. Builds before the first release are
 - Lepton Runtime interface 1.1: `info` shows the Android release and the ARM64
   Translator's name and version (or source revision) when the Runtime reports
   them; 1.0 Runtimes keep working.
+- `runtime available [--prereleases]` lists published Lepton Runtime
+  releases. Leptron ships the Lepton release key; downloads are verified
+  against the release's checksums and signature, an invalid signature is
+  always refused, and an unsigned release needs confirmation.
 
 ## 0.1.0-dev.1 (unreleased)
 

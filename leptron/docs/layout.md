@@ -7,7 +7,7 @@ used when it holds an absolute path, otherwise its default.
 
 | Path | Contents |
 |---|---|
-| `$XDG_DATA_HOME/leptron/versions/VERSION/` | One installed version: `bin/leptron`, `lib/leptron/`, documents, `MANIFEST.sha256`, `INSTALL-RECORD.json` and a copy of its `install.sh`. Read-only |
+| `$XDG_DATA_HOME/leptron/versions/VERSION/` | One installed version: `bin/leptron`, `lib/leptron/`, `keys/allowed_signers` (the Lepton release key), documents, `MANIFEST.sha256`, `INSTALL-RECORD.json` and a copy of its `install.sh`. Read-only |
 | `$XDG_DATA_HOME/leptron/current` | Link to the version in use, `versions/VERSION` |
 | `$XDG_DATA_HOME/leptron/previous` | Link to the version before it, for `--rollback` |
 | `$XDG_DATA_HOME/leptron/command.json` | Only after `--take-over-command`: the link it replaced |
@@ -21,7 +21,8 @@ and no bytecode is written into the installation.
 ## Leptron's own folders
 
 Created only when a feature first needs them. This development build creates
-only the cache folder, for `runtimes.json`.
+only the cache folder: `runtimes.json`, and `downloads/VERSION/` (private)
+for downloaded Lepton Runtime releases.
 
 | Folder | Purpose |
 |---|---|

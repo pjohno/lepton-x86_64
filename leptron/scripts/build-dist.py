@@ -19,7 +19,7 @@ import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SHIPPED_DIRS = ("bin", "lib", "docs", "LICENSES")
+SHIPPED_DIRS = ("bin", "lib", "docs", "keys", "LICENSES")
 SHIPPED_FILES = ("VERSION", "LICENSE", "PROVENANCE.md", "README.md", "INSTALL.md", "CHANGELOG.md")
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
 DEFAULT_EPOCH = 1767225600  # 2026-01-01T00:00:00Z
