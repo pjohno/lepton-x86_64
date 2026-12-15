@@ -46,6 +46,15 @@ EXCEPTIONS = {
     ("lepton-register-tool", "lepton-manage-installs"): "2c: registration runs at installation, before removal",
     ("lepton_launch", "lepton_retention"): "optional: without Leptron nothing was retained (ImportError guarded)",
 }
+# (runtime file, management file it names by path): why it is allowed. A path
+# is not an import, so the import checks above cannot see it (the migration
+# boot of a6f1ab9 was such a case). Each entry names the phase that removes it.
+PATH_EXCEPTIONS = {
+    ("lepton-host-check", "lepton-install-bundle"): "2d: installer prerequisite check (--detect-profile)",
+    ("lepton-host-check", "lepton-manage-installs"): "2d: installer prerequisite check (--steam-root, guarded)",
+    ("lepton-register-tool", "lepton-manage-installs"): "2d: the TEMPORARY edge above, at installation only",
+    ("lepton_migrate.py", "lepton-play"): "the destination tool's own file, for tools from before interface 1.0",
+}
 
 spec = importlib.util.spec_from_file_location("base_preservation", ROOT / "tests/test-base-preservation.py")
 fixtures = importlib.util.module_from_spec(spec)
@@ -125,6 +134,27 @@ class StaticDependencies(unittest.TestCase):
                     missing.append(f"{path.name} imports {target}")
         self.assertEqual(sorted(missing), [], "a runtime-only tool would fail to import these")
         self.assertEqual(sorted(set(EXCEPTIONS) - used), [], "remove exceptions that no longer exist")
+
+    def test_no_runtime_file_names_a_management_file_by_path(self):
+        names = {name for name in MANAGEMENT if name not in ("leptron", "completions")}
+        # Build tools may use management files until Phase 3 (BUILD_TOOLS).
+        files = [path for path in self.tools.iterdir() if path.is_file() and path.name not in BUILD_TOOLS]
+        files += [path for path in (ROOT / "compat_tool/liblepton").rglob("*")
+                  if path.is_file() and (path.suffix in (".sh", ".py") or path.name == "lepton")]
+        files += [ROOT / "compat_tool/lepton-x86_64-entry", ROOT / "compat_tool/lepton"]
+        found = set()
+        for path in files:
+            try:
+                text = path.read_text()
+            except (UnicodeDecodeError, OSError):
+                continue
+            if not (path.suffix in (".py", ".sh") or text.startswith("#!")):
+                continue
+            for name in names:
+                # NAME right after a path separator: "/NAME", "/ 'NAME'".
+                if re.search(r"/\s*['\"]?" + re.escape(name) + r"(?![\w.-])", text):
+                    found.add((path.name, name))
+        self.assertEqual(found, set(PATH_EXCEPTIONS))
 
     def test_runtime_dialogs_do_not_assume_leptron(self):
         """R12: what the runtime shows a player names Lepton, and never offers
