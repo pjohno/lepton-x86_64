@@ -72,24 +72,27 @@ have to be added to Steam first.
 
 ### Game data and saves
 
-Both options use the same APK in the Android Library, but each has its own
-Android profile (the folder holding the
-installed app, saves, settings and sign-ins):
+Both options use the same game, with the same saves. A game in the Android
+Library has **one** Android profile (the folder holding the installed app,
+saves, settings and sign-ins), in the library:
+`<Android Library>/compatdata/<package>/`, for example
+`~/Android_Library/compatdata/com.example.game/`.
 
-- **Steam:** Steam's `steamapps/compatdata/<AppID>/`, managed by Steam.
-- **Without Steam (`leptron run`):** `<Android Library>/compatdata/<package>/`,
-  for example `~/Android_Library/compatdata/com.example.game/`. A profile
-  that an earlier version made in `~/.local/share/lepton-compat-data/` is
-  still used where it is ([details](#steam-standalone-launches-and-older-shortcuts)).
+Steam shortcuts (in Gaming Mode or Desktop Mode), the desktop menu entry and
+`leptron run` all start the game with that profile, so you can switch between
+them freely. Adding a game you play with `leptron run` to Steam keeps its
+saves, and so does more than one Steam shortcut to the same game. Removing a
+shortcut or menu entry never deletes the profile. Only one of them can run
+the game at a time: a second start while it is running is refused, and
+nothing is changed.
 
-Saves, settings, installed app data and Google sign-ins are **not** shared
-between the two. Adding a game you have been playing with `leptron run` to
-Steam does not move or share its profile: the Steam shortcut starts a new
-one. Likewise, `leptron run` of a game you play from Steam starts its own
-profile. The APK is shared, so an update (`leptron update`) is made once in
-the library, and each profile installs it the next time it starts. Both
-profiles appear in **Leptron: Manage Games** and in `leptron profiles list`,
-where you can reset or delete either.
+An update (`leptron update`) is made once in the library and installed the
+next time the game starts, whichever way you start it.
+
+Saves made by older versions in another place, such as a Steam shortcut's own
+`compatdata/<AppID>` or `~/.local/share/lepton-compat-data/`, are never
+mixed in or deleted. Lepton stops and asks you to choose
+([details](#steam-standalone-launches-and-older-shortcuts)).
 
 ## What you need
 
@@ -236,8 +239,8 @@ leptron list
 leptron info com.example.game
 ```
 
-`add-to-steam` and `run` are alternatives, not steps: use either or both, and
-remember that each keeps its own saves ([two ways to play](#two-ways-to-play-a-game)).
+`add-to-steam` and `run` are alternatives, not steps: use either or both. They
+share the game's saves ([two ways to play](#two-ways-to-play-a-game)).
 
 The first install creates the library at `~/Android_Library`. To use another
 place, such as an SD card, run this once before installing:
@@ -269,9 +272,9 @@ the same way. Add OBB files with
 leptron update ~/Downloads/my-game-v2.apk
 ```
 
-The update is staged. Android installs it the next time each profile
-launches (the Steam shortcut and `run` are separate profiles), or straight
-away with `leptron apply com.example.game`. Saves, settings and
+The update is staged. Android installs it the next time the game starts,
+from Steam, the menu or `run`, or straight away with
+`leptron apply com.example.game`. Saves, settings and
 sign-ins are kept. The Steam shortcut, its AppID, artwork, controller layout
 and launch options don't change, because the library APK keeps its path.
 
@@ -327,15 +330,21 @@ that overrides them.
 
 ### Steam, standalone launches and older shortcuts
 
-A game's Steam shortcut and `leptron run` use the same library APK but
-separate Android profiles, so their saves are separate
-([two ways to play](#two-ways-to-play-a-game)). The Steam shortcut's profile
-is in Steam's `compatdata`. `leptron run` (and `leptron apply`) keep theirs
-in the library, in `compatdata/<package>`, so it moves with the library to
-an SD card. A `leptron run` profile made by an earlier version in
-`~/.local/share/lepton-compat-data` keeps being used where it is when it
-belongs to this library; nothing is moved. When Leptron can't tell, it stops
-and shows the two `--data-root` choices.
+A game's Steam shortcuts, its menu entry, `leptron run` and `leptron apply`
+all use the game's one Android profile, in the library at
+`compatdata/<package>`, so it moves with the library to an SD card
+([two ways to play](#two-ways-to-play-a-game)).
+
+Earlier development versions kept a library game's Steam saves in the
+shortcut's own `compatdata/<AppID>`, and `leptron run` saves in
+`~/.local/share/lepton-compat-data`. Lepton never merges, overwrites or
+deletes such saves, and never chooses between them. If one still holds data,
+starting the game stops and explains the choice:
+- `leptron profiles import com.example.game --from steam` (or
+  `--from standalone`) copies the older saves into the library's profile and
+  keeps the original;
+- `leptron profiles import com.example.game --keep library` keeps the
+  library's profile and sets the older one aside, unchanged.
 
 With more than one Lepton tool installed, the first `leptron run` of a game
 asks which tool to use and remembers the answer for that game. Change it with

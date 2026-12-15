@@ -67,7 +67,7 @@ an APK you already play creates a separate profile.
 ```text
 ROOT/.lepton-library.json        identity marker, matched against the settings file
 ROOT/Container Storage/          (earlier versions) your files; kept, no longer shared
-ROOT/compatdata/PACKAGE/         leptron run's Android profile (reserved; not an app)
+ROOT/compatdata/PACKAGE/         the app's one Android profile, for every launch (reserved; not an app)
 ROOT/PACKAGE/PACKAGE.apk|.apkm   active APK, the stable Steam shortcut target
 ROOT/PACKAGE/config.json         active metadata and the user's per-app settings
 ROOT/PACKAGE/obb/                versioned OBB files
@@ -83,9 +83,13 @@ package-manager `session` and the code directory it started from), and, for
 NDK preparation, `lepton-ndk-code` and `lepton-ndk-mode`.
 
 The library root takes a shared `flock` for each launch and an exclusive one
-for CLI changes, so `update` waits until managed apps are closed. A
-per-package `flock` serialises launches of the same app in two profiles,
-because a launch can promote a staged update.
+for CLI changes, so `update` waits until managed apps are closed. While a
+launch is prepared, an exclusive per-app `flock` is held, because a launch can
+promote a staged update. For the whole session, the launcher holds a lock on
+the app's profile folder, so a second start from Steam, the menu or
+`leptron run` is refused while the app runs. Profiles of other apps, and other
+profiles holding the same package (an APK outside the library, or another
+library), are independent and may run at the same time.
 
 ## Metadata without the Android SDK
 
