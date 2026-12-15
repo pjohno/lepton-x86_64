@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+"""Start Leptron from the installation or source tree this file belongs to."""
+import os
+import sys
+
+if sys.version_info < (3, 9):
+    sys.stderr.write("leptron: Python 3.9 or newer is needed (this is Python %d.%d)\n" % sys.version_info[:2])
+    sys.exit(1)
+
+# Run isolated from PYTHONPATH, PYTHON* variables and the user's site
+# packages, so that nothing outside this installation is imported, and
+# without writing bytecode into the (read-only) installation.
+if not sys.flags.isolated and sys.executable:
+    script = os.path.realpath(__file__)
+    os.execv(sys.executable, [sys.executable, "-I", "-B", script] + sys.argv[1:])
+
+_here = os.path.dirname(os.path.realpath(__file__))
+sys.path[:] = [os.path.join(os.path.dirname(_here), "lib")] + [p for p in sys.path if p and p != _here]
+
+from leptron.cli import main  # noqa: E402
+
+sys.exit(main())
