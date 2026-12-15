@@ -359,6 +359,43 @@ fi
         (self.root / '.lepton-clean14-owner').unlink()
         self.assertIn('Unmarked checkout', self.recover(False))
 
+    def without_any_git_identity(self):
+        """No identity from this test, the host's configuration or guessing:
+        the reset stage must bring its own (build-only) committer."""
+        for name in ('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'):
+            self.env.pop(name, None)
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_COUNT='1',
+                        GIT_CONFIG_KEY_0='user.useConfigOnly', GIT_CONFIG_VALUE_0='true')
+
+    def test_interrupted_am_reset_needs_no_host_git_identity(self):
+        script = self.prepare_fixture()
+        self.without_any_git_identity()
+        project = self.root / self.projects[0]
+        patch_text = git(project, 'format-patch', '-1', '--stdout') + '\n'
+        result = subprocess.run([REAL_GIT, '-C', str(project), '-c', 'user.name=Fixture',
+                                 '-c', 'user.email=fixture@localhost', 'am'],
+                                input=patch_text, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((project / '.git/rebase-apply').is_dir())
+        # The same abort fails without an identity, so this test can fail.
+        bare = subprocess.run([REAL_GIT, '-C', str(project), 'am', '--abort'], env=self.env,
+                              text=True, capture_output=True)
+        if bare.returncode == 0:
+            self.skipTest('this Git does not need a committer for am --abort')
+        self.assertIn('identity', bare.stdout + bare.stderr)
+        self.prepare(script)
+        self.assertFalse((project / '.git/rebase-apply').exists())
+
+    def test_reset_and_patch_stages_use_the_same_build_identity(self):
+        reset = (SCRIPTS / 'internal/reset-sources.sh').read_text()
+        prepare = (SCRIPTS / 'prepare-x86_64.sh').read_text()
+        for line in ('export GIT_COMMITTER_NAME="Lepton Build Automation"',
+                     'export GIT_COMMITTER_EMAIL="lepton-build@localhost"'):
+            self.assertIn(line, reset)
+            self.assertIn(line, prepare)
+        for text in (reset, prepare):
+            self.assertNotIn('git config --global', text)
+
     def test_interrupted_am_with_stale_lock(self):
         script = self.prepare_fixture()
         project = self.root / self.projects[0]

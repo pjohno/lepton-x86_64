@@ -4,6 +4,10 @@
 set -Eeuo pipefail
 : "${LEPTON_BUILD_TARGET:?Missing LEPTON_BUILD_TARGET}"
 cd "${1:-/workspace/output}"
+# git am --abort needs a committer. Use the same deterministic, build-only
+# identity as the patch stage (prepare-x86_64.sh), never the host's.
+export GIT_COMMITTER_NAME="Lepton Build Automation"
+export GIT_COMMITTER_EMAIL="lepton-build@localhost"
 [[ -f .repo/manifest.xml && -f build/envsetup.sh ]] || { echo 'Missing synced AOSP checkout'; exit 1; }
 # Projects whose .git link was overwritten (older vendoring copied a
 # submodule's .git file over hardware/waydroid): check them out again from
