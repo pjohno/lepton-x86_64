@@ -12,13 +12,17 @@ from this list.
 
 | Path | Origin | Licence |
 |---|---|---|
+| `.github/workflows/ci.yml` | Original | MIT, The Leptron contributors |
 | `.gitignore` | Original | MIT, The Leptron contributors |
 | `CHANGELOG.md` | Original | MIT, The Leptron contributors |
+| `INSTALL.md` | Original | MIT, The Leptron contributors |
 | `LICENSE` | MIT licence text | n/a |
 | `PROVENANCE.md` | Original | MIT, The Leptron contributors |
 | `README.md` | Original | MIT, The Leptron contributors |
 | `VERSION` | Original | MIT, The Leptron contributors |
 | `bin/leptron` | Original | MIT, The Leptron contributors |
+| `docs/layout.md` | Original | MIT, The Leptron contributors |
+| `docs/runtime-interface.md` | Original | MIT, The Leptron contributors |
 | `lib/leptron/__init__.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/__main__.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/cli.py` | Original | MIT, The Leptron contributors |

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+# Leptron's continuous integration, for its own repository. (While Leptron is
+# developed in the lepton-x86_64 repository's leptron/ folder, this file is
+# not active there.)
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python tests/run-tests.py
+      - run: sh scripts/build-dist.sh --out dist
+      - run: sh dist/leptron-$(cat VERSION).install.sh --help
