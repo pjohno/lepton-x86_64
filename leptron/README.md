@@ -17,12 +17,12 @@ migration, recovery or other App Profile safety logic itself.
 
 **Development build (0.1.0-dev).** It can:
 - report its version, installation and folders (`leptron status`);
-- show and check a Lepton Runtime you name
-  (`leptron runtime info|check PATH`);
+- find, show and check Lepton Runtimes
+  (`leptron runtime list`, `leptron runtime info|check R`);
 - install, upgrade, roll back and uninstall itself.
 
-Finding and downloading Lepton Runtimes, the Android Library, apps, Steam and
-desktop integration follow in later development phases.
+Downloading and installing Lepton Runtimes, the Android Library, apps, Steam
+and desktop integration follow in later development phases.
 
 ## Requirements
 
@@ -43,7 +43,8 @@ sh leptron-VERSION.install.sh
 leptron version
 leptron help runtime
 leptron status
-leptron runtime info ~/.steam/root/compatibilitytools.d/TOOL_ID
+leptron runtime list
+leptron runtime info 0.5.0
 leptron runtime check ~/.local/share/lepton/compatibilitytools.d/TOOL_ID
 ```
 

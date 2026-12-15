@@ -17,6 +17,7 @@ from this list.
 | `CHANGELOG.md` | Original | MIT, The Leptron contributors |
 | `INSTALL.md` | Original | MIT, The Leptron contributors |
 | `LICENSE` | MIT licence text | n/a |
+| `LICENSES/Valve-MIT.txt` | Valve's MIT notice, copied unchanged from Lepton's `LICENSES/compat_tool.md` (lepton-x86_64, commit 9f12237). It applies to the files derived from Valve's Lepton | n/a (licence text) |
 | `PROVENANCE.md` | Original | MIT, The Leptron contributors |
 | `README.md` | Original | MIT, The Leptron contributors |
 | `VERSION` | Original | MIT, The Leptron contributors |
@@ -27,18 +28,22 @@ from this list.
 | `lib/leptron/__init__.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/__main__.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/cli.py` | Original | MIT, The Leptron contributors |
+| `lib/leptron/discovery.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/installer.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/installation.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/runtime.py` | Original. Implements the client side of the `lepton-runtime` interface 1.0 specified in Lepton's `lepton-runtime.md` (lepton-x86_64, MIT) | MIT, The Leptron contributors |
 | `lib/leptron/paths.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/status.py` | Original | MIT, The Leptron contributors |
+| `lib/leptron/steam.py` | Derived from Lepton (lepton-x86_64, commit 9f12237): Steam folder resolution (`steam_candidates`, `looks_like_steam`, `inside`, `untrusted`, `_resolve_steam_root`, `compat_tools_dir`) and `registration_root` from `compat_tool/tools/lepton-manage-installs`; the text VDF parser `text_vdf` from `compat_tool/tools/lepton_steam.py`. Changed: returns results instead of raising, reads only, `LEPTRON_STEAM_ROOT` replaces `LEPTON_STEAM_ROOT`, the parser keeps no edit spans | MIT, Copyright (c) 2026 Valve Corporation (`LICENSES/Valve-MIT.txt`); changes MIT, The Leptron contributors |
 | `scripts/build-dist.py` | Original | MIT, The Leptron contributors |
 | `scripts/build-dist.sh` | Original | MIT, The Leptron contributors |
 | `scripts/install-preamble.sh` | Original | MIT, The Leptron contributors |
 | `tests/fake-runtime/lepton-runtime` | Original | MIT, The Leptron contributors |
 | `tests/fixtures/interface/` | Output of `lepton-runtime --json describe` and `verify`, captured from Lepton v0.5.0-separation-storage.1 (lepton-x86_64 commit 2f8de12); the tool folder replaced by a neutral path. Factual interface data, no code | n/a (captured data) |
 | `tests/run-tests.py` | Original | MIT, The Leptron contributors |
+| `tests/steam_cases.py` | Original | MIT, The Leptron contributors |
 | `tests/support.py` | Original | MIT, The Leptron contributors |
+| `tests/test_discovery.py` | Original | MIT, The Leptron contributors |
 | `tests/test_cli.py` | Original | MIT, The Leptron contributors |
 | `tests/test_status.py` | Original | MIT, The Leptron contributors |
 | `tests/test_install.py` | Original | MIT, The Leptron contributors |

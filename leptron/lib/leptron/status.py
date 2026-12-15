@@ -1,13 +1,20 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
-"""`leptron status`: Leptron's own state. Reads only; creates nothing."""
+"""`leptron status`: Leptron's own state and the Lepton Runtimes it finds.
+
+Reads only and creates nothing: Runtimes are described from Leptron's cache,
+never run (`leptron runtime list` reads them)."""
 import os
 
 import leptron
-from leptron import installation, paths
+from leptron import discovery, installation, paths
 
-RUNTIMES_MESSAGE = ("Finding Lepton Runtimes is not part of this development build. "
-                    "Use 'leptron runtime info PATH' for a Lepton Runtime you name.")
+STEAM_TEXT = {
+    "found": "{root}",
+    "absent": "not found",
+    "flatpak": "only Flatpak Steam, which Lepton Runtimes do not support",
+    "refused": "not used: {problem}",
+}
 
 COMMAND_TEXT = {
     "absent": "not installed",
@@ -28,8 +35,21 @@ def collect():
         "folders": [{"role": role, "path": str(path), "exists": os.path.isdir(str(path))}
                     for role, path in paths.folders()],
         "command": installation.command_state(),
-        "runtimes": {"discovery": "not-available", "message": RUNTIMES_MESSAGE},
+        "runtimes": runtimes(),
     }
+
+
+def runtimes():
+    found = discovery.discover(run=False)
+    counts = {state: sum(1 for e in found["runtimes"] if e["state"] == state) for state in discovery.STATES}
+    attention = [{"reason": e["reason"], "path": e["path"], "message": e["message"]}
+                 for e in found["runtimes"] if e["state"] == "attention"]
+    attention += [{"reason": "older-location", "path": e["path"],
+                   "message": "{} is in an older location. It works; new Lepton Runtimes go to the standard "
+                              "place.".format(e["version"] or e["tool_id"])}
+                  for e in found["runtimes"] if e["place"] == "external" and e["state"] in ("ready", "unread")]
+    attention += found["notes"]
+    return {"steam": found["steam"], "counts": counts, "runtimes": found["runtimes"], "attention": attention}
 
 
 def text(result):
@@ -49,5 +69,20 @@ def text(result):
     for folder in result["folders"]:
         lines.append("    {:<8}  {}{}".format(folder["role"], folder["path"],
                                               "" if folder["exists"] else "  (not created yet)"))
-    lines.append("  Runtimes: " + result["runtimes"]["message"])
+    found = result["runtimes"]
+    steam = found["steam"]
+    lines.append("  Steam:    " + STEAM_TEXT[steam["state"]].format(**steam))
+    counts = found["counts"]
+    usable = counts["ready"] + counts["unread"]
+    text = "{} Lepton Runtime{}".format(usable, "" if usable == 1 else "s")
+    extra = []
+    if counts["unread"]:
+        extra.append("{} not read yet: run 'leptron runtime list'".format(counts["unread"]))
+    if counts["older"]:
+        extra.append("{} older, without the management interface".format(counts["older"]))
+    lines.append("  Runtimes: " + text + (" ({})".format("; ".join(extra)) if extra else ""))
+    if found["attention"]:
+        lines.append("  Attention:")
+        for item in found["attention"]:
+            lines.append("    - " + item["message"])
     return "\n".join(lines)

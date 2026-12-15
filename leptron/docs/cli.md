@@ -4,17 +4,31 @@
 
 ```
 leptron status [--json]
-leptron runtime info PATH [--verbose] [--timeout SECONDS] [--json]
-leptron runtime check PATH [--timeout SECONDS] [--json]
+leptron runtime list [--all] [--json]
+leptron runtime info R [--verbose] [--timeout SECONDS] [--json]
+leptron runtime check R [--timeout SECONDS] [--json]
 leptron version [--json]          # also: leptron --version
 leptron help [COMMAND ...]        # also: leptron COMMAND --help
 ```
 
-- `runtime info` shows a Lepton Runtime's version, Android System and ARM64
-  Translator. `--verbose` adds the Steam tool ID, folder, Android image and
-  Android Base.
+**R** names a Lepton Runtime by its version (`0.5.0` or `v0.5.0`), its name
+(`Lepton 0.5.0`), its Steam tool ID, or its folder (anything with a `/`). A
+name that fits more than one Runtime is refused (`ambiguous`) with the
+candidates; one that fits none is refused (`unknown-runtime`).
+
+- `runtime list` shows the usable Lepton Runtimes Leptron finds (see
+  [layout.md](layout.md)), newest first: version, Android System, ARM64
+  Translator and place. `--all` adds older Runtimes and those needing
+  attention. With `--json`, every Runtime found is listed, with its `state`:
+  `ready`, `older`, or `attention` (and a `reason`).
+- `runtime info` shows a Lepton Runtime's version, Android System, ARM64
+  Translator and place. `--verbose` adds the Steam tool ID, folder, Android
+  image and Android Base.
 - `runtime check` asks the Runtime whether its files are complete and
-  unchanged. It never repairs anything.
+  unchanged. It never repairs anything, and never uses the cache.
+- `status` adds Steam's folder, the number of Runtimes found and anything
+  needing attention. It runs no Runtime: Runtimes not yet read are counted
+  as such.
 - `--json` may come before or after the command.
 
 ## Results

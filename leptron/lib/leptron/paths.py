@@ -62,6 +62,16 @@ def runtime_dir():
     return Path(value) / NAME if value and os.path.isabs(value) else None
 
 
+def lepton_tools_dir():
+    """The standalone folder for Lepton Runtimes (Lepton's, not Leptron's)."""
+    return data_home() / "lepton" / "compatibilitytools.d"
+
+
+def runtimes_cache():
+    """Leptron's cache of what each Lepton Runtime said about itself."""
+    return cache_dir() / "runtimes.json"
+
+
 def versions_dir():
     return data_dir() / "versions"
 

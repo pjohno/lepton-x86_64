@@ -15,6 +15,12 @@ Leptron uses semantic versioning. Builds before the first release are
   now `not-a-folder`.
 - Wording: "Lepton Runtime" throughout; a test keeps retired terms out.
 - `--purge` refuses a folder that overlaps Lepton's own `~/.local/share/lepton`.
+- Finding Lepton Runtimes: `runtime list [--all]`; `runtime info|check R` by
+  version, name, Steam tool ID or folder; `status` shows Steam's folder, the
+  Runtimes and anything needing attention. Leptron looks in the standalone
+  folder, Steam's folder, one extra folder and Steam's external registrations,
+  and runs a Runtime's `lepton-runtime` only when its files are the user's
+  alone. Older Runtimes without the interface are listed, never run.
 
 ## 0.1.0-dev.1 (unreleased)
 

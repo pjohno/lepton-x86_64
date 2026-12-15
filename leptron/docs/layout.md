@@ -21,7 +21,7 @@ and no bytecode is written into the installation.
 ## Leptron's own folders
 
 Created only when a feature first needs them. This development build creates
-none of them.
+only the cache folder, for `runtimes.json`.
 
 | Folder | Purpose |
 |---|---|
@@ -41,6 +41,41 @@ removes them:
 - App Profiles (`ROOT/compatdata/PACKAGE` in a Library,
   `~/.local/share/lepton-compat-data/`, Steam's `compatdata/`);
 - Lepton's own settings and caches.
+
+## Where Leptron looks for Lepton Runtimes
+
+| Place | Found by | Shown as |
+|---|---|---|
+| `$XDG_DATA_HOME/lepton/compatibilitytools.d/FOLDER/` | Listing the folder | Standalone |
+| `STEAM/compatibilitytools.d/FOLDER/`, registered by its own `compatibilitytool.vdf` | Listing the folder | Steam |
+| `$LEPTRON_COMPATIBILITYTOOLS_DIR/FOLDER/` (one extra folder; it adds, never replaces) | Listing the folder | Extra folder |
+| The folder an external `STEAM/compatibilitytools.d/TOOL_ID.vdf` names | Reading Steam's registration | Older location |
+
+`STEAM` is native Steam's folder: `~/.steam/root` or `~/.local/share/Steam`,
+which must agree (`LEPTRON_STEAM_ROOT` replaces both). Flatpak Steam is not
+supported. A Steam folder that is not yours alone, or two different ones, is
+not used, and `status` says why.
+
+Nothing else is looked at: no historical installation folders, and not
+Lepton's retired `~/.config/lepton-x86_64/*.env` files. A Runtime anywhere
+else can still be named by its folder.
+
+**Running a Runtime's `lepton-runtime`.** Leptron runs it only when the
+Runtime's folder and `lepton-runtime` are yours and nobody else can change
+them. For a folder found through an external registration, the registration
+file must be too, and the folder must be inside your home with every folder
+above it, up to the home, yours alone. Otherwise the Runtime is listed as
+needing attention and nothing in it is run; naming its folder yourself
+(`leptron runtime info FOLDER`) is your decision.
+
+**Older Runtimes** without `lepton-runtime` are recognised from their
+`BUNDLE.json` and `toolmanifest.vdf`, shown by `runtime list --all`, and never
+run.
+
+**Cache.** `$XDG_CACHE_HOME/leptron/runtimes.json` (mode 0600) keeps what each
+Runtime's `describe` said, keyed by its folder and the size and times of
+`lepton-runtime` and `BUNDLE.json`. `status` reads only this cache and runs
+nothing; `runtime check` never uses it.
 
 Leptron uses a Lepton Runtime only through `TOOL_ROOT/lepton-runtime` (see
 [runtime-interface.md](runtime-interface.md)).

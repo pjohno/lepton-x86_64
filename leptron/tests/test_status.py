@@ -118,7 +118,9 @@ class Status(HomeTestCase):
         self.assertEqual(data["command"]["state"], "absent")
         self.assertEqual([f["role"] for f in data["folders"]], ["config", "data", "state", "cache"])
         self.assertFalse(any(f["exists"] for f in data["folders"]))
-        self.assertEqual(data["runtimes"]["discovery"], "not-available")
+        self.assertEqual(data["runtimes"]["steam"]["state"], "absent")
+        self.assertEqual(data["runtimes"]["runtimes"], [])
+        self.assertEqual(data["runtimes"]["counts"], {"ready": 0, "older": 0, "unread": 0, "attention": 0})
         self.assertEqual(inventory(self.home), before)
 
     def test_json_before_or_after_the_command(self):
@@ -130,7 +132,8 @@ class Status(HomeTestCase):
         self.assertIn("source tree", out)
         self.assertIn(str(self.home / ".config/leptron"), out)
         self.assertIn("(not created yet)", out)
-        self.assertIn("leptron runtime info PATH", out)
+        self.assertIn("  Steam:    not found", out)
+        self.assertIn("  Runtimes: 0 Lepton Runtimes", out)
 
     def test_xdg_runtime_dir_is_reported_not_created(self):
         runtime = self.work / "run"

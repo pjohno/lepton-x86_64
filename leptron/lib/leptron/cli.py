@@ -9,18 +9,19 @@ docs/cli.md); programs act on `status` and `reason`, never on the text.
 """
 import argparse
 import json
+import os
 import sys
 
 import leptron
+from leptron import discovery, paths, runtime
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 
 DESCRIPTION = """\
 Leptron manages Android apps for Lepton Runtimes.
 
-This is a development build: it reports its own installation and can show or
-check a Lepton Runtime you name. It does not yet find, install or manage
-Runtimes and apps."""
+This is a development build: it finds, shows and checks Lepton Runtimes. It
+does not yet install Runtimes or manage apps."""
 
 INTERFACE_TEXT = "Lepton Runtime interface " + ", ".join(str(m) for m in leptron.INTERFACE_MAJORS)
 
@@ -80,7 +81,14 @@ NEXT_STEPS = {
     "timeout": [action("Try again with a longer time limit.", "--timeout SECONDS")],
     "busy": [action("Wait until the Runtime's other operation has finished, then try again.")],
     "modified": [action("Nothing was changed. Reinstall this Lepton Runtime to restore its files.")],
+    "ambiguous": [action("Name the Runtime by its folder.", "leptron runtime list")],
+    "untrusted": [action("Leptron runs a Runtime it finds only when its files are yours alone. If you trust "
+                         "the folder, name it directly.", "leptron runtime info FOLDER")],
+    "half-installed": [action("Run the Runtime's installer again, or remove the leftover folder.")],
+    "registration-target-missing": [action("Remove the Steam registration, or reinstall the Runtime.")],
+    "not-a-runtime": [action("Remove the Steam registration if you no longer need it.")],
 }
+NEXT_STEPS["unknown-runtime"] = [action("See the Lepton Runtimes Leptron found.", "leptron runtime list --all")]
 
 TITLES = {
     "info": "Leptron could not read this Lepton Runtime",
@@ -170,6 +178,32 @@ def info_text(result, verbose=False):
     return "\n".join(lines)
 
 
+def place_text(entry):
+    text = discovery.PLACE_TEXT[entry["place"]]
+    if entry["place"] in ("standalone", "extra"):
+        text += ", registered with Steam" if entry["steam_registered"] else ", not registered with Steam"
+    return text
+
+
+def found_info_text(entry, verbose=False):
+    """info for a Runtime Leptron found: its description and where it is."""
+    if entry["state"] == "ready":
+        text = info_text({"result": entry["describe"], "tool": entry["root"]}, verbose)
+        lines = text.split("\n")
+        lines.insert(4, "  Place:             {}".format(place_text(entry)))
+        lines = [line for line in lines if not line.startswith("  Steam:  ")]
+        return "\n".join(lines)
+    lines = [
+        "{}".format(entry["display_name"] or entry["tool_id"] or entry["path"]),
+        "  Lepton Runtime:    {}".format(entry["version"] or "unknown"),
+        "  Place:             {}".format(place_text(entry)),
+        "  State:             {}".format(entry["message"]),
+    ]
+    if verbose:
+        lines += ["  Steam tool ID:     {}".format(entry["tool_id"]), "  Folder:            {}".format(entry["path"])]
+    return "\n".join(lines)
+
+
 def runtime_exit(result):
     if result["status"] in ("ok", "new"):
         return EXIT_OK
@@ -178,14 +212,54 @@ def runtime_exit(result):
     return EXIT_ERROR
 
 
+def refusal(wanted, reason, message, **data):
+    result = runtime.outcome(wanted, "refused", reason, message)
+    result["result"] = data
+    return result
+
+
+def find(wanted):
+    """(entry or None, refusal or None) for R by version, name or tool ID."""
+    found = discovery.discover()
+    entry, problem = discovery.choose(wanted, found)
+    if problem:
+        reason = "unknown-runtime" if problem["reason"] == "not-found" else problem["reason"]
+        return None, refusal(wanted, reason, problem["message"], candidates=problem["candidates"])
+    return entry, None
+
+
 def cmd_runtime(args):
-    from leptron import runtime
+    if args.runtime_command == "list":
+        return cmd_runtime_list(args)
+    wanted = args.runtime
+    entry = None
+    if not discovery.looks_like_path(wanted):
+        entry, problem = find(wanted)
+        if problem:
+            return finish(args, problem, None)
     if args.runtime_command == "info":
-        result = runtime.describe(args.runtime, timeout=args.timeout or runtime.DESCRIBE_TIMEOUT)
-        text = info_text(result, args.verbose) if result["status"] == "ok" else None
+        if entry is None:
+            result = runtime.describe(wanted, timeout=args.timeout or runtime.DESCRIBE_TIMEOUT)
+            text = info_text(result, args.verbose) if result["status"] == "ok" else None
+        elif entry["state"] in ("ready", "older"):
+            result = runtime.outcome(entry["root"], "ok", source="leptron", result=entry["describe"])
+            result["runtime"] = entry
+            text = found_info_text(entry, args.verbose)
+        else:
+            result = refusal(entry["path"], entry["reason"], entry["message"], runtime_entry=entry)
+            text = None
     else:
-        result = runtime.verify(args.runtime, timeout=args.timeout or runtime.VERIFY_TIMEOUT)
+        if entry is not None and entry["state"] != "ready":
+            reason = "no-interface" if entry["state"] == "older" else entry["reason"]
+            result = refusal(entry["path"], reason, entry["message"], runtime_entry=entry)
+        else:
+            result = runtime.verify(entry["root"] if entry else wanted,
+                                    timeout=args.timeout or runtime.VERIFY_TIMEOUT)
         text = "This Lepton Runtime is complete and unchanged." if result["status"] == "ok" else None
+    return finish(args, result, text)
+
+
+def finish(args, result, text):
     code = runtime_exit(result)
     if code != EXIT_OK:
         result = failure(args.runtime_command, result)
@@ -194,6 +268,66 @@ def cmd_runtime(args):
             return code
     emit(result, args.json, text)
     return code
+
+
+def table(rows):
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
+    return ["   ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
+
+
+def android_short(android):
+    android = android if isinstance(android, dict) else {}
+    return android_text({key: android.get(key) for key in ("release", "sdk")})
+
+
+def list_text(found, show_all):
+    shown = [e for e in found["runtimes"] if show_all or e["state"] in ("ready", "unread")]
+    hidden = len(found["runtimes"]) - len(shown)
+    lines = []
+    if shown:
+        rows = [("Lepton Runtime", "Android System", "ARM64 Translator", "Place")]
+        for entry in shown:
+            place = discovery.PLACE_TEXT[entry["place"]]
+            if entry["state"] == "older":
+                place += " (older: no management interface)"
+            elif entry["state"] == "attention":
+                place += " (needs attention)"
+            if entry["duplicate"]:
+                place += " (duplicate)"
+            ready = entry["state"] == "ready"
+            rows.append((str(entry["version"] or entry["tool_id"] or os.path.basename(entry["path"])),
+                         android_short(entry["android"]) if ready else "-",
+                         translator_text(entry) if ready else "-", place))
+        lines += table(rows)
+    else:
+        lines.append("No Lepton Runtime was found." if not found["runtimes"] else
+                     "No usable Lepton Runtime was found.")
+    older_place = [e for e in shown if e["state"] == "ready" and e["place"] == "external"]
+    if older_place:
+        lines += ["", "{} in an older location. It works, but Leptron installs new Lepton Runtimes in the "
+                  "standard place. 'leptron runtime info VERSION' shows the details.".format(
+                      "1 Lepton Runtime is" if len(older_place) == 1 else
+                      "{} Lepton Runtimes are".format(len(older_place)))]
+    attention = [e for e in shown if e["state"] == "attention"]
+    if attention:
+        lines.append("")
+        for entry in attention:
+            lines.append("Needs attention: {}: {}".format(entry["path"], entry["message"]))
+    for note in found["notes"]:
+        lines += ["", "Note: " + note["message"]]
+    if hidden:
+        lines += ["", "{} more (older, or needing attention): leptron runtime list --all".format(hidden)]
+    if not found["runtimes"]:
+        lines += ["", "Leptron looks in {} and in Steam's compatibility tools folder.".format(
+            paths.lepton_tools_dir())]
+    return "\n".join(lines)
+
+
+def cmd_runtime_list(args):
+    found = discovery.discover()
+    result = dict(found, status="ok")
+    emit(result, args.json, list_text(found, args.all))
+    return EXIT_OK
 
 
 def cmd_help(args):
@@ -225,10 +359,17 @@ def build_parser():
     parsers[("runtime",)] = rt
     rt_commands = rt.add_subparsers(dest="runtime_command", metavar="COMMAND", parser_class=Parser)
     rt_commands.required = True
+    listing = rt_commands.add_parser("list", help="list the Lepton Runtimes Leptron finds",
+                                     description="List the Lepton Runtimes Leptron finds.")
+    listing.add_argument("--all", action="store_true", help="also list older Runtimes and those needing attention")
+    add_json(listing)
+    listing.set_defaults(handler=cmd_runtime)
+    parsers[("runtime", "list")] = listing
     for name, text in (("info", "show a Lepton Runtime's version, Android System and ARM64 Translator"),
                        ("check", "check that a Lepton Runtime is complete and unchanged (never repairs)")):
         sub = rt_commands.add_parser(name, help=text, description=text[0].upper() + text[1:] + ".")
-        sub.add_argument("runtime", metavar="PATH", help="the Runtime's folder (the one holding lepton-runtime)")
+        sub.add_argument("runtime", metavar="R",
+                         help="the Runtime: its version, name, Steam tool ID or folder")
         sub.add_argument("--timeout", type=float, help="seconds to wait for the Runtime")
         if name == "info":
             sub.add_argument("--verbose", action="store_true",

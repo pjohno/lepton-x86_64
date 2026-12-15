@@ -131,5 +131,64 @@ class PairedInterface(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"]), ("refused", "no-interface"))
 
 
+def lepton_steam_resolver():
+    """Lepton's own Steam folder resolution, as its registration uses it."""
+    loader = importlib.machinery.SourceFileLoader("lepton_manage_installs", str(TOOLS / "lepton-manage-installs"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.path.insert(0, str(TOOLS))
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.path.remove(str(TOOLS))
+
+    def resolve(home):
+        module.use_home(home)
+        found = module._resolve_steam_root()
+        if not isinstance(found, module.SteamError):
+            return "found", found
+        message = found.args[0]
+        if message.startswith("Only Flatpak"):
+            return "flatpak", None
+        if message.startswith("Steam not found"):
+            return "absent", None
+        return "refused", None
+    return resolve
+
+
+class SteamFolderConformance(unittest.TestCase):
+    """Leptron's copy of the Steam folder rule (leptron/lib/leptron/steam.py)
+    and Lepton's own give the same answer for every layout Leptron tests."""
+
+    def test_same_answer_for_every_case(self):
+        sys.path.insert(0, str(LEPTRON / "tests"))
+        sys.path.insert(0, str(LEPTRON / "lib"))
+        self.addCleanup(sys.path.remove, str(LEPTRON / "tests"))
+        self.addCleanup(sys.path.remove, str(LEPTRON / "lib"))
+        import steam_cases
+        from leptron import steam
+        lepton = lepton_steam_resolver()
+        old = os.umask(0o022)
+        self.addCleanup(os.umask, old)
+        for name in steam_cases.CASES:
+            with self.subTest(case=name):
+                work = Path(tempfile.mkdtemp(prefix="steam-case-"))
+                self.addCleanup(shutil.rmtree, str(work), ignore_errors=True)
+                home, outside = work / "home", work / "outside"
+                home.mkdir()
+                outside.mkdir()
+                expected = steam_cases.build(name, home, outside)
+                saved = dict(os.environ)
+                try:
+                    os.environ.clear()
+                    os.environ.update(HOME=str(home), PATH=saved.get("PATH", "/usr/bin"))
+                    ours = steam.resolve()
+                    theirs = lepton(home)
+                finally:
+                    os.environ.clear()
+                    os.environ.update(saved)
+                self.assertEqual(ours.state, expected, ours.problem)
+                self.assertEqual(theirs, (ours.state, ours.root))
+
+
 if __name__ == "__main__":
     unittest.main()

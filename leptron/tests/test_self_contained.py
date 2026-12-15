@@ -22,7 +22,7 @@ STDLIB = {
     "pathlib", "re", "select", "shutil", "signal", "stat", "subprocess", "sys", "tarfile", "tempfile",
     "textwrap", "time", "unittest", "datetime", "getpass", "shlex", "string", "collections", "copy", "gzip", "importlib", "datetime",
 }
-OWN = {"leptron", "support"}
+OWN = {"leptron", "support", "steam_cases"}
 SKIP_DIRS = {"__pycache__", "dist", ".git"}
 HEADER = "SPDX-License-Identifier: MIT"
 TEXT_SUFFIXES = {".py", ".sh", ".md", ".json", ".yml", ""}
@@ -76,7 +76,7 @@ class SelfContained(unittest.TestCase):
 
     def test_code_names_nothing_of_the_parent_checkout(self):
         # Shipped code only: tests may build fake Lepton Runtimes.
-        pattern = re.compile(r"compat_tool|liblepton|lepton_[a-z_]+\.py|android_(library|profiles)|\.\./\.\.")
+        pattern = re.compile(r"\bcompat_tool\b|liblepton|lepton_[a-z_]+\.py|android_(library|profiles)|\.\./\.\.")
         for path in code_files():
             if path.relative_to(ROOT).parts[0] not in ("bin", "lib", "scripts"):
                 continue
