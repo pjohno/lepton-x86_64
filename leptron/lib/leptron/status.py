@@ -7,7 +7,7 @@ never run (`leptron runtime list` reads them)."""
 import os
 
 import leptron
-from leptron import discovery, installation, paths
+from leptron import discovery, installation, paths, settings
 
 STEAM_TEXT = {
     "found": "{root}",
@@ -49,7 +49,14 @@ def runtimes():
                               "place.".format(e["version"] or e["tool_id"])}
                   for e in found["runtimes"] if e["place"] == "external" and e["state"] in ("ready", "unread")]
     attention += found["notes"]
-    return {"steam": found["steam"], "counts": counts, "runtimes": found["runtimes"], "attention": attention}
+    try:
+        new_apps, problem = settings.new_apps_runtime(), None
+    except settings.SettingsError as exc:
+        new_apps, problem = None, str(exc)
+    if problem:
+        attention.append({"reason": "settings", "path": str(paths.config_file()), "message": problem})
+    return {"steam": found["steam"], "counts": counts, "runtimes": found["runtimes"], "attention": attention,
+            "new_apps_runtime": new_apps}
 
 
 def text(result):
@@ -81,6 +88,9 @@ def text(result):
     if counts["older"]:
         extra.append("{} older, without the management interface".format(counts["older"]))
     lines.append("  Runtimes: " + text + (" ({})".format("; ".join(extra)) if extra else ""))
+    chosen = found.get("new_apps_runtime")
+    lines.append("  New apps: " + ("Lepton Runtime {}".format(str(chosen.get("version")).lstrip("v"))
+                                   if chosen else "ask which Lepton Runtime each time"))
     if found["attention"]:
         lines.append("  Attention:")
         for item in found["attention"]:

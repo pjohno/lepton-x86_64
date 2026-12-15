@@ -19,15 +19,20 @@ migration, recovery or other App Profile safety logic itself.
 - report its version, installation and folders (`leptron status`);
 - find, show and check Lepton Runtimes
   (`leptron runtime list`, `leptron runtime info|check R`);
+- list, download, verify and install Lepton Runtimes, beside the existing
+  ones (`leptron runtime available|install|update`), and choose the one for
+  new apps (`leptron runtime use R --new-apps`);
 - install, upgrade, roll back and uninstall itself.
 
-Downloading and installing Lepton Runtimes, the Android Library, apps, Steam
-and desktop integration follow in later development phases.
+The Android Library, apps, Steam shortcuts and desktop integration follow in
+later development phases.
 
 ## Requirements
 
-- Linux, with Python 3.9 or newer and its standard library. Nothing else is
-  needed: no `pip` packages, and no network for the program itself.
+- Linux, with Python 3.9 or newer and its standard library. No `pip`
+  packages are needed.
+- For downloading Lepton Runtimes: an internet connection (anonymous HTTPS
+  to GitHub), and OpenSSH's `ssh-keygen` to check release signatures.
 
 ## Install
 
@@ -46,6 +51,9 @@ leptron status
 leptron runtime list
 leptron runtime info 0.5.0
 leptron runtime check ~/.local/share/lepton/compatibilitytools.d/TOOL_ID
+leptron runtime available
+leptron runtime install 0.5.0
+leptron runtime use 0.5.0 --new-apps
 ```
 
 Every command takes `--json` and then prints one JSON object. Exit codes:

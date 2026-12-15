@@ -276,6 +276,22 @@ class Places(Umask):
         found = self.found()
         self.assertEqual([(e["state"], e["reason"]) for e in found["runtimes"]], [("attention", "half-installed")])
 
+    def test_a_kept_previous_copy_is_reported_and_never_run(self):
+        self.make_steam()
+        current = self.make_runtime(self.standalone / "lepton_x86_64_0_5_0", "v0.5.0")
+        kept = self.make_runtime(self.standalone / "lepton_x86_64_0_5_0.previous-20261215-101500", "v0.5.0",
+                                 tool_id="lepton_x86_64_0_5_0")
+        in_steam = self.make_runtime(self.tools / "lepton_x86_64_0_4_9.previous-20261201-090000", "v0.4.9")
+        found = self.by_path(self.found())
+        self.assertEqual(found[str(current)]["state"], "ready")
+        self.assertFalse(found[str(current)]["duplicate"])
+        for copy_ in (kept, in_steam):
+            self.assertEqual((found[str(copy_)]["state"], found[str(copy_)]["reason"]), ("attention", "previous-copy"))
+            self.assertEqual(self.calls(copy_), [], "nothing is run in a kept copy")
+        self.assertEqual(found[str(kept)]["version"], "v0.5.0")
+        data = self.leptron_json("runtime", "info", "0.5.0", "--json", check=0)
+        self.assertEqual(data["runtime"]["path"], str(current))
+
     def test_extra_folder_problems(self):
         unsafe = self.work / "unsafe"
         unsafe.mkdir(mode=0o777)

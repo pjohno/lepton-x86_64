@@ -72,6 +72,16 @@ def runtimes_cache():
     return cache_dir() / "runtimes.json"
 
 
+def downloads_dir():
+    """Downloaded Lepton Runtime releases, one folder per version."""
+    return cache_dir() / "downloads"
+
+
+def config_file():
+    """Leptron's settings, such as the Lepton Runtime for new apps."""
+    return config_dir() / "config.json"
+
+
 def versions_dir():
     return data_dir() / "versions"
 

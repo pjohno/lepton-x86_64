@@ -21,12 +21,13 @@ and no bytecode is written into the installation.
 ## Leptron's own folders
 
 Created only when a feature first needs them. This development build creates
-only the cache folder: `runtimes.json`, and `downloads/VERSION/` (private)
-for downloaded Lepton Runtime releases.
+the cache folder (`runtimes.json`, and `downloads/VERSION/`, private, for
+downloaded Lepton Runtime releases) and, after `runtime use`, the settings
+folder.
 
 | Folder | Purpose |
 |---|---|
-| `$XDG_CONFIG_HOME/leptron/` | Settings: Library location, preferences |
+| `$XDG_CONFIG_HOME/leptron/` | Settings: `config.json` (0600) holds the Lepton Runtime for new apps; later the Library location and preferences |
 | `$XDG_DATA_HOME/leptron/` | The program (above), and later Leptron's records |
 | `$XDG_STATE_HOME/leptron/` | Logs and operation journals |
 | `$XDG_CACHE_HOME/leptron/` | Downloads and caches; deletable at any time |
@@ -34,8 +35,9 @@ for downloaded Lepton Runtime releases.
 
 ## What Leptron does not own
 
-Leptron never writes into these. Uninstalling or purging Leptron never
-removes them:
+Leptron never writes into these. A Lepton Runtime is installed only by its
+own bundle's installer, which Leptron runs. Uninstalling or purging Leptron
+never removes them:
 - Lepton Runtimes in `~/.local/share/lepton/compatibilitytools.d/` or
   Steam's `compatibilitytools.d/`;
 - Android Libraries (default `~/Android_Library/`);

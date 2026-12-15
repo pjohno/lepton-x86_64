@@ -38,6 +38,8 @@ PLACES = ("standalone", "steam", "extra", "external")
 PLACE_TEXT = {"standalone": "Standalone", "steam": "Steam", "extra": "Extra folder", "external": "Older location"}
 CACHE_SCHEMA = 1
 STAGING = ".lepton-install."
+# A copy Lepton's installer kept when it replaced a Runtime (DIR.previous-DATE).
+PREVIOUS = re.compile(r".+\.previous-[0-9]{8}-[0-9]{6}")
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?")
 
 # Runtime states:
@@ -298,6 +300,15 @@ def recognise(item, cache, run):
                      message="An installation that did not finish. Lepton's installer removes it when it "
                              "runs again; Leptron leaves it alone.")
         return entry
+    if PREVIOUS.fullmatch(path.name) and place != "external":
+        bundle = read_json(path / "BUNDLE.json") or {}
+        entry.update(state="attention", reason="previous-copy", root=str(path),
+                     version=bundle.get("bundle_id") or bundle.get("version"),
+                     tool_id=entry["tool_id"] or bundle.get("tool_id"),
+                     display_name=entry["display_name"] or bundle.get("display_name"),
+                     message="A copy Lepton's installer kept when it replaced this Lepton Runtime (it holds "
+                             "saved app profiles, or keeping it was asked for). Leptron does not run it.")
+        return entry
     try:
         root = path.resolve(strict=True)
     except (OSError, RuntimeError):
@@ -422,6 +433,9 @@ def choose(wanted, found):
     """(entry, None) or (None, refusal dict) for R given by version, name or
     Steam tool ID among the Runtimes found."""
     candidates_ = [entry for entry in found["runtimes"] if matches(entry, wanted)]
+    # A kept previous copy is chosen only by its folder, when it is the only match.
+    current = [entry for entry in candidates_ if entry["reason"] != "previous-copy"]
+    candidates_ = current or candidates_
     if not candidates_:
         return None, {"reason": "not-found",
                       "message": "No Lepton Runtime called '{}' was found.".format(wanted), "candidates": []}

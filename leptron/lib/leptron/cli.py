@@ -13,15 +13,15 @@ import os
 import sys
 
 import leptron
-from leptron import discovery, paths, releases, runtime
+from leptron import discovery, paths, releases, runtime, runtime_install, settings
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 
 DESCRIPTION = """\
 Leptron manages Android apps for Lepton Runtimes.
 
-This is a development build: it finds, shows and checks Lepton Runtimes. It
-does not yet install Runtimes or manage apps."""
+This is a development build: it finds, shows, checks and installs Lepton
+Runtimes. It does not yet manage apps."""
 
 INTERFACE_TEXT = "Lepton Runtime interface " + ", ".join(str(m) for m in leptron.INTERFACE_MAJORS)
 
@@ -87,6 +87,26 @@ NEXT_STEPS = {
     "half-installed": [action("Run the Runtime's installer again, or remove the leftover folder.")],
     "registration-target-missing": [action("Remove the Steam registration, or reinstall the Runtime.")],
     "not-a-runtime": [action("Remove the Steam registration if you no longer need it.")],
+    "previous-copy": [action("Keep it while its saved app profiles are needed; Leptron never removes it.")],
+    "unsigned": [action("Install it only if you trust where it came from: repeat with --accept-unsigned.",
+                        "--accept-unsigned")],
+    "confirm-reinstall": [action("Repeat with --yes to reinstall it.", "--yes")],
+    "already-installed": [action("Check it; reinstall it only if the check finds damage.",
+                                 "leptron runtime check VERSION")],
+    "different-runtime": [action("Install the bundle beside the existing Lepton Runtime, without --reinstall.")],
+    "reinstall-target": [action("See the Lepton Runtimes Leptron found.", "leptron runtime list --all")],
+    "signature-invalid": [action("Do not install this bundle. Get it again from the Lepton project's releases.")],
+    "no-release-key": [action("Reinstall Leptron from its release.")],
+    "manifest": [action("Do not install this bundle. Get it again from the Lepton project's releases.")],
+    "checksum": [action("Try again; a damaged download is never used.", "leptron runtime install VERSION")],
+    "incomplete": [action("Try again; a partial download is never used.", "leptron runtime install VERSION")],
+    "address": [action("Do not install this release; report it to the Lepton project.")],
+    "unknown-release": [action("See the published releases.", "leptron runtime available")],
+    "nothing-installed": [action("See the published releases.", "leptron runtime available")],
+    "steam-unavailable": [action("Install into Lepton's standalone folder instead.", "--standalone")],
+    "space": [action("Free some space, then try again.")],
+    "settings": [action("Repair or remove Leptron's settings file.")],
+    "installer-host-check": [action("Fix what the bundle's installer reported, then try again.")],
 }
 NEXT_STEPS["network"] = [action("Check the internet connection, then try again.", "leptron runtime available")]
 NEXT_STEPS["unknown-runtime"] = [action("See the Lepton Runtimes Leptron found.", "leptron runtime list --all")]
@@ -95,6 +115,9 @@ TITLES = {
     "info": "Leptron could not read this Lepton Runtime",
     "check": "Leptron could not check this Lepton Runtime",
     "available": "Leptron could not list Lepton Runtime releases",
+    "install": "The Lepton Runtime was not installed",
+    "update": "The Lepton Runtime was not updated",
+    "use": "The Lepton Runtime for new apps was not changed",
 }
 
 CHECK_REFUSED_TITLES = {
@@ -241,6 +264,12 @@ def cmd_runtime(args):
         return cmd_runtime_list(args)
     if args.runtime_command == "available":
         return cmd_runtime_available(args)
+    if args.runtime_command == "install":
+        return cmd_runtime_install(args)
+    if args.runtime_command == "update":
+        return cmd_runtime_update(args)
+    if args.runtime_command == "use":
+        return cmd_runtime_use(args)
     wanted = args.runtime
     entry = None
     if not discovery.looks_like_path(wanted):
@@ -387,6 +416,142 @@ def cmd_runtime_available(args, transport=None):
     return EXIT_OK
 
 
+def confirmer(args):
+    """Asks on the terminal; None when nobody can answer (--json, no terminal)."""
+    if args.json or not sys.stdin.isatty():
+        return None
+
+    def confirm(question):
+        sys.stderr.write(question + " [y/N] ")
+        sys.stderr.flush()
+        answer = sys.stdin.readline().strip().casefold()
+        return answer in ("y", "yes")
+    return confirm
+
+
+def size_text(size):
+    return "{:.0f} MB".format(size / 1e6) if size else "unknown size"
+
+
+def plan_text(plan):
+    lines = []
+    release = plan.get("release")
+    if release:
+        lines.append("Lepton Runtime {} (published {}, {}{})".format(
+            release["version"].lstrip("v"), release["published"] or "?", size_text(release["size"]),
+            ", signed" if release["signed"] else ", not signed"))
+        lines.append("  Download: to {}".format(plan["download"]))
+    else:
+        lines.append("Lepton Runtime bundle {}".format(plan.get("file")))
+    lines.append("  Install into: {}".format(plan["place"]))
+    if plan.get("reinstall"):
+        lines.append("  Replaces: the installed copy of the same Lepton Runtime (confirmed before anything changes)")
+    return "\n".join(lines)
+
+
+def installed_text(result, beside=None):
+    if result.get("dry_run"):
+        return plan_text(result["plan"]) + "\nNothing was downloaded or changed (--dry-run)."
+    status = result["installed"]
+    entry = result.get("runtime") or {}
+    version = str(entry.get("version") or status.get("bundle_id") or status.get("tool_id") or "").lstrip("v")
+    lines = ["Lepton Runtime {} is {} in {}.".format(
+        version, "reinstalled" if result["plan"].get("reinstall") else "installed",
+        runtime_install.place_text(status.get("layout")))]
+    lines.append("  Folder: {}".format(status.get("root")))
+    check = result.get("check")
+    if check:
+        lines.append("  Check:  {}".format("complete and unchanged" if check["status"] == "ok" else
+                                           "{} ({})".format(check["message"], check["reason"])))
+    if status.get("registration"):
+        lines.append("In Steam it appears under Properties > Compatibility after Steam restarts.")
+    if beside:
+        lines.append("Apps using Lepton Runtime {} keep it until you choose otherwise.".format(beside))
+    lines.append("The Lepton Runtime for new apps is unchanged.")
+    return "\n".join(lines)
+
+
+def install_finish(args, run, beside=None):
+    try:
+        result = run()
+    except runtime_install.Stop as stop:
+        return finish(args, stop.outcome, None)
+    except settings.SettingsError as exc:
+        return finish(args, runtime.outcome("", "refused", "settings", str(exc)), None)
+    if beside:
+        result["beside"] = beside
+    return finish(args, result, installed_text(result, beside))
+
+
+def cmd_runtime_install(args):
+    return install_finish(args, lambda: runtime_install.install(
+        args.source, choice=args.place, reinstall=args.reinstall, yes=args.yes,
+        accept_unsigned=args.accept_unsigned, dry_run=args.dry_run, confirm=confirmer(args)))
+
+
+def cmd_runtime_update(args):
+    try:
+        entry, release = runtime_install.update_plan(args.runtime)
+    except runtime_install.Stop as stop:
+        return finish(args, stop.outcome, None)
+    current = str(entry["version"]).lstrip("v")
+    if release is None:
+        result = {"status": "ok", "source": "leptron", "runtime": entry, "up_to_date": True,
+                  "message": "Lepton Runtime {} is the newest published release.".format(current)}
+        emit(result, args.json, result["message"])
+        return EXIT_OK
+    return install_finish(args, lambda: runtime_install.install(
+        release.tag, choice=args.place, yes=args.yes, accept_unsigned=args.accept_unsigned,
+        dry_run=args.dry_run, confirm=confirmer(args)), beside=current)
+
+
+def cmd_runtime_use(args):
+    try:
+        if args.runtime is None and not args.default:
+            chosen = settings.new_apps_runtime()
+            result = {"status": "ok", "source": "leptron", "new_apps_runtime": chosen}
+            text = ("New apps use Lepton Runtime {} ({}).".format(str(chosen.get("version")).lstrip("v"),
+                                                                  chosen.get("path"))
+                    if chosen else "New apps: Leptron asks which Lepton Runtime to use each time.")
+            emit(result, args.json, text)
+            return EXIT_OK
+        if not args.new_apps:
+            sys.stderr.write("leptron: say what the choice is for: --new-apps (choosing for one app comes "
+                             "later)\n")
+            return EXIT_USAGE
+        if args.default and args.runtime is not None:
+            sys.stderr.write("leptron: give either a Lepton Runtime or --default, not both\n")
+            return EXIT_USAGE
+        if args.default:
+            settings.set_new_apps_runtime(None)
+            result = {"status": "ok", "source": "leptron", "new_apps_runtime": None}
+            emit(result, args.json, "New apps: Leptron will ask which Lepton Runtime to use each time.")
+            return EXIT_OK
+        if discovery.looks_like_path(args.runtime):
+            wanted = os.path.realpath(os.path.expanduser(args.runtime))
+            found = discovery.discover()
+            entry = next((e for e in found["runtimes"] if e["root"] == wanted), None)
+            if entry is None:
+                return finish(args, refusal(args.runtime, "unknown-runtime",
+                                            "No Lepton Runtime Leptron finds is in {}.".format(wanted)), None)
+        else:
+            entry, problem = find(args.runtime)
+            if problem:
+                return finish(args, problem, None)
+        if entry["state"] != "ready":
+            reason = "no-interface" if entry["state"] == "older" else entry["reason"] or "attention"
+            return finish(args, refusal(entry["path"], reason, "Only a usable Lepton Runtime with the management "
+                                        "interface can be chosen for new apps. " + (entry["message"] or ""),
+                                        runtime_entry=entry), None)
+        chosen = settings.set_new_apps_runtime(entry)
+    except settings.SettingsError as exc:
+        return finish(args, runtime.outcome(args.runtime or "", "refused", "settings", str(exc)), None)
+    result = {"status": "ok", "source": "leptron", "new_apps_runtime": chosen}
+    emit(result, args.json, "New apps will use Lepton Runtime {}. Apps you already have keep theirs.".format(
+        str(chosen["version"]).lstrip("v")))
+    return EXIT_OK
+
+
 def cmd_help(args):
     parser = args.parsers.get(tuple(args.topic))
     if parser is None:
@@ -412,7 +577,7 @@ def build_parser():
     status.set_defaults(handler=cmd_status)
     parsers[("status",)] = status
 
-    rt = commands.add_parser("runtime", help="show or check Lepton Runtimes")
+    rt = commands.add_parser("runtime", help="find, check and install Lepton Runtimes")
     parsers[("runtime",)] = rt
     rt_commands = rt.add_subparsers(dest="runtime_command", metavar="COMMAND", parser_class=Parser)
     rt_commands.required = True
@@ -429,6 +594,45 @@ def build_parser():
     add_json(available)
     available.set_defaults(handler=cmd_runtime)
     parsers[("runtime", "available")] = available
+    installing = rt_commands.add_parser(
+        "install", help="install a Lepton Runtime from a release or a bundle file",
+        description="Install a Lepton Runtime beside the ones already installed, from a published release "
+        "(VERSION) or a bundle file (NAME.tar.gz with its .install.sh and .sha256 beside it). The bundle is "
+        "verified, then installed by its own installer.")
+    installing.add_argument("source", metavar="VERSION|FILE")
+    updating = rt_commands.add_parser(
+        "update", help="install the newest release beside an installed Lepton Runtime",
+        description="Install the newest published release newer than R (default: the newest installed Lepton "
+        "Runtime) beside it. R stays installed, and apps keep the Lepton Runtime they use.")
+    updating.add_argument("runtime", metavar="R", nargs="?",
+                          help="the Runtime: its version, name, Steam tool ID or folder")
+    for sub, name in ((installing, "install"), (updating, "update")):
+        where = sub.add_mutually_exclusive_group()
+        where.add_argument("--steam", dest="place", action="store_const", const="steam",
+                           help="into Steam's compatibility tools folder (default when Steam is found)")
+        where.add_argument("--standalone", dest="place", action="store_const", const="standalone",
+                           help="into Lepton's standalone folder")
+        if name == "install":
+            sub.add_argument("--reinstall", action="store_true",
+                             help="replace the installed copy of this same Lepton Runtime (its settings are kept)")
+        sub.add_argument("--yes", action="store_true", help="do not ask before reinstalling")
+        sub.add_argument("--accept-unsigned", action="store_true",
+                         help="install an unsigned bundle without asking (never an invalid signature)")
+        sub.add_argument("--dry-run", action="store_true", help="show what would be done; change nothing")
+        add_json(sub)
+        sub.set_defaults(handler=cmd_runtime)
+        parsers[("runtime", name)] = sub
+    using = rt_commands.add_parser(
+        "use", help="show or choose the Lepton Runtime for new apps",
+        description="Without arguments, show the Lepton Runtime new apps use. With R --new-apps, choose it; "
+        "with --default --new-apps, ask each time. Apps you already have keep theirs.")
+    using.add_argument("runtime", metavar="R", nargs="?",
+                       help="the Runtime: its version, name, Steam tool ID or folder")
+    using.add_argument("--new-apps", action="store_true", help="the choice is for apps added from now on")
+    using.add_argument("--default", action="store_true", help="no fixed choice: ask each time")
+    add_json(using)
+    using.set_defaults(handler=cmd_runtime)
+    parsers[("runtime", "use")] = using
     for name, text in (("info", "show a Lepton Runtime's version, Android System and ARM64 Translator"),
                        ("check", "check that a Lepton Runtime is complete and unchanged (never repairs)")):
         sub = rt_commands.add_parser(name, help=text, description=text[0].upper() + text[1:] + ".")

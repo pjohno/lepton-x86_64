@@ -8,6 +8,10 @@ leptron runtime list [--all] [--json]
 leptron runtime info R [--verbose] [--timeout SECONDS] [--json]
 leptron runtime check R [--timeout SECONDS] [--json]
 leptron runtime available [--prereleases] [--json]
+leptron runtime install VERSION|FILE [--steam | --standalone] [--reinstall] [--yes]
+                        [--accept-unsigned] [--dry-run] [--json]
+leptron runtime update [R] [--steam | --standalone] [--yes] [--accept-unsigned] [--dry-run] [--json]
+leptron runtime use [R --new-apps | --default --new-apps] [--json]
 leptron version [--json]          # also: leptron --version
 leptron help [COMMAND ...]        # also: leptron COMMAND --help
 ```
@@ -31,17 +35,46 @@ candidates; one that fits none is refused (`unknown-runtime`).
   first, with the date and whether each is a prerelease, signed, or already
   installed. Prereleases are shown with `--prereleases`, or while no stable
   release exists. It reads GitHub's release list and downloads nothing.
+- `runtime install` installs a Lepton Runtime **beside** the ones already
+  installed, from a published release (`VERSION`) or a bundle file
+  (`NAME.tar.gz` with `NAME.install.sh` and `NAME.tar.gz.sha256` beside it).
+  Leptron verifies the bundle (see below), then runs the bundle's own
+  installer with `--runtime-only`: Leptron itself never extracts, registers or
+  sets up a Runtime. It goes into Steam's compatibility tools folder when
+  Steam is found, otherwise into Lepton's standalone folder; `--steam` and
+  `--standalone` choose. Afterwards Leptron checks the new Runtime. An
+  installed Runtime is never replaced: installing the same one again is
+  refused (`already-installed`).
+- `--reinstall` replaces the installed copy of the **same** Lepton Runtime,
+  for example when `runtime check` finds damage. Leptron first has the
+  bundle's installer report the bundle's identity without changing anything,
+  and goes on only when the Steam tool ID, bundle, Android image and Android
+  Base all match the installed copy (a matching version alone is not
+  enough; otherwise `different-runtime`). It asks before replacing anything
+  (`--yes` skips that question). The Runtime's settings are kept, a copy
+  holding saved app profiles is kept beside it, and a failure restores the
+  installed copy.
+- `runtime update` installs the newest published release newer than R
+  (default: the newest installed Lepton Runtime) beside it. R stays installed
+  and apps keep the Lepton Runtime they use. A stable Runtime is offered
+  stable releases only, while one exists.
+- `runtime use` shows the Lepton Runtime that new apps use. `use R
+  --new-apps` chooses it (it must have the management interface), `use
+  --default --new-apps` returns to asking each time. Nothing else changes
+  this choice: installing or updating a Runtime never does.
+- `--dry-run` shows what would be done, and downloads and runs nothing.
 - `status` adds Steam's folder, the number of Runtimes found and anything
   needing attention. It runs no Runtime: Runtimes not yet read are counted
   as such.
+- `status` also shows the Lepton Runtime for new apps, or that Leptron asks each time.
 - `--json` may come before or after the command.
 
 ## Releases and trust
 
 Leptron reads releases from the Lepton project on GitHub, anonymously, over
 `https` only and only from GitHub's release hosts, also after redirects.
-When it downloads a release (`runtime install`, from the next step of this
-phase), the files go to `$XDG_CACHE_HOME/leptron/downloads/VERSION/`, a
+When it downloads a release (`runtime install`, `runtime update`), the
+files go to `$XDG_CACHE_HOME/leptron/downloads/VERSION/`, a
 private folder; a file is kept only once it matches the release's `.sha256`
 file, which must list exactly the archive and the installer.
 
@@ -49,7 +82,10 @@ Leptron ships the Lepton release key (`keys/allowed_signers`). A signed
 release must carry a valid signature by that key; an invalid signature is
 refused (`signature-invalid`) and can never be overridden. A release without
 a signature is **unsigned**: its checksums only show that the files were not
-damaged, so Leptron asks before installing it.
+damaged, so Leptron asks before installing it. Without a terminal to ask on
+(or with `--json`) an unsigned bundle is refused (`unsigned`) unless
+`--accept-unsigned` is given; `--yes` does not accept it. The same rules
+apply to a bundle given as a file, with its `.sig` file when there is one.
 
 ## Results
 

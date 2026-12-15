@@ -33,6 +33,8 @@ from this list.
 | `lib/leptron/installer.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/installation.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/runtime.py` | Original. Implements the client side of the `lepton-runtime` interface 1.0 specified in Lepton's `lepton-runtime.md` (lepton-x86_64, MIT) | MIT, The Leptron contributors |
+| `lib/leptron/runtime_install.py` | Original. Runs a Lepton bundle's own installer through its `--runtime-only` contract, specified in Lepton's `lepton-runtime.md` (lepton-x86_64, MIT) | MIT, The Leptron contributors |
+| `lib/leptron/settings.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/paths.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/releases.py` | Derived from Lepton (lepton-x86_64, commit 9f12237): release listing, version ordering, the download transport with its host allowlist and redirect check, manifest parsing, signature verification and verified download from `compat_tool/tools/lepton-release-manager`. Changed: no user interface or installing; stable `reason` codes; an invalid signature is always refused and a release without a signature is reported as unsigned for the caller to confirm; downloads go to a private folder; bundles given as files are verified the same way | MIT, Copyright (c) 2026 Valve Corporation (`LICENSES/Valve-MIT.txt`); changes MIT, The Leptron contributors |
 | `lib/leptron/status.py` | Original | MIT, The Leptron contributors |
@@ -51,6 +53,7 @@ from this list.
 | `tests/test_install.py` | Original | MIT, The Leptron contributors |
 | `tests/test_releases.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_client.py` | Original | MIT, The Leptron contributors |
+| `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |
 | `tests/test_self_contained.py` | Original | MIT, The Leptron contributors |
 | `tests/test_terms.py` | Original | MIT, The Leptron contributors |
 

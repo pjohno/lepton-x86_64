@@ -28,6 +28,13 @@ Leptron uses semantic versioning. Builds before the first release are
   releases. Leptron ships the Lepton release key; downloads are verified
   against the release's checksums and signature, an invalid signature is
   always refused, and an unsigned release needs confirmation.
+- `runtime install VERSION|FILE`, `runtime update [R]` and `runtime use R
+  --new-apps`: Runtimes are installed beside the existing ones by the
+  bundle's own installer (`--runtime-only`), into Steam's folder when Steam
+  is found, otherwise the standalone folder. `--reinstall` replaces only the
+  same Runtime (tool ID, bundle, Android image and Base confirmed first),
+  keeping its settings. Installing never changes the Runtime apps or new
+  apps use. Kept `.previous-*` copies are listed as such and never run.
 
 ## 0.1.0-dev.1 (unreleased)
 
