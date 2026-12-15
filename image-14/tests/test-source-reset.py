@@ -119,7 +119,11 @@ else:
         for name, revision in self.revisions.items():
             write(self.state / 'revisions' / name.replace('/', '_'), revision)
         write(self.root / 'out/soong/keep.o', 'compiled intermediate\n')
-        self.env = dict(os.environ, RESET_TRACE=str(self.base / 'trace'))
+        # A fixed fixture identity, so the result never depends on the host's
+        # global Git configuration (git am --abort needs a committer).
+        self.env = dict(os.environ, RESET_TRACE=str(self.base / 'trace'),
+                        GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@localhost',
+                        GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@localhost')
 
     def checker_source(self):
         return (SCRIPTS / 'internal/recover-source-locks.py').read_text().replace(
