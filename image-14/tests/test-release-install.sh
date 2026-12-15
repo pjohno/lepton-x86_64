@@ -127,7 +127,7 @@ def check(condition, message):
 # 1. Install v0.1.0-alpha as a new tool, in Lepton's folder (the first choice).
 ui = UI(answers=["legacy"])
 check(M.install(old, None, ui, T, keys=None) is True, "first install failed")
-tool_dir = share / "lepton_x86_64_v0_1_0_alpha"
+tool_dir = share / "lepton/compatibilitytools.d/lepton_x86_64_v0_1_0_alpha"
 check(json.loads((tool_dir / "BUNDLE.json").read_text())["bundle_id"] == "v0.1.0-alpha", "installed version")
 check((steam / "compatibilitytools.d/lepton_x86_64_v0_1_0_alpha.vdf").is_file(), "Steam registration")
 check(any("not signed" in q for q in ui.questions), "unsigned release was not confirmed explicitly")
@@ -174,7 +174,7 @@ check(M.update_for(tools["lepton_x86_64_v0_1_0_alpha"], releases).tag == "v0.2.0
 check(M.install(new, "lepton_x86_64_v0_1_0_alpha", UI(), T, keys=None) is True, "update failed")
 meta = json.loads((tool_dir / "BUNDLE.json").read_text())
 check(meta["bundle_id"] == "v0.2.0-alpha" and meta["tool_id"] == "lepton_x86_64_v0_1_0_alpha", "updated in place")
-check(not (share / "lepton_x86_64_v0_2_0_alpha").exists(), "update created a second install")
+check(not (share / "lepton/compatibilitytools.d/lepton_x86_64_v0_2_0_alpha").exists(), "update created a second install")
 vdf = (steam / "compatibilitytools.d/lepton_x86_64_v0_1_0_alpha.vdf").read_text()
 check('"%s"' % tool_dir in vdf, "Steam registration points at the canonical tool root")
 check(sorted(p.name for p in (steam / "compatibilitytools.d").glob("*.vdf")) ==

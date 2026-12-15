@@ -159,9 +159,30 @@ def lepton_steam_resolver():
     return resolve
 
 
+def tool_steam_resolver(home):
+    """The tool's own copy (lepton_steam_root.py), used by its registration
+    and host check."""
+    sys.path.insert(0, str(TOOLS))
+    try:
+        import lepton_steam_root as module
+    finally:
+        sys.path.remove(str(TOOLS))
+    try:
+        found = module.steam_root(home)
+    except module.SteamError as exc:
+        message = exc.args[0]
+        if message.startswith("Only Flatpak"):
+            return "flatpak", None
+        if message.startswith("Steam not found"):
+            return "absent", None
+        return "refused", None
+    return "found", found
+
+
 class SteamFolderConformance(unittest.TestCase):
-    """Leptron's copy of the Steam folder rule (leptron/lib/leptron/steam.py)
-    and Lepton's own give the same answer for every layout Leptron tests."""
+    """Leptron's copy of the Steam folder rule (leptron/lib/leptron/steam.py),
+    the tool's own (lepton_steam_root.py, for registration) and
+    lepton-manage-installs' give the same answer for every layout."""
 
     def test_same_answer_for_every_case(self):
         sys.path.insert(0, str(LEPTRON / "tests"))
@@ -187,11 +208,13 @@ class SteamFolderConformance(unittest.TestCase):
                     os.environ.update(HOME=str(home), PATH=saved.get("PATH", "/usr/bin"))
                     ours = steam.resolve()
                     theirs = lepton(home)
+                    tools = tool_steam_resolver(home)
                 finally:
                     os.environ.clear()
                     os.environ.update(saved)
                 self.assertEqual(ours.state, expected, ours.problem)
                 self.assertEqual(theirs, (ours.state, ours.root))
+                self.assertEqual(tools, (ours.state, ours.root))
 
 
 if __name__ == "__main__":

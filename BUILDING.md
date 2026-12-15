@@ -229,7 +229,7 @@ bundle as a separate tool (`--new` refuses to replace an existing one):
 rsync -a -e 'ssh -p PORT' 'USER@BUILD_HOST:WORKSPACE/TAG/bundles/lepton-x86_64-TAG.*' ./
 sha256sum -c lepton-x86_64-TAG.tar.gz.sha256
 bash lepton-x86_64-TAG.install.sh --check --new && bash lepton-x86_64-TAG.install.sh --new
-bash ~/.local/share/lepton_x86_64_TAG/tests/runtime/run-apk.sh --gpu-check --execute
+bash ~/.local/share/lepton/compatibilitytools.d/lepton_x86_64_TAG/tests/runtime/run-apk.sh --gpu-check --execute
 ```
 
 The new install becomes the default for `leptron`, the menu entries'

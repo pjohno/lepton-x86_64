@@ -121,7 +121,7 @@ class Bundle:
             (case.payload / 'BUNDLE.json').write_text(json.dumps(meta))
         case.pack()
         self.case, self.test = case, test
-        self.local = case.home / '.local/share/lepton_test'
+        self.local = case.home / '.local/share/lepton/compatibilitytools.d/lepton_test'
         self.steam = case.home / '.local/share/Steam/compatibilitytools.d/lepton_test'
 
     def install(self, *args, umask=0o022, success=True, env=None):

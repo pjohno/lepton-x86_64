@@ -52,7 +52,7 @@ class RuntimeLayoutTests(unittest.TestCase):
         args = ['--steam-compat'] if steam else ['--local']
         case.install(*args)
         dest = case.home / ('.local/share/Steam/compatibilitytools.d/lepton_test' if steam
-                            else '.local/share/lepton_test')
+                            else '.local/share/lepton/compatibilitytools.d/lepton_test')
         return case, dest
 
     def test_identical_installed_trees_in_both_destinations(self):

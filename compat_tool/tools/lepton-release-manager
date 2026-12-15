@@ -348,12 +348,12 @@ def supports_steam_compat(installer):
 
 def choose_layout(ui, tag):
     """Where a new tool goes, showing the real folders. Returns "legacy" (the
-    local user folder), "steam-compat" or None (cancel)."""
+    standalone folder, Lepton's own), "steam-compat" or None (cancel)."""
     steam = steam_folder()
     tools = steam / "compatibilitytools.d" if steam else Path("~/.steam/root/compatibilitytools.d").expanduser()
     return ui.choose(
         "Where should Lepton compatibility tool %s be installed? Steam finds it either way." % tag,
-        [("legacy", "Local user folder (recommended): %s" % DATA),
+        [("legacy", "Lepton's own folder (recommended): %s" % (DATA / "lepton" / "compatibilitytools.d")),
          ("steam-compat", "Steam's compatibility tools folder: %s" % tools)])
 
 

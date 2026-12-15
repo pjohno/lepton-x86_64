@@ -67,7 +67,7 @@ printf '<html>Service unavailable</html>\n' > "$work/not-a-zip.zip"
 
 mkdir -p "$work/bin"; install_fake_curl "$work/bin"
 home="$work/home"; mkdir -p "$home/.local/share/Steam"   # native Steam
-data="$home/.local/share"; dest="$data/lepton_x86_64_base"
+data="$home/.local/share"; dest="$data/lepton/compatibilitytools.d/lepton_x86_64_base"
 vdf="$data/Steam/compatibilitytools.d/lepton_x86_64_base.vdf"
 export FAKE_CURL_LOG="$work/curl.log" FAKE_ADB_ZIP="$work/good/platform-tools.zip"
 deck() {
@@ -149,14 +149,14 @@ rm -f "$work/curl.log"
 FAKE_FAIL=1 deck "$work/bundles/legacy-pinned.install.sh" > "$work/legacy.log"
 [[ ! -e "$work/curl.log" ]]
 grep -q 'ADB 37.0.1-15733141 from the bundle verified' "$work/legacy.log"
-[[ -x "$data/lepton_x86_64_legacy/tools/platform-tools/adb" ]]
+[[ -x "$data/lepton/compatibilitytools.d/lepton_x86_64_legacy/tools/platform-tools/adb" ]]
 # ...but a bundled adb that is not the pinned one is replaced by a download.
 make_bundle tampered "$work/other-version/src/platform-tools/adb"
 pin_installer "$work/bundles/lepton-x86_64-tampered.install.sh" "$work/bundles/tampered-pinned.install.sh" "$good_sha"
 rm -f "$work/curl.log"
 deck "$work/bundles/tampered-pinned.install.sh" > "$work/tampered.log"
 [[ $(wc -l < "$work/curl.log") == 1 ]]
-[[ "$(sha256sum "$data/lepton_x86_64_tampered/tools/platform-tools/adb" | awk '{print $1}')" == "$good_sha" ]]
+[[ "$(sha256sum "$data/lepton/compatibilitytools.d/lepton_x86_64_tampered/tools/platform-tools/adb" | awk '{print $1}')" == "$good_sha" ]]
 
 if [[ -n "${LEPTON_REAL_ADB_ZIP:-}" ]]; then
     # The real Google ZIP against the unmodified, shipped pin.

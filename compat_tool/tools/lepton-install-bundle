@@ -8,11 +8,16 @@
 #   bash lepton-x86_64-ID.install.sh --into OLD_TOOL_ID   # overwrite another
 #   bash lepton-x86_64-ID.install.sh --remove OLD_TOOL_ID # remove after install
 #   bash lepton-x86_64-ID.install.sh --steam-compat # into Steam's tool folder
+#   bash lepton-x86_64-ID.install.sh --runtime-only --dest steam|standalone
+#                                                   # the Lepton Runtime alone
 #
 # Steps: verify checksum, extract, download Google's ADB (needs internet),
-# move into ~/.local/share/<install_directory> (or, with --steam-compat, into
-# ~/.steam/root/compatibilitytools.d/<install_directory>), register the Steam
-# compatibility tool, and write ~/.config/lepton-x86_64/<tool_id>.env.
+# move into ~/.local/share/lepton/compatibilitytools.d/<install_directory>
+# (or, with --steam-compat, into ~/.steam/root/compatibilitytools.d/
+# <install_directory>), register it with Steam, and record its settings in
+# TOOL_ROOT/settings.json. Run directly, it also sets up the bundled
+# management (~/.config/lepton-x86_64/<tool_id>.env, menu entries, Leptron:
+# Tool Update); --runtime-only does none of that.
 #
 # Google's Android Platform-Tools are not part of the Lepton bundle. This
 # installer downloads the official versioned ZIP from Google on this machine,
@@ -45,9 +50,15 @@ STEAM_COMPAT=false
 LOCAL=false
 PROMPTS=true
 TOOL_ONLY=false
+RUNTIME_ONLY=false
+DEST_CHOICE=''
+STATUS_FILE=''
+LAST_FAILURE=''
+FAILURE_REASON=failed
+ROLLED_BACK=false
 ARCHIVE=''
 
-fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
+fail() { LAST_FAILURE="$*"; printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 info() { printf '[INFO] %s\n' "$*"; }
 pass() { printf '[PASS] %s\n' "$*"; }
 usage() {
@@ -78,6 +89,21 @@ Options:
   --non-interactive  Ask nothing, even in a terminal
   --tool-only      Install and register a new self-contained Steam tool only.
                    Keep the current default, command links and desktop entries.
+  --runtime-only   Install and register the Lepton Runtime alone, as Leptron
+                   does: no settings in ~/.config/lepton-x86_64, command links,
+                   menu entries, Leptron: Tool Update or Google Play offer, and
+                   no questions. With --replace only for this bundle's own tool
+  --dest standalone|steam
+                   Where a new Runtime goes: Lepton's standalone folder,
+                   ~/.local/share/lepton/compatibilitytools.d (registered with
+                   Steam when Steam is there), or Steam's compatibility tools
+                   folder (the same as --local or --steam-compat). With
+                   --runtime-only the default is Steam's folder when Steam is
+                   available, otherwise the standalone folder
+  --steam-root DIR Use this Steam folder (as LEPTON_STEAM_ROOT does)
+  --status-file FILE
+                   Also write the result as JSON to FILE: status, tool_id,
+                   root, layout, registration, reason, message
   --remove TOOL_ID Remove another install after a successful install (repeatable;
                    see lepton-manage-installs --list)
   --allow-non-amd  Allow unsupported GPU/bundle combinations for software testing
@@ -112,10 +138,41 @@ pause_window() {
     printf 'Press Enter to close this window (it closes by itself in %s seconds).\n' "$seconds"
     read -r -t "$seconds" _ || true
 }
+# The result for a caller such as Leptron (--status-file): one JSON object,
+# replaced atomically; a failure to write it never changes the outcome.
+write_status() {
+    local code="$1"
+    [[ -n "$STATUS_FILE" ]] || return 0
+    STATUS_CODE="$code" STATUS_TOOL_ID="${TOOL_ID:-}" STATUS_ROOT="${STATUS_ROOT:-}" \
+    STATUS_LAYOUT="${STATUS_LAYOUT:-}" STATUS_REGISTRATION="${STATUS_REGISTRATION:-}" \
+    STATUS_REASON="$FAILURE_REASON" STATUS_MESSAGE="$LAST_FAILURE" STATUS_ROLLED_BACK="$ROLLED_BACK" \
+    STATUS_MODE="$MODE" STATUS_BUNDLE_ID="${BUNDLE_ID:-}" STATUS_IMAGE_ID="${EXPECT_IMAGE:-}" \
+    STATUS_BASE_ID="${EXPECT_BASE:-}" STATUS_TARGET="${TARGET_DIR:-}" \
+    python3 -I - "$STATUS_FILE" <<'PYSTATUS' 2>/dev/null || true
+import json, os, sys, tempfile
+e = os.environ
+ok = e["STATUS_CODE"] == "0"
+result = {"status": "ok" if ok else "failed", "tool_id": e["STATUS_TOOL_ID"] or None,
+          "root": e["STATUS_ROOT"] or None, "layout": e["STATUS_LAYOUT"] or None,
+          "registration": e["STATUS_REGISTRATION"] or None, "checked_only": e["STATUS_MODE"] == "check",
+          "reason": None if ok else e["STATUS_REASON"], "message": None if ok else e["STATUS_MESSAGE"],
+          "rolled_back": e["STATUS_ROLLED_BACK"] == "true",
+          # The bundle's identity, once it is known, and the copy it replaces.
+          "bundle_id": e["STATUS_BUNDLE_ID"] or None, "image_id": e["STATUS_IMAGE_ID"] or None,
+          "base_id": e["STATUS_BASE_ID"] or None, "replaces": e["STATUS_TARGET"] or None}
+path = sys.argv[1]
+fd, temporary = tempfile.mkstemp(prefix=".status-", dir=os.path.dirname(path))
+with os.fdopen(fd, "w") as out:
+    json.dump(result, out, indent=1, sort_keys=True)
+    out.write("\n")
+os.replace(temporary, path)
+PYSTATUS
+}
 finish() {
     local status=$?
     trap - EXIT
     cleanup
+    write_status "$status"
     [[ "$PAUSE" == false ]] || pause_window "$status"
     exit "$status"
 }
@@ -138,6 +195,16 @@ while (($#)); do
         --local) LOCAL=true; shift ;;
         --non-interactive) PROMPTS=false; shift ;;
         --tool-only) TOOL_ONLY=true; STEAM_COMPAT=true; NEW=true; shift ;;
+        --runtime-only) RUNTIME_ONLY=true; PROMPTS=false; shift ;;
+        --dest)
+            case "${2:-}" in standalone|steam) DEST_CHOICE="$2" ;; *) fail '--dest needs standalone or steam' ;; esac
+            shift 2 ;;
+        --steam-root)
+            [[ "${2:-}" == /* ]] || fail '--steam-root needs an absolute folder'
+            export LEPTON_STEAM_ROOT="$2"; shift 2 ;;
+        --status-file)
+            [[ "${2:-}" == /* && -d "$(dirname -- "${2:-/}")" ]] || fail '--status-file needs an absolute path in an existing folder'
+            STATUS_FILE="$2"; shift 2 ;;
         --allow-non-amd) ALLOW_NON_AMD=true; shift ;;
         --adb-zip) ADB_ZIP="${2:?--adb-zip needs a ZIP file}"; shift 2 ;;
         --pause) PAUSE=true; shift ;;
@@ -146,9 +213,17 @@ while (($#)); do
         *) [[ -z "$ARCHIVE" ]] || fail 'Only one archive may be given'; ARCHIVE="$1"; shift ;;
     esac
 done
+case "$DEST_CHOICE" in
+    standalone) [[ "$STEAM_COMPAT" == false ]] || fail '--dest standalone cannot be combined with --steam-compat'; LOCAL=true ;;
+    steam) [[ "$LOCAL" == false ]] || fail '--dest steam cannot be combined with --local'; STEAM_COMPAT=true ;;
+esac
 [[ "$LOCAL" == false || "$STEAM_COMPAT" == false ]] || fail 'Choose only one of --local and --steam-compat'
 [[ "$NEW" == false || ( "$REPLACE" == false && -z "$INTO" ) ]] || fail '--new cannot be combined with --replace or --into'
 [[ "$TOOL_ONLY" == false || ${#REMOVE_IDS[@]} == 0 ]] || fail '--tool-only cannot be combined with --remove'
+if [[ "$RUNTIME_ONLY" == true ]]; then
+    [[ "$TOOL_ONLY" == false && ${#REMOVE_IDS[@]} == 0 && -z "$INTO" ]] ||
+        fail '--runtime-only cannot be combined with --tool-only, --remove or --into'
+fi
 
 # Keep detection inside the installer: transferred .install.sh files need no
 # source checkout. Other host tools use --detect-profile for the same policy.
@@ -193,7 +268,7 @@ else
 fi
 
 # Double-clicked in a file manager: reopen in a terminal so progress is visible.
-if [[ ! -t 0 && ! -t 1 && -z "${LEPTON_INSTALL_IN_TERMINAL:-}" &&
+if [[ "$RUNTIME_ONLY" == false && ! -t 0 && ! -t 1 && -z "${LEPTON_INSTALL_IN_TERMINAL:-}" &&
       ( -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ) ]] && command -v konsole >/dev/null 2>&1; then
     export LEPTON_INSTALL_IN_TERMINAL=1
     exec konsole -e bash "$(realpath -e -- "${BASH_SOURCE[0]}")" --pause "${ORIG_ARGS[@]}"
@@ -221,11 +296,11 @@ fi
 ARCHIVE="$(realpath -e -- "$ARCHIVE")" || fail "Archive not found: $ARCHIVE"
 [[ "$ARCHIVE" == *.tar.gz && -f "$ARCHIVE" ]] || fail 'Expected a .tar.gz bundle'
 CHECKSUM="$ARCHIVE.sha256"
-[[ -f "$CHECKSUM" ]] || fail "Checksum file missing: $CHECKSUM (copy it next to the archive)"
+[[ -f "$CHECKSUM" ]] || { FAILURE_REASON=checksum; fail "Checksum file missing: $CHECKSUM (copy it next to the archive)"; }
 
 info "Verifying $(basename -- "$ARCHIVE") (this reads the whole archive)"
 ( cd "$(dirname -- "$ARCHIVE")" && sha256sum --check --ignore-missing --quiet "$(basename -- "$CHECKSUM")" ) ||
-    fail 'Checksum verification failed; re-transfer the bundle'
+    { FAILURE_REASON=checksum; fail 'Checksum verification failed; re-transfer the bundle'; }
 grep -Fq " $(basename -- "$ARCHIVE")" "$CHECKSUM" || grep -Fq "*$(basename -- "$ARCHIVE")" "$CHECKSUM" ||
     fail 'Checksum file does not list this archive'
 pass 'Archive checksum verified'
@@ -257,6 +332,8 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/lepton-x86_64"
 STEAM_TOOLS="$HOME/.local/share/Steam/compatibilitytools.d"
 mkdir -p -- "$DATA_HOME"
 DATA_HOME="$(realpath -e -- "$DATA_HOME")"
+# Lepton's standalone folder for Runtimes outside Steam's own folder.
+STANDALONE="$DATA_HOME/lepton/compatibilitytools.d"
 
 # Android cannot boot from files carrying POSIX ACLs (the container's overlay
 # fails with "creating /etc/mtab symlink: invalid argument"). A parent with a
@@ -370,8 +447,8 @@ lookup_install() {
 STEAM_AVAILABLE=true
 if grep -q -- '--steam-tools' "$MANAGE"; then
     if ! STEAM_TOOLS="$(manage --steam-tools 2>&1)"; then
-        [[ "$STEAM_COMPAT" == false ]] ||
-            fail "--steam-compat installs into Steam's folder, but: ${STEAM_TOOLS#ERROR: }"
+        [[ "$STEAM_COMPAT" == false ]] || { FAILURE_REASON=steam-unavailable;
+            fail "--steam-compat installs into Steam's folder, but: ${STEAM_TOOLS#ERROR: }"; }
         info "Installing without Steam: ${STEAM_TOOLS#ERROR: }"
         info 'Games run with leptron run and the desktop menu. With Steam installed later, run this installer again with --replace to register the tool.'
         STEAM_TOOLS=''
@@ -382,6 +459,11 @@ else
     [[ "$STEAM_COMPAT" == false ]] || fail 'This bundle is too old for --steam-compat; install it without that option'
     STEAM_TOOLS="$HOME/.local/share/Steam/compatibilitytools.d"
 fi
+# --runtime-only without --dest: Steam's folder when Steam is available,
+# otherwise the standalone folder (decision 149).
+if [[ "$RUNTIME_ONLY" == true && "$STEAM_COMPAT" == false && "$LOCAL" == false ]]; then
+    if [[ "$STEAM_AVAILABLE" == true ]]; then STEAM_COMPAT=true; else LOCAL=true; fi
+fi
 # What games need at launch (Podman, Binder, Gamescope, Steam...), checked
 # before anything is installed. Older bundles do not have the check.
 HOST_CHECK="$TEMP/compat_tool/tools/lepton-host-check"
@@ -390,12 +472,12 @@ if [[ -f "$HOST_CHECK" && "${LEPTON_SKIP_HOST_CHECK:-}" != 1 ]]; then
         fail 'Bundle lacks profile-aware host checks; repackage with updated launcher scripts (no Android rebuild required)'
     fi
     info 'Checking that this computer can run Lepton games'
-    bash "$HOST_CHECK" --install-profile "$INSTALL_PROFILE" ||
-        fail 'This computer is missing what Lepton needs (see above); nothing was changed. LEPTON_SKIP_HOST_CHECK=1 installs anyway.'
+    bash "$HOST_CHECK" --install-profile "$INSTALL_PROFILE" || { FAILURE_REASON=host-check;
+        fail 'This computer is missing what Lepton needs (see above); nothing was changed. LEPTON_SKIP_HOST_CHECK=1 installs anyway.'; }
 fi
 # Started from a desktop icon: offer "new or replace" (tap-only).
 INTERACTIVE=false
-if [[ "$PAUSE" == true && "$MODE" == execute && -z "${LEPTON_NO_DIALOGS:-}" &&
+if [[ "$RUNTIME_ONLY" == false && "$PAUSE" == true && "$MODE" == execute && -z "${LEPTON_NO_DIALOGS:-}" &&
       ( -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ) ]] &&
    { command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1; }; then
     INTERACTIVE=true
@@ -433,7 +515,7 @@ if [[ "$TERMINAL" == true && -z "$INTO" && "$REPLACE" == false && "$NEW" == fals
     elif [[ "$STEAM_AVAILABLE" == true && -f "$TEMP/compat_tool/lepton-x86_64-entry" ]] &&
          grep -Fq '/lepton-x86_64-entry %verb%' "$TEMP/compat_tool/toolmanifest.vdf" 2>/dev/null; then
         printf '\nWhere should the Lepton compatibility tool %s be installed?\n' "$TOOL_NAME"
-        printf '  1. Local user folder (recommended): %s\n' "$DATA_HOME/$INSTALL_NAME"
+        printf '  1. Lepton'"'"'s own folder (recommended): %s\n' "$STANDALONE/$INSTALL_NAME"
         printf "  2. Steam's compatibility tools folder: %s\n" "$STEAM_TOOLS/$INSTALL_NAME"
         printf '  Steam finds the tool either way.\n'
         while true; do
@@ -499,11 +581,13 @@ PYINTO
     fi
     BACKUP="$TARGET_DIR.previous-$(date +%Y%m%d-%H%M%S)"
 else
-    if [[ "$DEST_LAYOUT" == steam-compat ]]; then DEST="$STEAM_TOOLS/$INSTALL_NAME"; else DEST="$DATA_HOME/$INSTALL_NAME"; fi
+    if [[ "$DEST_LAYOUT" == steam-compat ]]; then DEST="$STEAM_TOOLS/$INSTALL_NAME"; else DEST="$STANDALONE/$INSTALL_NAME"; fi
     if [[ -e "$DEST" || -L "$DEST" ]]; then
+        FAILURE_REASON=exists
         fail "Already installed at $DEST. Use --replace to overwrite it (or install a bundle with a new ID)."
     fi
     if lookup_install "$TOOL_ID"; then
+        FAILURE_REASON=exists
         fail "Steam tool ID $TOOL_ID is already installed at $FOUND_DIR. Use --replace to update it (it keeps its layout; add --steam-compat to move it into Steam's folder)."
     fi
 fi
@@ -512,9 +596,11 @@ info "Install directory: $DEST"
 if [[ "$DEST_LAYOUT" == steam-compat ]]; then
     info "Location: Steam's compatibility tools folder, as a self-contained Steam compatibility tool (registered by $DEST/compatibilitytool.vdf)"
 elif [[ "$STEAM_AVAILABLE" == true ]]; then
-    info "Location: local user folder (registered with Steam by $STEAM_TOOLS/$TOOL_ID.vdf)"
+    info "Location: Lepton's own folder (registered with Steam by $STEAM_TOOLS/$TOOL_ID.vdf)"
+elif [[ "$RUNTIME_ONLY" == true ]]; then
+    info "Location: Lepton's own folder (no Steam registration)"
 else
-    info "Location: local user folder (found through $CONFIG_DIR/$TOOL_ID.env; no Steam registration)"
+    info "Location: Lepton's own folder (found through $CONFIG_DIR/$TOOL_ID.env; no Steam registration)"
 fi
 for id in "${REMOVE_IDS[@]}"; do
     [[ "$id" != "$TOOL_ID" ]] || fail "--remove $id would remove the install being created"
@@ -559,6 +645,10 @@ python3 "$TEMP/compat_tool/tools/lepton-register-tool" --layout-only --execute |
     fail 'Could not prepare the self-contained tool layout; nothing was changed'
 
 if [[ "$MODE" == check ]]; then
+    # Where it would go, for a caller's plan (--status-file).
+    STATUS_ROOT="$DEST"
+    STATUS_LAYOUT=standalone
+    [[ "$DEST_LAYOUT" != steam-compat ]] || STATUS_LAYOUT=steam
     pass 'Install preflight passed; nothing was changed'
     exit 0
 fi
@@ -633,6 +723,24 @@ SOURCE
 }
 provide_adb
 
+# The Runtime's own settings (decision 88), in TOOL_ROOT/settings.json: the
+# rendering found here, and the display mode. An update or reinstall of an
+# install keeps that install's settings.
+write_settings() {
+    local previous="${TARGET_DIR:-}/settings.json" rendering=software
+    if [[ -n "${TARGET_DIR:-}" && -f "$previous" && ! -L "$previous" ]] &&
+       python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1]));
+sys.exit(not (isinstance(d, dict) and d.get("rendering") in ("amd", "intel", "software")))' "$previous" 2>/dev/null; then
+        install -m 644 -- "$previous" "$TEMP/settings.json"
+        pass "Settings kept from the previous copy: $(basename -- "$TARGET_DIR")/settings.json"
+        return
+    fi
+    if [[ "$amd" == true ]]; then rendering=amd; elif [[ "$bundle_has_intel" == true ]]; then rendering=intel; fi
+    printf '{\n "display": "desktop",\n "rendering": "%s",\n "schema": 1\n}\n' "$rendering" > "$TEMP/settings.json"
+    chmod 644 -- "$TEMP/settings.json"
+}
+write_settings
+
 STEAM_RUNNING=no
 if pgrep -u "$(id -u)" -x 'steam|steam.sh|steamwebhelper' >/dev/null 2>&1; then
     STEAM_RUNNING=yes
@@ -645,6 +753,9 @@ fi
 stage_parent="$(dirname -- "$DEST")"
 if [[ "$DEST_LAYOUT" == steam-compat && ! -d "$STEAM_TOOLS" ]]; then
     mkdir -- "$STEAM_TOOLS"   # inside the existing Steam folder, as Valve documents
+fi
+if [[ "$stage_parent" == "$STANDALONE" && ! -d "$STANDALONE" ]]; then
+    mkdir -p -- "$STANDALONE"
 fi
 if [[ "$(dirname -- "$TEMP")" != "$stage_parent" ]]; then
     staged="$(mktemp -d "$stage_parent/.lepton-install.XXXXXXXX")"
@@ -690,7 +801,9 @@ rollback() {
     if [[ "$STASHED_VDF" == true ]]; then
         mv -f -- "$TARGET_DIR/.lepton-legacy-registration.vdf" "$registration" || true
     fi
-    fail 'The previous installation and its Steam registration were restored; nothing else was changed.'
+    ROLLED_BACK=true
+    FAILURE_REASON=rolled-back
+    fail "$reason. The previous installation and its Steam registration were restored; nothing else was changed."
 }
 if [[ -n "$BACKUP" ]]; then
     if [[ "$TARGET_LAYOUT" == steam-compat && -f "$TARGET_DIR/compatibilitytool.vdf" ]]; then
@@ -730,7 +843,45 @@ else
     info 'Not registered with Steam (Steam is not available)'
 fi
 
+STATUS_ROOT="$DEST"
+STATUS_LAYOUT=standalone
+[[ "$DEST_LAYOUT" != steam-compat ]] || STATUS_LAYOUT=steam
+if [[ "$STEAM_AVAILABLE" == true ]]; then
+    if [[ "$DEST_LAYOUT" == steam-compat ]]; then STATUS_REGISTRATION="$DEST/compatibilitytool.vdf"
+    else STATUS_REGISTRATION="$registration"; fi
+fi
 if [[ "$TOOL_ONLY" == true ]]; then
+    exit 0
+fi
+if [[ "$RUNTIME_ONLY" == true ]]; then
+    if [[ -n "$BACKUP" ]]; then
+        # The replaced copy goes once the new one is registered only when it
+        # had the same Android image and base (a reinstall), so no profile can
+        # need it; otherwise, or when asked, or when it holds saved app
+        # profiles, it is kept.
+        same_android=false
+        if python3 -I - "$BACKUP/compat_tool/.lepton-runtime-seal.json" "$EXPECT_IMAGE" "$EXPECT_BASE" <<'PYSAME'
+import json, sys
+try:
+    record = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    sys.exit(1)
+sys.exit(0 if isinstance(record, dict) and record.get("image_id") == sys.argv[2]
+         and record.get("base_id") == sys.argv[3] else 1)
+PYSAME
+        then
+            same_android=true
+        fi
+        if [[ "$KEEP_PREVIOUS" == true || "$same_android" != true ]] ||
+           compgen -G "$BACKUP/.runtime-profile.*" > /dev/null; then
+            info "Previous copy kept at $BACKUP"
+        else
+            chmod -R u+rwX -- "$BACKUP" 2>/dev/null || true
+            rm -rf -- "$BACKUP" && pass 'Previous copy removed' || info "Could not remove the previous copy at $BACKUP"
+        fi
+    fi
+    pass "Lepton Runtime $TOOL_NAME is installed in $DEST"
+    [[ "$STEAM_RUNNING" != yes ]] || info 'Steam lists it after a restart (Steam menu > Exit, then start Steam again)'
     exit 0
 fi
 

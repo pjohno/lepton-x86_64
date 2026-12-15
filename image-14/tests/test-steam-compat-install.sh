@@ -126,7 +126,7 @@ snapshot() { (cd "$home" && find . -path ./.cache/lepton/runtime-identity -prune
 # shellcheck source=/dev/null
 envval() { (source "$config/$1.env"; printf '%s' "${!2}"); }
 registered_name() { sed -n 's/.*"display_name" "\(.*\)"/\1/p' "$1"; }
-legacy_dir="$home/.local/share/lepton_x86_64_v0_1_0_alpha"
+legacy_dir="$home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_v0_1_0_alpha"
 steam_dir="$tools/lepton_x86_64_v0_1_0_alpha"
 
 # 1. --check changes nothing, in either layout.
@@ -195,7 +195,7 @@ inst v0.2.0-alpha --into lepton_x86_64_v0_1_0_alpha --steam-compat || { cat "$wo
 [[ -f "$steam_dir/compatibilitytool.vdf" && ! -e "$tools/lepton_x86_64_v0_1_0_alpha.vdf" && ! -e "$legacy_dir" ]] ||
     fail 'migration left two registrations or the old copy'
 [[ "$(cat "$steam_dir/.runtime-profile.game/data/account")" == signed-in ]] || fail 'saved profile lost'
-not compgen -G "$home/.local/share/lepton_x86_64_v0_1_0_alpha.previous-*" > /dev/null
+not compgen -G "$home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_v0_1_0_alpha.previous-*" > /dev/null
 [[ "$(envval lepton_x86_64_v0_1_0_alpha LEPTON_X86_LAYOUT)" == steam-compat ]]
 [[ "$(envval lepton_x86_64_v0_1_0_alpha LEPTON_X86_INSTALL_DIR)" == "$(realpath "$steam_dir")" ]]
 [[ "$(readlink -f "$home/.local/share/lepton-commands/lepton-add-game")" == "$(realpath "$steam_dir")/compat_tool/tools/lepton-add-game" && "$(ls -A "$home/.local/bin")" == leptron ]]
@@ -278,7 +278,7 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$home" PATH="$work/gui-bin:$PATH" 
     { cat "$work/gui.out"; fail 'graphical install'; }
 grep -q "Where should the Lepton compatibility tool lepton gui x86_64 (community) be installed" "$work/gui.log"
 # The choice shows the real folders.
-grep -Fq "Local user folder (recommended): $home/.local/share/lepton_x86_64_gui" "$work/gui.log"
+grep -Fq "Lepton's own folder (recommended): $home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_gui" "$work/gui.log"
 grep -Fq "Steam's compatibility tools folder: $(realpath "$tools")/lepton_x86_64_gui" "$work/gui.log"
 [[ -f "$tools/lepton_x86_64_gui/compatibilitytool.vdf" ]] || fail 'layout choice ignored'
 
@@ -288,6 +288,7 @@ manage --remove lepton_x86_64_v0_1_0_alpha lepton_x86_64_oldname lepton_x86_64_c
 [[ "$(cd "$tools/GE-Proton9-20" && sha256sum compatibilitytool.vdf proton)" == "$proton_sum" ]] || fail 'GE-Proton changed'
 [[ "$(cat "$steam/steamapps/compatdata/2000000000/baked/save")" == 'level 7' ]] || fail 'game data removed'
 not compgen -G "$home/.local/share/lepton_x86_64_*" > /dev/null
+not compgen -G "$home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_*" > /dev/null
 not compgen -G "$tools/.lepton-install.*" > /dev/null
 # 13. Intel-enabled bundles use hardware rendering in both layouts and after
 # migration; no --allow-non-amd is passed, even for the preflight check.
@@ -302,7 +303,7 @@ TEST_DRM="$intel_drm" TEST_OS_RELEASE="$work/fedora" inst intel --check --steam-
 TEST_DRM="$intel_drm" TEST_OS_RELEASE="$work/fedora" inst intel --new ||
     { cat "$work/out"; fail 'Intel legacy installation'; }
 [[ "$(envval lepton_x86_64_intel LEPTON_X86_RENDERING)" == intel ]] || fail 'Intel forced to software'
-[[ -f "$home/.local/share/lepton_x86_64_intel/compat_tool/install-profile" ]] || fail 'Intel desktop profile missing'
+[[ -f "$home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_intel/compat_tool/install-profile" ]] || fail 'Intel desktop profile missing'
 TEST_DRM="$intel_drm" TEST_OS_RELEASE="$work/fedora" inst intel --replace --steam-compat ||
     { cat "$work/out"; fail 'Intel migration'; }
 [[ "$(envval lepton_x86_64_intel LEPTON_X86_RENDERING)" == intel ]] || fail 'Intel rendering lost on migration'

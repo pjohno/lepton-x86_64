@@ -439,7 +439,7 @@ def tool_metadata(compat_tool):
 
 def installed_tool_roots():
     """Install folders of Lepton tools (as android_profiles.installed_tools)."""
-    parents = [data_home()]
+    parents = [data_home(), data_home() / "lepton/compatibilitytools.d"]
     steam = Path.home() / ".steam/root/compatibilitytools.d"
     if steam.is_dir():
         parents.append(steam)

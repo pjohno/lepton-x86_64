@@ -8,8 +8,6 @@ compatibilitytools.d; tools inside it use their own compatibilitytool.vdf.
 Older tools/registrations targeting compat_tool/ remain supported.
 """
 import argparse
-import importlib.machinery
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -18,6 +16,8 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import lepton_steam_root as steam_root  # noqa: E402  (the tool's own copy of the Steam folder rule)
 ENTRY_COMMAND = '/lepton-x86_64-entry %verb%'
 WRAPPER = '''#!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
@@ -35,14 +35,6 @@ RUNTIME_INTERFACE = '''#!/usr/bin/env bash
 # Run "lepton-runtime --help". Internal files may move; this one stays.
 exec python3 -E "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/compat_tool/tools/lepton_interface.py" "$@"
 '''
-
-
-def manage_module():
-    """The shared Steam-directory resolver and install discovery."""
-    loader = importlib.machinery.SourceFileLoader('lepton_manage_installs', str(HERE / 'lepton-manage-installs'))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    return module
 
 
 def q(value):
@@ -102,7 +94,7 @@ def prepare_layout(root, execute=False):
     return root / 'compatibilitytool.vdf'
 
 
-def registrations_of(tools, tool, M):
+def registrations_of(tools, tool, M=steam_root):
     """Self-contained directories in tools registering this tool ID (any program)."""
     found = []
     for registration in sorted(tools.glob('*/' + M.REGISTRATION)) if tools.is_dir() else ():
@@ -115,17 +107,18 @@ def registrations_of(tools, tool, M):
 
 
 def register(root, home=None, execute=False, replace=False, M=None):
-    M = M or manage_module()
-    if home is not None and Path(home) != M.HOME:
-        M.use_home(home)
+    """Register ROOT with Steam. Steam's folder is resolved here, with the
+    tool's own rule (lepton_steam_root), for HOME (default: $HOME)."""
+    M = M or steam_root
+    home = Path(home) if home is not None else Path(os.environ.get('HOME') or Path.home())
     root = Path(root).resolve()
     data = metadata(root)
     tool, name = data['tool_id'], data['display_name']
     runtime = root / 'compat_tool'
     if not (runtime / 'lepton').is_file() or not (runtime / 'sysbake/system/packages.xml').is_file():
         raise ValueError('Extract a complete bundle before registration')
-    steam = M.steam_root()
-    tools = M.compat_tools_dir(steam)
+    steam = M.steam_root(home)
+    tools = M.compat_tools_dir(steam, home)
     if root.parent == tools:
         return register_steam_compat(root, tool, name, tools, execute, M)
     return register_legacy(root, tool, name, tools, execute, replace, M)
@@ -171,7 +164,9 @@ def register_legacy(root, tool, name, tools, execute, replace, M):
     if canonical:
         prepare_layout(root, execute)
     if execute:
-        tools = M.compat_tools_dir(create=True)
+        if not tools.exists():
+            # Inside the existing Steam folder only (compat_tools_dir checked it).
+            tools.mkdir(mode=0o755)
         target = tools / (tool + '.vdf')
         # Exclusive creation prevents replacing an existing registration.
         with target.open('x') as out:

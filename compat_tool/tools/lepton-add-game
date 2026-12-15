@@ -201,7 +201,17 @@ def registration(tool):
 
 
 def installed_rendering(tool, install):
-    """Use this install's saved graphics choice for persistent-profile launches."""
+    """Use this install's saved graphics choice for persistent-profile launches:
+    its own TOOL_ROOT/settings.json, else the older ~/.config/lepton-x86_64
+    settings file."""
+    try:
+        settings = json.loads((Path(install) / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        settings = None
+    if isinstance(settings, dict) and "rendering" in settings:
+        if settings["rendering"] not in ("amd", "intel", "software"):
+            fail("Invalid saved rendering mode: " + str(settings["rendering"]))
+        return settings["rendering"]
     path = CONFIG_DIR / (tool + ".env")
     if not path.is_file():
         return "amd"  # no saved settings (a --tool-only install): the original default

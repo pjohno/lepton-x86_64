@@ -51,7 +51,7 @@ export FAKE_ADB_ZIP="$work/fake-adb/platform-tools.zip" FAKE_CURL_LOG="$work/cur
 echo 0x1002 > "$work/drm/renderD128/device/vendor"
 printf 'nodev\tbinder\n' > "$work/binder"
 printf 'nodev\tproc\n' > "$work/no-binder"
-home="$work/home"; dest="$home/.local/share/lepton_x86_64_local"
+home="$work/home"; dest="$home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_local"
 local_install() {
     env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u LEPTON_SKIP_HOST_CHECK -u DISPLAY -u WAYLAND_DISPLAY \
         -u XDG_CURRENT_DESKTOP LEPTON_NO_DIALOGS=1 HOME="$home" PATH="$work/bin:$PATH" \

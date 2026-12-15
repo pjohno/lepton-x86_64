@@ -44,6 +44,8 @@ import uuid
 
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+# New Lepton Runtimes go here when Steam is not used (Phase 2d).
+STANDALONE = DATA / "lepton" / "compatibilitytools.d"
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "lepton-x86_64"
 BIN = HOME / ".local/bin"
 # leptron is the only command on the user's PATH. The menu entries and tools
@@ -91,9 +93,10 @@ class NotFound(ValueError):
 
 def use_home(home):
     """Work on another home directory (other programs and tests import this file)."""
-    global HOME, DATA, CONFIG, BIN, PRIVATE_BIN
+    global HOME, DATA, STANDALONE, CONFIG, BIN, PRIVATE_BIN
     HOME = Path(home)
     DATA = HOME / ".local/share"
+    STANDALONE = DATA / "lepton" / "compatibilitytools.d"
     CONFIG = HOME / ".config/lepton-x86_64"
     BIN = HOME / ".local/bin"
     PRIVATE_BIN = DATA / "lepton-commands"
@@ -297,7 +300,7 @@ def safe_dir(path):
     if not resolved.is_dir() or resolved.is_symlink():
         return False
     home = HOME.resolve()
-    protected = {home, DATA.resolve()}
+    protected = {home, DATA.resolve(), STANDALONE.parent.resolve(), STANDALONE.resolve()}
     root = steam_root(required=False)
     tools = None
     if root is not None:
@@ -600,7 +603,7 @@ def discover(read_only=False):
                 continue
             tool = values.get("LEPTON_X86_TOOL_ID", env.stem)
             add(tool, values.get("LEPTON_X86_INSTALL_DIR", ""), values.get("LEPTON_X86_TOOL_NAME"), env=str(env))
-    places = [DATA] + ([tools] if tools is not None and tools.is_dir() else [])
+    places = [DATA, STANDALONE] + ([tools] if tools is not None and tools.is_dir() else [])
     for place in places:
         if not place.is_dir():
             continue
@@ -617,7 +620,7 @@ def discover(read_only=False):
                     and str(candidate.resolve()) not in known):
                 meta = bundle_metadata(candidate) or {}
                 tool = meta.get('tool_id')
-                if (place == DATA and isinstance(tool, str) and TOOL_ID.fullmatch(tool)
+                if (place in (DATA, STANDALONE) and isinstance(tool, str) and TOOL_ID.fullmatch(tool)
                         and complete_steam_compat(candidate, tool)
                         and (candidate / REGISTRATION).is_file()):
                     add(tool, candidate, meta.get('display_name'))
@@ -1412,7 +1415,7 @@ def gui_choose_layout(new_name, directory):
         steam = compat_tools_dir() / directory
     except (SystemExit, ValueError, OSError):
         steam = Path("~/.steam/root/compatibilitytools.d").expanduser() / directory
-    rows = [(LEGACY, "Local user folder (recommended): %s" % (DATA / directory), True),
+    rows = [(LEGACY, "Lepton's own folder (recommended): %s" % (STANDALONE / directory), True),
             (STEAM_COMPAT, "Steam's compatibility tools folder: %s" % steam, False)]
     picked = choose(ui, "Where should the Lepton compatibility tool " + new_name + " be installed? "
                         "Steam finds it either way.", rows, "Choose one", radio=True)

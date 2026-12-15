@@ -22,10 +22,11 @@ RUNTIME = {
     "lepton_host", "lepton_library_core", "lepton_bundle_lib", "lepton_runtime", "lepton_launch",
     "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources", "lepton_migrate",
     "android-library-runtime", "lepton-register-tool", "lepton_reset", "lepton_interface", "lepton_dialogs", "lepton_import",
+    "lepton_steam_root",
 }
 
 # Primitives: they import no tool module except each other.
-PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set(), "lepton_dialogs": set()}
+PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set(), "lepton_dialogs": set(), "lepton_steam_root": set()}
 
 # (runtime module, management module): the phase that removes the dependency.
 TEMPORARY = {
@@ -33,9 +34,6 @@ TEMPORARY = {
     # accidental launch; 2c moves the guard into the profile (a marker the
     # launch reads) when Leptron's data moves to leptron/.
     ("lepton_launch", "lepton_retention"): "2c: a retained profile carries its own marker",
-    # Registration runs at installation, not at launch; the Steam-directory
-    # rules (R4, R7) move with the installer split.
-    ("lepton-register-tool", "lepton-manage-installs"): "2c: Steam-directory rules move with the installer split",
 }
 
 

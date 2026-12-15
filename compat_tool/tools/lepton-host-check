@@ -10,15 +10,32 @@ set -Euo pipefail
 FILESYSTEMS="${LEPTON_HOST_FILESYSTEMS:-/proc/filesystems}"
 DRM="${LEPTON_SYSFS_DRM:-/sys/class/drm}"
 INSTALL_PROFILE=''
+PRINT_PROFILE=false
 while (($#)); do
     case "$1" in
         --install-profile) INSTALL_PROFILE="${2:?--install-profile needs local-desktop or steamos}"; shift 2 ;;
+        --print-profile) PRINT_PROFILE=true; shift ;;
         *) printf '[FAIL] Unknown option: %s\n' "$1" >&2; exit 1 ;;
     esac
 done
-if [[ -z "$INSTALL_PROFILE" ]]; then
-    INSTALL_PROFILE="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/lepton-install-bundle" --detect-profile)" || exit 1
-fi
+# The same rule as lepton-install-bundle --detect-profile (a test keeps the
+# two in step): SteamOS uses the Gamescope bridge, anything else direct
+# Wayland. os-release is read as data, never sourced.
+detect_profile() {
+    local file="${LEPTON_HOST_OS_RELEASE:-/etc/os-release}" line value id=''
+    [[ -r "$file" ]] || file="${LEPTON_HOST_OS_RELEASE_FALLBACK:-/usr/lib/os-release}"
+    if [[ -r "$file" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ "$line" =~ ^ID=(.*)$ ]] || continue
+            value="${BASH_REMATCH[1]}"
+            if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then value="${value:1:${#value}-2}"; fi
+            id="$value"
+        done < "$file"
+    fi
+    if [[ "$id" == steamos ]]; then printf 'steamos\n'; else printf 'local-desktop\n'; fi
+}
+[[ -n "$INSTALL_PROFILE" ]] || INSTALL_PROFILE="$(detect_profile)"
+if [[ "$PRINT_PROFILE" == true ]]; then printf '%s\n' "$INSTALL_PROFILE"; exit 0; fi
 case "$INSTALL_PROFILE" in local-desktop|steamos) ;; *) printf '[FAIL] Unknown installation profile: %s\n' "$INSTALL_PROFILE" >&2; exit 1 ;; esac
 
 missing=0
@@ -63,11 +80,11 @@ fi
 # Steam is optional: installing, leptron run, the desktop menu and the
 # management commands work without it. With the native Steam package
 # (~/.steam/root, usually the same folder as ~/.local/share/Steam, found by the
-# resolver the installer uses) the tool is also registered with Steam.
-# Flatpak Steam cannot start Podman containers on the host.
-manage="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/lepton-manage-installs"
-if have python3 && [[ -f "$manage" ]]; then
-    if steam_dir="$(python3 "$manage" --steam-root 2>&1)"; then
+# tool's own resolver, lepton_steam_root.py) the tool is also registered with
+# Steam. Flatpak Steam cannot start Podman containers on the host.
+resolver="$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/lepton_steam_root.py"
+if have python3 && [[ -f "$resolver" ]]; then
+    if steam_dir="$(python3 -E "$resolver" 2>&1)"; then
         pass "Steam ($steam_dir)"
     else
         warn "Steam integration unavailable: ${steam_dir#ERROR: } Lepton installs and runs without it (leptron run, the desktop menu)."

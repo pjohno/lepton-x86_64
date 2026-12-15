@@ -43,16 +43,12 @@ BUILD_TOOLS = {"lepton-customize", "lepton_customize_package.py", "lepton_custom
                "lepton-compare-bundles"}
 # (file, module it imports that a runtime-only tool lacks): why it is safe.
 EXCEPTIONS = {
-    ("lepton-register-tool", "lepton-manage-installs"): "2c: registration runs at installation, before removal",
     ("lepton_launch", "lepton_retention"): "optional: without Leptron nothing was retained (ImportError guarded)",
 }
 # (runtime file, management file it names by path): why it is allowed. A path
 # is not an import, so the import checks above cannot see it (the migration
 # boot of a6f1ab9 was such a case). Each entry names the phase that removes it.
 PATH_EXCEPTIONS = {
-    ("lepton-host-check", "lepton-install-bundle"): "2d: installer prerequisite check (--detect-profile)",
-    ("lepton-host-check", "lepton-manage-installs"): "2d: installer prerequisite check (--steam-root, guarded)",
-    ("lepton-register-tool", "lepton-manage-installs"): "2d: the TEMPORARY edge above, at installation only",
     ("lepton_migrate.py", "lepton-play"): "the destination tool's own file, for tools from before interface 1.0",
 }
 
@@ -353,6 +349,57 @@ class StagedUpdateWithoutLeptron(unittest.TestCase):
         self.assertTrue(outcome["promoted"], outcome)
         self.assertFalse(outcome["candidate"])
         self.assertIn("now the library version", outcome["messages"])
+
+
+class HostCheckAndRegistrationStandAlone(unittest.TestCase):
+    """Phase 2d: lepton-host-check and lepton-register-tool need neither the
+    installer nor lepton-manage-installs (the 2c TEMPORARY edges are gone)."""
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.tools = self.work / "tool/compat_tool/tools"
+        self.tools.mkdir(parents=True)
+        for name in ("lepton-host-check", "lepton_steam_root.py", "lepton-register-tool"):
+            shutil.copy2(TOOLS / name, self.tools / name)
+        self.home = self.work / "home"
+        (self.home / ".local/share/Steam/compatibilitytools.d").mkdir(parents=True)
+        (self.home / ".local/share/Steam/steam.sh").write_text("")
+        self.env = dict(PATH=os.environ["PATH"], HOME=str(self.home), LANG="C.UTF-8")
+
+    def test_host_check_finds_steam_with_its_own_resolver(self):
+        result = subprocess.run(["bash", str(self.tools / "lepton-host-check"), "--install-profile", "local-desktop"],
+                                capture_output=True, text=True, env=self.env, timeout=60)
+        self.assertIn("Steam ({})".format((self.home / ".local/share/Steam").resolve()), result.stdout)
+        self.assertNotIn("No such file", result.stderr)
+
+    def test_host_check_detects_the_profile_as_the_installer_does(self):
+        for text in ("ID=steamos\n", 'ID="steamos"\n', "ID='steamos'\n", "ID=fedora\nNAME=Fedora\n",
+                     "NAME=x\n", "ID=arch\nID=steamos\n", None):
+            with self.subTest(os_release=text):
+                release = self.work / "os-release"
+                if text is None:
+                    release.unlink(missing_ok=True)
+                else:
+                    release.write_text(text)
+                env = dict(self.env, LEPTON_HOST_OS_RELEASE=str(release),
+                           LEPTON_HOST_OS_RELEASE_FALLBACK=str(self.work / "missing"))
+                ours = subprocess.run(["bash", str(self.tools / "lepton-host-check"), "--print-profile"],
+                                      capture_output=True, text=True, env=env, timeout=60)
+                installer = subprocess.run(["bash", str(TOOLS / "lepton-install-bundle"), "--detect-profile"],
+                                           capture_output=True, text=True, env=env, timeout=60)
+                self.assertEqual(ours.returncode, 0, ours.stderr)
+                self.assertEqual(ours.stdout, installer.stdout)
+
+    def test_registration_resolves_steam_itself(self):
+        loader = importlib.machinery.SourceFileLoader("register_alone", str(self.tools / "lepton-register-tool"))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        self.assertFalse(hasattr(module, "manage_module"))
+        self.assertEqual(module.steam_root.__file__, str(self.tools / "lepton_steam_root.py"))
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            root = module.steam_root.steam_root(self.home)
+        self.assertEqual(root, (self.home / ".local/share/Steam").resolve())
 
 
 if __name__ == "__main__":

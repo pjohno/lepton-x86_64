@@ -222,7 +222,7 @@ class DesktopTests(unittest.TestCase):
         data.update(tool_id=identifier,install_directory=identifier,bundle_id='custom-'+identifier,
                     source_bundle_id=version,origin='lepton-customize',gapps=True,ndk=ndk)
         (self.payload/'BUNDLE.json').write_text(json.dumps(data));self.pack();self.install()
-        return self.home/'.local/share'/identifier
+        return self.home/'.local/share/lepton/compatibilitytools.d'/identifier
 
     def refresh(self):
         return subprocess.run([sys.executable,str(TOOLS/'lepton-manage-installs'),'--auto-default'],env=self.env,check=True,capture_output=True)

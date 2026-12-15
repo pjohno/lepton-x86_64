@@ -210,7 +210,7 @@ grep -q '^\[DONE\] Finished successfully' "$work/install-pause.log"
 grep -q 'Press Enter to close this window (it closes by itself in 60 seconds)' "$work/install-pause.log"
 if deck --pause --bogus < /dev/null > "$work/install-fail.log" 2>&1; then echo 'FAIL: bad option accepted'; exit 1; fi
 grep -q 'closes by itself in 600 seconds' "$work/install-fail.log"
-dest="$deck_home/.local/share/lepton_x86_64_fixture"
+dest="$deck_home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_fixture"
 [[ ! -e "$dest" && ! -e "$deck_home/.config" ]]
 deck > "$work/install.log"
 [[ -x "$dest/compat_tool/lepton" && -f "$dest/BUNDLE.json" ]]
@@ -447,7 +447,7 @@ g_home="$work/gapps-home"; mkdir -p "$g_home/Desktop" "$g_home/.local/share/Stea
 pin_installer "$out/lepton-x86_64-gapps-fixture.install.sh" "$out/gapps-pinned.install.sh" "$fake_sha"
 env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 HOME="$g_home" \
     bash "$out/gapps-pinned.install.sh" --allow-non-amd > "$work/gapps-install.log"
-g_dest="$g_home/.local/share/lepton_gapps_gapps_fixture"
+g_dest="$g_home/.local/share/lepton/compatibilitytools.d/lepton_gapps_gapps_fixture"
 for kind in add sign-in; do
     icon="$g_home/.local/share/applications/lepton-x86_64-google-$kind.desktop"
     grep -Fq "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" --google $kind" "$icon"
@@ -514,7 +514,7 @@ grep -Fqx 'Name=Leptron: Add Google Game' "$g_apps/lepton-x86_64-google-add.desk
 # The base bundle installs beside both: its own entries, the Google ones kept.
 env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 HOME="$g_home" \
     bash "$pinned" --allow-non-amd > "$work/gapps-base-install.log"
-[[ -x "$g_home/.local/share/lepton_x86_64_fixture/compat_tool/lepton" ]]
+[[ -x "$g_home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_fixture/compat_tool/lepton" ]]
 grep -Fqx 'Name=Leptron: Install Game' "$g_apps/lepton-x86_64-add-game.desktop"
 [[ "$(compgen -G "$g_apps/lepton-x86_64-google-*" | wc -l)" == 4 ]]
 grep -Fq "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" --google add" \
@@ -533,7 +533,7 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$g_home" python3 "$g_home/.local/s
 not compgen -G "$g_apps/lepton-x86_64-google-*" > /dev/null
 not compgen -G "$g_home/Desktop/lepton-x86_64-google-*" > /dev/null
 # The base install and its entries stay.
-[[ -x "$g_home/.local/share/lepton_x86_64_fixture/compat_tool/lepton" && -f "$g_apps/lepton-x86_64-add-game.desktop" ]]
+[[ -x "$g_home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_fixture/compat_tool/lepton" && -f "$g_apps/lepton-x86_64-add-game.desktop" ]]
 reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id invalid-tool --tool-id ../bad
 # The installer runs the bundled host check first: a computer without Binder
 # is refused before anything is installed (or downloaded).
@@ -547,7 +547,7 @@ if env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u LEPTON_SKIP_HOST_CHECK LEPTON_INST
 fi
 grep -q 'Android Binder (BinderFS) kernel support is not available' "$work/host-check.log"
 grep -q 'nothing was changed' "$work/host-check.log"
-[[ ! -e "$h_home/.local/share/lepton_x86_64_fixture" && ! -e "$h_home/.config" && ! -s "$FAKE_CURL_LOG" ]]
+[[ ! -e "$h_home/.local/share/lepton_x86_64_fixture" && ! -e "$h_home/.local/share/lepton" && ! -e "$h_home/.config" && ! -s "$FAKE_CURL_LOG" ]]
 not compgen -G "$h_home/.local/share/.lepton-*" > /dev/null
 cp "$stage/tools/platform-tools/adb" "$stage/tools/bin/adb"
 reject --package-only --execute --stage-dir "$stage" --bundle-dir "$out" --bundle-id stray-adb

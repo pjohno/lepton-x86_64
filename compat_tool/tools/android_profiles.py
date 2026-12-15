@@ -82,7 +82,8 @@ def runtime_fingerprint(compat_tool):
 def installed_tools(steam):
     """{runtime fingerprint: tool name} of the installed Lepton tools."""
     roots = []
-    for parent in [host.data_home()] + ([steam / "compatibilitytools.d"] if steam else []):
+    standalone = host.data_home() / "lepton/compatibilitytools.d"
+    for parent in [host.data_home(), standalone] + ([steam / "compatibilitytools.d"] if steam else []):
         with contextlib.suppress(OSError):
             roots += sorted(path for path in parent.iterdir() if host.is_real_dir(path))
     tools = {}

@@ -94,7 +94,7 @@ class InstallerUsability(fixture.InstallProfiles):
                     bundle_id='test2')
         (self.payload / 'BUNDLE.json').write_text(json.dumps(meta))
         self.pack()
-        return self.home / '.local/share/lepton_test2'
+        return self.home / '.local/share/lepton/compatibilitytools.d/lepton_test2'
 
     def no_default(self, out):
         self.assertNotIn('default for new applications', out.lower())
@@ -105,7 +105,7 @@ class InstallerUsability(fixture.InstallProfiles):
     def test_location_choice_shows_real_paths_and_installs_into_steam(self):
         out = self.terminal(answers=[(r'Choose 1 or 2', '2')])
         self.assertIn(LOCATION, out)
-        self.assertIn(f'1. Local user folder (recommended): {self.dest}', out)
+        self.assertIn(f"1. Lepton's own folder (recommended): {self.dest}", out)
         self.assertIn(f"2. Steam's compatibility tools folder: {self.steam_tools / 'lepton_test'}", out)
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
         self.assertFalse(self.dest.exists())

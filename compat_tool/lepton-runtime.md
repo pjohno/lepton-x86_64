@@ -149,3 +149,48 @@ Commands that take a profile find its Android Library in this order:
 | `import`, `migration`, `podman`, `stop`, `runtime` | 3 | The operation refused; `message` says why. |
 | `busy`, `base-busy` | 4 | A game or launch is using it. |
 | `confirmation-required` | 5 | Review the plan, then repeat with `--yes` (and `--expect` where the plan has a digest). |
+
+## Installing a Runtime alone
+
+A bundle's installer (`*.install.sh`, which is `lepton-install-bundle`)
+installs the Lepton Runtime alone with `--runtime-only`. That mode is how
+Leptron installs Runtimes:
+
+```
+lepton-x86_64-*.install.sh --runtime-only [--dest steam|standalone]
+    [--steam-root DIR] [--replace [--keep-previous]] [--status-file FILE]
+```
+
+- Without `--dest`, a new Runtime goes into Steam's compatibility tools
+  folder when a supported Steam is found, and otherwise into
+  `$XDG_DATA_HOME/lepton/compatibilitytools.d`. A standalone Runtime is
+  registered with Steam (`<steam>/compatibilitytools.d/TOOL_ID.vdf`) when
+  Steam is available.
+- It writes only the Runtime's folder (with its `settings.json`), its Steam
+  registration and the status file, plus Lepton's own identity cache in
+  `$XDG_CACHE_HOME/lepton`. It writes no commands, menu entries, release
+  manager, `~/.config/lepton-x86_64` file or default tool, and never asks a
+  question or opens a window.
+- An existing installation is never replaced without `--replace`. A replaced
+  copy is removed only when it had the same Android image and base, holds no
+  saved app profiles and `--keep-previous` was not given; otherwise it is kept
+  as `DIR.previous-DATE`. Its `settings.json` is kept. A failure after the old
+  copy was moved restores it and its registration.
+- `--status-file` (an absolute path in an existing folder) receives one JSON
+  object when the installer ends: `status` (`ok` or `failed`), `tool_id`,
+  `root`, `layout` (`steam` or `standalone`), `registration` (the `.vdf`, or
+  null), `checked_only`, `reason`, `message`, `rolled_back`, and, once the
+  bundle has been read, its identity (`bundle_id`, `image_id`, `base_id`)
+  and `replaces` (the folder a `--replace` would replace). With `--check`
+  nothing is changed and `root` and `layout` give the planned destination.
+  Reasons: `exists`, `steam-unavailable`, `host-check`, `checksum`,
+  `rolled-back` and `failed`.
+
+Without `--runtime-only` the installer keeps its earlier direct behaviour for
+people who install bundles by hand: it also installs the bundled commands,
+menu entries and release manager and writes `~/.config/lepton-x86_64/TOOL_ID.env`.
+New direct installs now also go into `$XDG_DATA_HOME/lepton/compatibilitytools.d`
+by default. This direct behaviour is kept only during the separation;
+removing it, so that the installer installs the Runtime alone whichever way
+it is started and management belongs to Leptron, is a requirement of
+Phase 2g.
