@@ -243,10 +243,10 @@ class Guide:
         if name and any(c in name for c in "\x00\r\n"):
             self.out("That name cannot be used; the package name is used instead.")
             name = None
-        if name and name != config["name"]:
-            with core.lock(self.root, True):
+        if name and (given is not None or name != config["name"]):
+            with core.lock(self.root, True), core.lock(self.root / self.package, True):
                 current = core.load_app(self.root, self.package)[1]
-                core.atomic_json(self.root / self.package / "config.json", dict(current, name=name))
+                core.atomic_json(self.root / self.package / "config.json", core.with_catalogue_name(current, name))
         self.name = name or config["name"]
         return self.name
 

@@ -4,11 +4,16 @@
 """Generated Library format subset. See PROVENANCE.md for source and synchronisation."""
 
 import contextlib
+import ctypes
 import fcntl
 import hashlib
 import json
 import os
 import re
+import shutil
+import tempfile
+import uuid
+from pathlib import Path
 import time
 
 
@@ -19,6 +24,9 @@ PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 
 
 DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
+PROFILES = "compatdata"
 
 
 MARKER = ".lepton-library.json"
@@ -34,6 +42,10 @@ PREVIOUS = ".previous"
 
 
 FORMATS = (".apk", ".apkm")
+
+
+METADATA = ("name", "version_name", "version_code", "min_sdk", "signers", "abis", "apks",
+            "splits", "sha256", "launchable_activity", "extract_native_libs", "revision")
 
 
 OBB_NAME = r"(?:main|patch)\.[0-9]+\.{}\.obb"
@@ -53,6 +65,27 @@ def read_json(path):
     if not isinstance(result, dict) or result.get("schema_version") != 1:
         raise ValueError(f"Unsupported metadata in {path}")
     return result
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".metadata-", delete=False) as out:
+        temp = Path(out.name)
+        try:
+            out.write((json.dumps(value, indent=4, ensure_ascii=False) + "\n").encode())
+            out.flush()
+            os.fsync(out.fileno())
+            os.replace(temp, path)
+            sync_dir(path.parent)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 def exists(path):
@@ -144,6 +177,25 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def copy_file(source, target):
+    with source.open("rb") as src, target.open("xb") as out:
+        shutil.copyfileobj(src, out)
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def obb_files(paths, package):
+    name = re.compile(OBB_NAME.format(re.escape(package)))
+    result = {}
+    for path in paths:
+        path = path.expanduser().absolute()
+        regular(path)
+        if not name.fullmatch(path.name) or path.name in result:
+            raise ValueError(f"Invalid or duplicate OBB filename for {package}: {path.name}")
+        result[path.name] = path
+    return result
+
+
 def check_metadata(config, package, what):
     """Raise unless CONFIG holds usable metadata for PACKAGE."""
     def digest(value):
@@ -200,3 +252,173 @@ def load_candidate(directory, config, verify=False):
         raise ValueError(f"Staged APK contents differ from its metadata: {apk}")
     rejected = read_json(stage / "rejected.json") if exists(stage / "rejected.json") else None
     return {"config": candidate, "apk": apk, "rejected": rejected}
+
+
+def discard_dir(directory, name):
+    """Move NAME out of the way atomically, then delete it."""
+    path = directory / name
+    if not exists(path):
+        return
+    check_unmounted_tree(path)
+    trash = directory / f".discarded-{uuid.uuid4().hex}"
+    os.rename(path, trash)
+    sync_dir(directory)
+    shutil.rmtree(trash)
+
+
+def publish_candidate(staged, destination):
+    """Publish a durable stage, preserving the old candidate during replacement."""
+    if not exists(destination):
+        os.rename(staged, destination)
+    else:
+        real_dir(destination)
+        check_unmounted_tree(destination)
+        # Exchange the directory names in one filesystem operation. A
+        # filesystem without exchange support keeps the existing candidate.
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if rename is None:
+            raise ValueError("Atomic candidate replacement is unavailable on this system.")
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        if rename(-100, os.fsencode(staged), -100, os.fsencode(destination), 2):
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(destination))
+    sync_dir(destination.parent)
+    if staged.parent != destination.parent:
+        sync_dir(staged.parent)
+
+
+def check_unmounted_tree(path):
+    """Refuse to move or discard a tree containing a Linux mount."""
+    for line in Path("/proc/self/mountinfo").read_text(errors="surrogateescape").splitlines():
+        fields = line.split()
+        if len(fields) > 4:
+            mount = Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4]))
+            if mount == path or path in mount.parents:
+                raise ValueError(f"The Library transaction contains a mounted path: {mount}")
+
+
+def require_signer_continuity(current, incoming):
+    """Protect a known signer even when no Android predecessor is installed."""
+    if current.get("signers") and not incoming.get("signers"):
+        raise ValueError("A verified signer is recorded for the current APK. Verify the incoming APK first.")
+    if current.get("signers") and set(current["signers"]) != set(incoming["signers"]):
+        raise ValueError("Verified signing certificates differ. Signer rotation is unsupported.")
+
+
+def with_catalogue_name(config, name):
+    metadata = config.get("display_metadata", {"schema_version": 1})
+    if not isinstance(metadata, dict) or metadata.get("schema_version") != 1:
+        raise ValueError("Unknown display metadata schema. Use a compatible Library manager.")
+    record = metadata.get("name")
+    evidence = dict(record) if isinstance(record, dict) else {}
+    return dict(config, name=name, display_metadata=dict(metadata, name=dict(evidence, source="user", value=name)))
+
+
+def merge_revision(old, incoming):
+    """Publish package fields while keeping catalogue choices and unknown settings."""
+    result = {**old, **{key: incoming.get(key) for key in METADATA}}
+    before = old.get("display_metadata")
+    after = incoming.get("display_metadata")
+    known_before = isinstance(before, dict) and before.get("schema_version") == 1
+    known_after = (isinstance(after, dict) and after.get("schema_version") == 1 and
+                   after.get("apk_sha256") == incoming["sha256"])
+    source = before.get("name") if known_before else None
+    kind = source.get("source") if isinstance(source, dict) else None
+    automatic = (isinstance(kind, str) and (kind in ("literal", "base", "package", "unresolved") or kind.startswith("split:"))
+                 and source.get("value") == old.get("name") and
+                 source.get("apk_sha256", before.get("apk_sha256")) == old["sha256"])
+    override = (isinstance(source, dict) and source.get("source") == "user" and
+                isinstance(source.get("value"), str) and bool(source["value"]))
+    if override:
+        result["name"] = source["value"]
+    elif not automatic:
+        result["name"] = old["name"]
+    if "display_metadata" not in old or known_before:
+        merged = dict(before) if known_before else {}
+        for key in ("name", "version_name", "launcher_label", "apk_sha256", "locale", "extractor"):
+            merged.pop(key, None)
+        if known_after:
+            merged.update(after)
+        if override:
+            merged["name"] = source
+        elif not automatic:
+            merged.pop("name", None)
+        if merged:
+            result["display_metadata"] = merged
+        else:
+            result.pop("display_metadata", None)
+    evidence = incoming.get("signature_evidence")
+    if isinstance(evidence, dict) and evidence.get("apk_sha256") == incoming["sha256"]:
+        old_evidence = old.get("signature_evidence")
+        if "signature_evidence" not in old or isinstance(old_evidence, dict) and old_evidence.get("schema_version") == 1:
+            result["signature_evidence"] = {**(old_evidence or {}), **evidence}
+    elif isinstance(result.get("signature_evidence"), dict) and result["signature_evidence"].get("schema_version") == 1:
+        result.pop("signature_evidence")
+    if incoming.get("import_sha256"):
+        result["import_sha256"] = incoming["import_sha256"]
+    elif old.get("sha256") != incoming.get("sha256"):
+        result.pop("import_sha256", None)
+    return result
+
+
+def commit_update(directory):
+    """Finish the replacement journalled in .update. Idempotent: rerun after an
+    interruption at any point. The journal's config.json holds the incoming
+    metadata. The app's settings come from the active config.json."""
+    pending = directory / JOURNAL
+    real_dir(pending)
+    check_unmounted_tree(pending)
+    package = directory.name
+    incoming = check_metadata(read_json(pending / "config.json"), package, "pending update")
+    old = read_json(directory / "config.json")
+    if old.get("package") != package or old.get("format") != incoming["format"]:
+        raise ValueError("Pending update does not match the active library metadata")
+    apk = directory / (package + incoming["format"])
+    regular(apk)
+    staged = pending / apk.name
+    if exists(staged):
+        regular(staged)
+        if sha256(staged) != incoming["sha256"]:
+            raise ValueError("Staged APK contents changed")
+    elif sha256(apk) != incoming["sha256"]:
+        raise ValueError("Missing staged APK and active APK does not match the pending update")
+    obb = directory / "obb"
+    real_dir(obb)
+    for name, digest in incoming.get("pending_obb", {}).items():
+        if not re.fullmatch(OBB_NAME.format(re.escape(package)), name):
+            raise ValueError("Unsafe pending OBB name")
+        src, dst = pending / name, obb / name
+        if exists(dst):
+            regular(dst)
+            if sha256(dst) != digest:
+                raise ValueError(f"Existing OBB differs: {dst}")
+        else:
+            regular(src)
+            if sha256(src) != digest:
+                raise ValueError(f"Staged OBB contents changed: {src}")
+            os.replace(src, dst)
+            sync_dir(obb)
+    if exists(staged):
+        if sha256(apk) != old["sha256"]:
+            raise ValueError("Active APK no longer matches the previous library metadata")
+        backup = directory / PREVIOUS
+        backup.mkdir(mode=0o700, exist_ok=True)
+        real_dir(backup)
+        backup_stage = pending / "previous"
+        backup_stage.unlink(missing_ok=True)
+        copy_file(apk, backup_stage)
+        os.replace(backup_stage, backup / apk.name)
+        atomic_json(backup / "config.json", old)
+        os.replace(staged, apk)
+        sync_dir(directory)
+        sync_dir(pending)
+    atomic_json(directory / "config.json", merge_revision(old, incoming))
+    # Rename the journal out of the critical path before deleting its contents.
+    discard_dir(directory, JOURNAL)
+
+
+def journal(directory, name):
+    """Turn the staging directory NAME into the .update journal, then commit."""
+    os.rename(directory / name, directory / JOURNAL)
+    sync_dir(directory)
+    commit_update(directory)

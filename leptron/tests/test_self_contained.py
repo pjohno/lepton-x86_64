@@ -22,6 +22,7 @@ STDLIB = {
     "pathlib", "re", "select", "shutil", "signal", "stat", "subprocess", "sys", "tarfile", "tempfile",
     "textwrap", "time", "unittest", "datetime", "getpass", "shlex", "string", "collections", "copy", "gzip", "importlib",
     "functools", "urllib", "http", "ssl", "socket", "threading", "socketserver", "struct", "uuid", "zipfile", "zlib",
+    "ctypes",
 }
 OWN = {"leptron", "support", "steam_cases", "library_cases"}
 SKIP_DIRS = {"__pycache__", "dist", ".git"}

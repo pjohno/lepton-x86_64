@@ -833,7 +833,7 @@ def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ve
         raise ValueError("Expected an APK or APKM file")
     root_lock=contextlib.nullcontext() if dry_run and not os.path.lexists(root) else core.lock(root,not dry_run)
     with root_lock, tempfile.TemporaryDirectory(
-            prefix=".import-", dir=None if dry_run else root) as scratch:
+            prefix=".import-", dir=None if dry_run else root) as scratch, contextlib.ExitStack() as locks:
         stage = Path(scratch)
         candidate_file = stage / ("candidate" + suffix)
         core.copy_file(source, candidate_file)
@@ -851,6 +851,8 @@ def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ve
             if mode == "update":
                 raise ValueError(f"{package} is not in the library; run leptron install FILE")
             return new_app(root, stage, directory, apk, incoming, files, dry_run)
+        core.real_dir(directory)
+        locks.enter_context(core.lock(directory, exclusive=not dry_run))
         if core.exists(directory / core.JOURNAL):
             if expected is not None or dry_run:
                 raise core.Interrupted(f"Interrupted library update for {package}. Run leptron recover {package} first.")
@@ -867,10 +869,12 @@ def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ve
             return directory, old, active, False
         if current and current["config"]["sha256"] == incoming["sha256"] and not files:
             return directory, current["config"], active, True
-        if verbose and old["signers"] and incoming["signers"] and old["signers"] != incoming["signers"]:
-            print("WARNING: the signing certificate differs from the library APK. Android installs it only "
-                  "if this is a valid signing-key rotation; otherwise the update is refused and the "
-                  "installed version is kept.")
+        current_signers = old["signers"]
+        if incoming["signers"] and not current_signers:
+            current_signers = inspect(active, old["format"])["signers"]
+            if not current_signers:
+                raise ValueError("Could not verify the existing APK's signing certificates.")
+        core.require_signer_continuity({"signers": current_signers}, incoming)
         if verbose and current:
             print(f"Replacing the staged update {current['config']['version_name']} "
                   f"({current['config']['version_code']}), which Android had not accepted.")
@@ -892,10 +896,7 @@ def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ve
         staged.rename(stage / apk.name)  # same name; keeps the layout explicit
         core.atomic_json(stage / "config.json", config)
         stage.chmod(0o700)
-        # Replace any previous candidate. The active APK is never touched here.
-        core.discard_dir(directory, core.CANDIDATE)
-        os.rename(stage, directory / core.CANDIDATE)
-        core.sync_dir(directory)
+        core.publish_candidate(stage, directory / core.CANDIDATE)
         return directory, config, apk, True
 
 

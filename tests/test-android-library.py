@@ -652,10 +652,9 @@ class LibraryTests(LibraryCase):
                 self.install(self.apk("unsigned.apk", 3, key=None), "update")
             with self.assertRaisesRegex(ValueError, "known format"):
                 self.install(self.apk("odd.apk", 3, key="odd"), "update")
-            # A different key may be a valid rotation: Android decides.
-            with contextlib.redirect_stdout(io.StringIO()) as out:
+            # The host path requires checked continuity before staging.
+            with self.assertRaisesRegex(ValueError, "signing certificates differ"):
                 lib.import_app(self.root, self.apk("rotated.apk", 3, key="b"), mode="update")
-            self.assertIn("valid signing-key rotation", out.getvalue())
             with self.assertRaisesRegex(ValueError, "Verified signers differ"):
                 self.install(self.bundle("mixed.apkm", 1, key="b", pkg=package))
         with patch.dict(os.environ, {"LEPTON_APKSIGNER": str(self.home / "missing")}):
@@ -851,18 +850,12 @@ class LibraryTests(LibraryCase):
         first = self.apk("v1.apk")
         directory, _, apk, _ = self.install(first)
         self.install(self.apk("v2.apk", 2), "update")
-        real_rename = os.rename
-
-        def interrupt(source, target):
-            if Path(target) == directory / lib.CANDIDATE:
-                raise OSError("power loss")
-            real_rename(source, target)
-
-        with patch.object(lib.os, "rename", interrupt), self.assertRaisesRegex(OSError, "power loss"):
+        with patch.object(core.ctypes, "CDLL", side_effect=OSError("power loss")), self.assertRaisesRegex(OSError, "power loss"):
             self.install(self.apk("v3.apk", 3), "update")
         self.assertEqual(apk.read_bytes(), first.read_bytes())
         self.assertEqual(lib.load_app(self.root, package, verify=True)[1]["version_code"], 1)
-        self.assertIsNone(lib.load_candidate(directory, lib.load_app(self.root, package)[1]))
+        self.assertEqual(lib.load_candidate(directory, lib.load_app(self.root, package)[1], verify=True)
+                         ["config"]["version_code"], 2)
         self.assertEqual([p.name for p in directory.iterdir() if p.name.startswith(".discarded")], [])
 
     def test_lock_readers_exclude_writers(self):

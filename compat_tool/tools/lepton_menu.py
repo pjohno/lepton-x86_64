@@ -68,7 +68,7 @@ def add(root,package,tool_id=None,dry_run=False):
     import lepton_standalone as standalone
     if previous and owned(previous):
         if tool_id is not None:
-            with core.lock(root, True):
+            with core.lock(root, True), core.lock(root / package, True):
                 standalone.set_app(root, package, core.load_app(root, package)[1], tool_id, dry_run)
         return 'Already in the application menu; standalone assignment updated.' if tool_id else 'Already in the application menu; existing launch configuration was kept.'
     path=filename(identity)
@@ -92,7 +92,7 @@ def add(root,package,tool_id=None,dry_run=False):
     entry='[Desktop Entry]\nType=Application\nName='+text(config['name'])+'\nExec=/usr/bin/env '+argument(dispatcher)+' --library-game '+identity+'\nIcon='+text(icon)+'\nTerminal=false\nCategories=Game;\nX-Leptron-Managed=1\n'
     record=dict(schema_version=1,id=identity,package=package,library=dict(id=core.marker_id(root),path=str(root)),tool_id=tool['id'],runtime_fingerprint=android_profiles.runtime_fingerprint(Path(tool['dir'])/'compat_tool'),desktop_sha256=hashlib.sha256(entry.encode()).hexdigest(),icon=icon,icon_sha256=hashlib.sha256(candidate.read_bytes()).hexdigest() if icon!='applications-games' else None)
     if dry_run:return 'Would add '+config['name']+' to the application menu using '+tool['id']
-    with core.lock(root,True):
+    with core.lock(root, True), core.lock(root / package, True):
         directory().mkdir(mode=0o700,parents=True,exist_ok=True);applications().mkdir(parents=True,exist_ok=True)
         core.real_dir(directory());core.real_dir(applications())
         if icon!='applications-games':

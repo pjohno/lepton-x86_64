@@ -24,6 +24,7 @@ only after Android has installed it in a profile, so the active APK is always
 a version Android accepted (or the original import).
 """
 import contextlib
+import ctypes
 import fcntl
 import hashlib
 import json
@@ -375,10 +376,106 @@ def discard_dir(directory, name):
     path = directory / name
     if not exists(path):
         return
+    check_unmounted_tree(path)
     trash = directory / f".discarded-{uuid.uuid4().hex}"
     os.rename(path, trash)
     sync_dir(directory)
     shutil.rmtree(trash)
+
+
+def publish_candidate(staged, destination):
+    """Publish a durable stage, preserving the old candidate during replacement."""
+    if not exists(destination):
+        os.rename(staged, destination)
+    else:
+        real_dir(destination)
+        check_unmounted_tree(destination)
+        # Exchange the directory names in one filesystem operation. A
+        # filesystem without exchange support keeps the existing candidate.
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if rename is None:
+            raise ValueError("Atomic candidate replacement is unavailable on this system.")
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        if rename(-100, os.fsencode(staged), -100, os.fsencode(destination), 2):
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(destination))
+    sync_dir(destination.parent)
+    if staged.parent != destination.parent:
+        sync_dir(staged.parent)
+
+
+def check_unmounted_tree(path):
+    """Refuse to move or discard a tree containing a Linux mount."""
+    for line in Path("/proc/self/mountinfo").read_text(errors="surrogateescape").splitlines():
+        fields = line.split()
+        if len(fields) > 4:
+            mount = Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4]))
+            if mount == path or path in mount.parents:
+                raise ValueError(f"The Library transaction contains a mounted path: {mount}")
+
+
+def require_signer_continuity(current, incoming):
+    """Protect a known signer even when no Android predecessor is installed."""
+    if current.get("signers") and not incoming.get("signers"):
+        raise ValueError("A verified signer is recorded for the current APK. Verify the incoming APK first.")
+    if current.get("signers") and set(current["signers"]) != set(incoming["signers"]):
+        raise ValueError("Verified signing certificates differ. Signer rotation is unsupported.")
+
+
+def with_catalogue_name(config, name):
+    metadata = config.get("display_metadata", {"schema_version": 1})
+    if not isinstance(metadata, dict) or metadata.get("schema_version") != 1:
+        raise ValueError("Unknown display metadata schema. Use a compatible Library manager.")
+    record = metadata.get("name")
+    evidence = dict(record) if isinstance(record, dict) else {}
+    return dict(config, name=name, display_metadata=dict(metadata, name=dict(evidence, source="user", value=name)))
+
+
+def merge_revision(old, incoming):
+    """Publish package fields while keeping catalogue choices and unknown settings."""
+    result = {**old, **{key: incoming.get(key) for key in METADATA}}
+    before = old.get("display_metadata")
+    after = incoming.get("display_metadata")
+    known_before = isinstance(before, dict) and before.get("schema_version") == 1
+    known_after = (isinstance(after, dict) and after.get("schema_version") == 1 and
+                   after.get("apk_sha256") == incoming["sha256"])
+    source = before.get("name") if known_before else None
+    kind = source.get("source") if isinstance(source, dict) else None
+    automatic = (isinstance(kind, str) and (kind in ("literal", "base", "package", "unresolved") or kind.startswith("split:"))
+                 and source.get("value") == old.get("name") and
+                 source.get("apk_sha256", before.get("apk_sha256")) == old["sha256"])
+    override = (isinstance(source, dict) and source.get("source") == "user" and
+                isinstance(source.get("value"), str) and bool(source["value"]))
+    if override:
+        result["name"] = source["value"]
+    elif not automatic:
+        result["name"] = old["name"]
+    if "display_metadata" not in old or known_before:
+        merged = dict(before) if known_before else {}
+        for key in ("name", "version_name", "launcher_label", "apk_sha256", "locale", "extractor"):
+            merged.pop(key, None)
+        if known_after:
+            merged.update(after)
+        if override:
+            merged["name"] = source
+        elif not automatic:
+            merged.pop("name", None)
+        if merged:
+            result["display_metadata"] = merged
+        else:
+            result.pop("display_metadata", None)
+    evidence = incoming.get("signature_evidence")
+    if isinstance(evidence, dict) and evidence.get("apk_sha256") == incoming["sha256"]:
+        old_evidence = old.get("signature_evidence")
+        if "signature_evidence" not in old or isinstance(old_evidence, dict) and old_evidence.get("schema_version") == 1:
+            result["signature_evidence"] = {**(old_evidence or {}), **evidence}
+    elif isinstance(result.get("signature_evidence"), dict) and result["signature_evidence"].get("schema_version") == 1:
+        result.pop("signature_evidence")
+    if incoming.get("import_sha256"):
+        result["import_sha256"] = incoming["import_sha256"]
+    elif old.get("sha256") != incoming.get("sha256"):
+        result.pop("import_sha256", None)
+    return result
 
 
 def commit_update(directory):
@@ -387,6 +484,7 @@ def commit_update(directory):
     metadata. The app's settings come from the active config.json."""
     pending = directory / JOURNAL
     real_dir(pending)
+    check_unmounted_tree(pending)
     package = directory.name
     incoming = check_metadata(read_json(pending / "config.json"), package, "pending update")
     old = read_json(directory / "config.json")
@@ -431,7 +529,7 @@ def commit_update(directory):
         os.replace(staged, apk)
         sync_dir(directory)
         sync_dir(pending)
-    atomic_json(directory / "config.json", {**old, **{key: incoming.get(key) for key in METADATA}})
+    atomic_json(directory / "config.json", merge_revision(old, incoming))
     # Rename the journal out of the critical path before deleting its contents.
     discard_dir(directory, JOURNAL)
 

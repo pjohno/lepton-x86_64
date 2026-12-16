@@ -25,6 +25,7 @@ Cleaning up (each shows what it would do with --dry-run, and asks first):
   leptron library reset | remove          empty the library, or remove it altogether
 """
 import argparse
+from contextlib import ExitStack
 import json
 import os
 import re
@@ -1557,7 +1558,11 @@ def main(argv=None):
         return remove_from_steam_command(args, root)
     exclusive = (cmd in {"recover", "reinstall", "restore-apk", "config", "discard"} and not dry_run
                  and getattr(args, "action", "") != "show")
-    with core.lock(root, exclusive):
+    with core.lock(root, exclusive), ExitStack() as locks:
+        if exclusive:
+            if not core.PACKAGE.fullmatch(args.package):
+                raise ValueError("Invalid package name")
+            locks.enter_context(core.lock(root / args.package, True))
         if cmd == 'list' and args.details_json:
             import lepton_games
             print(json.dumps(lepton_games.inventory(root),indent=2));return 0

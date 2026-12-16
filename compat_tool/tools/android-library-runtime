@@ -403,7 +403,14 @@ def profile_install(root, package, baked, context, obb):
                     raise ValueError("Existing Android OBB path is occupied. Move its files to safety before "
                                      "attaching library OBBs.") from exc
             live = reconcile(android, state, package, save)
-            usable = candidate if candidate and not candidate["rejected"] else None
+            usable = candidate if (candidate and not candidate["rejected"] and
+                                   candidate["config"]["version_code"] >= config["version_code"]) else None
+            if usable:
+                try:
+                    core.require_signer_continuity(config, usable["config"])
+                except ValueError as exc:
+                    core.reject_candidate(directory, usable["config"]["revision"], str(exc))
+                    raise
             chosen, files = (usable["config"], usable["apk"]) if usable else (config, apk)
             attempted.update(revision=chosen["revision"], version_code=chosen["version_code"])
             target = {"revision": chosen["revision"], "code": target_code(chosen)}

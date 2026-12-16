@@ -98,6 +98,7 @@ class CatalogueCompatibility(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("older_format", older / "lepton_library_core.py")
         self.format = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.format)
+        self.historical = not hasattr(self.format, "merge_revision")
         self.bundled = older / "leptron"
         work = tempfile.TemporaryDirectory(prefix="leptron-catalogue-")
         self.addCleanup(work.cleanup)
@@ -122,7 +123,7 @@ class CatalogueCompatibility(unittest.TestCase):
     def catalogue(self):
         return json.loads(self.invoke(LEPTRON / "bin/leptron", "info", self.app.name, "--json"))["app"]
 
-    def test_legacy_root_only_reinstall_and_readability(self):
+    def test_bundled_reinstall_lock_and_readability(self):
         old = json.loads(self.invoke(self.bundled, "list", "--json"))["apps"][0]
         self.assertEqual((old["package"], old["name"], old["installed_profiles"]),
                          (self.app.name, self.config["name"], 0))
@@ -131,13 +132,19 @@ class CatalogueCompatibility(unittest.TestCase):
             self.assertEqual(self.catalogue()["state"], "busy")
             # The historical manager's root-only writer can bypass the entry
             # lock held by a Runtime. Demonstrate the gap on a disposable app.
+            if self.historical:
+                self.invoke(self.bundled, "reinstall", self.app.name)
+            else:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.invoke(self.bundled, "reinstall", self.app.name)
+        if not self.historical:
             self.invoke(self.bundled, "reinstall", self.app.name)
         current = self.catalogue()
         self.assertNotEqual(current["stored"]["revision"], self.config["revision"])
         self.assertEqual(current["display_metadata"]["name"]["source"], "user")
         self.assertEqual(self.format.read_json(self.app / "config.json")["future"], {"keep": True})
 
-    def test_historical_promotion_leaves_display_provenance_stale(self):
+    def test_promotion_preserves_override_with_cooperating_format(self):
         with tempfile.TemporaryDirectory() as other:
             incoming, candidate = self.cases.catalogue_entry(Path(other), package=self.app.name,
                 name="Automatic candidate label", revision="incoming", payload=b"updated APK")
@@ -147,8 +154,12 @@ class CatalogueCompatibility(unittest.TestCase):
             self.format.promote_candidate(self.app)
         result = self.catalogue()
         self.assertEqual(result["stored"]["revision"], candidate["revision"])
-        self.assertEqual(result["name"], candidate["name"])
-        self.assertEqual(result["display_metadata"]["name"]["state"], "stale")
+        if self.historical:
+            self.assertEqual(result["name"], candidate["name"])
+            self.assertEqual(result["display_metadata"]["name"]["state"], "stale")
+        else:
+            self.assertEqual(result["name"], self.config["name"])
+            self.assertEqual(result["display_metadata"]["name"]["source"], "user")
         config = self.format.read_json(self.app / "config.json")
         self.assertEqual(config["display_metadata"], self.config["display_metadata"])
         self.assertEqual(config["future"], {"keep": True})

@@ -8,20 +8,28 @@ from pathlib import Path
 
 NAMES = {
     "LONG_MIN", "LONG_MAX", "PACKAGE", "DIGEST", "MARKER", "CANDIDATE", "JOURNAL",
-    "PREVIOUS", "FORMATS", "OBB_NAME", "InvalidMarker", "Interrupted", "read_json",
+    "PREVIOUS", "FORMATS", "OBB_NAME", "PROFILES", "METADATA", "InvalidMarker", "Interrupted", "read_json",
     "exists", "real_dir", "regular", "lock", "check_marker",
     "is_app_entry", "app_entries", "sha256", "check_metadata", "load_app", "load_candidate",
+    "sync_dir", "atomic_json", "copy_file", "obb_files", "discard_dir", "publish_candidate",
+    "with_catalogue_name", "merge_revision", "commit_update", "journal",
+    "check_unmounted_tree", "require_signer_continuity",
 }
 HEADER = ('# SPDX-License-Identifier: MIT\n'
           '# Copyright (c) 2026 Valve Corporation\n'
           '# Copyright (c) 2026 The Leptron contributors\n'
           '\"\"\"Generated Library format subset. See PROVENANCE.md for source and synchronisation.\"\"\"\n')
 IMPORTS = """import contextlib
+import ctypes
 import fcntl
 import hashlib
 import json
 import os
 import re
+import shutil
+import tempfile
+import uuid
+from pathlib import Path
 import time"""
 
 
