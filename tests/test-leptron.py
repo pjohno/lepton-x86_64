@@ -42,7 +42,11 @@ def isolated_copy(work):
 
 
 def clean_env(work):
-    env = {key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ}
+    build_env = ("CARGO_", "RUSTUP_", "RUSTFLAGS", "CC_", "AR_", "SOURCE_DATE_EPOCH")
+    env = {key: value for key, value in os.environ.items()
+           if key in ("PATH", "LANG") or key.startswith(build_env)}
+    env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
+    env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
     env.update(HOME=str(Path(work) / "home"), TMPDIR=str(work))
     os.makedirs(env["HOME"], exist_ok=True)
     return env

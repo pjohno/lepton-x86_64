@@ -550,3 +550,60 @@ class Purge(Installer):
             self.assertTrue(installer.confirm("?", "purge", False))
             stdin.readline.return_value = "yes\n"
             self.assertFalse(installer.confirm("?", "purge", False))
+
+    def test_installed_inspection_uses_static_reader_without_build_tools(self):
+        self.install()
+        import zipfile
+
+        commands = self.work / "commands"
+        commands.mkdir()
+        (commands / "python3").symlink_to(sys.executable)
+        env = dict(self.env, PATH=str(commands))
+        fixtures = ROOT / "tests/fixtures/labels"
+        def inspect(path, *options, check=0):
+            return self.leptron_json("inspect", path, *options, "--json", program=self.command, env=env, check=check)
+        base = inspect(fixtures / "base.apk")["data"]
+        self.assertEqual((base["package"], base["name"], base["name_source"]),
+                         ("org.lepton.label_fixture", "Example Library", "base"))
+        self.assertEqual((base["launcher_label"], base["version_name"], base["version_name_source"]),
+                         ("Example Launcher", "Release 42", "base"))
+        literal = inspect(fixtures / "literal.apk")["data"]
+        self.assertEqual((literal["name"], literal["name_source"], literal["launcher_label"],
+                          literal["launcher_label_source"]),
+                         ("Literal application", "literal", "Alias override", "literal"))
+        self.assertEqual(literal["package"], base["package"])
+        for suffix in ("apkm", "xapk"):
+            archive = self.work / f"package.{suffix}"
+            with zipfile.ZipFile(archive, "w") as stream:
+                stream.write(fixtures / "base.apk", "base.apk")
+                stream.write(fixtures / "fr.apk", "fr.apk")
+                if suffix == "xapk":
+                    stream.writestr("Android/obb/org.lepton.label_fixture/main.42.org.lepton.label_fixture.obb", b"obb")
+            self.assertEqual(inspect(archive)["data"]["name"], "Example Library")
+            localized = inspect(archive, "--locale", "fr-CA")["data"]
+            self.assertEqual(localized["package"], base["package"])
+            self.assertEqual((localized["name"], localized["name_source"], localized["launcher_label"]),
+                             ("Bibliothèque exemple", "split:fr.apk", "Lanceur exemple"))
+            self.assertEqual(inspect(archive, "--locale", "de-DE")["data"]["name"], "Example Library")
+            self.assertEqual(localized["splits"], {"fr.apk": "config.fr"})
+            self.assertEqual(len(localized["obbs"]), int(suffix == "xapk"))
+
+        malformed = self.work / "malformed.apk"
+        malformed.write_text("not a ZIP")
+        self.assertEqual(inspect(malformed, check=3)["reason"], "invalid-package")
+        corrupt = self.work / "corrupt-table.apk"
+        with zipfile.ZipFile(fixtures / "base.apk") as source, zipfile.ZipFile(corrupt, "w") as out:
+            out.writestr("AndroidManifest.xml", source.read("AndroidManifest.xml"))
+            out.writestr("resources.arsc", b"broken table")
+        fallback = inspect(corrupt)["data"]
+        self.assertEqual((fallback["name"], fallback["name_source"]), (base["package"], "package"))
+        self.assertTrue(fallback["resources_incomplete"])
+        self.assertEqual(inspect(fixtures / "base.apk", "--locale", "invalid_locale", check=3)["reason"],
+                         "invalid-package")
+        for names in (("../evil.apk",), ("base.apk", "BASE.APK"), ("nested/base.apk",)):
+            archive = self.work / "unsafe.apkm"
+            with zipfile.ZipFile(archive, "w") as stream:
+                for name in names:
+                    stream.write(fixtures / "base.apk", name)
+            self.assertEqual(inspect(archive, check=3)["reason"], "invalid-package")
+        self.assertFalse((self.work / "evil.apk").exists())

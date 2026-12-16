@@ -69,7 +69,7 @@ candidates; one that fits none is refused (`unknown-runtime`).
 - `status` also shows the Lepton Runtime for new apps, or that Leptron asks each time.
 - `--json` may come before or after the command.
 
-## Android Library
+## Android Library and APK inspection
 
 - `leptron library [--json]` lists the selected Library and known candidates.
   A disconnected or replaced Library keeps its saved path and identity.
@@ -82,6 +82,17 @@ candidates; one that fits none is refused (`unknown-runtime`).
   an existing selection before creating a new Library. An existing Library
   can be selected with `library use PATH`. It is not converted or repaired.
 - `leptron library disconnect` clears only Leptron's selection.
+- `leptron inspect FILE [--locale TAG] [--json]` reads APK, APKM and XAPK
+  metadata including package, display name, launcher label, version, ABI,
+  split and XAPK OBB inventory. Package identity comes from the literal
+  manifest package. The application label is the catalogue display name;
+  a resolved launcher label is reported separately. Unresolved application
+  names fall back to the package identifier.
+- Without a locale, unqualified resources are preferred, then English. An
+  explicit locale such as `fr-CA` considers compatible locale resources,
+  then default values and English. This is an offline view without device
+  overlays. JSON reports the label source and whether resource inspection
+  was incomplete. The command leaves input files and Libraries as they are.
 
 ## Releases and trust
 

@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add x86_64-unknown-linux-musl
       - run: python tests/run-tests.py
       - run: sh scripts/build-dist.sh --out dist
       - run: sh dist/leptron-$(cat VERSION).install.sh --help

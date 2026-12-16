@@ -56,13 +56,18 @@ from this list.
 | `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |
 | `tests/test_self_contained.py` | Original | MIT, The Leptron contributors |
 | `tests/test_terms.py` | Original | MIT, The Leptron contributors |
+| `LICENSES/Lepton-x86_64-MIT.txt` | Unmodified port contributors’ notice from Lepton at f3b16af. Its reference to compat_tool.md corresponds to Valve-MIT.txt here. | MIT notice |
+| `LICENSES/asc-rs-Apache-2.0.txt` | Apache licence text from the Rust toolchain, for asc-arsc and asc-axml, which declare Apache-2.0. | Apache-2.0 |
 | `docs/library-format.md` | Original | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
 | `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at f3b16af38f15249ce151409c364c4f968c96f8c0. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
+| `lib/leptron/apk.py` | Archive envelope checks derived from Lepton's Android Library importer at f3b16af38f15249ce151409c364c4f968c96f8c0. Inspection and resource selection are new. | MIT, Valve Corporation and The Leptron contributors |
 | `scripts/sync-library-format.py` | Original | MIT, The Leptron contributors |
 | `tests/library_cases.py` | Original shared fixture runner | MIT, The Leptron contributors |
 | `tests/test_library.py` | Original | MIT, The Leptron contributors |
 | `tests/fixtures/library/` | Synthetic and reusable Library fixture data | MIT, The Leptron contributors |
+| `tests/fixtures/labels/` | Synthetic manifests/resources and compiled APK fixtures. No application data from existing Libraries. | MIT, The Leptron contributors |
+| `vendor/apk-info-extractor/` | Rust source and original dependency pins from Lepton's APK metadata reader at 163ac1fd346154d59fede6a40bf206655975cc37. Resource lookup, manifest label selection and additive JSON fields are Leptron changes. The new asc-arsc 0.1.1 source records Git 33f192967f30edb6d3fd626f9455755716506096. Cargo.lock records crate checksums. See docs/library-format.md. | MIT (port notice and Leptron changes); separately licensed dependencies |
 
 ## Background
 

@@ -3,6 +3,13 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.3 (unreleased)
+
+- Show, create, select and disconnect an Android Library. Save both the path
+  and Library identity, and detect disconnected and replaced storage.
+- Inspect APK, APKM and XAPK files using the bundled native reader. Resolve
+  display names and version strings from supported Android resources.
+
 ## 0.1.0-dev.2 (unreleased)
 
 - `runtime describe` and `runtime verify` are now `runtime info` and

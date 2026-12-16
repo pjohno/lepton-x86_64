@@ -17,6 +17,7 @@ import tempfile
 TESTS = Path(__file__).resolve().parent
 
 KEEP = ("PATH", "LANG", "LC_ALL", "TZ")
+BUILD_ENV = ("CARGO_", "RUSTUP_", "RUSTFLAGS", "CC_", "AR_", "SOURCE_DATE_EPOCH")
 
 
 def main():
@@ -25,7 +26,10 @@ def main():
     parser.add_argument("-q", "--quiet", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="leptron-tests-") as scratch:
-        env = {key: os.environ[key] for key in KEEP if key in os.environ}
+        env = {key: value for key, value in os.environ.items()
+               if key in KEEP or key.startswith(BUILD_ENV)}
+        env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
+        env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
         env.update(HOME=os.path.join(scratch, "home"), TMPDIR=scratch, PYTHONDONTWRITEBYTECODE="1")
         os.mkdir(env["HOME"])
         command = [sys.executable, "-I", "-m", "unittest", "discover", "-s", str(TESTS), "-t", str(TESTS),

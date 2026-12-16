@@ -22,15 +22,15 @@ migration, recovery or other App Profile safety logic itself.
 - list, download, verify and install Lepton Runtimes, beside the existing
   ones (`leptron runtime available|install|update`), and choose the one for
   new apps (`leptron runtime use R --new-apps`);
+- create, select and disconnect an Android Library, and inspect APK, APKM and XAPK files;
 - install, upgrade, roll back and uninstall itself.
 
-The Android Library, apps, Steam shortcuts and desktop integration follow in
-later development phases.
+App installation, Steam Shortcuts and desktop integration follow in later development phases.
 
 ## Requirements
 
-- Linux, with Python 3.9 or newer and its standard library. No `pip`
-  packages are needed.
+- x86_64 Linux, with Python 3.9 or newer and its standard library. The APK
+  reader is included in the install.
 - For downloading Lepton Runtimes: an internet connection (anonymous HTTPS
   to GitHub), and OpenSSH's `ssh-keygen` to check release signatures.
 
@@ -62,12 +62,15 @@ Every command takes `--json` and then prints one JSON object. Exit codes:
 ## Development
 
 ```
-python3 tests/run-tests.py        # the test suite (no network, no Lepton needed)
+python3 tests/run-tests.py        # includes building and testing the independent installer
 sh scripts/build-dist.sh          # dist/leptron-VERSION.tar.gz, .sha256, .install.sh
 ```
 
+Build dependencies are in [INSTALL.md](INSTALL.md).
+
 More detail:
 - [docs/cli.md](docs/cli.md): commands, results and words;
+- [docs/library-format.md](docs/library-format.md): Library format and APK reader provenance;
 - [docs/layout.md](docs/layout.md): the files Leptron installs and uses;
 - [docs/runtime-interface.md](docs/runtime-interface.md): how Leptron calls Lepton.
 

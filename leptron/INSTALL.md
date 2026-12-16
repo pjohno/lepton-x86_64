@@ -1,7 +1,7 @@
 # Installing Leptron
 
-Leptron installs for one user, needs Python 3.9 or newer, and runs before
-any Lepton runtime is installed. It installs no system packages and needs no
+Leptron installs for one user, needs Python 3.9 or newer on x86_64 Linux, and
+runs before any Lepton Runtime is installed. It installs no system packages and needs no
 root access.
 
 A release has three files:
@@ -86,3 +86,38 @@ and Leptron then use only that folder:
 env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
     HOME="$PWD/leptron-test-home" sh leptron-VERSION.install.sh
 ```
+
+
+## Build requirements
+
+Building from the detached source tree requires Python 3.9 or newer, Cargo
+and Rust 1.98 or newer, the Rust `x86_64-unknown-linux-musl` target, a host C
+toolchain and a musl C compiler for the target. The build invokes Cargo with
+the supplied lockfile. Cargo needs access to the dependencies on the first
+build, or an already populated local registry cache for offline builds.
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+sh scripts/build-dist.sh
+```
+
+On Linux with a musl compiler installed as `musl-gcc`, it is selected for
+the target C dependencies. To use a different compiler, set
+`CC_x86_64_unknown_linux_musl`. Rust uses the host `cc` linker driver with
+its self-contained musl target. `CARGO_TARGET_DIR` can put temporary build
+outputs outside the source tree. Official Rust toolchain copyright notices
+are included in the artifact along with the crate notices. The build
+checks that the result has no ELF interpreter.
+
+## End-user requirements and SteamOS
+
+The installed program needs an executable x86_64 Linux filesystem, a POSIX
+shell for the installer and Python 3.9 or newer with its standard library.
+APK inspection uses the included static native reader. Steam, a Lepton
+Runtime, Rust, Java and Android SDK tools are unnecessary for Library
+selection and APK inspection. An existing `apksigner` on PATH is optional
+for host signature verification. SteamOS uses the same x86_64 Linux
+artifact. The static reader avoids depending on the build host's libc.
+Use an account-owned install and a Linux filesystem that supports ownership
+and hard links for the Library. This build has been exercised on Linux
+without Steam. An on-device SteamOS test remains separate.

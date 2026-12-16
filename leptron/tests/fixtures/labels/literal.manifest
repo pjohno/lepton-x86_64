@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lepton.label_fixture" android:versionCode="42" android:versionName="@string/version">
+    <uses-sdk android:minSdkVersion="24" />
+    <application android:label="Literal application">
+        <activity android:name=".Target" android:label="@string/activity" />
+        <activity-alias android:name=".Disabled" android:targetActivity=".Target" android:enabled="false" android:label="Ignored"
+            android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity-alias>
+        <activity-alias android:name=".Launcher" android:label="Alias override" android:targetActivity=".Target" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

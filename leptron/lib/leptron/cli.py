@@ -21,7 +21,7 @@ DESCRIPTION = """\
 Leptron manages Android apps for Lepton Runtimes.
 
 This is a development build. It manages Lepton Runtimes, selects Android
-Libraries."""
+Libraries and inspects Android packages."""
 
 INTERFACE_TEXT = "Lepton Runtime interface " + ", ".join(str(m) for m in leptron.INTERFACE_MAJORS)
 
@@ -608,6 +608,23 @@ def cmd_library(args):
     return EXIT_OK
 
 
+def cmd_inspect(args):
+    from leptron import apk
+    try:
+        data = apk.inspect(args.file, args.locale)
+    except apk.ExtractorUnavailable as exc:
+        return local_failure(args, "APK metadata reader unavailable", "apk-extractor", exc, error=True)
+    except (ValueError, OSError) as exc:
+        return local_failure(args, "Package inspection refused", "invalid-package", exc)
+    description = "{} ({})\nVersion {} (code {})\n{} APK(s), {} OBB file(s)".format(
+        data["name"], data["package"], data["version_name"] or "unspecified",
+        data["version_code"], len(data["apks"]), len(data["obbs"]))
+    if data["signature_verification"] == "unverified":
+        description += "\nHost signature verification was unavailable."
+    emit({"status": "ok", "source": "leptron", "data": data}, args.json, description)
+    return EXIT_OK
+
+
 def cmd_help(args):
     parser = args.parsers.get(tuple(args.topic))
     if parser is None:
@@ -720,6 +737,13 @@ def build_parser():
         add_json(command)
         command.set_defaults(handler=cmd_library)
         parsers[("library", name)] = command
+
+    inspection = commands.add_parser("inspect", help="read metadata from an APK, APKM or XAPK")
+    inspection.add_argument("file", metavar="FILE")
+    inspection.add_argument("--locale", metavar="TAG", help="prefer a language, for example fr-CA")
+    add_json(inspection)
+    inspection.set_defaults(handler=cmd_inspect)
+    parsers[("inspect",)] = inspection
 
     version = commands.add_parser("version", help="print Leptron's version")
     add_json(version)
