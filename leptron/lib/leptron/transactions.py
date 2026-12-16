@@ -209,7 +209,7 @@ def place_import(root, directory, package_file, metadata, assets, update, select
         if update:
             try:
                 fmt.publish_candidate(stage, directory / fmt.CANDIDATE)
-            except OSError:
+            except fmt.CandidatePublicationUncertain:
                 # If the filesystem accepted the exchange but failed to
                 # synchronise it, the private stage may hold the old candidate.
                 publication_uncertain = True

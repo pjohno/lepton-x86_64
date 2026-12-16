@@ -14,6 +14,7 @@ NAMES = {
     "sync_dir", "atomic_json", "copy_file", "obb_files", "discard_dir", "publish_candidate",
     "with_catalogue_name", "merge_revision", "commit_update", "journal",
     "check_unmounted_tree", "require_signer_continuity",
+    "CandidatePublicationUncertain",
 }
 HEADER = ('# SPDX-License-Identifier: MIT\n'
           '# Copyright (c) 2026 Valve Corporation\n'

@@ -866,6 +866,25 @@ class LibraryTests(LibraryCase):
                 self.install(path)
         self.assertEqual(self.install(path)[1]["version_code"], 1)
 
+    def test_fsync_failure_after_exchange_keeps_both_candidate_directories(self):
+        directory, _, _, _ = self.install(self.apk("v1.apk"))
+        self.install(self.apk("v2.apk", 2), "update")
+        before = core.load_candidate(directory, core.load_app(self.root, package)[1])["config"]
+        sync = core.sync_dir
+
+        def interrupt(path):
+            if path == directory:
+                raise OSError("directory could not be synchronised")
+            return sync(path)
+
+        with patch.object(core, "sync_dir", interrupt), self.assertRaises(core.CandidatePublicationUncertain):
+            self.install(self.apk("v3.apk", 3), "update")
+        _, active, _ = core.load_app(self.root, package, verify=True)
+        current = core.load_candidate(directory, active, verify=True)["config"]
+        preserved, = directory.glob(".import-*")
+        self.assertEqual(core.read_json(preserved / "config.json"), before)
+        self.assertEqual((active["version_code"], current["version_code"]), (1, 3))
+
     def test_configuration_precedence(self):
         directory, config, apk, _ = self.install(self.apk("v1.apk", activity=".Old"))
         config["shared_folders"] = {"defaults": [], "custom": [

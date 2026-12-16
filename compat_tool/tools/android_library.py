@@ -896,7 +896,16 @@ def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ve
         staged.rename(stage / apk.name)  # same name; keeps the layout explicit
         core.atomic_json(stage / "config.json", config)
         stage.chmod(0o700)
-        core.publish_candidate(stage, directory / core.CANDIDATE)
+        upload = directory / (".import-" + uuid.uuid4().hex)
+        os.rename(stage, upload)
+        try:
+            core.publish_candidate(upload, directory / core.CANDIDATE)
+        except core.CandidatePublicationUncertain:
+            raise
+        except (OSError, ValueError):
+            core.discard_dir(directory, upload.name)
+            raise
+        core.discard_dir(directory, upload.name)
         return directory, config, apk, True
 
 

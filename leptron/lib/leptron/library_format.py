@@ -55,6 +55,10 @@ class Interrupted(ValueError):
     """A library file replacement was interrupted and must be finished first."""
 
 
+class CandidatePublicationUncertain(OSError):
+    """The candidate name changed but its directory could not be synchronised."""
+
+
 class InvalidMarker(ValueError):
     """A folder has a library marker that cannot be trusted; never guessed past."""
 
@@ -282,9 +286,13 @@ def publish_candidate(staged, destination):
         if rename(-100, os.fsencode(staged), -100, os.fsencode(destination), 2):
             code = ctypes.get_errno()
             raise OSError(code, os.strerror(code), str(destination))
-    sync_dir(destination.parent)
-    if staged.parent != destination.parent:
-        sync_dir(staged.parent)
+    try:
+        sync_dir(destination.parent)
+        if staged.parent != destination.parent:
+            sync_dir(staged.parent)
+    except OSError as exc:
+        raise CandidatePublicationUncertain(
+            f"Candidate publication could not be synchronised. Any prior candidate remains at {staged}.") from exc
 
 
 def check_unmounted_tree(path):
@@ -380,10 +388,13 @@ def commit_update(directory):
         regular(staged)
         if sha256(staged) != incoming["sha256"]:
             raise ValueError("Staged APK contents changed")
+        if sha256(apk) != old["sha256"]:
+            raise ValueError("Active APK no longer matches the previous library metadata")
     elif sha256(apk) != incoming["sha256"]:
         raise ValueError("Missing staged APK and active APK does not match the pending update")
     obb = directory / "obb"
     real_dir(obb)
+    additions = {}
     for name, digest in incoming.get("pending_obb", {}).items():
         if not re.fullmatch(OBB_NAME.format(re.escape(package)), name):
             raise ValueError("Unsafe pending OBB name")
@@ -396,11 +407,11 @@ def commit_update(directory):
             regular(src)
             if sha256(src) != digest:
                 raise ValueError(f"Staged OBB contents changed: {src}")
-            os.replace(src, dst)
-            sync_dir(obb)
+            additions[src] = dst
+    for src, dst in additions.items():
+        os.replace(src, dst)
+        sync_dir(obb)
     if exists(staged):
-        if sha256(apk) != old["sha256"]:
-            raise ValueError("Active APK no longer matches the previous library metadata")
         backup = directory / PREVIOUS
         backup.mkdir(mode=0o700, exist_ok=True)
         real_dir(backup)
