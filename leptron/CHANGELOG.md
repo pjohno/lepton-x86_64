@@ -3,6 +3,15 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.5 (unreleased)
+
+- Launch and apply Library revisions through Lepton Runtime interface 1.3.
+  Manage per-app Runtime preferences and read-only or read-write Shared Folders.
+- Inspect sessions and App Profiles, and preview checked Runtime maintenance,
+  backups, restore and migration.
+- Preview application uninstall, retaining User Data by default. Report
+  retained profiles, allocated storage and standalone Runtime dependencies.
+
 ## 0.1.0-dev.4 (unreleased)
 
 - List Library contents independently, including checked APK revisions,

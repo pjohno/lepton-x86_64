@@ -127,7 +127,7 @@ CHECK_REFUSED_TITLES = {
 
 def failure(command, result):
     """Add title, data and actions to a refusal or error outcome."""
-    title = TITLES[command]
+    title = TITLES.get(command, "Leptron could not complete the " + command + " operation")
     if command == "check" and result.get("source") == "runtime":
         title = CHECK_REFUSED_TITLES.get(result.get("reason"), title)
     data = {"runtime": result.get("tool")}
@@ -260,6 +260,8 @@ def find(wanted):
 
 
 def cmd_runtime(args):
+    if args.runtime_command == "remove":
+        return cmd_application(args)
     if args.runtime_command == "list":
         return cmd_runtime_list(args)
     if args.runtime_command == "available":
@@ -287,6 +289,14 @@ def cmd_runtime(args):
         else:
             result = refusal(entry["path"], entry["reason"], entry["message"], runtime_entry=entry)
             text = None
+        if result["status"] == "ok":
+            from leptron import application, catalogue
+            try:
+                result["dependencies"] = application.dependencies(result["tool"], result["result"])
+            except (application.RuntimeFailure, catalogue.CatalogueError, ValueError, OSError) as exc:
+                result["dependencies"] = {"state": "unknown", "message": str(exc)}
+            if text and "blockers" in result["dependencies"]:
+                text += "\n" + "\n".join(result["dependencies"]["blockers"])
     else:
         if entry is not None and entry["state"] != "ready":
             reason = "no-interface" if entry["state"] == "older" else entry["reason"]
@@ -301,7 +311,7 @@ def cmd_runtime(args):
 def finish(args, result, text):
     code = runtime_exit(result)
     if code != EXIT_OK:
-        result = failure(args.runtime_command, result)
+        result = failure(getattr(args, "runtime_command", args.command), result)
         if not args.json:
             sys.stderr.write("leptron: " + failure_text(result) + "\n")
             return code
@@ -364,8 +374,22 @@ def list_text(found, show_all):
 
 def cmd_runtime_list(args):
     found = discovery.discover()
+    if args.app:
+        from leptron import application, catalogue
+        try:
+            chosen, package, config, _ = application.app_config(args.app)
+        except (catalogue.CatalogueError, OSError, ValueError) as exc:
+            return local_failure(args, "Library operation refused", getattr(exc, "reason", "library-app"), exc)
+        for row in found["runtimes"]:
+            if row["state"] != "ready":
+                continue
+            checked = runtime.call(row["root"], ["check", "--library", chosen[0], "--package", package,
+                                                  "--profile", chosen[0] / "compatdata" / package], 90)
+            row["app_profile"] = {"status": checked["status"], "reason": checked["reason"],
+                                  "message": checked["message"]}
+        found["application"] = {"package": package, "preferred_runtime": application.preference(config)}
     result = dict(found, status="ok")
-    emit(result, args.json, list_text(found, args.all))
+    emit(result, args.json, None if args.app else list_text(found, args.all))
     return EXIT_OK
 
 
@@ -506,6 +530,8 @@ def cmd_runtime_update(args):
 
 
 def cmd_runtime_use(args):
+    if args.app:
+        return cmd_application(args)
     try:
         if args.runtime is None and not args.default:
             chosen = settings.new_apps_runtime()
@@ -647,7 +673,9 @@ def cmd_catalogue(args):
 
 
 def cmd_transaction(args):
-    from leptron import apk, catalogue, library, transactions
+    if getattr(args, "app_action", None) == "now":
+        return cmd_application(args)
+    from leptron import apk, application, catalogue, library, transactions
     from leptron import library_format as fmt
     action = args.transaction
     try:
@@ -656,12 +684,15 @@ def cmd_transaction(args):
         elif action == "refresh":
             result = transactions.refresh(args)
         elif action == "repair":
-            result = transactions.repair(args)
+            result = application.maintain(args, "repair") if args.app else transactions.repair(args)
         else:
             if action == "update" and (args.obb or args.accept_unverified):
                 raise transactions.Refusal("invalid-options", "OBB and signature options apply only when staging an input file.")
             args.app = args.file if action == "update" else args.app
-            result = transactions.act_on_app(args, getattr(args, "app_action", None) or action)
+            action = getattr(args, "app_action", None) or action
+            result = application.maintain(args, "restore") if action == "restore" else transactions.act_on_app(args, action)
+    except application.RuntimeFailure as exc:
+        return finish(args, exc.outcome, None)
     except apk.SignatureVerificationError as exc:
         return local_failure(args, "Package signature verification failed", "signature-failed", exc,
                              data={"signature_verification": "failed"})
@@ -713,6 +744,42 @@ def add_transaction_options(parser, action):
     parser.set_defaults(handler=cmd_transaction, transaction=action)
 
 
+def cmd_application(args):
+    from leptron import application, catalogue, settings
+    try:
+        if args.command in ("run", "update"):
+            return application.launch(args, apply=args.command == "update")
+        if args.command == "runtime":
+            result = application.remove_runtime(args) if args.runtime_command == "remove" else application.set_runtime(args)
+        elif args.command == "config":
+            result = application.sharing(args)
+        elif args.command == "storage":
+            from leptron import storage
+            result = storage.report(args.storage_command == "free")
+        elif args.command == "library":
+            result = (application.remove_library(args) if args.library_command == "remove"
+                      else application.batch_cleanup(args, "uninstall"))
+        elif args.command == "profile" and args.profile_command == "clean":
+            result = application.batch_cleanup(args, "remove")
+        elif args.command == "uninstall" or args.command == "profile" and (
+                args.profile_command in ("remove", "adopt") or
+                args.profile_command == "restore" and args.target_app):
+            result = application.retention(args)
+        elif args.command in ("profile", "reset"):
+            result = application.profiles(args)
+        else:
+            result = application.sessions(args)
+    except application.RuntimeFailure as exc:
+        return finish(args, exc.outcome, None)
+    except catalogue.CatalogueError as exc:
+        return local_failure(args, "Library operation refused", exc.reason, exc, data=exc.details)
+    except (settings.SettingsError, ValueError, OSError) as exc:
+        return local_failure(args, "Library operation failed", "library-app", exc)
+    emit(dict(result, status="ok", source="leptron"), args.json,
+         json.dumps(result, indent=2, ensure_ascii=True))
+    return EXIT_OK
+
+
 def cmd_help(args):
     parser = args.parsers.get(tuple(args.topic))
     if parser is None:
@@ -745,6 +812,7 @@ def build_parser():
     listing = rt_commands.add_parser("list", help="list the Lepton Runtimes Leptron finds",
                                      description="List the Lepton Runtimes Leptron finds.")
     listing.add_argument("--all", action="store_true", help="also list older Runtimes and those needing attention")
+    listing.add_argument("--for", dest="app", metavar="APP", help="check each Runtime against this App Profile")
     add_json(listing)
     listing.set_defaults(handler=cmd_runtime)
     parsers[("runtime", "list")] = listing
@@ -790,10 +858,16 @@ def build_parser():
     using.add_argument("runtime", metavar="R", nargs="?",
                        help="the Runtime: its version, name, Steam tool ID or folder")
     using.add_argument("--new-apps", action="store_true", help="the choice is for apps added from now on")
+    using.add_argument("--app", metavar="APP", help="set the preferred Runtime for a Library app")
     using.add_argument("--default", action="store_true", help="no fixed choice: ask each time")
     add_json(using)
     using.set_defaults(handler=cmd_runtime)
     parsers[("runtime", "use")] = using
+    removing = rt_commands.add_parser("remove", help="preview or remove a checked standalone Runtime")
+    removing.add_argument("runtimes", metavar="R", nargs="+")
+    add_transaction_options(removing, "runtime-remove")
+    removing.set_defaults(handler=cmd_runtime)
+    parsers[("runtime", "remove")] = removing
     for name, text in (("info", "show a Lepton Runtime's version, Android System and ARM64 Translator"),
                        ("check", "check that a Lepton Runtime is complete and unchanged (never repairs)")):
         sub = rt_commands.add_parser(name, help=text, description=text[0].upper() + text[1:] + ".")
@@ -828,6 +902,7 @@ def build_parser():
 
     repair = lib_commands.add_parser("repair", help="resume a checked, interrupted Library file transaction")
     repair.add_argument("app", metavar="APP", nargs="?")
+    repair.add_argument("--runtime", metavar="R")
     add_transaction_options(repair, "repair")
     parsers[("library", "repair")] = repair
     refresh = lib_commands.add_parser("refresh-metadata", help="refresh missing application and version display names")
@@ -838,6 +913,12 @@ def build_parser():
     refresh.add_argument("--adopt-unresolved", action="store_true", help="include unmarked names equal to their package ID")
     add_transaction_options(refresh, "refresh")
     parsers[("library", "refresh-metadata")] = refresh
+    for name in ("empty", "remove"):
+        sub = lib_commands.add_parser(name)
+        sub.add_argument("--runtime", metavar="R")
+        add_transaction_options(sub, name)
+        sub.set_defaults(handler=cmd_application)
+        parsers[("library", name)] = sub
 
     inspection = commands.add_parser("inspect", help="read metadata from an APK, APKM or XAPK")
     inspection.add_argument("file", metavar="FILE")
@@ -868,6 +949,8 @@ def build_parser():
             variant = command.add_mutually_exclusive_group()
             variant.add_argument("--cancel", dest="app_action", action="store_const", const="cancel")
             variant.add_argument("--restore-apk", dest="app_action", action="store_const", const="restore")
+            variant.add_argument("--now", dest="app_action", action="store_const", const="now")
+            command.add_argument("--runtime", metavar="R", help="Runtime override for --now")
             variant.add_argument("--replace-same-version", action="store_true")
         add_transaction_options(command, name)
         parsers[(name,)] = command
@@ -875,6 +958,103 @@ def build_parser():
     reinstall.add_argument("app", metavar="APP")
     add_transaction_options(reinstall, "reinstall")
     parsers[("reinstall",)] = reinstall
+
+    run = commands.add_parser("run", help="start a Library app with its canonical App Profile")
+    run.add_argument("app", metavar="APP")
+    run.add_argument("--runtime", metavar="R")
+    stop = commands.add_parser("stop", help="stop a Lepton session gracefully")
+    stop_by = stop.add_mutually_exclusive_group(required=True)
+    stop_by.add_argument("app", nargs="?", metavar="APP")
+    stop_by.add_argument("--all", action="store_true")
+    stop.add_argument("--runtime", metavar="R")
+    sessions = commands.add_parser("session", help="inspect Lepton sessions")
+    session_commands = sessions.add_subparsers(dest="session_command", required=True)
+    session_list = session_commands.add_parser("list")
+    session_info = session_commands.add_parser("info")
+    session_info.add_argument("session")
+    for sub in (session_list, session_info):
+        sub.add_argument("--runtime", metavar="R")
+    config = commands.add_parser("config", help="inspect app settings or manage Shared Folders")
+    config_commands = config.add_subparsers(dest="config_command", required=True)
+    show = config_commands.add_parser("show")
+    show.add_argument("app", metavar="APP")
+    share = config_commands.add_parser("share")
+    share.add_argument("app", metavar="APP", nargs="?")
+    share.add_argument("name", metavar="NAME", nargs="?")
+    share.add_argument("path", metavar="PATH", nargs="?")
+    share.add_argument("--writable", action="store_true")
+    share.add_argument("--defaults", action="store_true")
+    unshare = config_commands.add_parser("unshare")
+    unshare.add_argument("app", metavar="APP")
+    unshare.add_argument("name", metavar="NAME")
+    for sub, topic in ((run, ("run",)), (stop, ("stop",)), (session_list, ("session", "list")),
+                       (session_info, ("session", "info")), (show, ("config", "show")),
+                       (share, ("config", "share")), (unshare, ("config", "unshare"))):
+        add_json(sub)
+        sub.set_defaults(handler=cmd_application)
+        parsers[topic] = sub
+    parsers[("session",)] = sessions
+    parsers[("config",)] = config
+
+    profile = commands.add_parser("profile", help="inspect and maintain Android App Profiles")
+    actions = profile.add_subparsers(dest="profile_command", required=True)
+    for action in ("list", "info", "inspect", "reconstruct", "copy", "backups", "restore", "delete-backup",
+                   "migrate", "repair", "backup", "reset", "remove", "adopt"):
+        sub = actions.add_parser(action) if action != "reset" else commands.add_parser("reset", help="reset App Profile User Data")
+        if action == "reset":
+            sub.set_defaults(profile_command="reset")
+        if action in ("restore", "delete-backup"):
+            sub.add_argument("backup", metavar="BACKUP")
+            if action == "restore":
+                sub.add_argument("--app", dest="target_app", metavar="APP", help="restore a retained App Profile")
+        elif action == "list":
+            sub.add_argument("--kept", action="store_true")
+        elif action == "backups":
+            sub.add_argument("app", metavar="APP", nargs="?")
+        elif action != "list":
+            sub.add_argument("app", metavar="PROFILE|APP" if action in ("info", "inspect", "reconstruct") else "APP")
+        if action != "list":
+            sub.add_argument("--runtime", metavar="R")
+        if action in ("inspect", "reconstruct"):
+            sub.add_argument("--source-runtime", action="append", default=[])
+            sub.add_argument("--package")
+        if action == "reconstruct":
+            sub.add_argument("--backup")
+            sub.add_argument("--undo", action="store_true")
+            sub.add_argument("--accept-asserted", action="store_true")
+        if action == "copy":
+            sub.add_argument("--from", dest="source", required=True)
+            sub.add_argument("--replace", action="store_true")
+        if action == "migrate":
+            sub.add_argument("--accept-unverified", action="store_true")
+        if action in ("reconstruct", "copy", "restore", "delete-backup", "migrate", "repair", "backup", "reset",
+                      "remove", "adopt"):
+            sub.add_argument("--yes", action="store_true")
+        if action in ("restore", "delete-backup", "migrate", "backup", "reset", "remove", "adopt"):
+            sub.add_argument("--expect", metavar="DIGEST")
+        add_json(sub)
+        sub.set_defaults(handler=cmd_application)
+        parsers[("profile", action) if action != "reset" else ("reset",)] = sub
+    parsers[("profile",)] = profile
+    clean = actions.add_parser("clean", help="preview or remove retained profiles with no Library app")
+    clean.add_argument("--runtime", metavar="R")
+    add_transaction_options(clean, "profile-clean")
+    clean.set_defaults(handler=cmd_application)
+    parsers[("profile", "clean")] = clean
+    uninstall = commands.add_parser("uninstall", help="remove a Library application, keeping its User Data by default")
+    uninstall.add_argument("app", metavar="APP")
+    data_policy = uninstall.add_mutually_exclusive_group()
+    data_policy.add_argument("--keep-data", action="store_true")
+    data_policy.add_argument("--delete-data", action="store_true")
+    uninstall.add_argument("--runtime", metavar="R")
+    add_transaction_options(uninstall, "uninstall")
+    uninstall.set_defaults(handler=cmd_application)
+    parsers[("uninstall",)] = uninstall
+    storage = commands.add_parser("storage", help="report allocated Library and Runtime storage")
+    storage.add_argument("storage_command", nargs="?", choices=("free",))
+    add_json(storage)
+    storage.set_defaults(handler=cmd_application)
+    parsers[("storage",)] = storage
 
     version = commands.add_parser("version", help="print Leptron's version")
     add_json(version)

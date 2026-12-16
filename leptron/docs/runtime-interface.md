@@ -73,3 +73,24 @@ from a real Lepton Runtime (`tests/fixtures/interface/`) and with broken output.
 Leptron was developed inside the Lepton repository, a test there also ran
 this client against the real `lepton-runtime` of each commit, and checked
 that the captured fixtures still matched it.
+
+### Interface 1.3
+
+The independent CLI checks advertised capabilities. `launch-checked-revision`
+binds a Library launch to its selected marker and APK revision.
+`launch-apply-headless-profile` supports apply-only use without a launcher
+activity. `profile-session-name` scopes managed session names to the canonical
+profile. `launch-json` provides a structured result after Runtime exit.
+
+`library-maintenance`, `profile-backup` and `profile-retention` provide
+Runtime-owned plans and revalidation around existing App Profiles. The
+optional `runtime-dependencies` operation uses transition-era legacy
+inventory when present. It refuses removal when that evidence is unavailable.
+
+A new retention record is written to the profile as `.lepton-retained.json`
+and to the existing legacy registry before Library entry removal. The local
+record adds `guard_version: 1` to the legacy schema 1 record. A current Runtime
+requires agreement between the two copies when the local record exists. Older
+guard-aware Runtime versions consult the compatible registry record. Legacy
+records are readable and can be explicitly adopted after Runtime ownership
+and identity checks. An incomplete pair requires inspection and preserves data.

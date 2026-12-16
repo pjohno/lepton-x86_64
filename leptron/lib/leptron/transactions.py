@@ -289,6 +289,9 @@ def import_package(args, update):
             metadata["pending_obb"] = pending
         else:
             metadata.update(origin={"type": "manual"}, shared_folders={"custom": []})
+            default = settings.new_apps_runtime()
+            if default:
+                metadata.update(preferred_runtime=default, standalone_tool=default)
         with locked(chosen, package, write=True, allow_missing=not update) as root:
             directory = root / package
             if (old, active, candidate) != current_revision(root, package, update) or (
@@ -301,8 +304,7 @@ def import_package(args, update):
 def safe_to_switch(directory):
     root, package = directory.parent, directory.name
     if fmt.exists(root / fmt.PROFILES / package) or fmt.exists(directory / ".profiles"):
-        raise Refusal("runtime-safety-deferred",
-                      "This app has a profile or receipts. Runtime-aware restore or repair is deferred to Phase 2e.3.")
+        raise Refusal("runtime-safety-deferred", "Use a checked Runtime operation for this app's profile or receipts.")
 
 
 def previous_revision(directory, active):

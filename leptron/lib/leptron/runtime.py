@@ -110,7 +110,7 @@ def call(tool, args, timeout):
     data, problem = parse(out.decode("utf-8", "replace"))
     stderr_tail = err.decode("utf-8", "replace").strip()[-2000:]
     if data is None:
-        message = "{} {} gave no usable result: {} (exit code {}).".format(ENTRY, " ".join(args), problem, code)
+        message = "{} {} gave no usable result: {} (exit code {}).".format(ENTRY, " ".join(map(str, args)), problem, code)
         if stderr_tail:
             message += "\n" + stderr_tail
         return outcome(tool, "error", "malformed-output", message, exit_code=code)

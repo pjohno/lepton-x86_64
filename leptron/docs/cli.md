@@ -193,3 +193,43 @@ Leptron says:
 
 `tests/test_terms.py` checks Leptron's messages, help and documentation
 against this list.
+
+### Library launch and maintenance
+
+Use `leptron runtime use R --app APP` to set a Library app's preferred
+Runtime. New imports record the configured `--new-apps` preference, when
+one exists. Use `leptron run APP --runtime R` to choose a Runtime for one
+launch. Use `leptron update APP --now` to apply a stored APK or staged
+candidate without launching its activity. Installation is decided by Android.
+The checked launch path requires the `launch-checked-revision` capability.
+`leptron session list` lists Runtime sessions. `leptron stop APP` selects
+only a manageable session for the app's canonical App Profile.
+
+Use `leptron config share APP NAME PATH` to make an explicit read-only
+share. Add `--writable` to permit writes. Listing `config share --defaults`
+does not enable any folder.
+
+For destructive operations, preview first, then repeat with
+`--yes --expect DIGEST`. Use the `digest` or `plan` returned by the
+preview. Longer Runtime operations can require Podman, the original Android
+Base or an idle profile. No operation stops a running app on your behalf.
+
+- `profile backup APP`, `profile backups [APP]`, `profile restore BACKUP`
+  and `profile delete-backup BACKUP` manage Runtime backups.
+- `uninstall APP` keeps verified canonical User Data. Use `--delete-data`
+  to include that profile in the confirmed removal. A subsequent install
+  can restore it explicitly with `profile restore PACKAGE --app APP`.
+- `profile adopt PACKAGE` previews recording a checked legacy retention entry
+  in the versioned guard. `profile list --kept` lists profiles with a local
+  guard. `profile clean` previews guarded profiles with no matching app.
+- `library empty` previews uninstalling all app entries and retaining their
+  profiles. `library remove` removes the marker and clears Leptron's
+  selection when the directory contains only that marker.
+- `storage` reports allocated bytes for detected Library and Runtime
+  contents. `storage free` reports filesystem capacity. Inaccessible
+  contents and shared files can affect per-item totals.
+- `runtime list --for APP` checks discovered Runtimes against the canonical
+  profile. `runtime info R` includes available dependency evidence.
+  `runtime remove R` previews removing one standalone installation.
+  Incomplete evidence, bundled defaults, Steam registrations and
+  dependencies can block removal.

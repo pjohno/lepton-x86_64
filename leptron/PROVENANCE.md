@@ -59,6 +59,7 @@ from this list.
 | `LICENSES/Lepton-x86_64-MIT.txt` | Unmodified port contributors’ notice from Lepton at f3b16af. Its reference to compat_tool.md corresponds to Valve-MIT.txt here. | MIT notice |
 | `LICENSES/asc-rs-Apache-2.0.txt` | Apache licence text from the Rust toolchain, for asc-arsc and asc-axml, which declare Apache-2.0. | Apache-2.0 |
 | `docs/library-format.md` | Original | MIT, The Leptron contributors |
+| `lib/leptron/application.py` | Original management client for Runtime application and session operations. | MIT, The Leptron contributors |
 | `lib/leptron/catalogue.py` | Original read-only catalogue and receipt presentation. Uses checked format readers from the projection below. | MIT, The Leptron contributors |
 | `lib/leptron/transactions.py` | Original independent Library transaction planning and publication. Uses shared format helpers from the projection below. | MIT, The Leptron contributors |
 | `tests/test_transactions.py` | Original signature policy fixtures. | MIT, The Leptron contributors |
@@ -72,6 +73,8 @@ from this list.
 | `tests/fixtures/library/` | Synthetic and reusable Library fixture data | MIT, The Leptron contributors |
 | `tests/fixtures/labels/` | Synthetic manifests/resources and compiled APK fixtures. No application data from existing Libraries. | MIT, The Leptron contributors |
 | `vendor/apk-info-extractor/` | Rust source and original dependency pins from Lepton's APK metadata reader at 163ac1fd346154d59fede6a40bf206655975cc37. Resource lookup, manifest label selection and additive JSON fields are Leptron changes. The new asc-arsc 0.1.1 source records Git 33f192967f30edb6d3fd626f9455755716506096. Cargo.lock records crate checksums. See docs/library-format.md. | MIT (port notice and Leptron changes); separately licensed dependencies |
+
+| `lib/leptron/storage.py` | Original allocated storage reporting. | MIT, The Leptron contributors |
 
 ## Background
 
