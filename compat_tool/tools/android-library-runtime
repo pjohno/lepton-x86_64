@@ -379,11 +379,12 @@ def profile_install(root, package, baked, context, obb):
     # One launch at a time changes an app's library files; a second profile
     # of the same app waits for the first installation to finish.
     with core.lock(directory, True, wait=android.timeout):
-        if core.exists(directory / core.JOURNAL):
+        if core.exists(directory / core.JOURNAL) and "LEPTON_EXPECT_REVISION" not in os.environ:
             core.commit_update(directory)
             print(f"Finished an interrupted library update for {package}", file=sys.stderr)
         _, config, apk = core.load_app(root, package, verify=True)
         candidate = core.load_candidate(directory, config, verify=True)
+        core.check_launch_target(root, config, candidate)
         index.mkdir(mode=0o700, exist_ok=True)
         core.real_dir(index)
         save = lambda: core.atomic_json(receipt, state)  # noqa: E731

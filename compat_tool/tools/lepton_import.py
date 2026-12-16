@@ -26,7 +26,6 @@ the import stops and says how to choose. --keep library records that the
 library's profile is the game's profile from now on, without copying.
 """
 import contextlib
-import json
 import os
 from pathlib import Path
 import shutil
@@ -321,7 +320,7 @@ def commit_base(root, result, log):
 
 # ---------------------------------------------------------------- carry out
 
-def carry_out(root, result, log=lambda message: print(message, file=sys.stderr)):
+def carry_out(root, result, log=lambda message: print(message, file=sys.stderr), *, idle=None):
     root = Path(root)
     package = result["package"]
     _, config, _ = core.load_app(root, package)
@@ -338,6 +337,14 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr))
     if not target.exists():
         target.mkdir(mode=0o700)
     with runtime.profile_lock(source), runtime.profile_lock(target):
+        if idle:
+            for path, expected in zip((source, target), result["identities"]):
+                profile = idle(path) or {}
+                status = path.stat()
+                identification = [status.st_dev, status.st_ino, profile.get("profile_id"),
+                                  profile.get("runtime"), profile.get("state")]
+                if expected is not None and expected != identification:
+                    raise ValueError("The App Profile changed after its copy plan was confirmed.")
         if runtime.containers_using(source) or runtime.containers_using(target):
             raise ValueError("A game container started meanwhile; nothing was changed.")
         data = runtime.read_profile(source)

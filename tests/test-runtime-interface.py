@@ -432,8 +432,15 @@ class Interface(unittest.TestCase):
         write_app()
         profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
         data = runtime.read_profile(profile)
-        runtime.write_profile(profile, dict(data, app=dict(library_id="library-1", package=PACKAGE)))
+        # Early managed launches pinned their image and Base but recorded
+        # the Library ID in the installed receipt only.
+        runtime.write_profile(profile, dict(data, app=dict(library_id=None, package=PACKAGE)))
         args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        receipt = profile / "baked/lepton-managed.json"
+        core.atomic_json(receipt, {"package": PACKAGE, "library": {"path": str(library), "id": "another"}})
+        code, plan, _ = self.run_interface("profile-retention", "uninstall", *args)
+        self.assertEqual((code, plan["reason"]), (REFUSED, "profile-ownership-unknown"))
+        core.atomic_json(receipt, {"package": PACKAGE, "library": {"path": str(library), "id": "library-1"}})
         code, plan, result = self.run_interface("profile-retention", "uninstall", *args)
         self.assertEqual(code, OK, result.stdout + result.stderr)
         self.assertIsNone(guards.guard(profile))
@@ -467,6 +474,8 @@ class Interface(unittest.TestCase):
                       version_name="1", sha256=digest, revision="a" * 32, apks={"base.apk": digest})
         core.atomic_json(apk.parent / "config.json", config)
         argv = ["waitforexitandrun", "--", str(apk)]
+        with self.assertRaisesRegex(lepton_launch.Refused, "launch revision changed"):
+            lepton_launch.prepare(argv, self.tool, dict(self.env, LEPTON_EXPECT_CANDIDATE="different"))
         first = lepton_launch.prepare(argv, self.tool, dict(self.env, SteamAppId="1234"))
         direct = lepton_launch.prepare(argv, self.tool, dict(self.env, SteamAppId="9999", LEPTON_STANDALONE_PROFILE="1"))
         context = "LEPTON_MANAGED_CONTEXT"
@@ -477,6 +486,26 @@ class Interface(unittest.TestCase):
         shutil.copytree(root / PACKAGE, other / PACKAGE)
         different = lepton_launch.prepare(argv[:-1] + [str(other / PACKAGE / apk.name)], self.tool, self.env)
         self.assertNotEqual(first[context], different[context])
+
+    def test_backup_restore_replaces_profile_under_a_checked_plan(self):
+        library = self.library()
+        profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        mock_podman = Path(self.env["LEPTON_PODMAN"])
+        mock_podman.write_text('#!/bin/sh\nif [ "$1" = unshare ]; then shift; exec "$@"; fi\necho "[]"\n')
+        common = ("--library", str(library))
+        code, preview, result = self.run_interface("profile", "backup", "--package", PACKAGE, *common)
+        self.assertEqual(code, OK, result.stdout)
+        code, backup, result = self.run_interface("profile", "backup", "--package", PACKAGE, *common,
+                                                  "--yes", "--expect", preview["digest"])
+        self.assertEqual(code, OK, result.stdout)
+        (profile / "baked/data_overlay/save").write_text("level 9")
+        args = ("profile", "restore-backup", "--backup-id", backup["id"], *common)
+        code, preview, result = self.run_interface(*args)
+        self.assertEqual(code, OK, result.stdout)
+        code, restored, result = self.run_interface(*args, "--yes", "--expect", preview["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
+        self.assertEqual((Path(restored["replaced"]) / "baked/data_overlay/save").read_text(), "level 9")
 
     def test_launch_of_a_library_app_refuses_another_profile(self):
         library, apk = self.library_app()

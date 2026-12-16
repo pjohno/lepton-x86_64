@@ -1463,6 +1463,9 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
     if package and (data.get("app") or {}).get("package") not in (None, package):
         return dict(status="refused", reason="package",
                     message=f"This profile belongs to {data['app']['package']}, not {package}; nothing was changed")
+    if library_id and (data.get("app") or {}).get("library_id") not in (None, library_id):
+        return dict(status="refused", reason="library-replaced",
+                    message="This profile belongs to another Android Library. Reconnect that Library.")
     return dict(status="ok", base=base, base_id=pin["base_id"], base_store=str(store), profile_id=data["profile_id"],
                 legacy_fingerprint=expected)
 
@@ -1574,6 +1577,11 @@ def record_new(profile, compat_tool=None, package=None, library_id=None, rootfs=
     tool's base for it (lepton-base/, or the Library's store), then pin it to
     this tool's runtime. A reset keeps the profile id and its history, and
     drops the base it replaced only once the new pin is written."""
+    if managed and library_root and package and not library_id:
+        import lepton_library_core as core
+        root = Path(library_root)
+        if Path(profile) == root / core.PROFILES / package:
+            library_id = core.check_marker(root)
     paths = tool_paths(compat_tool, rootfs, sysbake, xattrs)
     ident = identity(paths["compat_tool"], rootfs=paths["rootfs"], sysbake=paths["sysbake"], xattrs=paths["xattrs"])
     tool = tool_metadata(paths["compat_tool"])

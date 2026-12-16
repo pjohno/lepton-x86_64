@@ -586,6 +586,17 @@ def finish_interrupted(root, package, wait=600):
     return True
 
 
+def check_launch_target(root, config, candidate, environment=None):
+    """Revalidate independent launch intent while the caller holds the Library lock."""
+    environment = os.environ if environment is None else environment
+    identity = check_marker(root)
+    checked_candidate = candidate["config"]["revision"] if candidate and not candidate["rejected"] else ""
+    if (environment.get("LEPTON_EXPECT_LIBRARY", identity) != identity
+            or environment.get("LEPTON_EXPECT_REVISION", config["revision"]) != config["revision"]
+            or environment.get("LEPTON_EXPECT_CANDIDATE", checked_candidate) != checked_candidate):
+        raise ValueError("The selected Library or launch revision changed. Review the app again.")
+
+
 def runtime_app(root, target):
     """For a launch of TARGET: None if it is not a library APK, else the saved
     shared-folder option, the app directory, the OBB directory and the
@@ -596,7 +607,8 @@ def runtime_app(root, target):
         raise ValueError(f"Managed APK path must contain real files and directories: {raw}")
     if path.parent.parent != root or path.suffix not in FORMATS:
         return None
-    finish_interrupted(root, path.parent.name)
+    if "LEPTON_EXPECT_REVISION" not in os.environ:
+        finish_interrupted(root, path.parent.name)
     directory, config, apk = load_app(root, path.parent.name, verify=True)
     if apk != path:
         raise ValueError(f"Expected the managed APK at {apk}")
@@ -608,6 +620,7 @@ def runtime_app(root, target):
         regular(entry)
         obb_files([entry], config["package"])
     candidate = load_candidate(directory, config)
+    check_launch_target(root, config, candidate)
     target_config = candidate["config"] if candidate and not candidate["rejected"] else config
     return value, str(directory), str(obb) if any(obb.iterdir()) else "", target_config.get("launchable_activity") or ""
 

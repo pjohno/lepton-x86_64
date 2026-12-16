@@ -77,7 +77,9 @@ that the captured fixtures still matched it.
 ### Interface 1.3
 
 The independent CLI checks advertised capabilities. `launch-checked-revision`
-binds a Library launch to its selected marker and APK revision.
+binds a Library launch to its selected marker, active APK revision and
+eligible staged candidate. `profile-copy-checked` binds the copy plan to
+the source and destination profile identities.
 `launch-apply-headless-profile` supports apply-only use without a launcher
 activity. `profile-session-name` scopes managed session names to the canonical
 profile. `launch-json` provides a structured result after Runtime exit.

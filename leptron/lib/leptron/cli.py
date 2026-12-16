@@ -1030,7 +1030,7 @@ def build_parser():
         if action in ("reconstruct", "copy", "restore", "delete-backup", "migrate", "repair", "backup", "reset",
                       "remove", "adopt"):
             sub.add_argument("--yes", action="store_true")
-        if action in ("restore", "delete-backup", "migrate", "backup", "reset", "remove", "adopt"):
+        if action in ("copy", "restore", "delete-backup", "migrate", "backup", "reset", "remove", "adopt"):
             sub.add_argument("--expect", metavar="DIGEST")
         add_json(sub)
         sub.set_defaults(handler=cmd_application)

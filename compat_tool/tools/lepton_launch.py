@@ -216,7 +216,8 @@ def prepare(argv, compat_tool, environ):
         found = core.recognise(target)
     except ValueError as exc:
         raise Refused(str(exc)) from None
-    if found is None and ("LEPTON_EXPECT_LIBRARY" in environ or "LEPTON_EXPECT_REVISION" in environ):
+    if found is None and any(name in environ for name in
+                             ("LEPTON_EXPECT_LIBRARY", "LEPTON_EXPECT_REVISION", "LEPTON_EXPECT_CANDIDATE")):
         raise Refused("The APK is no longer in the selected Android Library.")
     if found is None:
         return dict(environ)
@@ -234,10 +235,12 @@ def prepare(argv, compat_tool, environ):
     with host.launcher_lock(), core.lock(root, False), core.lock(root / package, True):
         identity = core.check_marker(root)
         _, config, apk = core.load_app(root, package, verify=True)
-        if environ.get("LEPTON_EXPECT_LIBRARY", identity) != identity:
-            raise Refused("The selected Android Library was replaced. Reconnect it before launching.")
-        if environ.get("LEPTON_EXPECT_REVISION", config["revision"]) != config["revision"]:
-            raise Refused("The Library APK changed. Review this application before launching again.")
+        candidate = (core.load_candidate(root / package, config, verify=True)
+                     if "LEPTON_EXPECT_CANDIDATE" in environ else None)
+        try:
+            core.check_launch_target(root, config, candidate, environ)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
         if Path(os.path.abspath(target)) != apk or apk.resolve() != apk:
             raise Refused(f'Expected the authoritative Library APK at {apk}. Nothing was changed.')
         profile, shared, note = choose_profile(environ.get("STEAM_COMPAT_DATA_PATH"), package, root)

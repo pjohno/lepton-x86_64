@@ -36,7 +36,8 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "recover-base", "recover-base-source", "base-remove", "sessions", "stop", "migrate",
                 "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",
                 "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
-                "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies")
+                "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
+                "profile-copy-checked")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -253,7 +254,7 @@ def launch(args):
                           "the Library app, copy or import it. Nothing was changed.")
         profile = canonical
     else:
-        if args.expect_library or args.expect_revision:
+        if args.expect_library or args.expect_revision or args.expect_candidate is not None:
             raise Refusal("library", "The selected APK no longer belongs to this Library.")
         profile = profile_path(args.profile) if args.profile else host.standalone_root() / package
     shaders = Path(args.shader_cache) if args.shader_cache else host.standalone_shaders() / package
@@ -266,7 +267,7 @@ def launch(args):
     environment = {key: value for key, value in os.environ.items()
                    if key not in ("STEAM_COMPAT_INSTALL_PATH", "STEAM_COMPAT_LIBRARY_PATHS", "LEPTON_STANDALONE_PROFILE",
                                   "LEPTON_LIBRARY_APPLY_ONLY", "LEPTON_RESET_APP_DATA", "LEPTON_RECOVER_BASE",
-                                  "LEPTON_EXPECT_LIBRARY", "LEPTON_EXPECT_REVISION")}
+                                  "LEPTON_EXPECT_LIBRARY", "LEPTON_EXPECT_REVISION", "LEPTON_EXPECT_CANDIDATE")}
     # Internal to this tool: the profile is the caller's explicit choice.
     environment.update(LEPTON_STANDALONE_PROFILE="1", SteamAppId=str(appid), STEAM_COMPAT_DATA_PATH=str(profile),
                        STEAM_COMPAT_SHADER_PATH=str(shaders),
@@ -283,6 +284,8 @@ def launch(args):
         environment["LEPTON_EXPECT_LIBRARY"] = args.expect_library
     if args.expect_revision:
         environment["LEPTON_EXPECT_REVISION"] = args.expect_revision
+    if args.expect_candidate is not None:
+        environment["LEPTON_EXPECT_CANDIDATE"] = args.expect_candidate
     entry = compat_tool() / "lepton-x86_64-entry"
     os.chdir(profile)
     command = [str(entry), "waitforexitandrun", "--", target]
@@ -456,18 +459,27 @@ def profile_copy(args):
     the library (an import). Without --yes only the plan is shown (exit 5)."""
     import lepton_import
     root, _ = library_of(Path("/nonexistent"), args.library)
-    try:
-        plan = lepton_import.plan(root, args.package, source=os.path.abspath(os.path.expanduser(args.source)),
-                                  replace_existing=args.replace_existing, discovered=[])
-    except (ValueError, runtime.RuntimeError_) as exc:
-        raise Refusal("import", str(exc)) from None
-    if not args.yes:
-        raise Refusal("confirmation-required", lepton_import.summary(plan) + "\nConfirm with --yes.", CONFIRM,
-                      plan=plan)
-    try:
-        target = lepton_import.carry_out(root, plan, log=log)
-    except (ValueError, runtime.RuntimeError_) as exc:
-        raise Refusal("import", str(exc)) from None
+    if not core.PACKAGE.fullmatch(args.package):
+        raise Usage("Use the exact Library package ID.")
+    directory = root / args.package
+    core.real_dir(directory)
+    with host.launcher_lock(), core.lock(root, False), core.lock(directory, True):
+        try:
+            plan = lepton_import.plan(root, args.package, source=os.path.abspath(os.path.expanduser(args.source)),
+                                      replace_existing=args.replace_existing, discovered=[])
+            if args.checked:
+                source, destination = map(Path, (plan["source"], plan["target"]))
+                plan["identities"] = [profile_identity(source), profile_identity(destination)]
+                facts = {key: value for key, value in plan.items() if key not in ("backup", "size", "free")}
+                preview = checked_plan(args, facts)
+                if preview:
+                    return dict(preview, summary=lepton_import.summary(plan))
+            elif not args.yes:
+                raise Refusal("confirmation-required", lepton_import.summary(plan) + "\nConfirm with --yes.", CONFIRM,
+                              plan=plan)
+            target = lepton_import.carry_out(root, plan, log=log, idle=_idle if args.checked else None)
+        except (ValueError, runtime.RuntimeError_) as exc:
+            raise Refusal("import", str(exc)) from None
     return dict(status="ok", profile=str(target), plan=plan)
 
 
@@ -533,6 +545,9 @@ def stop(args):
 
 
 def _idle(profile):
+    core.real_dir(profile)
+    if profile.stat().st_uid != os.getuid() or (profile / "baked").is_symlink():
+        raise Refusal("unsafe-profile", "Use an owned App Profile with a real Android data directory.")
     if not host.podman_available():
         raise Refusal("podman-unavailable", "Connect the Runtime's Podman store before changing an existing profile.")
     points, known = host.mount_points()
@@ -545,6 +560,34 @@ def _idle(profile):
     if metadata and metadata.get("state") != "ready":
         raise Refusal("profile-recovery", "Finish the existing App Profile recovery before maintenance.")
     return metadata
+
+
+def profile_identity(path):
+    if not core.exists(path):
+        return None
+    core.real_dir(path)
+    st = path.stat()
+    data = runtime.read_profile(path) or {}
+    return [st.st_dev, st.st_ino, data.get("profile_id"), data.get("runtime"), data.get("state")]
+
+
+def owns_managed_profile(path, data, root, package, identity):
+    app = (data or {}).get("app")
+    if not isinstance(app, dict) or app.get("package") != package:
+        return False
+    if app.get("library_id") == identity:
+        return True
+    # Early managed profiles pinned their image and Base with a null Library
+    # ID. Their Runtime-written installed receipt must independently agree
+    # with the pin, the checked marker and the expected package.
+    if app.get("library_id") is not None or (data.get("base") or {}).get("store") != "library":
+        return False
+    import lepton_reset
+    with contextlib.suppress(OSError, ValueError):
+        receipt = json.loads(lepton_reset.read_small(path / "baked" / lepton_reset.RECEIPT, 1 << 20) or "{}")
+        return (isinstance(receipt, dict) and receipt.get("package") == package
+                and receipt.get("library") == {"id": identity, "path": str(root)})
+    return False
 
 
 def checked_plan(args, plan):
@@ -619,14 +662,20 @@ def profile_backup(args):
     import lepton_import
     root, _ = library_of(Path("/nonexistent"), args.library)
     if args.action == "restore-backup":
-        with host.launcher_lock(), core.lock(root, True), contextlib.ExitStack() as locks:
+        with host.launcher_lock(), core.lock(root, True):
             def check(item, profile):
                 backup = checked_backup(root, item)
-                locks.enter_context(runtime.profile_lock(backup))
-                _idle(backup)
+                saved = _idle(backup)
                 data = _idle(profile)
+                marker = core.check_marker(root)
+                if (not owns_managed_profile(backup, saved, root, item["package"], marker) or
+                        data and not owns_managed_profile(profile, data, root, item["package"], marker)):
+                    raise Refusal("backup-ownership-unknown", "The backup must belong to this Library App Profile.")
+                store, _ = runtime.base_store_of(backup, saved, root, managed=True)
+                if runtime.check_base(store, saved["runtime"]["base_id"])["status"] != "ok":
+                    raise Refusal("backup-base", "Restore the backup's original Android Base first.")
                 stats = [path.stat() for path in (profile, backup)]
-                plan = {"action": args.action, "library": str(root), "marker": core.check_marker(root),
+                plan = {"action": args.action, "library": str(root), "marker": marker,
                         "backup": item["id"], "record": core.sha256(backup / "backup.json"),
                         "identity": [[st.st_dev, st.st_ino] for st in stats],
                         "runtime": (data or {}).get("runtime")}
@@ -660,7 +709,8 @@ def profile_backup(args):
                 profile_data = runtime.read_profile(directory)
                 if profile_data and profile_data.get("state") != "ready":
                     raise Refusal("profile-recovery", "Finish interrupted App Profile operations before deleting backups.")
-        elif not data or not (target / "baked").is_dir():
+        elif (not (target / "baked").is_dir()
+              or not owns_managed_profile(target, data, root, args.package, marker)):
             raise Refusal("profile-unknown", "Inspect or reconstruct this App Profile before backing it up.")
         preview = checked_plan(args, plan)
         if preview:
@@ -693,7 +743,7 @@ def retention(args):
             core.real_dir(profile)
             locks.enter_context(runtime.profile_lock(profile))
             data = _idle(profile)
-            if not data or data.get("app") != {"library_id": args.library_id, "package": args.package}:
+            if not owns_managed_profile(profile, data, root, args.package, args.library_id):
                 raise Refusal("profile-ownership-unknown", "Confirm the canonical App Profile ownership in Runtime inspection.")
             info = profile.stat()
             pin = data["runtime"]
@@ -774,13 +824,14 @@ def runtime_dependencies(args):
         profiles, stale = android_profiles.discover(environment)
         inventory = {item["path"]: item for item in profiles}
         blockers = list(environment.warnings)
-        root = environment.library or {}
         roots = {Path(path) for path in args.library}
-        if isinstance(root, dict) and root.get("path"):
-            if root.get("available"):
-                roots.add(Path(root["path"]))
+        for known in environment.known:
+            if known.get("available"):
+                roots.add(Path(known["path"]))
             else:
-                blockers.append("The bundled manager's Library is unavailable.")
+                blockers.append(f"A known bundled Library is unavailable: {known.get('path') or known.get('id')}")
+        if not environment.mounts_ok:
+            blockers.append("Host or Podman mount state is unknown.")
         assignments = []
         for root in sorted(roots):
             core.check_marker(root)
@@ -908,6 +959,7 @@ def parser():
     sub.add_argument("--shared-folders", help="LEPTON_SHARED_FOLDERS for this launch")
     sub.add_argument("--expect-library")
     sub.add_argument("--expect-revision")
+    sub.add_argument("--expect-candidate")
     sub.add_argument("target", help="the APK or APKM (a library app's for a library launch)")
     profile = command("profile", None, "profile status, copy, inspection and reconstruction")
     actions = profile.add_subparsers(dest="action", required=True)
@@ -922,6 +974,8 @@ def parser():
     sub.add_argument("--library", required=True)
     sub.add_argument("--package", required=True)
     sub.add_argument("--replace-existing", action="store_true")
+    sub.add_argument("--checked", action="store_true")
+    sub.add_argument("--expect")
     sub.add_argument("--yes", action="store_true")
     sub.set_defaults(function=profile_copy)
     for action in ("inspect", "reconstruct"):

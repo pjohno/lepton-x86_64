@@ -108,11 +108,13 @@ def launch(args, apply=False):
         _, current, checked = fmt.load_app(root, package, verify=True)
         if current != config or file != checked:
             raise transactions.Refusal("app-changed", "The Library app changed while choosing its Runtime. Try again.")
+        candidate = fmt.load_candidate(checked.parent, current, verify=True)
     entry, problem = runtime.entry_point(tool)
     if problem:
         raise RuntimeFailure(problem)
     command = [entry, "launch", "--package", package, "--expect-library", chosen[1],
-               "--expect-revision", current["revision"]]
+               "--expect-revision", current["revision"], "--expect-candidate",
+               candidate["config"]["revision"] if candidate and not candidate["rejected"] else ""]
     if args.json and "launch-json" in desc["capabilities"]:
         command.append("--json")
     if apply:
@@ -148,7 +150,7 @@ def sharing(args):
     if action == "share" and args.defaults:
         if args.app or args.name or args.path or args.writable:
             raise transactions.Refusal("invalid-options", "Use --defaults on its own to list suggested folders.")
-        return {"defaults": ["Documents", "Downloads", "Music", "Videos", "Pictures"]}
+        return {"defaults": list(fmt.DEFAULTS)}
     if not args.app or action == "share" and (not args.name or not args.path):
         raise transactions.Refusal("invalid-options", "Specify the app, and a name and path for a new share.")
     chosen, package, _, _ = app_config(args.app)
@@ -231,7 +233,7 @@ def profiles(args):
             chosen, package, _, _ = app_config(raw)
             profile = chosen[0] / fmt.PROFILES / package
         capability = {"info": "profile-status", "inspect": "profile-inspect",
-                      "reconstruct": "profile-reconstruct", "copy": "profile-copy", "backup": "profile-backup",
+                      "reconstruct": "profile-reconstruct", "copy": "profile-copy-checked", "backup": "profile-backup",
                       "migrate": "migrate", "repair": "recover-base", "reset": "reset"}[action]
         tool, _ = session_runtime(capability, wanted)
         if action in {"info", "inspect", "reconstruct"}:
@@ -249,7 +251,7 @@ def profiles(args):
                     if args.undo:
                         command.append("--undo")
         elif action == "copy":
-            command = ["profile", "copy", "--package", package, "--from", args.source, *common]
+            command = ["profile", "copy", "--checked", "--package", package, "--from", args.source, *common]
             if args.replace:
                 command.append("--replace-existing")
         elif action == "backup":
@@ -262,7 +264,9 @@ def profiles(args):
             command = ["reset" if action == "reset" else "recover-base", "--profile", profile, *common]
     if getattr(args, "yes", False) and not (action == "migrate" and not args.expect):
         command.append("--yes")
-    if getattr(args, "expect", None) and action in {"reset", "backup", "restore", "delete-backup", "migrate"}:
+    if action == "reset" and args.yes and not args.expect:
+        raise transactions.Refusal("confirmation-required", "Preview this reset and confirm the returned digest.")
+    if getattr(args, "expect", None) and action in {"copy", "reset", "backup", "restore", "delete-backup", "migrate"}:
         command.extend(["--expect", args.expect])
     return require_ok(runtime.call(tool, command, 1800))
 

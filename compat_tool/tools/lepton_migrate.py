@@ -627,6 +627,7 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr), *, c
         if data and data["state"] != "ready":
             raise Refused("The profile is in the middle of an operation; run leptron profiles recover first.")
         if check:
+            lock.also(item["path"])
             preview = check(item, profile)
             if preview:
                 return preview
@@ -635,7 +636,7 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr), *, c
                                                           restored=item["id"],
                                                           runtime=(data or {}).get("runtime")))
         try:
-            swap_in(profile, item["path"], keep_current=current, lock=lock)
+            swap_in(profile, item["path"], keep_current=current, lock=None if check else lock)
         except BaseException:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(profile / "backup.json")
