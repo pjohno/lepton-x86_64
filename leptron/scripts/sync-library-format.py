@@ -15,6 +15,7 @@ NAMES = {
     "with_catalogue_name", "merge_revision", "commit_update", "journal",
     "check_unmounted_tree", "require_signer_continuity",
     "CandidatePublicationUncertain",
+    "DEFAULTS", "default_share", "custom_share", "sharing",
 }
 HEADER = ('# SPDX-License-Identifier: MIT\n'
           '# Copyright (c) 2026 Valve Corporation\n'

@@ -44,6 +44,9 @@ PREVIOUS = ".previous"
 FORMATS = (".apk", ".apkm")
 
 
+DEFAULTS = ("Documents", "Downloads", "Videos", "Music", "Pictures")
+
+
 METADATA = ("name", "version_name", "version_code", "min_sdk", "signers", "abis", "apks",
             "splits", "sha256", "launchable_activity", "extract_native_libs", "revision")
 
@@ -256,6 +259,39 @@ def load_candidate(directory, config, verify=False):
         raise ValueError(f"Staged APK contents differ from its metadata: {apk}")
     rejected = read_json(stage / "rejected.json") if exists(stage / "rejected.json") else None
     return {"config": candidate, "apk": apk, "rejected": rejected}
+
+
+def default_share(item):
+    if not isinstance(item, str):
+        return False
+    name, separator, mode = item.partition(":")
+    return name in DEFAULTS and (not separator or mode in {"ro", "rw"})
+
+
+def custom_share(item):
+    if not isinstance(item, dict):
+        return False
+    name, path, ro = item.get("name"), item.get("path"), item.get("read_only")
+    return (isinstance(name, str) and bool(name) and not any(char in name for char in "=,/:") and
+            isinstance(path, str) and path.startswith("/") and "," not in path and type(ro) is bool and
+            not any(ord(char) < 32 or ord(char) == 127 for char in name + path))
+
+
+def sharing(config):
+    """The LEPTON_SHARED_FOLDERS value for the app's saved settings, or None
+    when the app keeps Lepton's default (no folder shared)."""
+    settings = config.get("shared_folders", {})
+    if not isinstance(settings, dict):
+        raise ValueError("Invalid shared-folder configuration")
+    defaults = settings.get("defaults")
+    custom = settings.get("custom", [])
+    if defaults is not None and (not isinstance(defaults, list) or not all(map(default_share, defaults))):
+        raise ValueError("Invalid shared-folder defaults")
+    if not isinstance(custom, list) or not all(map(custom_share, custom)):
+        raise ValueError("Invalid custom shared folder")
+    items = [] if defaults is None else list(defaults) or ["none"]   # a copy: never the saved list
+    items += [f"{item['name']}={item['path']}:{'ro' if item['read_only'] else 'rw'}" for item in custom]
+    return ",".join(items) if items else None
 
 
 def discard_dir(directory, name):

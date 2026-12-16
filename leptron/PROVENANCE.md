@@ -62,10 +62,11 @@ from this list.
 | `lib/leptron/application.py` | Original management client for Runtime application and session operations. | MIT, The Leptron contributors |
 | `lib/leptron/catalogue.py` | Original read-only catalogue and receipt presentation. Uses checked format readers from the projection below. | MIT, The Leptron contributors |
 | `lib/leptron/transactions.py` | Original independent Library transaction planning and publication. Uses shared format helpers from the projection below. | MIT, The Leptron contributors |
+| `tests/test_application.py` | Original disposable Library lifecycle fixtures. | MIT, The Leptron contributors |
 | `tests/test_transactions.py` | Original signature policy fixtures. | MIT, The Leptron contributors |
 | `tests/test_catalogue.py` | Original read-only catalogue and lock tests. | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
-| `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at f67be7d5e66c94af9531e9d7aa43d416f243e720. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
+| `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at 8e7acf3f402e33eecfee03e83b647db657d3e2ae. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
 | `lib/leptron/apk.py` | Archive envelope checks derived from Lepton's Android Library importer at f3b16af38f15249ce151409c364c4f968c96f8c0. Inspection and resource selection are new. | MIT, Valve Corporation and The Leptron contributors |
 | `scripts/sync-library-format.py` | Original | MIT, The Leptron contributors |
 | `tests/library_cases.py` | Original shared fixture runner | MIT, The Leptron contributors |
