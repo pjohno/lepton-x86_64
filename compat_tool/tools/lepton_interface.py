@@ -824,19 +824,30 @@ def runtime_dependencies(args):
         profiles, stale = android_profiles.discover(environment)
         inventory = {item["path"]: item for item in profiles}
         blockers = list(environment.warnings)
-        roots = {Path(path) for path in args.library}
+        roots = {Path(path): set() for path in args.library}
+        for path, identity in args.library_ref:
+            roots.setdefault(Path(path), set()).add(identity)
         for known in environment.known:
             if known.get("available"):
-                roots.add(Path(known["path"]))
+                roots.setdefault(Path(known["path"]), set()).add(known["id"])
             else:
                 blockers.append(f"A known bundled Library is unavailable: {known.get('path') or known.get('id')}")
         if not environment.mounts_ok:
             blockers.append("Host or Podman mount state is unknown.")
         assignments = []
         for root in sorted(roots):
-            core.check_marker(root)
+            expected = roots[root]
+            try:
+                identity = core.check_marker(root)
+            except (ValueError, OSError) as exc:
+                blockers.append(f"A known Library cannot be checked: {root} ({exc})")
+                continue
+            if expected and expected != {identity}:
+                blockers.append(f"A different Library is present at {root}.")
+                continue
             locks.enter_context(core.lock(root, True))
-            core.check_marker(root)
+            if core.check_marker(root) != identity:
+                raise Refusal("library-replaced", "A known Library changed during Runtime inspection.")
             for app in core.app_entries(root):
                 config = core.read_json(app / "config.json")
                 value = config.get("preferred_runtime", config.get("standalone_tool"))
@@ -875,9 +886,14 @@ def runtime_dependencies(args):
             blockers.append("Podman is unavailable. Runtime usage could not be verified.")
         if manager.in_use(target):
             blockers.append("This Runtime is in use by a process.")
+        live = [row for row in environment.containers if row["running"]]
+        if live:
+            blockers.append("There are running Lepton containers. Close the reported sessions before removing a Runtime.")
         if args.remove:
             manager.removal_guard(target)
+        allocated, complete = host.disk_usage(target)
         plan = {"runtime": str(target), "dependencies": dependencies, "assignments": assignments, "blockers": blockers,
+                "live_sessions": live, "allocated_bytes": allocated, "size_complete": complete,
                 "installation": manager.removal_snapshot([entry])[str(target)] if entry else None}
         if not args.remove:
             return dict(status="ok", **plan)
@@ -1036,6 +1052,7 @@ def parser():
     command("sessions", sessions, "running and stopped Lepton containers")
     sub = command("runtime-dependencies", runtime_dependencies, "inspect and remove a standalone Runtime")
     sub.add_argument("--library", action="append", default=[])
+    sub.add_argument("--library-ref", nargs=2, action="append", default=[], metavar=("PATH", "ID"))
     sub.add_argument("--remove", action="store_true")
     sub.add_argument("--yes", action="store_true")
     sub.add_argument("--expect")
