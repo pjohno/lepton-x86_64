@@ -372,6 +372,13 @@ def inspect(path, locale=None, *, verify_signatures=True):
 
 def normalize_xapk(incoming, file, folder, *, apkm):
     """Unwrap the reviewed APKs and OBBs without rewriting signed APK bytes."""
+    try:
+        return unpack_xapk(incoming, file, folder, apkm=apkm)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
+        raise ValueError(f"{file.name} contains unreadable APK or OBB data: {exc}") from exc
+
+
+def unpack_xapk(incoming, file, folder, *, apkm):
     package = incoming["package"]
     extension = ".apkm" if apkm or incoming["splits"] else ".apk"
     destination = folder / (package + extension)

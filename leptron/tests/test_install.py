@@ -708,3 +708,19 @@ class Purge(Installer):
         self.assertEqual(json.loads(config_path.read_text())["unknown"], {"keep": True})
         self.assertEqual(wrapper.read_bytes(), original)
         self.assertEqual((app / "obb" / asset).read_bytes(), b"asset")
+
+    def test_xapk_with_a_corrupt_obb_cannot_publish(self):
+        import zipfile
+
+        call, root = self.transaction_cli()
+        package = "org.lepton.label_fixture"
+        file = self.work / "bad-obb.xapk"
+        contents = b"private fixture OBB bytes"
+        with zipfile.ZipFile(file, "w") as stream:
+            stream.write(ROOT / "tests/fixtures/labels/base.apk", package + ".apk")
+            stream.writestr(f"main.42.{package}.obb", contents)
+        file.write_bytes(file.read_bytes().replace(contents, b"x" * len(contents)))
+        before = inventory(root)
+        refused = call("install", file, "--accept-unverified", check=3)
+        self.assertIn("unreadable APK or OBB data", refused["message"])
+        self.assertEqual(inventory(root), before)
