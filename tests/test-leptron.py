@@ -138,7 +138,8 @@ class CatalogueCompatibility(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     self.invoke(self.bundled, "reinstall", self.app.name)
         if not self.historical:
-            self.invoke(self.bundled, "reinstall", self.app.name)
+            with self.format.lock(self.root, exclusive=False):
+                self.invoke(self.bundled, "reinstall", self.app.name)
         current = self.catalogue()
         self.assertNotEqual(current["stored"]["revision"], self.config["revision"])
         self.assertEqual(current["display_metadata"]["name"]["source"], "user")

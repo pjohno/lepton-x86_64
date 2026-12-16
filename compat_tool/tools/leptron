@@ -1558,7 +1558,7 @@ def main(argv=None):
         return remove_from_steam_command(args, root)
     exclusive = (cmd in {"recover", "reinstall", "restore-apk", "config", "discard"} and not dry_run
                  and getattr(args, "action", "") != "show")
-    with core.lock(root, exclusive), ExitStack() as locks:
+    with core.lock(root, False), ExitStack() as locks:
         if exclusive:
             if not core.PACKAGE.fullmatch(args.package):
                 raise ValueError("Invalid package name")

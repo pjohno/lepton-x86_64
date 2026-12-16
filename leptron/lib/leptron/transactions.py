@@ -36,7 +36,9 @@ def locked(selected, package, *, write=False, allow_missing=False):
     catalogue.checked_library(root, identity)
     with ExitStack() as stack:
         try:
-            stack.enter_context(fmt.lock(root, write))
+            # Root-exclusive locking protects new entries. Existing app
+            # mutations need a shared root lock and the specific entry lock.
+            stack.enter_context(fmt.lock(root, write and allow_missing))
             info = root.stat()
             catalogue.checked_library(root, identity)
             if (info.st_dev, info.st_ino) != expected:
@@ -244,14 +246,14 @@ def import_package(args, update):
         if info["min_sdk_codename"]:
             raise ValueError("An APK targeting a preview Android version cannot be imported.")
         package = info["package"]
-        with locked(chosen, package, allow_missing=True) as root:
+        with locked(chosen, package, allow_missing=not update) as root:
             old, active, candidate = current_revision(root, package, update)
             signatures = signer_policy(old, active, candidate, info)
         if info["format"] == ".xapk":
             file, info = apk.normalize_xapk(info, file, folder, apkm=bool(old and old["format"] == ".apkm"))
         all_assets = prepare_assets(args, info, folder)
         original_assets = {name: item[1] for name, item in all_assets.items()}
-        with locked(chosen, package, allow_missing=True) as root:
+        with locked(chosen, package, allow_missing=not update) as root:
             directory = root / package
             if (old, active, candidate) != current_revision(root, package, update):
                 raise Refusal("plan-changed", "The app changed during preparation. Review a fresh dry-run.")
@@ -285,7 +287,7 @@ def import_package(args, update):
             metadata["pending_obb"] = pending
         else:
             metadata.update(origin={"type": "manual"}, shared_folders={"custom": []})
-        with locked(chosen, package, write=True, allow_missing=True) as root:
+        with locked(chosen, package, write=True, allow_missing=not update) as root:
             directory = root / package
             if (old, active, candidate) != current_revision(root, package, update) or (
                     new_assets(directory / "obb" if old else None, all_assets) != assets):

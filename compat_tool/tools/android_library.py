@@ -831,7 +831,7 @@ def _import_app(root, source, *, mode, replace=False, obbs=(), dry_run=False, ve
     suffix = source.suffix.lower()
     if suffix not in core.FORMATS:
         raise ValueError("Expected an APK or APKM file")
-    root_lock=contextlib.nullcontext() if dry_run and not os.path.lexists(root) else core.lock(root,not dry_run)
+    root_lock=contextlib.nullcontext() if dry_run and not os.path.lexists(root) else core.lock(root,not dry_run and mode != "update")
     with root_lock, tempfile.TemporaryDirectory(
             prefix=".import-", dir=None if dry_run else root) as scratch, contextlib.ExitStack() as locks:
         stage = Path(scratch)
