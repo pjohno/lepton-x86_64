@@ -925,24 +925,7 @@ def new_app(root, stage, directory, apk, incoming, files, dry_run):
     return directory, config, apk, False
 
 
-def restore_previous(directory, config, apk, dry_run):
-    """Make the APK kept in .previous the active library APK again. Android
-    profiles that already installed a newer version keep it."""
-    backup = directory / core.PREVIOUS
-    core.real_dir(backup)
-    previous = core.check_metadata(core.read_json(backup / "config.json"), directory.name, "previous APK metadata")
-    source = backup / apk.name
-    core.regular(source)
-    if core.sha256(source) != previous["sha256"] or previous["format"] != config["format"]:
-        raise ValueError("Previous APK or metadata is invalid")
-    if not dry_run:
-        stage = Path(tempfile.mkdtemp(prefix=".restore-", dir=directory))
-        core.copy_file(source, stage / apk.name)
-        core.atomic_json(stage / "config.json", {**{key: previous.get(key) for key in core.METADATA},
-                                            "schema_version": 1, "package": directory.name,
-                                            "format": config["format"]})
-        core.journal(directory, stage.name)
-    return previous
+restore_previous = core.restore_previous
 
 
 def require_unmounted(directory):

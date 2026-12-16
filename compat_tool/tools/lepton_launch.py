@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Shared profile routing and validation for versioned Steam launchers."""
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -202,6 +203,8 @@ def prepare(argv, compat_tool, environ):
     """Route a library app's launch to its profile and check that this tool
     may run it. Writes no preferences: which tool an app uses is Steam's
     selection (or the caller's argument), never recorded here (R11)."""
+    environ = dict(environ)
+    environ.pop("LEPTON_MANAGED_CONTEXT", None)
     if not argv or argv[0] not in LAUNCH_VERBS or len(argv) < 3:
         return dict(environ)
     # Match compat_tool/lepton's third positional argument. Steam may append
@@ -213,6 +216,8 @@ def prepare(argv, compat_tool, environ):
         found = core.recognise(target)
     except ValueError as exc:
         raise Refused(str(exc)) from None
+    if found is None and ("LEPTON_EXPECT_LIBRARY" in environ or "LEPTON_EXPECT_REVISION" in environ):
+        raise Refused("The APK is no longer in the selected Android Library.")
     if found is None:
         return dict(environ)
     root, package = found
@@ -227,8 +232,12 @@ def prepare(argv, compat_tool, environ):
                       f"Another profile ({supplied}) is not used for launches; to bring its data into the "
                       "Library app, copy or import it. Nothing was changed.")
     with host.launcher_lock(), core.lock(root, False), core.lock(root / package, True):
-        core.check_marker(root)
-        _, _, apk = core.load_app(root, package, verify=True)
+        identity = core.check_marker(root)
+        _, config, apk = core.load_app(root, package, verify=True)
+        if environ.get("LEPTON_EXPECT_LIBRARY", identity) != identity:
+            raise Refused("The selected Android Library was replaced. Reconnect it before launching.")
+        if environ.get("LEPTON_EXPECT_REVISION", config["revision"]) != config["revision"]:
+            raise Refused("The Library APK changed. Review this application before launching again.")
         if Path(os.path.abspath(target)) != apk or apk.resolve() != apk:
             raise Refused(f'Expected the authoritative Library APK at {apk}. Nothing was changed.')
         profile, shared, note = choose_profile(environ.get("STEAM_COMPAT_DATA_PATH"), package, root)
@@ -236,13 +245,15 @@ def prepare(argv, compat_tool, environ):
             raise import_needed(profile, root, package, compat_tool, "steam")
         # Steam must not silently create a second profile beside old CLI data.
         standalone_profile(root, package, compat_tool)
+        import lepton_retained_guard
         try:
-            import lepton_retention
-        except ImportError:
-            retained = None  # no Leptron here, so nothing was retained with it
-        else:
-            retained = lepton_retention.find(profile)
+            retained = lepton_retained_guard.guard(profile)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
         if retained and retained.get('recovery_state') != 'active':
+            if retained.get('guard_version') == 1:
+                raise Refused(f'This App Profile is retained. Restore it with leptron profile restore {package} '
+                              f'--app {package}.')
             raise Refused('This app data is deliberately retained. Recover it first with: '
                           'leptron retained recover ' + retained['id'] + ' --tool-id TOOL_ID. Nothing was changed.')
         make_private_dir(profile.parent, check_acl=False)
@@ -290,6 +301,9 @@ def prepare(argv, compat_tool, environ):
     environment = dict(environ)
     environment['STEAM_COMPAT_DATA_PATH'] = str(profile)
     environment['LEPTON_STANDALONE_PROFILE'] = '1'
+    status = profile.stat()
+    encoded = json.dumps([str(profile), identity, status.st_dev, status.st_ino]).encode()
+    environment["LEPTON_MANAGED_CONTEXT"] = "steamlaunch-profile-" + hashlib.sha256(encoded).hexdigest()[:32]
     if note:
         print(note, file=sys.stderr)
     return environment

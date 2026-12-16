@@ -18,6 +18,8 @@ def resolve_id(tool_id):
 
 
 def saved(root, package, config):
+    if 'preferred_runtime' in config:
+        return config['preferred_runtime']
     if 'standalone_tool' in config:
         return config['standalone_tool']  # explicit null also suppresses legacy receipt inheritance
     import lepton_menu
@@ -87,7 +89,7 @@ def set_app(root, package, config, tool_id, dry_run=False):
     value = dict(tool_id=tool_id, runtime_fingerprint=profiles.runtime_fingerprint(Path(entry['dir']) / 'compat_tool')) if entry else None
     if not dry_run:
         # Also persists legacy menu assignments on the first explicit change.
-        core.atomic_json(root / package / 'config.json', dict(config, standalone_tool=value))
+        core.atomic_json(root / package / 'config.json', dict(config, preferred_runtime=value, standalone_tool=value))
     return value
 
 

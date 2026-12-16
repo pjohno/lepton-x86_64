@@ -43,7 +43,9 @@ BUILD_TOOLS = {"lepton-customize", "lepton_customize_package.py", "lepton_custom
                "lepton-compare-bundles"}
 # (file, module it imports that a runtime-only tool lacks): why it is safe.
 EXCEPTIONS = {
-    ("lepton_launch", "lepton_retention"): "optional: without Leptron nothing was retained (ImportError guarded)",
+    ("lepton_interface", "android_profiles"): "optional legacy inventory; dependency operations fail closed",
+    ("lepton_interface", "lepton_retention"): "optional legacy inventory; dependency operations fail closed",
+    ("lepton_interface", "lepton_steam"): "optional legacy inventory; dependency operations fail closed",
 }
 # (runtime file, management file it names by path): why it is allowed. A path
 # is not an import, so the import checks above cannot see it (the migration

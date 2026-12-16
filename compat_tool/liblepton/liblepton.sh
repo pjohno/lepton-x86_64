@@ -499,9 +499,6 @@ function check_kept_app_data()
         println "Existing profile validated for reuse"
         APP_REUSE_VALIDATED=yes
     else
-        if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
-            die "No installed managed profile at $DIR. Launch the app once first (it installs the app)."
-        fi
         CURRENT="$(lepton_runtime_fingerprint)" || return 1
         println "Existing profile detected: no; creating new profile; runtime fingerprint=$CURRENT"
         mkdir -p "$DIR"

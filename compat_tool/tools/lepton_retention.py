@@ -11,43 +11,7 @@ import android_library as lib
 import lepton_library_core as core
 import lepton_host as host
 
-
-def directory():
-    return Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share').expanduser().resolve()/'lepton-retained-data'
-
-
-def key(path):
-    return hashlib.sha256(os.fsencode(str(Path(path).absolute()))).hexdigest()
-
-
-def read_all():
-    root=directory()
-    if not os.path.lexists(root):return []
-    if root.is_symlink() or not root.is_dir() or root.resolve()!=root:
-        raise ValueError('Retained app-data registry is not a real directory; automatic cleanup is disabled')
-    records=[]
-    for file in sorted(root.glob('*.json')):
-        if file.is_symlink() or not file.is_file():raise ValueError('Unsafe retention record: '+str(file))
-        record=json.loads(file.read_text())
-        if (not isinstance(record,dict) or record.get('schema_version')!=1 or
-                not isinstance(record.get('path'),str) or not Path(record['path']).is_absolute() or
-                file.stem!=key(record['path']) or record.get('id')!=file.stem or
-                not isinstance(record.get('package'),str) or not core.PACKAGE.fullmatch(record['package'])):
-            raise ValueError('Invalid retention record; automatic cleanup is disabled: '+str(file))
-        library=record.get('library')
-        if (record.get('launch') not in ('steam','standalone') or
-                not isinstance(library,dict) or not isinstance(library.get('id'),str) or
-                not isinstance(library.get('path'),str) or not Path(library['path']).is_absolute() or
-                any(type(record.get(k)) is not int or record[k]<0 for k in ('device','inode')) or
-                not isinstance(record.get('steam_users'),list) or
-                any(not isinstance(user,str) or not user.isdigit() for user in record['steam_users'])):
-            raise ValueError('Invalid retention identity; automatic cleanup is disabled: '+str(file))
-        records.append(record)
-    return records
-
-
-def find(path):
-    return next((r for r in read_all() if str(Path(path).absolute()) in (r['path'],r.get('pending_target'))),None)
+from lepton_retained_guard import directory, find, key, read_all, write
 
 
 def record_for(profile):
@@ -64,15 +28,6 @@ def record_for(profile):
                 schema_version=1,id=key(path),path=str(path),package=profile['package'],name=profile['name'],
                 library=profile['library'],launch=profile['launch'],fingerprint=profile['fingerprint'],
                 device=info.st_dev,inode=info.st_ino,shortcuts=profile['shortcuts'],retained_at=int(time.time()))
-
-
-def write(record):
-    root=directory()
-    root.mkdir(mode=0o700,parents=True,exist_ok=True)
-    if root.is_symlink() or root.resolve()!=root:raise ValueError('Unsafe retention registry path')
-    file=root/(record['id']+'.json')
-    if file.is_symlink():raise ValueError('Unsafe retention record path')
-    core.atomic_json(file,record)
 
 
 def same_data(record,profile):

@@ -140,7 +140,7 @@ class Interface(unittest.TestCase):
         for args in ([], ["no-such-command"], ["check"], ["base", "remove", "store", "not-a-base-id"],
                      ["migrate", "apply", "--library", str(self.work), "--package", PACKAGE],
                      ["migrate", "restore", "--library", str(self.work)],
-                     ["launch", "/nowhere/com.example.game.apk"]):
+                     ["launch"]):
             code, data, result = self.run_interface(*args)
             self.assertEqual(code, USAGE, (args, result.stdout, result.stderr))
             if data is not None:
@@ -405,6 +405,79 @@ class Interface(unittest.TestCase):
         record = self.launch("--profile", str(canonical), str(apk))
         self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(canonical))
 
+    def test_initial_apply_only_reports_completion_as_json(self):
+        library, apk = self.library_app()
+        code, data, result = self.run_interface("launch", "--apply-only", str(apk))
+        self.assertEqual(code, OK, result.stderr)
+        self.assertTrue(data["applied"])
+        self.assertEqual(data["profile"], str(library / "compatdata" / PACKAGE))
+        record = json.loads((self.work / "record.json").read_text())
+        self.assertEqual(record["env"]["LEPTON_LIBRARY_APPLY_ONLY"], "true")
+
+    def test_uninstall_retains_canonical_profile_and_guards_reinstalled_app(self):
+        import hashlib
+        import lepton_library_core as core
+        import lepton_launch
+        import lepton_retained_guard as guards
+
+        library, apk = self.library_app()
+        def write_app():
+            apk.parent.mkdir(exist_ok=True)
+            apk.write_bytes(b"disposable fixture")
+            core.atomic_json(apk.parent / "config.json", dict(
+                schema_version=1, package=PACKAGE, name="Fixture", format=".apk", version_code=1,
+                version_name="1", sha256=hashlib.sha256(apk.read_bytes()).hexdigest(), revision="a" * 32,
+                apks={"base.apk": hashlib.sha256(apk.read_bytes()).hexdigest()}))
+
+        write_app()
+        profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        data = runtime.read_profile(profile)
+        runtime.write_profile(profile, dict(data, app=dict(library_id="library-1", package=PACKAGE)))
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        code, plan, result = self.run_interface("profile-retention", "uninstall", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertIsNone(guards.guard(profile))
+        code, outcome, _ = self.run_interface("profile-retention", "uninstall", *args, "--yes", "--expect", "wrong")
+        self.assertEqual((code, outcome["reason"]), (REFUSED, "changed"))
+        code, outcome, result = self.run_interface("profile-retention", "uninstall", *args,
+                                                   "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(apk.parent.exists())
+        self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
+        self.assertEqual(guards.guard(profile)["guard_version"], 1)
+        write_app()
+        with self.assertRaisesRegex(lepton_launch.Refused, "App Profile is retained"):
+            lepton_launch.prepare(["waitforexitandrun", "--", str(apk)], self.tool, self.env)
+        code, plan, result = self.run_interface("profile-retention", "restore", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        code, outcome, result = self.run_interface("profile-retention", "restore", *args,
+                                                   "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertIsNone(guards.guard(profile))
+        self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
+
+    def test_managed_session_identity_is_profile_scoped(self):
+        import hashlib
+        import lepton_library_core as core
+        import lepton_launch
+
+        root, apk = self.library_app()
+        digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+        config = dict(schema_version=1, package=PACKAGE, name="Fixture", format=".apk", version_code=1,
+                      version_name="1", sha256=digest, revision="a" * 32, apks={"base.apk": digest})
+        core.atomic_json(apk.parent / "config.json", config)
+        argv = ["waitforexitandrun", "--", str(apk)]
+        first = lepton_launch.prepare(argv, self.tool, dict(self.env, SteamAppId="1234"))
+        direct = lepton_launch.prepare(argv, self.tool, dict(self.env, SteamAppId="9999", LEPTON_STANDALONE_PROFILE="1"))
+        context = "LEPTON_MANAGED_CONTEXT"
+        self.assertEqual(first[context], direct[context])
+        other = self.work / "Other-Library"
+        other.mkdir()
+        core.atomic_json(other / core.MARKER, dict(schema_version=1, id="library-2"))
+        shutil.copytree(root / PACKAGE, other / PACKAGE)
+        different = lepton_launch.prepare(argv[:-1] + [str(other / PACKAGE / apk.name)], self.tool, self.env)
+        self.assertNotEqual(first[context], different[context])
+
     def test_launch_of_a_library_app_refuses_another_profile(self):
         library, apk = self.library_app()
         other = self.work / "profiles/elsewhere"
@@ -476,7 +549,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 2})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 3})
         for capability in ("describe-1.1", "library-profile"):
             self.assertIn(capability, data["capabilities"])
         self.assertIn("release", data["android"])

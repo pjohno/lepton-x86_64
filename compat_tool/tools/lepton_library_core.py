@@ -616,6 +616,26 @@ def profile_key(baked):
     return hashlib.sha256(os.fsencode(baked)).hexdigest()
 
 
+def restore_previous(directory, config, apk, dry_run):
+    """Make the APK kept in .previous the active library APK again. Android
+    profiles that already installed a newer version keep it."""
+    backup = directory / PREVIOUS
+    real_dir(backup)
+    previous = check_metadata(read_json(backup / "config.json"), directory.name, "previous APK metadata")
+    source = backup / apk.name
+    regular(source)
+    if sha256(source) != previous["sha256"] or previous["format"] != config["format"]:
+        raise ValueError("Previous APK or metadata is invalid")
+    if not dry_run:
+        stage = Path(tempfile.mkdtemp(prefix=".restore-", dir=directory))
+        copy_file(source, stage / apk.name)
+        atomic_json(stage / "config.json", {**{key: previous.get(key) for key in METADATA},
+                                            "schema_version": 1, "package": directory.name,
+                                            "format": config["format"]})
+        journal(directory, stage.name)
+    return previous
+
+
 def profile_receipts(directory):
     index = directory / ".profiles"
     if not exists(index):

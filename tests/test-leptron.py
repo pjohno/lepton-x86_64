@@ -202,11 +202,11 @@ class PairedInterface(unittest.TestCase):
                     os.chmod(path, 0o700)
         shutil.rmtree(str(self.work), ignore_errors=True)
 
-    def test_describe_is_interface_1_2_with_the_captured_fields(self):
+    def test_describe_is_interface_1_3_with_the_captured_fields(self):
         result = self.runtime.describe(self.tool, timeout=120)
         self.assertEqual(result["status"], "ok", result)
         data = result["result"]
-        self.assertEqual(data["interface"], {"major": 1, "minor": 2})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 3})
         self.assertEqual(data["tool_id"], "lepton_x86_64_paired")
         with open(str(LEPTRON / "tests/fixtures/interface/describe.json")) as handle:
             captured = json.load(handle)["stdout"]
@@ -215,6 +215,8 @@ class PairedInterface(unittest.TestCase):
         self.assertEqual(sorted(data), sorted(set(captured) | {"translator_info", "location"}))
         self.assertEqual(data["capabilities"], captured["capabilities"] + [
             "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",
+            "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
+            "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
         ])
         self.assertEqual(sorted(data["android"]), sorted(set(captured["android"]) | {"release"}))
 

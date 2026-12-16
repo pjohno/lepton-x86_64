@@ -426,7 +426,8 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         if runtime.containers_using(profile):
             raise Refused("The game started meanwhile; nothing was changed.")
         data = runtime.read_profile(profile)
-        if data is None or data["state"] != "ready" or data["runtime"]["image_id"] != result["source"]["image_id"]:
+        if (data is None or data["state"] != "ready" or data["runtime"] != result["source"]
+                or data["profile_id"] != result["profile_id"]):
             raise Refused("The profile changed since the plan was made; nothing was changed.")
         if not result["base_stored"]:
             log(f"Storing the profile's Android base {result['source']['base_id'][:12]}")
@@ -607,7 +608,7 @@ def find_backup(root, key):
     raise Refused(f"No backup {key}. See leptron profiles backups.")
 
 
-def restore(root, key, log=lambda message: print(message, file=sys.stderr)):
+def restore(root, key, log=lambda message: print(message, file=sys.stderr), *, check=None):
     """Make a backup the game's profile again; the current profile becomes a backup."""
     root = Path(root)
     item = find_backup(root, key)
@@ -616,6 +617,8 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr)):
         raise Refused(f"Backup {item['id']} holds no Android data. Nothing was changed.")
     current = lepton_import.backup_folder(root, item["package"])
     if not profile.exists():
+        if check:
+            raise Refused("No current App Profile exists. Import the backup with profile copy.")
         profile.mkdir(mode=0o700, parents=True)
     with runtime.profile_lock(profile) as lock:
         if runtime.containers_using(profile):
@@ -623,6 +626,10 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr)):
         data = runtime.read_profile(profile)
         if data and data["state"] != "ready":
             raise Refused("The profile is in the middle of an operation; run leptron profiles recover first.")
+        if check:
+            preview = check(item, profile)
+            if preview:
+                return preview
         runtime.atomic_json(profile / "backup.json", dict(schema=1, package=item["package"], original=str(profile),
                                                           time=runtime.now(), reason="replaced by restore",
                                                           restored=item["id"],

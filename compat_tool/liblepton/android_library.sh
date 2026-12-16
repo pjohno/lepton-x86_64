@@ -80,10 +80,10 @@ function lepton_managed_resolve()
     {
         IFS= read -r LEPTON_MANAGED_APP
         IFS= read -r LEPTON_MANAGED_OBB
-        IFS= read -r LEPTON_MANAGED_ACTIVITY
+        IFS= read -r LEPTON_MANAGED_ACTIVITY || true
         if [[ ! -v LEPTON_SHARED_FOLDERS ]]; then
             local OPTIONAL_SHARING
-            IFS= read -r OPTIONAL_SHARING
+            IFS= read -r OPTIONAL_SHARING || true
             if [[ -n "$OPTIONAL_SHARING" ]]; then
                 LEPTON_SHARED_FOLDERS="$OPTIONAL_SHARING"
             fi

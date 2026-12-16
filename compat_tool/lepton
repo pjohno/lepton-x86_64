@@ -139,13 +139,15 @@ lepton_open_lock
 lepton_acquire_lock
 
 # Automatically set the context if we're part of a Steam launch
-if [[ -n "${SteamAppId:-}" ]] then
+if [[ -n "${LEPTON_MANAGED_CONTEXT:-}" ]]; then
+    LEPTON_CONTEXT="${LEPTON_MANAGED_CONTEXT}"
+elif [[ -n "${SteamAppId:-}" ]] then
     LEPTON_CONTEXT="steamlaunch-${SteamAppId}"
 fi
 
 
 # Special-case dev app
-if [[ "${SteamAppId:-}" == "3056000" ]] || ( is_start && [[ -z "${LEPTON_CONTEXT}" ]] ); then
+if [[ -z "${LEPTON_MANAGED_CONTEXT:-}" ]] && { [[ "${SteamAppId:-}" == "3056000" ]] || ( is_start && [[ -z "${LEPTON_CONTEXT}" ]] ); }; then
     LEPTON_CONTEXT="dev"
     unset SteamAppId
     unset STEAM_COMPAT_INSTALL_PATH
@@ -264,7 +266,11 @@ case "${COMMAND}" in
 
         # Sanity-check on .apk
         if is_app; then
-            if [[ -z "$(get_app_id)" ]] || [[ -z "$(get_app_activity)" ]]; then
+            if [[ -n "$(get_app_id)" && -z "$(get_app_activity)" &&
+                    "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]]; then
+                die "This application has no launchable activity. Use apply-only to install it."
+            fi
+            if [[ -z "$(get_app_id)" ]]; then
                 println "Early-exit due to malformed .apk metadata" >&2
                 die "Android can't start ${APP_PACKAGE_ID:-this game}: its APK names no app to launch (no launcher activity)."
             fi
