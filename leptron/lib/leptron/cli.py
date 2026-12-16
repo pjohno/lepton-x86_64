@@ -552,9 +552,9 @@ def cmd_runtime_use(args):
     return EXIT_OK
 
 
-def local_failure(args, title, reason, exc, *, error=False):
+def local_failure(args, title, reason, exc, *, error=False, data=None):
     result = {"status": "error" if error else "refused", "source": "leptron", "reason": reason,
-              "title": title, "message": str(exc), "data": {}, "actions": []}
+              "title": title, "message": str(exc), "data": data or {}, "actions": []}
     if args.json:
         emit(result, True)
     else:
@@ -622,6 +622,24 @@ def cmd_inspect(args):
     if data["signature_verification"] == "unverified":
         description += "\nHost signature verification was unavailable."
     emit({"status": "ok", "source": "leptron", "data": data}, args.json, description)
+    return EXIT_OK
+
+
+def cmd_catalogue(args):
+    from leptron import catalogue, library, settings
+    app = getattr(args, "app", None)
+    detailed = app is not None or args.long
+    try:
+        result = catalogue.read(app, verify=detailed)
+    except catalogue.CatalogueError as exc:
+        return local_failure(args, "Android Library catalogue unavailable", exc.reason, exc, data=exc.details)
+    except (library.LibraryError, settings.SettingsError) as exc:
+        return local_failure(args, "Android Library settings could not be read", "settings", exc)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return local_failure(args, "Android Library catalogue could not be read", "library-io", exc, error=True)
+    apps = [result["app"]] if app is not None else result["apps"]
+    text = "\n".join(catalogue.describe(entry, detailed) for entry in apps) or "The Android Library has no apps."
+    emit(dict(result, status="ok", source="leptron"), args.json, text)
     return EXIT_OK
 
 
@@ -744,6 +762,15 @@ def build_parser():
     add_json(inspection)
     inspection.set_defaults(handler=cmd_inspect)
     parsers[("inspect",)] = inspection
+
+    apps = commands.add_parser("list", help="list applications stored in the selected Android Library")
+    apps.add_argument("--long", action="store_true", help="show detailed records and check the stored APK digests")
+    info = commands.add_parser("info", help="show one Library app, its stored APK and recorded Android installation")
+    info.add_argument("app", metavar="APP", help="exact package ID or unambiguous application name")
+    for command, name in ((apps, "list"), (info, "info")):
+        add_json(command)
+        command.set_defaults(handler=cmd_catalogue)
+        parsers[(name,)] = command
 
     version = commands.add_parser("version", help="print Leptron's version")
     add_json(version)

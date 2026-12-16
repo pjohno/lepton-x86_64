@@ -59,6 +59,8 @@ from this list.
 | `LICENSES/Lepton-x86_64-MIT.txt` | Unmodified port contributors’ notice from Lepton at f3b16af. Its reference to compat_tool.md corresponds to Valve-MIT.txt here. | MIT notice |
 | `LICENSES/asc-rs-Apache-2.0.txt` | Apache licence text from the Rust toolchain, for asc-arsc and asc-axml, which declare Apache-2.0. | Apache-2.0 |
 | `docs/library-format.md` | Original | MIT, The Leptron contributors |
+| `lib/leptron/catalogue.py` | Original read-only catalogue and receipt presentation. Uses checked format readers from the projection below. | MIT, The Leptron contributors |
+| `tests/test_catalogue.py` | Original read-only catalogue and lock tests. | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
 | `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at f3b16af38f15249ce151409c364c4f968c96f8c0. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
 | `lib/leptron/apk.py` | Archive envelope checks derived from Lepton's Android Library importer at f3b16af38f15249ce151409c364c4f968c96f8c0. Inspection and resource selection are new. | MIT, Valve Corporation and The Leptron contributors |

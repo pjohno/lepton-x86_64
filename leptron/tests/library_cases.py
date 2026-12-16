@@ -32,3 +32,20 @@ def assertions(test, implementation, path):
     (path / implementation.MARKER).write_text('{"schema_version": 2, "id": "unsupported"}')
     with test.assertRaises(implementation.InvalidMarker):
         implementation.check_marker(path)
+
+
+def catalogue_entry(root, package="com.example.game", name="Example Game", revision="stored-one",
+                    payload=b"current APK"):
+    """Write the real legacy record shape with exact, independently hashable fixture bytes."""
+    import hashlib
+
+    directory = root / package
+    directory.mkdir(parents=True)
+    (directory / "obb").mkdir()
+    digest = hashlib.sha256(payload).hexdigest()
+    config = {"schema_version": 1, "package": package, "format": ".apk", "name": name,
+              "version_name": "One", "version_code": 1, "revision": revision, "signers": None,
+              "sha256": digest, "apks": {"base.apk": digest}, "future": {"keep": True}}
+    (directory / (package + ".apk")).write_bytes(payload)
+    (directory / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    return directory, config

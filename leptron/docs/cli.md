@@ -94,6 +94,21 @@ candidates; one that fits none is refused (`unknown-runtime`).
   overlays. JSON reports the label source and whether resource inspection
   was incomplete. The command leaves input files and Libraries as they are.
 
+## Application catalogue
+
+- `leptron list [--long] [--json]` reads the selected Library. Stored apps,
+  candidate updates and last recorded Android installations are shown
+  separately. A receipt describes a recorded revision and time. It does
+  not report live Android state. Plain listing checks metadata and files;
+  `--long` also checks APK bytes against the stored hashes.
+- `leptron info APP [--json]` checks the stored APK and any candidate. Use
+  an exact package ID or an unambiguous application name. It reports
+  display metadata provenance where the record establishes it. An
+  unrecorded provenance remains unknown.
+- Disconnected or replaced Libraries are reported directly. Interrupted
+  transactions are shown as repair-required. Neither catalogue command
+  repairs files or accesses Steam, Android or a Runtime.
+
 ## Releases and trust
 
 Leptron reads releases from the Lepton project on GitHub, anonymously, over

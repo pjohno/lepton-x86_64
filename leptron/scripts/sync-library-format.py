@@ -7,10 +7,10 @@ import ast
 from pathlib import Path
 
 NAMES = {
-    "LONG_MIN", "LONG_MAX", "PACKAGE", "MARKER", "CANDIDATE", "JOURNAL",
-    "PREVIOUS", "FORMATS", "OBB_NAME", "InvalidMarker", "read_json",
+    "LONG_MIN", "LONG_MAX", "PACKAGE", "DIGEST", "MARKER", "CANDIDATE", "JOURNAL",
+    "PREVIOUS", "FORMATS", "OBB_NAME", "InvalidMarker", "Interrupted", "read_json",
     "exists", "real_dir", "regular", "lock", "check_marker",
-    "is_app_entry", "app_entries", "sha256",
+    "is_app_entry", "app_entries", "sha256", "check_metadata", "load_app", "load_candidate",
 }
 HEADER = ('# SPDX-License-Identifier: MIT\n'
           '# Copyright (c) 2026 Valve Corporation\n'

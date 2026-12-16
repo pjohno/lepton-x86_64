@@ -89,6 +89,71 @@ class LibraryFormatConformance(unittest.TestCase):
             cases.assertions(self, authoritative, cases.make_library(Path(work) / "Library"))
 
 
+class CatalogueCompatibility(unittest.TestCase):
+    def setUp(self):
+        case = importlib.util.spec_from_file_location("library_cases", LEPTRON / "tests/library_cases.py")
+        self.cases = importlib.util.module_from_spec(case)
+        case.loader.exec_module(self.cases)
+        older = Path(os.getenv("LEPTRON_CATALOGUE_COMPAT_TOOLS", str(TOOLS)))
+        spec = importlib.util.spec_from_file_location("older_format", older / "lepton_library_core.py")
+        self.format = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.format)
+        self.bundled = older / "leptron"
+        work = tempfile.TemporaryDirectory(prefix="leptron-catalogue-")
+        self.addCleanup(work.cleanup)
+        self.env = clean_env(work.name)
+        self.root = Path(work.name) / "Library"
+        self.root.mkdir()
+        self.marker = self.cases.CASE["marker"]
+        self.format.atomic_json(self.root / self.format.MARKER, self.marker)
+        self.app, self.config = self.cases.catalogue_entry(self.root, name="User's catalogue name")
+        self.config["display_metadata"] = {"schema_version": 1, "name": {"source": "user",
+                                           "value": self.config["name"]}, "future": "keep"}
+        self.format.atomic_json(self.app / "config.json", self.config)
+        conf = Path(self.env["HOME"]) / ".config/lepton-x86_64/android-library.json"
+        conf.parent.mkdir(parents=True)
+        self.format.atomic_json(conf, dict(self.marker, path=str(self.root)))
+        self.invoke(LEPTRON / "bin/leptron", "library", "use", self.root)
+
+    def invoke(self, program, *argv):
+        return subprocess.check_output([sys.executable, "-B", str(program), *map(str, argv)],
+                                       text=True, env=self.env, timeout=30)
+
+    def catalogue(self):
+        return json.loads(self.invoke(LEPTRON / "bin/leptron", "info", self.app.name, "--json"))["app"]
+
+    def test_legacy_root_only_reinstall_and_readability(self):
+        old = json.loads(self.invoke(self.bundled, "list", "--json"))["apps"][0]
+        self.assertEqual((old["package"], old["name"], old["installed_profiles"]),
+                         (self.app.name, self.config["name"], 0))
+        self.assertEqual(self.catalogue()["android_installation"]["state"], "unknown")
+        with self.format.lock(self.app, exclusive=True):
+            self.assertEqual(self.catalogue()["state"], "busy")
+            # The historical manager's root-only writer can bypass the entry
+            # lock held by a Runtime. Demonstrate the gap on a disposable app.
+            self.invoke(self.bundled, "reinstall", self.app.name)
+        current = self.catalogue()
+        self.assertNotEqual(current["stored"]["revision"], self.config["revision"])
+        self.assertEqual(current["display_metadata"]["name"]["source"], "user")
+        self.assertEqual(self.format.read_json(self.app / "config.json")["future"], {"keep": True})
+
+    def test_historical_promotion_leaves_display_provenance_stale(self):
+        with tempfile.TemporaryDirectory() as other:
+            incoming, candidate = self.cases.catalogue_entry(Path(other), package=self.app.name,
+                name="Automatic candidate label", revision="incoming", payload=b"updated APK")
+            shutil.rmtree(incoming / "obb")
+            shutil.copytree(incoming, self.app / self.format.CANDIDATE)
+        with self.format.lock(self.app, exclusive=True):
+            self.format.promote_candidate(self.app)
+        result = self.catalogue()
+        self.assertEqual(result["stored"]["revision"], candidate["revision"])
+        self.assertEqual(result["name"], candidate["name"])
+        self.assertEqual(result["display_metadata"]["name"]["state"], "stale")
+        config = self.format.read_json(self.app / "config.json")
+        self.assertEqual(config["display_metadata"], self.config["display_metadata"])
+        self.assertEqual(config["future"], {"keep": True})
+
+
 class PairedInterface(unittest.TestCase):
     """Leptron's client against this commit's real lepton-runtime, in the
     host-fixture tool (no podman needed for describe and verify)."""

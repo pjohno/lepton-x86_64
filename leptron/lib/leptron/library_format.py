@@ -18,6 +18,9 @@ LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 
 
+DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
 MARKER = ".lepton-library.json"
 
 
@@ -34,6 +37,10 @@ FORMATS = (".apk", ".apkm")
 
 
 OBB_NAME = r"(?:main|patch)\.[0-9]+\.{}\.obb"
+
+
+class Interrupted(ValueError):
+    """A library file replacement was interrupted and must be finished first."""
 
 
 class InvalidMarker(ValueError):
@@ -135,3 +142,61 @@ def sha256(path):
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def check_metadata(config, package, what):
+    """Raise unless CONFIG holds usable metadata for PACKAGE."""
+    def digest(value):
+        return isinstance(value, str) and DIGEST.fullmatch(value)
+
+    signers = config.get("signers")
+    apks = config.get("apks")
+    checks = {
+        "package": config.get("package") == package,
+        "format": config.get("format") in FORMATS,
+        "name": isinstance(config.get("name"), str),
+        "version_name": isinstance(config.get("version_name"), str),
+        "version_code": type(config.get("version_code")) is int and LONG_MIN <= config["version_code"] <= LONG_MAX,
+        "sha256": digest(config.get("sha256")),
+        "revision": isinstance(config.get("revision"), str) and bool(config["revision"]),
+        # None: no host signature check was available.
+        "signers": signers is None or (isinstance(signers, list) and bool(signers) and all(map(digest, signers))),
+        "apks": isinstance(apks, dict) and "base.apk" in apks and all(map(digest, apks.values())),
+    }
+    failed = [name for name, ok in checks.items() if not ok]
+    if failed:
+        raise ValueError(f"Invalid {what} for {package} ({', '.join(failed)})")
+    return config
+
+
+def load_app(root, package, verify=False):
+    if not PACKAGE.fullmatch(package):
+        raise ValueError(f"Invalid Android package: {package}")
+    directory = root / package
+    real_dir(directory)
+    if exists(directory / JOURNAL):
+        raise Interrupted(f"Interrupted library update for {package}. Launching the game finishes it (or run "
+                          f"leptron recover {package}).")
+    config = check_metadata(read_json(directory / "config.json"), package, "application metadata")
+    apk = directory / (package + config["format"])
+    regular(apk)
+    if verify and sha256(apk) != config["sha256"]:
+        raise ValueError(f"APK contents differ from library metadata: {apk}")
+    return directory, config, apk
+
+
+def load_candidate(directory, config, verify=False):
+    """The staged update, or None: {"config", "apk", "rejected"}."""
+    stage = directory / CANDIDATE
+    if not exists(stage):
+        return None
+    real_dir(stage)
+    candidate = check_metadata(read_json(stage / "config.json"), directory.name, "staged update")
+    if candidate["format"] != config["format"]:
+        raise ValueError("Staged update changes between APK and APKM")
+    apk = stage / (directory.name + config["format"])
+    regular(apk)
+    if verify and sha256(apk) != candidate["sha256"]:
+        raise ValueError(f"Staged APK contents differ from its metadata: {apk}")
+    rejected = read_json(stage / "rejected.json") if exists(stage / "rejected.json") else None
+    return {"config": candidate, "apk": apk, "rejected": rejected}
