@@ -507,6 +507,27 @@ class Interface(unittest.TestCase):
         self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
         self.assertEqual((Path(restored["replaced"]) / "baked/data_overlay/save").read_text(), "level 9")
 
+    def test_checked_base_cleanup_keeps_pinned_base_and_removes_unused_base(self):
+        library = self.library()
+        profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        store = runtime.library_base_store(library)
+        base_id = self.ident["base_id"]
+        args = ("base", "remove", str(store), base_id, "--checked", "--library-id", "library-1")
+        code, pinned, result = self.run_interface(*args)
+        self.assertEqual(code, OK, result.stdout)
+        self.assertEqual(pinned["plan"]["references"], [str(profile)])
+        code, failure, _ = self.run_interface(*args, "--yes", "--expect", pinned["digest"])
+        self.assertEqual((code, failure["reason"]), (REFUSED, "base-dependencies"))
+        self.assertTrue((store / base_id).is_dir())
+        shutil.rmtree(profile)
+        code, unused, result = self.run_interface(*args)
+        self.assertEqual(code, OK, result.stdout)
+        self.assertEqual(unused["plan"]["references"], [])
+        code, removed, result = self.run_interface(*args, "--yes", "--expect", unused["digest"])
+        self.assertEqual(code, OK, result.stdout)
+        self.assertEqual(removed["state"], "removed")
+        self.assertFalse((store / base_id).exists())
+
     def test_launch_of_a_library_app_refuses_another_profile(self):
         library, apk = self.library_app()
         other = self.work / "profiles/elsewhere"

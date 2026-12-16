@@ -226,8 +226,10 @@ Base or an idle profile. No operation stops a running app on your behalf.
   profiles. `library remove` removes the marker and clears Leptron's
   selection when the directory contains only that marker.
 - `storage` reports allocated bytes for detected Library and Runtime
-  contents. `storage free` reports filesystem capacity. Inaccessible
-  contents and shared files can affect per-item totals.
+  contents. `storage free` reports filesystem capacity and lists previous
+  Runtime copies. Use `storage free --previous PATH` to preview one identified
+  standalone copy, or `storage free --base BASE_ID` to preview one preserved
+  Library Base. Inaccessible contents and shared files can affect totals.
 - `runtime list --for APP` checks discovered Runtimes against the canonical
   profile. `runtime info R` includes available dependency evidence.
   `runtime remove R` previews removing one standalone installation.

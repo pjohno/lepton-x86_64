@@ -70,9 +70,12 @@ def report(free=False):
                 for item in sorted(metadata.iterdir()):
                     kind = {"bases": "base", "backups": "backup"}.get(item.name, "library-metadata")
                     add(kind, item)
-    if not free:
-        for item in discovery.discover()["runtimes"]:
-            if item.get("root"):
-                add("runtime", Path(item["root"]))
+    for item in discovery.discover()["runtimes"]:
+        if not item.get("root"):
+            continue
+        if item.get("reason") == "previous-copy":
+            add("previous-runtime", Path(item["root"]))
+        elif not free:
+            add("runtime", Path(item["root"]))
     return {"library": str(root), "filesystem": filesystem._asdict(), "items": rows,
             "allocated_bytes": sum(row["bytes"] for row in rows)}

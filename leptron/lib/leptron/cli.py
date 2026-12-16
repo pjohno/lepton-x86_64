@@ -755,7 +755,12 @@ def cmd_application(args):
             result = application.sharing(args)
         elif args.command == "storage":
             from leptron import storage
-            result = storage.report(args.storage_command == "free")
+            if args.previous or args.base:
+                if args.storage_command != "free":
+                    raise catalogue.CatalogueError("invalid-options", "Use 'storage free' to preview a selected item.")
+                result = application.free_previous(args) if args.previous else application.free_base(args)
+            else:
+                result = storage.report(args.storage_command == "free")
         elif args.command == "library":
             result = (application.remove_library(args) if args.library_command == "remove"
                       else application.batch_cleanup(args, "uninstall"))
@@ -1013,8 +1018,7 @@ def build_parser():
             sub.add_argument("app", metavar="APP", nargs="?")
         elif action != "list":
             sub.add_argument("app", metavar="PROFILE|APP" if action in ("info", "inspect", "reconstruct") else "APP")
-        if action != "list":
-            sub.add_argument("--runtime", metavar="R")
+        sub.add_argument("--runtime", metavar="R")
         if action in ("inspect", "reconstruct"):
             sub.add_argument("--source-runtime", action="append", default=[])
             sub.add_argument("--package")
@@ -1052,6 +1056,13 @@ def build_parser():
     parsers[("uninstall",)] = uninstall
     storage = commands.add_parser("storage", help="report allocated Library and Runtime storage")
     storage.add_argument("storage_command", nargs="?", choices=("free",))
+    cleanup = storage.add_mutually_exclusive_group()
+    cleanup.add_argument("--previous", metavar="PATH")
+    cleanup.add_argument("--base", metavar="BASE_ID")
+    storage.add_argument("--runtime", metavar="R")
+    storage.add_argument("--dry-run", action="store_true")
+    storage.add_argument("--yes", action="store_true")
+    storage.add_argument("--expect", metavar="DIGEST")
     add_json(storage)
     storage.set_defaults(handler=cmd_application)
     parsers[("storage",)] = storage

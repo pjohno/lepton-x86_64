@@ -204,9 +204,23 @@ def profiles(args):
                     kept = fmt.exists(item / ".lepton-retained.json")
                     result.append({"package": item.name, "profile": str(item), "kind": "retained" if kept else "unassociated",
                                    "state": "unsafe" if item.is_symlink() else "present"})
+        kept_state = "local-marker-only"
+        if args.kept or args.runtime:
+            try:
+                tool, _ = session_runtime("profile-retention", args.runtime)
+                checked = require_ok(runtime.call(tool, ["profile-retention", "list", "--library", root,
+                                                         "--library-id", report["library"]["id"]], 90))["profiles"]
+            except (transactions.Refusal, RuntimeFailure):
+                if args.runtime:
+                    raise
+            else:
+                kept_state = "checked"
+                paths = {item["profile"] for item in checked}
+                result = [item for item in result if item["profile"] not in paths] + [
+                    item for item in checked if item["state"] != "active"]
         if args.kept:
             result = [item for item in result if item["kind"] == "retained"]
-        return {"profiles": result}
+        return {"profiles": result, "retention_evidence": kept_state}
 
     wanted = getattr(args, "runtime", None)
     library_root, identity, _ = transactions.selection()
@@ -323,6 +337,36 @@ def remove_runtime(args):
             raise transactions.Refusal("runtime-preferred", "Change the Runtime selected for new apps first.")
         require_ok(runtime.verify(tool))
         return dependencies(tool, desc, command)
+
+
+def free_previous(args):
+    requested = Path(args.previous).expanduser().absolute()
+    found = discovery.discover()
+    if not any(row["root"] == str(requested) and row["reason"] == "previous-copy" and row["place"] == "standalone"
+               for row in found["runtimes"]):
+        raise transactions.Refusal("unknown-runtime", "Name one standalone previous copy from the storage report.")
+    tool, desc = session_runtime("runtime-previous-removal", args.runtime)
+    command = ["--remove", "--previous", str(requested)]
+    if args.yes and not args.dry_run:
+        command.append("--yes")
+    if args.expect and not args.dry_run:
+        command.extend(["--expect", args.expect])
+    with settings.edit():
+        return dependencies(tool, desc, command)
+
+
+def free_base(args):
+    if not fmt.DIGEST.fullmatch(args.base):
+        raise transactions.Refusal("invalid-base", "Use the full Android Base ID.")
+    chosen = transactions.selection()
+    tool, _ = session_runtime("base-remove-checked", args.runtime)
+    command = ["base", "remove", chosen[0] / ".lepton/bases", args.base, "--checked", "--library-id", chosen[1]]
+    if args.yes and not args.dry_run:
+        command.append("--yes")
+    if args.expect and not args.dry_run:
+        command.extend(["--expect", args.expect])
+    transactions.ensure_selected(chosen)
+    return require_ok(runtime.call(tool, command, 1800))
 
 
 def retention(args):

@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -37,7 +38,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",
                 "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
-                "profile-copy-checked")
+                "profile-copy-checked", "base-remove-checked", "runtime-previous-removal")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -420,6 +421,8 @@ def base_remove(args):
     store = Path(os.path.abspath(os.path.expanduser(args.store)))
     if not runtime.HEX64.fullmatch(args.base_id):
         raise Usage("BASE_ID must be a full base ID (64 hexadecimal digits)")
+    if args.checked:
+        return checked_base_remove(args, store)
     users = []
     if store.name == runtime.PROFILE_BASES:
         candidates = [store.parent]
@@ -450,6 +453,72 @@ def base_remove(args):
     except runtime.RuntimeError_ as exc:
         raise Refusal("base-busy", str(exc), BUSY) from None
     return dict(status="ok", message=f"Deleted {path}")
+
+
+def checked_base_remove(args, store):
+    root = store.parent.parent
+    if store != runtime.library_base_store(root):
+        raise Refusal("base-store", "Select a Base in the Library's preserved Base store.")
+    path = store / args.base_id
+    core.real_dir(path)
+
+    def inspect(locks=None):
+        marker = core.check_marker(root)
+        if marker != args.library_id:
+            raise Refusal("library-replaced", "Reconnect the selected Library.")
+        profiles = root / core.PROFILES
+        if core.exists(profiles):
+            core.real_dir(profiles)
+        backups = root / ".lepton/backups"
+        if core.exists(backups):
+            core.real_dir(backups)
+        candidates = {item for item in profiles.glob("*") if not item.name.startswith(".")}
+        candidates.update(backups.glob("*/*"))
+        blockers = []
+        for directory in core.app_entries(root):
+            try:
+                for receipt in core.profile_receipts(directory):
+                    profile = receipt.get("profile")
+                    if not isinstance(profile, str) or not Path(profile).is_absolute():
+                        raise ValueError("Invalid profile receipt")
+                    candidates.add(Path(profile))
+            except (OSError, ValueError):
+                blockers.append(str(directory / ".profiles"))
+        references = []
+        for profile in sorted(candidates):
+            try:
+                core.real_dir(profile)
+                if locks is not None:
+                    locks.enter_context(runtime.profile_lock(profile))
+                metadata = runtime.read_profile(profile)
+                if runtime.unpinned_data(profile) or metadata and metadata.get("state") != "ready":
+                    blockers.append(str(profile))
+                if metadata and metadata["runtime"]["base_id"] == args.base_id:
+                    references.append(str(profile))
+            except (OSError, runtime.RuntimeError_):
+                blockers.append(str(profile))
+        verified = runtime.check_base(store, args.base_id, full=True, refresh_record=False)
+        if verified["status"] != "ok":
+            blockers.append(str(path))
+        points, known = host.mount_points()
+        if not known or any(host.inside(point, path) for point in points):
+            blockers.append("Base mount state is unsafe or unavailable.")
+        info = path.stat()
+        return {"base": args.base_id, "path": str(path), "library": str(root), "id": marker,
+                "identity": [info.st_dev, info.st_ino], "references": references, "blockers": blockers}
+
+    with host.launcher_lock(), core.lock(root, True), contextlib.ExitStack() as locks:
+        plan = inspect(locks if args.yes else None)
+        preview = checked_plan(args, plan)
+        if preview:
+            return preview
+        if plan["blockers"] or plan["references"]:
+            raise Refusal("base-dependencies", "Resolve the reported Base references before deletion.", plan=plan)
+        with runtime.base_lock(store, args.base_id, exclusive=True):
+            if inspect() != plan:
+                raise Refusal("changed", "The Base or its dependencies changed. Preview it again.")
+            runtime.remove_tree(path)
+    return dict(status="ok", state="removed", path=str(path))
 
 
 # ---------------------------------------------------------------- profile copy
@@ -728,7 +797,32 @@ def retention(args):
     import lepton_import
     import lepton_retained_guard as retained
     root, _ = library_of(Path("/nonexistent"), args.library)
-    if not core.PACKAGE.fullmatch(args.package):
+    if args.action == "list":
+        identity = core.check_marker(root)
+        if identity != args.library_id:
+            raise Refusal("library-replaced", "Reconnect the selected Library.")
+        with core.lock(root, False):
+            records = [record for record in retained.read_all() if record["library"]["id"] == identity]
+            rows = []
+            for record in records:
+                path = Path(record["path"])
+                state = "unavailable"
+                if record["library"]["path"] == str(root) and core.exists(path):
+                    try:
+                        core.real_dir(path)
+                        info = path.stat()
+                        if (info.st_dev, info.st_ino) != (record["device"], record["inode"]):
+                            state = "replaced"
+                        elif retained.guard(path) == record:
+                            state = record.get("recovery_state", "retained")
+                        else:
+                            state = "repair-required"
+                    except (OSError, ValueError):
+                        state = "repair-required"
+                rows.append({"package": record["package"], "profile": str(path), "kind": "retained",
+                             "state": state, "guard_version": record.get("guard_version"), "id": record["id"]})
+        return dict(status="ok", profiles=rows)
+    if not core.PACKAGE.fullmatch(args.package or ""):
         raise Usage("Use the exact package ID.")
     app = root / args.package
     profile = root / core.PROFILES / args.package
@@ -817,6 +911,13 @@ def runtime_dependencies(args):
     except (ImportError, OSError) as exc:
         raise Refusal("inventory-unavailable", "The legacy Runtime inventory is unavailable. Keep the Runtime installed.") from exc
     target = tool_root()
+    previous = getattr(args, "previous", None)
+    if previous:
+        target = Path(os.path.abspath(os.path.expanduser(previous)))
+        standalone = host.data_home() / "lepton/compatibilitytools.d"
+        if (target.parent != standalone or not re.fullmatch(r".+\.previous-[0-9]{8}-[0-9]{6}", target.name)):
+            raise Refusal("runtime-removal-scope", "Choose a previous copy directly inside the standalone Runtime folder.")
+        core.real_dir(target)
     with host.launcher_lock(), contextlib.ExitStack() as locks:
         entries = manager.discover(read_only=True)
         entry = next((item for item in entries if item["dir"] == str(target)), None)
@@ -870,16 +971,29 @@ def runtime_dependencies(args):
             blockers.append("Some App Profile receipts refer to unavailable data.")
         if any(not mounted for _, mounted in environment.libraries):
             blockers.append("Some Steam Libraries are unavailable.")
-        dependencies = runtime.dependents([target], list(inventory.values()))
+        valid = manager.valid_installs(read_only=True)
+        # Previous snapshots are recoverable copies. They cannot satisfy the
+        # compatibility check for the remaining selectable Runtimes.
+        selectable = [item["dir"] for item in valid]
+        roots_to_check = (*selectable, str(target)) if previous else selectable
+        installed = runtime.installed_runtimes(roots_to_check)
+        if not any(item["path"] == str(target) for item in installed):
+            blockers.append("The selected Runtime image and Base could not be identified.")
+        dependencies = runtime.dependents([target], list(inventory.values()), installed)
         if any(row["status"] != "kept" for row in dependencies):
             blockers.append("Some App Profiles still need this Runtime.")
         if assignments:
             blockers.append("Some Library applications still prefer this Runtime.")
         if entry:
-            blockers.extend(lepton_retention.removal_warnings([entry], manager.valid_installs(read_only=True),
-                                                              include_profiles=False))
-        if not entry or location() != "standalone" or entry.get("conflict"):
+            blockers.extend(lepton_retention.removal_warnings([entry], valid, include_profiles=False))
+        if not entry or not previous and (location() != "standalone" or entry.get("conflict")):
             blockers.append("Only an unambiguous standalone Runtime installation can be removed here.")
+        if previous:
+            if not entry or entry["kind"] != "backup":
+                blockers.append("The bundled inventory does not recognise this previous copy.")
+            problems = runtime.verify_tool(target / "compat_tool", log=log)
+            if problems:
+                blockers.append("The previous copy is incomplete or changed. Preserve it pending review.")
         if entry and (entry["default"] or entry["shortcuts"] or entry["profiles"] or entry["env"]):
             blockers.append("This Runtime has a bundled default, Steam shortcuts, local profiles or legacy registration.")
         if not host.podman_available():
@@ -1018,10 +1132,10 @@ def parser():
         sub.add_argument("--expect")
         sub.set_defaults(function=profile_backup)
     sub = command("profile-retention", retention, "check or change canonical App Profile retention")
-    sub.add_argument("action", choices=("uninstall", "uninstall-delete", "remove", "restore", "adopt"))
+    sub.add_argument("action", choices=("list", "uninstall", "uninstall-delete", "remove", "restore", "adopt"))
     sub.add_argument("--library", required=True)
     sub.add_argument("--library-id", required=True)
-    sub.add_argument("--package", required=True)
+    sub.add_argument("--package")
     sub.add_argument("--yes", action="store_true")
     sub.add_argument("--expect")
     sub = command("library-maintenance", library_maintenance, "preview or run checked Library maintenance")
@@ -1048,11 +1162,15 @@ def parser():
     sub.add_argument("store")
     sub.add_argument("base_id")
     sub.add_argument("--yes", action="store_true")
+    sub.add_argument("--checked", action="store_true")
+    sub.add_argument("--expect")
+    sub.add_argument("--library-id")
     sub.set_defaults(function=base_remove)
     command("sessions", sessions, "running and stopped Lepton containers")
     sub = command("runtime-dependencies", runtime_dependencies, "inspect and remove a standalone Runtime")
     sub.add_argument("--library", action="append", default=[])
     sub.add_argument("--library-ref", nargs=2, action="append", default=[], metavar=("PATH", "ID"))
+    sub.add_argument("--previous", metavar="PATH")
     sub.add_argument("--remove", action="store_true")
     sub.add_argument("--yes", action="store_true")
     sub.add_argument("--expect")

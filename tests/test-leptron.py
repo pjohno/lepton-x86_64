@@ -217,6 +217,7 @@ class PairedInterface(unittest.TestCase):
             "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",
             "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
             "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies", "profile-copy-checked",
+            "base-remove-checked", "runtime-previous-removal",
         ])
         self.assertEqual(sorted(data["android"]), sorted(set(captured["android"]) | {"release"}))
 
