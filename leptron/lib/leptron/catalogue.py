@@ -49,10 +49,13 @@ def display_source(config, field):
 
 
 def revision(config, apk, verify):
+    evidence = config.get("signature_evidence")
+    verifier = (evidence.get("verifier") if isinstance(evidence, dict) and evidence.get("schema_version") == 1
+                and evidence.get("apk_sha256") == config["sha256"] and config["signers"] else None)
     return {"revision": config["revision"], "format": config["format"], "sha256": config["sha256"],
             "file": str(apk), "version_name": config["version_name"], "version_code": config["version_code"],
             "byte_check": "matched" if verify else "not-checked",
-            "host_signature": "recorded-verified" if config["signers"] else "unverified"}
+            "host_signature": "recorded-verified" if config["signers"] else "unverified", "signature_verifier": verifier}
 
 
 def receipt_record(receipt, stored):
@@ -229,6 +232,10 @@ def describe(entry, detailed=False):
             lines.append("  Stored revision {}. APK bytes {}.".format(
                 safe_text(stored["revision"]), "match the Library digest" if stored["byte_check"] == "matched"
                 else "were not checked"))
+            verifier = stored["signature_verifier"]
+            if isinstance(verifier, dict) and verifier.get("tool") == "apksigner":
+                lines.append("  Host signer check: apksigner {}, {}.".format(
+                    safe_text(verifier.get("version") or "version unknown"), safe_text(verifier.get("scope") or "scope unknown")))
             sources = entry["display_metadata"]
             for label, key in (("Application name", "name"), ("Version name", "version_name"),
                                ("Launcher label", "launcher_label")):

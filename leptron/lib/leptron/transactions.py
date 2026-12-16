@@ -117,7 +117,8 @@ def new_metadata(info, name=None):
     result = {key: info[key] for key in ("package", "format", *[k for k in fmt.METADATA if k != "revision"])}
     result.update(schema_version=1, revision=uuid.uuid4().hex, display_metadata=provenance(info),
                   signature_evidence={"schema_version": 1, "apk_sha256": info["sha256"],
-                                      "state": "verified" if info["signers"] else "unverified", "scope": "all-apks"})
+                                      "state": "verified" if info["signers"] else "unverified",
+                                      "verifier": info.get("signature_verifier")})
     if info.get("import_sha256"):
         result["import_sha256"] = info["import_sha256"]
     if name is not None:
@@ -270,7 +271,8 @@ def import_package(args, update):
                          pending == candidate_config.get("pending_obb", {}))
             token = plan_digest([chosen, old, candidate, info, original_assets, getattr(args, "name", None), signatures])
         result = {"package": package, "version_code": info["version_code"], "plan": token,
-                  "sha256": info["sha256"], "signature_verification": signatures, "obbs": pending,
+                  "sha256": info["sha256"], "signature_verification": signatures,
+                  "signature_verifier": info.get("signature_verifier"), "obbs": pending,
                   "state": "unchanged" if unchanged else "would-stage" if update else "would-install",
                   "replaces_candidate": candidate_config["revision"] if candidate_config and not unchanged else None,
                   "same_version_replacement": same_version}

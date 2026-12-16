@@ -346,6 +346,18 @@ def obb_inventory(archive, names, package, suffix):
     return list(result.values())
 
 
+def verifier_metadata(verifier):
+    if verifier is None:
+        return None
+    try:
+        version = run_tool([verifier, "version"]).strip()
+    except ValueError:
+        version = ""
+    if len(version) > 80 or not version.isprintable():
+        version = ""
+    return {"tool": "apksigner", "version": version or None, "scope": "all-apks"}
+
+
 def inspect(path, locale=None, *, verify_signatures=True):
     """Validate the container and report content without importing or normalising it."""
     path = Path(path).expanduser().absolute()
@@ -365,7 +377,8 @@ def inspect(path, locale=None, *, verify_signatures=True):
         return dict(data, format=suffix, sha256=base["sha256"] if suffix == ".apk" else fmt.sha256(path),
                     abis=sorted({abi for entry in entries.values() for abi in entry["abis"]}),
                     base_apk=base_name, apks={name: entry["sha256"] for name, entry in entries.items()},
-                    splits=splits, obbs=obbs, signature_verification="host" if verifier else "unverified")
+                    splits=splits, obbs=obbs, signature_verification="host" if verifier else "unverified",
+                    signature_verifier=verifier_metadata(verifier))
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
         raise ValueError(f"{path.name} contains unreadable archive data: {exc}") from exc
 
