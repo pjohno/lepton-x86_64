@@ -21,9 +21,9 @@ STDLIB = {
     "__future__", "argparse", "ast", "contextlib", "errno", "fcntl", "hashlib", "io", "json", "os",
     "pathlib", "re", "select", "shutil", "signal", "stat", "subprocess", "sys", "tarfile", "tempfile",
     "textwrap", "time", "unittest", "datetime", "getpass", "shlex", "string", "collections", "copy", "gzip", "importlib",
-    "functools", "urllib", "http", "ssl", "socket", "threading", "socketserver",
+    "functools", "urllib", "http", "ssl", "socket", "threading", "socketserver", "uuid",
 }
-OWN = {"leptron", "support", "steam_cases"}
+OWN = {"leptron", "support", "steam_cases", "library_cases"}
 SKIP_DIRS = {"__pycache__", "dist", ".git"}
 HEADER = "SPDX-License-Identifier: MIT"
 TEXT_SUFFIXES = {".py", ".sh", ".md", ".json", ".yml", ""}

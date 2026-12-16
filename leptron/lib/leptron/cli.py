@@ -20,8 +20,8 @@ EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 DESCRIPTION = """\
 Leptron manages Android apps for Lepton Runtimes.
 
-This is a development build: it finds, shows, checks and installs Lepton
-Runtimes. It does not yet manage apps."""
+This is a development build. It manages Lepton Runtimes, selects Android
+Libraries."""
 
 INTERFACE_TEXT = "Lepton Runtime interface " + ", ".join(str(m) for m in leptron.INTERFACE_MAJORS)
 
@@ -552,6 +552,62 @@ def cmd_runtime_use(args):
     return EXIT_OK
 
 
+def local_failure(args, title, reason, exc, *, error=False):
+    result = {"status": "error" if error else "refused", "source": "leptron", "reason": reason,
+              "title": title, "message": str(exc), "data": {}, "actions": []}
+    if args.json:
+        emit(result, True)
+    else:
+        sys.stderr.write("leptron: " + failure_text(result) + "\n")
+    return EXIT_ERROR if error else EXIT_REFUSED
+
+
+def cmd_library(args):
+    from leptron import library, settings
+    verb = args.library_command
+    try:
+        if verb == "create":
+            result = library.create(args.path)
+        elif verb == "use":
+            result = library.use(args.path)
+        elif verb == "disconnect":
+            result = library.disconnect()
+        else:
+            result = library.describe()
+    except library.LibraryError as exc:
+        return local_failure(args, "Android Library operation refused", exc.reason, exc)
+    except settings.SettingsError as exc:
+        return local_failure(args, "Android Library settings could not be read", "settings", exc)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return local_failure(args, "Android Library operation failed", "library-io", exc, error=True)
+    current = result["library"]
+    lines = []
+    if verb == "disconnect":
+        lines.append("Disconnected Leptron's Library selection. Library files are kept.")
+    elif current:
+        lines.append("Android Library: {} ({})".format(current["path"], current["state"]))
+        if current["state"] == "disconnected":
+            lines.append("Reconnect the storage containing the selected Android Library.")
+        elif current["state"] == "replaced":
+            lines.append("A different Library is at the selected path. Reconnect the original or choose the new Library explicitly.")
+        elif current.get("message"):
+            lines.append(current["message"])
+    else:
+        lines.append("No Android Library selected.")
+    for entry in result["candidates"]:
+        if entry != current:
+            lines.append("Found {} ({})".format(entry["path"], entry["state"]))
+    if result["duplicate_ids"]:
+        lines.append("Multiple locations have the same Library identity. Check the paths before selecting one.")
+    retained = result["retained_data_registry"]
+    if retained["state"] == "present":
+        lines.append("Found {} retained-data record file(s) in {}.".format(retained["record_files"], retained["path"]))
+    elif retained["state"] == "unreadable":
+        lines.append("The retained-data registry cannot be read at {}.".format(retained["path"]))
+    emit(dict(result, status="ok", source="leptron"), args.json, "\n".join(lines))
+    return EXIT_OK
+
+
 def cmd_help(args):
     parser = args.parsers.get(tuple(args.topic))
     if parser is None:
@@ -645,6 +701,25 @@ def build_parser():
         add_json(sub)
         sub.set_defaults(handler=cmd_runtime)
         parsers[("runtime", name)] = sub
+
+    lib = commands.add_parser("library", help="show or select the Android Library")
+    add_json(lib)
+    lib.set_defaults(handler=cmd_library)
+    parsers[("library",)] = lib
+    lib_commands = lib.add_subparsers(dest="library_command", metavar="COMMAND", parser_class=Parser)
+    for name, help_text in (
+        ("create", "create and select a Library in an empty directory"),
+        ("use", "select an existing Android Library"),
+        ("disconnect", "clear Leptron's Library selection and keep the Library files"),
+    ):
+        command = lib_commands.add_parser(name, help=help_text)
+        if name == "create":
+            command.add_argument("path", nargs="?", help="default: ~/Android_Library")
+        if name == "use":
+            command.add_argument("path")
+        add_json(command)
+        command.set_defaults(handler=cmd_library)
+        parsers[("library", name)] = command
 
     version = commands.add_parser("version", help="print Leptron's version")
     add_json(version)

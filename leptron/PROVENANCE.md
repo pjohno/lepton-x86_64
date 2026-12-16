@@ -56,6 +56,13 @@ from this list.
 | `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |
 | `tests/test_self_contained.py` | Original | MIT, The Leptron contributors |
 | `tests/test_terms.py` | Original | MIT, The Leptron contributors |
+| `docs/library-format.md` | Original | MIT, The Leptron contributors |
+| `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
+| `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at f3b16af38f15249ce151409c364c4f968c96f8c0. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
+| `scripts/sync-library-format.py` | Original | MIT, The Leptron contributors |
+| `tests/library_cases.py` | Original shared fixture runner | MIT, The Leptron contributors |
+| `tests/test_library.py` | Original | MIT, The Leptron contributors |
+| `tests/fixtures/library/` | Synthetic and reusable Library fixture data | MIT, The Leptron contributors |
 
 ## Background
 

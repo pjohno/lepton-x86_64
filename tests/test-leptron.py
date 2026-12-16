@@ -71,6 +71,20 @@ class IndependentLeptron(unittest.TestCase):
                         self.assertNotIn(str(ROOT).encode(), handle.read(), path)
 
 
+class LibraryFormatConformance(unittest.TestCase):
+    def test_projection_and_shared_fixture_match_authoritative_format(self):
+        subprocess.run([sys.executable, "-B", str(LEPTRON / "scripts/sync-library-format.py"),
+                        "--check", str(TOOLS / "lepton_library_core.py")], check=True)
+        spec = importlib.util.spec_from_file_location("library_cases", LEPTRON / "tests/library_cases.py")
+        cases = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cases)
+        spec = importlib.util.spec_from_file_location("lepton_format", TOOLS / "lepton_library_core.py")
+        authoritative = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(authoritative)
+        with tempfile.TemporaryDirectory(prefix="library-conformance-") as work:
+            cases.assertions(self, authoritative, cases.make_library(Path(work) / "Library"))
+
+
 class PairedInterface(unittest.TestCase):
     """Leptron's client against this commit's real lepton-runtime, in the
     host-fixture tool (no podman needed for describe and verify)."""

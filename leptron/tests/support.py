@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
 """Helpers shared by Leptron's tests."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -67,5 +68,5 @@ def inventory(root):
             else:
                 with open(path, "rb") as handle:
                     data = handle.read()
-                found[rel] = ("f", st.st_mode & 0o7777, len(data), hash(data))
+                found[rel] = ("f", st.st_mode & 0o7777, len(data), hashlib.sha256(data).hexdigest())
     return found

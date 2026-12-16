@@ -1,0 +1,14 @@
+{
+  "marker": {"schema_version": 1, "id": "466bd0fcc5bb4f9abceb07420daa027ec", "future-field": {"keep": true}},
+  "other_identity": "f2335f0a1eb1483fb28631467ce3c733",
+  "files": {
+    "com.example.game/config.json": {"schema_version": 1, "package": "com.example.game", "future": {"also": ["keep"]}},
+    "com.example.game/.candidate/config.json": {"schema_version": 1, "package": "com.example.game", "revision": "pending"},
+    "com.example.game/.update/journal.json": {"schema_version": 1, "state": "interrupted"},
+    "com.example.game/.previous/config.json": {"schema_version": 1, "package": "com.example.game", "revision": "previous"},
+    "compatdata/com.example.game/baked/profile.json": {"schema": 1, "profile_id": "fixture", "future": 123},
+    ".lepton/backups/com.example.game/old/backup.json": {"schema": 1, "validation": "complete"},
+    ".lepton/retained/record.json": {"schema": 1, "state": "retained"}
+  },
+  "app_entries": ["com.example.game"]
+}

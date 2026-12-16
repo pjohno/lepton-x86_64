@@ -69,6 +69,20 @@ candidates; one that fits none is refused (`unknown-runtime`).
 - `status` also shows the Lepton Runtime for new apps, or that Leptron asks each time.
 - `--json` may come before or after the command.
 
+## Android Library
+
+- `leptron library [--json]` lists the selected Library and known candidates.
+  A disconnected or replaced Library keeps its saved path and identity.
+  Reconnect the expected Library to resume. Candidate discovery reads only the
+  saved selection, the default path and a validated known legacy setting.
+  The report also counts record files in Lepton's existing retained-data
+  registry. The records and their data stay under Lepton's ownership.
+- `leptron library create [PATH]` creates and selects an Android Library in an
+  empty directory. The suggested path is `~/Android_Library/`. Disconnect
+  an existing selection before creating a new Library. An existing Library
+  can be selected with `library use PATH`. It is not converted or repaired.
+- `leptron library disconnect` clears only Leptron's selection.
+
 ## Releases and trust
 
 Leptron reads releases from the Lepton project on GitHub, anonymously, over

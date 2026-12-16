@@ -3,11 +3,14 @@
 """Leptron's settings: $XDG_CONFIG_HOME/leptron/config.json.
 
 Schema 1:
-  {"schema": 1, "new_apps_runtime": null | {"tool_id", "version", "path"}}
+  {"schema": 1, "new_apps_runtime": null | {"tool_id", "version", "path"},
+   "library_selection": {"path", "id"} (optional)}
 
 null (or no file) means "ask each time". Keys Leptron does not know are kept.
 A damaged file is never overwritten: the change is refused instead.
 """
+import contextlib
+import fcntl
 import json
 import os
 import tempfile
@@ -54,6 +57,23 @@ def save(data):
         raise
 
 
+@contextlib.contextmanager
+def edit():
+    """Serialise settings read-modify-write operations across CLI commands."""
+    folder = paths.config_file().parent
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        data = load()
+        original = json.dumps(data, sort_keys=True)
+        yield data
+        if json.dumps(data, sort_keys=True) != original:
+            save(data)
+    finally:
+        os.close(fd)
+
+
 def new_apps_runtime():
     value = load().get("new_apps_runtime")
     return value if isinstance(value, dict) else None
@@ -61,9 +81,7 @@ def new_apps_runtime():
 
 def set_new_apps_runtime(entry):
     """Record ENTRY (a discovered Runtime) for new apps, or None to ask each time."""
-    data = load()
-    data["schema"] = SCHEMA
-    data["new_apps_runtime"] = None if entry is None else {
-        "tool_id": entry.get("tool_id"), "version": entry.get("version"), "path": entry.get("root") or entry["path"]}
-    save(data)
+    with edit() as data:
+        data["new_apps_runtime"] = None if entry is None else {
+            "tool_id": entry.get("tool_id"), "version": entry.get("version"), "path": entry.get("root") or entry["path"]}
     return data["new_apps_runtime"]
