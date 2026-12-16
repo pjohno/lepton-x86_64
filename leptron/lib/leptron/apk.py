@@ -34,6 +34,10 @@ class ExtractorUnavailable(RuntimeError):
     pass
 
 
+class SignatureVerificationError(ValueError):
+    pass
+
+
 def archive_conflicts(entries, label, *, case_sensitive):
     """Check ZIP paths in the namespace used by their consumer.
 
@@ -235,10 +239,13 @@ def apk_metadata(path, label, verifier, locale=None):
         raise ValueError(f"{label} has an invalid Android version code.")
     signers = None
     if verifier:
-        signers = sorted({digest.lower() for digest in SIGNER.findall(
-            run_tool([verifier, "verify", "--print-certs", path]))})
+        try:
+            verified = run_tool([verifier, "verify", "--print-certs", path])
+        except ValueError as exc:
+            raise SignatureVerificationError(f"Signature verification failed for {label}: {exc}") from exc
+        signers = sorted({digest.lower() for digest in SIGNER.findall(verified)})
         if not signers:
-            raise ValueError(f"The signature verifier returned no signer digests for {label}.")
+            raise SignatureVerificationError(f"The signature verifier returned no signer digests for {label}.")
     return {
         "package": package, **display_metadata(data, package),
         "version_code": code, "min_sdk": data.get("min_sdk"), "min_sdk_codename": data.get("min_sdk_codename"),
@@ -311,8 +318,10 @@ def validate_splits(entries, base_name):
         raise ValueError("Expected a base APK, not a split.")
     splits = {}
     for name, entry in entries.items():
-        if any(entry[key] != base[key] for key in ("package", "version_code", "signers")):
-            raise ValueError(f"Package, version or verified signers differ in {name}.")
+        if any(entry[key] != base[key] for key in ("package", "version_code")):
+            raise ValueError(f"Package or version differs in {name}.")
+        if entry["signers"] != base["signers"]:
+            raise SignatureVerificationError(f"Verified signers differ in {name}.")
         if name != base_name:
             split = entry["split"]
             if not FLAT_APK.fullmatch(split + ".apk") or not split or split in splits.values():
@@ -337,14 +346,14 @@ def obb_inventory(archive, names, package, suffix):
     return list(result.values())
 
 
-def inspect(path, locale=None):
+def inspect(path, locale=None, *, verify_signatures=True):
     """Validate the container and report content without importing or normalising it."""
     path = Path(path).expanduser().absolute()
     suffix = path.suffix.lower()
     if suffix not in (*fmt.FORMATS, ".xapk"):
         raise ValueError("Choose an APK, APKM or XAPK file.")
     fmt.regular(path)
-    verifier = shutil.which("apksigner")
+    verifier = shutil.which("apksigner") if verify_signatures else None
     try:
         if suffix == ".apk":
             entries, base_name, obbs = {"base.apk": apk_metadata(path, path.name, verifier, locale)}, "base.apk", []
@@ -359,3 +368,32 @@ def inspect(path, locale=None):
                     splits=splits, obbs=obbs, signature_verification="host" if verifier else "unverified")
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
         raise ValueError(f"{path.name} contains unreadable archive data: {exc}") from exc
+
+
+def normalize_xapk(incoming, file, folder, *, apkm):
+    """Unwrap the reviewed APKs and OBBs without rewriting signed APK bytes."""
+    package = incoming["package"]
+    extension = ".apkm" if apkm or incoming["splits"] else ".apk"
+    destination = folder / (package + extension)
+    logical = {incoming["base_apk"]: "base.apk",
+               **{name: "split_" + split + ".apk" for name, split in incoming["splits"].items()}}
+    with open_archive(file, file.name, MAX_CONTAINER_ENTRIES) as outer:
+        if extension == ".apk":
+            with outer.open(incoming["base_apk"]) as source, destination.open("xb") as target:
+                shutil.copyfileobj(source, target, 1 << 20)
+            if fmt.sha256(destination) != incoming["apks"][incoming["base_apk"]]:
+                raise ValueError("The base APK changed during preparation.")
+        else:
+            with zipfile.ZipFile(destination, "x") as archive:
+                for member, name in sorted(logical.items(), key=lambda pair: pair[1]):
+                    info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+                    info.external_attr = (stat.S_IFREG | 0o644) << 16
+                    with outer.open(member) as source, archive.open(info, "w", force_zip64=True) as target:
+                        shutil.copyfileobj(source, target, 1 << 20)
+        for item in incoming["obbs"]:
+            with outer.open(item["path"]) as source, (folder / item["name"]).open("xb") as target:
+                shutil.copyfileobj(source, target, 1 << 20)
+    return destination, dict(incoming, import_sha256=incoming["sha256"], format=extension,
+                             sha256=fmt.sha256(destination), base_apk="base.apk",
+                             apks={logical[k]: v for k, v in incoming["apks"].items()},
+                             splits={logical[k]: v for k, v in incoming["splits"].items()})

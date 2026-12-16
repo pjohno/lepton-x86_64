@@ -607,3 +607,104 @@ class Purge(Installer):
                     stream.write(fixtures / "base.apk", name)
             self.assertEqual(inspect(archive, check=3)["reason"], "invalid-package")
         self.assertFalse((self.work / "evil.apk").exists())
+
+    def transaction_cli(self):
+        self.install()
+        commands = self.work / "isolated-commands"
+        commands.mkdir()
+        (commands / "python3").symlink_to(sys.executable)
+        env = dict(self.env, PATH=str(commands))
+
+        def call(*args, check=0):
+            return self.leptron_json(*args, "--json", program=self.command, env=env, check=check)
+
+        root = self.home / "Android_Library"
+        call("library", "create", root)
+        return call, root
+
+    def test_installed_library_transactions_and_preservation(self):
+        call, root = self.transaction_cli()
+        package = "org.lepton.label_fixture"
+        fixtures = ROOT / "tests/fixtures/labels"
+        base, changed = fixtures / "base.apk", fixtures / "literal.apk"
+        before = inventory(root)
+        plan = call("install", base, "--name", package, "--dry-run")
+        self.assertEqual(plan["signature_verification"], "unverified")
+        self.assertEqual(inventory(root), before)
+        self.assertEqual(call("install", base, "--yes", check=3)["reason"], "unverified-signature")
+        result = call("install", base, "--accept-unverified", "--name", package, "--expect", plan["plan"])
+        self.assertEqual(result["state"], "stored")
+        app = root / package
+        apk_path = app / (package + ".apk")
+        self.assertEqual(apk_path.read_bytes(), base.read_bytes())
+        preview = call("update", changed, "--dry-run")
+        self.assertTrue(preview["same_version_replacement"])
+        args = ("update", changed, "--replace-same-version", "--accept-unverified", "--yes")
+        self.assertEqual(call(*args, check=3)["reason"], "confirmation-required")
+        self.assertEqual(call(*args, "--expect", preview["plan"])["state"], "staged")
+        self.assertEqual(apk_path.read_bytes(), base.read_bytes())
+        cancellation = call("update", package, "--cancel", "--dry-run")
+        call("update", package, "--cancel", "--yes", "--expect", cancellation["plan"])
+        self.assertFalse((app / ".candidate").exists())
+        preview = call("update", changed, "--dry-run")
+        call(*args, "--expect", preview["plan"])
+        (app / ".candidate").rename(app / ".update")
+        damaged = call("info", package)["app"]
+        self.assertEqual(damaged["state"], "repair-required")
+        repair = call("library", "repair", package, "--dry-run")
+        self.assertEqual(repair["state"], "would-repair")
+        call("library", "repair", package, "--yes", "--expect", repair["plan"])
+        self.assertEqual(apk_path.read_bytes(), changed.read_bytes())
+        self.assertEqual(call("info", package)["app"]["display_metadata"]["name"]["source"], "user")
+        restore = call("update", package, "--restore-apk", "--dry-run")
+        call("update", package, "--restore-apk", "--yes", "--expect", restore["plan"])
+        self.assertEqual(apk_path.read_bytes(), base.read_bytes())
+        data = root / "compatdata" / package / "baked"
+        data.mkdir(parents=True)
+        (data / "user-data").write_bytes(b"keep")
+        restore = call("update", package, "--restore-apk", "--dry-run")
+        self.assertEqual(call("update", package, "--restore-apk", "--yes", "--expect", restore["plan"],
+                              check=3)["reason"], "runtime-safety-deferred")
+        self.assertEqual(call("reinstall", package)["state"], "reinstall-scheduled")
+        self.assertEqual(call("reinstall", package)["state"], "unchanged")
+        self.assertEqual((data / "user-data").read_bytes(), b"keep")
+
+    def test_installed_xapk_import_and_bulk_metadata_adoption(self):
+        import zipfile
+
+        call, root = self.transaction_cli()
+        package = "org.lepton.label_fixture"
+        fixtures = ROOT / "tests/fixtures/labels"
+        file = self.work / "fixture.xapk"
+        asset = f"main.42.{package}.obb"
+        with zipfile.ZipFile(file, "w") as stream:
+            stream.write(fixtures / "base.apk", package + ".apk")
+            stream.write(fixtures / "fr.apk", "config.fr.apk")
+            stream.writestr(f"Android/obb/{package}/{asset}", b"asset")
+        call("install", file, "--accept-unverified")
+        app = root / package
+        wrapper = app / (package + ".apkm")
+        original = wrapper.read_bytes()
+        with zipfile.ZipFile(wrapper) as stream:
+            self.assertEqual(stream.read("base.apk"), (fixtures / "base.apk").read_bytes())
+            self.assertEqual(stream.read("split_config.fr.apk"), (fixtures / "fr.apk").read_bytes())
+        config_path = app / "config.json"
+        settings = json.loads(config_path.read_text())
+        settings.pop("display_metadata")
+        settings.update(name=package, version_name="", unknown={"keep": True})
+        config_path.write_text(json.dumps(settings))
+        preview = call("library", "refresh-metadata", "--all", "--dry-run", "--locale", "fr-CA")
+        self.assertEqual(set(preview["apps"][0]["changes"]), {"version_name"})
+        self.assertEqual(preview["apps"][0]["ambiguous_name"]["to"], "Bibliothèque exemple")
+        options = ("library", "refresh-metadata", "--all", "--adopt-unresolved", "--locale", "fr-CA")
+        preview = call(*options, "--dry-run")
+        self.assertEqual(set(preview["apps"][0]["changes"]), {"name", "version_name"})
+        self.assertEqual(call(*options, "--yes", check=3)["reason"], "confirmation-required")
+        self.assertEqual(call(*options, "--yes", "--expect", preview["plan"])["apps"][0]["state"], "refreshed")
+        self.assertEqual(call(*options, "--dry-run")["apps"][0]["state"], "unchanged")
+        result = call("info", package)["app"]
+        self.assertEqual(result["name"], "Bibliothèque exemple")
+        self.assertEqual(result["stored"]["revision"], settings["revision"])
+        self.assertEqual(json.loads(config_path.read_text())["unknown"], {"keep": True})
+        self.assertEqual(wrapper.read_bytes(), original)
+        self.assertEqual((app / "obb" / asset).read_bytes(), b"asset")

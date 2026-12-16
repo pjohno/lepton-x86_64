@@ -25,7 +25,9 @@ migration, recovery or other App Profile safety logic itself.
 - create, select and disconnect an Android Library, and inspect APK, APKM and XAPK files;
 - install, upgrade, roll back and uninstall itself.
 
-App installation, Steam Shortcuts and desktop integration follow in later development phases.
+It can add APKs to the Library, stage updates, manage file transactions and
+refresh display metadata. Lepton installs the APK into Android at launch.
+Steam Shortcuts and desktop integration follow in later development phases.
 
 ## Requirements
 

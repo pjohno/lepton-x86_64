@@ -1,9 +1,8 @@
 # Library format and package metadata
 
 Lepton's Library format module is the single authoritative implementation.
-Leptron ships a read-only-oriented projection for marker and app-path
-validation, the existing journal and candidate names, and the Library's
-locking convention. Runtime-specific data, Android
+Leptron ships a projection for marker and app-path validation, checked
+metadata, the shared directory locking convention and journal operations. Runtime-specific data, Android
 execution, App Profile locking, protection, recovery and migrations are
 outside this projection. The paired format tests use the same cases in
 `tests/fixtures/library/` and can keep sharing those cases after extraction.

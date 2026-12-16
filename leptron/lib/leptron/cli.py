@@ -614,6 +614,9 @@ def cmd_inspect(args):
         data = apk.inspect(args.file, args.locale)
     except apk.ExtractorUnavailable as exc:
         return local_failure(args, "APK metadata reader unavailable", "apk-extractor", exc, error=True)
+    except apk.SignatureVerificationError as exc:
+        return local_failure(args, "Package signature verification failed", "signature-failed", exc,
+                             data={"signature_verification": "failed"})
     except (ValueError, OSError) as exc:
         return local_failure(args, "Package inspection refused", "invalid-package", exc)
     description = "{} ({})\nVersion {} (code {})\n{} APK(s), {} OBB file(s)".format(
@@ -641,6 +644,73 @@ def cmd_catalogue(args):
     text = "\n".join(catalogue.describe(entry, detailed) for entry in apps) or "The Android Library has no apps."
     emit(dict(result, status="ok", source="leptron"), args.json, text)
     return EXIT_OK
+
+
+def cmd_transaction(args):
+    from leptron import apk, catalogue, library, transactions
+    from leptron import library_format as fmt
+    action = args.transaction
+    try:
+        if action in ("install", "update") and not getattr(args, "app_action", None):
+            result = transactions.import_package(args, update=action == "update")
+        elif action == "refresh":
+            result = transactions.refresh(args)
+        elif action == "repair":
+            result = transactions.repair(args)
+        else:
+            if action == "update" and (args.obb or args.accept_unverified):
+                raise transactions.Refusal("invalid-options", "OBB and signature options apply only when staging an input file.")
+            args.app = args.file if action == "update" else args.app
+            result = transactions.act_on_app(args, getattr(args, "app_action", None) or action)
+    except apk.SignatureVerificationError as exc:
+        return local_failure(args, "Package signature verification failed", "signature-failed", exc,
+                             data={"signature_verification": "failed"})
+    except apk.ExtractorUnavailable as exc:
+        return local_failure(args, "APK metadata reader unavailable", "apk-extractor", exc, error=True)
+    except catalogue.CatalogueError as exc:
+        return local_failure(args, "Android Library operation refused", exc.reason, exc, data=exc.details)
+    except fmt.Interrupted:
+        return local_failure(args, "Android Library transaction interrupted", "repair-required",
+                             "Review the interrupted entry with 'leptron library repair APP --dry-run'.")
+    except (library.LibraryError, settings.SettingsError, OSError, ValueError) as exc:
+        return local_failure(args, "Android Library operation refused", "library-transaction", exc)
+    refused = {"failed", "damaged", "repair-required", "runtime-safety-deferred", "plan-changed",
+               "library-disconnected", "library-replaced", "library-busy", "library-changed", "invalid-library"}
+    incomplete = any(row["state"] in refused for row in result.get("apps", ()))
+    emit(dict(result, status="partial" if incomplete else "ok", source="leptron"), args.json, transaction_text(result))
+    return EXIT_REFUSED if incomplete else EXIT_OK
+
+
+def transaction_text(result):
+    from leptron.catalogue import safe_text
+    lines = []
+    for row in result.get("apps", [result]):
+        line = "{} — {}".format(row["package"], row["state"])
+        if row.get("signature_verification"):
+            line += " (signature {})".format(row["signature_verification"])
+        lines.append(line)
+        if row.get("candidate"):
+            lines.append("  Candidate revision {}".format(safe_text(row["candidate"])))
+        if row.get("previous_revision"):
+            lines.append("  Previous Library revision {}. Android installation and User Data stay in place.".format(
+                safe_text(row["previous_revision"])))
+        if row.get("message"):
+            lines.append("  " + safe_text(row["message"]))
+        for field, change in row.get("changes", {}).items():
+            lines.append("  {}: {} → {}".format(field, safe_text(change["from"]), safe_text(change["to"])))
+        if row.get("ambiguous_name"):
+            change = row["ambiguous_name"]
+            lines.append("  Ambiguous name: {} → {} (requires --adopt-unresolved)".format(
+                safe_text(change["from"]), safe_text(change["to"])))
+    return "\n".join(lines + ["Plan " + result["plan"]])
+
+
+def add_transaction_options(parser, action):
+    parser.add_argument("--dry-run", action="store_true", help="show the plan without writing Library files")
+    parser.add_argument("--yes", action="store_true", help="confirm the planned change")
+    parser.add_argument("--expect", metavar="PLAN", help="refuse a plan different from the previously reviewed one")
+    add_json(parser)
+    parser.set_defaults(handler=cmd_transaction, transaction=action)
 
 
 def cmd_help(args):
@@ -756,6 +826,19 @@ def build_parser():
         command.set_defaults(handler=cmd_library)
         parsers[("library", name)] = command
 
+    repair = lib_commands.add_parser("repair", help="resume a checked, interrupted Library file transaction")
+    repair.add_argument("app", metavar="APP", nargs="?")
+    add_transaction_options(repair, "repair")
+    parsers[("library", "repair")] = repair
+    refresh = lib_commands.add_parser("refresh-metadata", help="refresh missing application and version display names")
+    targets = refresh.add_mutually_exclusive_group(required=True)
+    targets.add_argument("app", metavar="APP", nargs="?")
+    targets.add_argument("--all", action="store_true", help="preview or refresh every eligible Library app")
+    refresh.add_argument("--locale", metavar="TAG")
+    refresh.add_argument("--adopt-unresolved", action="store_true", help="include unmarked names equal to their package ID")
+    add_transaction_options(refresh, "refresh")
+    parsers[("library", "refresh-metadata")] = refresh
+
     inspection = commands.add_parser("inspect", help="read metadata from an APK, APKM or XAPK")
     inspection.add_argument("file", metavar="FILE")
     inspection.add_argument("--locale", metavar="TAG", help="prefer a language, for example fr-CA")
@@ -771,6 +854,27 @@ def build_parser():
         add_json(command)
         command.set_defaults(handler=cmd_catalogue)
         parsers[(name,)] = command
+
+    for name, help_text in (("install", "add an APK, APKM or XAPK to the Library"),
+                            ("update", "stage an app update, cancel a candidate or restore a previous APK")):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("file", metavar="FILE" if name == "install" else "FILE|APP")
+        command.add_argument("--obb", action="append", default=[], metavar="FILE")
+        command.add_argument("--accept-unverified", action="store_true",
+                             help="allow a manual import without host signing evidence where permitted")
+        if name == "install":
+            command.add_argument("--name", help="set an explicit Library catalogue name")
+        else:
+            variant = command.add_mutually_exclusive_group()
+            variant.add_argument("--cancel", dest="app_action", action="store_const", const="cancel")
+            variant.add_argument("--restore-apk", dest="app_action", action="store_const", const="restore")
+            variant.add_argument("--replace-same-version", action="store_true")
+        add_transaction_options(command, name)
+        parsers[(name,)] = command
+    reinstall = commands.add_parser("reinstall", help="schedule installation of the stored APK, keeping User Data")
+    reinstall.add_argument("app", metavar="APP")
+    add_transaction_options(reinstall, "reinstall")
+    parsers[("reinstall",)] = reinstall
 
     version = commands.add_parser("version", help="print Leptron's version")
     add_json(version)

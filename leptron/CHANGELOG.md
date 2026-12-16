@@ -3,6 +3,16 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.4 (unreleased)
+
+- List Library contents independently, including checked APK revisions,
+  candidates, and historical Android installation receipts.
+- Import and stage APK, APKM and XAPK files with explicit signature
+  outcomes. Cancel, restore and repair checked file transactions and
+  schedule reinstall without resetting User Data.
+- Refresh missing display names and versions from stored APKs, including
+  explicitly approved legacy fallback names.
+
 ## 0.1.0-dev.3 (unreleased)
 
 - Show, create, select and disconnect an Android Library. Save both the path

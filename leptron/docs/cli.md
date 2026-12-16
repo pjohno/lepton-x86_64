@@ -109,6 +109,32 @@ candidates; one that fits none is refused (`unknown-runtime`).
   transactions are shown as repair-required. Neither catalogue command
   repairs files or accesses Steam, Android or a Runtime.
 
+## Application transactions
+
+- `install FILE [--name NAME] [--obb FILE]` adds an APK, APKM or XAPK
+  to the selected Library. Lepton installs it into Android at first launch.
+  `update FILE` prepares a candidate and keeps the active Library APK.
+- Installation and updates report verified, unverified or failed host signatures.
+  Unverified manual inputs require `--accept-unverified` separately. An update
+  cannot bypass an established signer. Failed verification and unproven
+  signer changes are refused.
+- `update APP --cancel` cancels a candidate. `update APP --restore-apk`
+  restores the Library APK and keeps installed Android versions and User
+  Data in place. `reinstall APP` schedules the current APK without resetting
+  its App Profile. `library repair [APP]` resumes a checked file journal.
+  Restore and repair defer to Runtime-aware handling when profile records
+  make offline safety uncertain.
+- `library refresh-metadata APP|--all [--locale TAG]` can fill missing display
+  and version names from the active, byte-checked APK. Use
+  `--adopt-unresolved` to include legacy names equal to a package ID with
+  unknown provenance. The preview shows the exact proposed changes and
+  keeps known custom names. It updates display metadata without reinstalling.
+- Use `--dry-run` to review a plan. For actions that require confirmation,
+  apply the reviewed plan with `--yes --expect PLAN` or confirm the plan in
+  an interactive terminal. Use `--replace-same-version` as a separate
+  opt-in for different bytes with the same version. A changed plan is refused.
+  Bulk results identify individual successes and refusals.
+
 ## Releases and trust
 
 Leptron reads releases from the Lepton project on GitHub, anonymously, over

@@ -41,10 +41,11 @@ def display_source(config, field):
         return {"state": "stale"}
     if source == "user" and field == "launcher_label":
         return {"state": "unknown"}
-    if source != "user" and metadata.get("apk_sha256") != config["sha256"]:
+    if source != "user" and item.get("apk_sha256", metadata.get("apk_sha256")) != config["sha256"]:
         return {"state": "stale"}
+    locale = item.get("locale", metadata.get("locale"))
     return {"state": "recorded", "source": source, "value": item["value"],
-            "locale": metadata.get("locale") if isinstance(metadata.get("locale"), str) else None}
+            "locale": locale if isinstance(locale, str) else None}
 
 
 def revision(config, apk, verify):
