@@ -66,7 +66,7 @@ from this list.
 | `tests/test_transactions.py` | Original signature policy fixtures. | MIT, The Leptron contributors |
 | `tests/test_catalogue.py` | Original read-only catalogue and lock tests. | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
-| `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at 8e7acf3f402e33eecfee03e83b647db657d3e2ae. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
+| `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at 6f4e4d3030df731780063f2e842e5b94582f3afc. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
 | `lib/leptron/apk.py` | Archive envelope checks derived from Lepton's Android Library importer at f3b16af38f15249ce151409c364c4f968c96f8c0. Inspection and resource selection are new. | MIT, Valve Corporation and The Leptron contributors |
 | `scripts/sync-library-format.py` | Original | MIT, The Leptron contributors |
 | `tests/library_cases.py` | Original shared fixture runner | MIT, The Leptron contributors |

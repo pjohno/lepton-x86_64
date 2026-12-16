@@ -3,13 +3,14 @@
 """Storage reporting without following symbolic links or crossing mounts."""
 
 from pathlib import Path
+import re
 import shutil
 import stat
 
 from leptron import discovery, library_format as fmt, transactions
 
 
-def measure(path, seen):
+def measure(path, seen, mounts):
     allocated = 0
     unreadable = []
     try:
@@ -22,7 +23,10 @@ def measure(path, seen):
         try:
             info = node.lstat()
             identity = info.st_dev, info.st_ino
-            if info.st_dev != root.st_dev or identity in seen:
+            if node != path and (node in mounts or info.st_dev != root.st_dev):
+                unreadable.append(str(node))
+                continue
+            if identity in seen:
                 continue
             seen.add(identity)
             allocated += info.st_blocks * 512
@@ -37,10 +41,16 @@ def report(free=False):
     chosen = transactions.selection()
     seen = set()
     rows = []
+    mounts = set()
+    if not free:
+        for line in Path("/proc/self/mountinfo").read_text(errors="surrogateescape").splitlines():
+            fields = line.split()
+            if len(fields) > 4:
+                mounts.add(Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4])))
 
     def add(kind, path):
         if fmt.exists(path):
-            rows.append(dict(kind=kind, path=str(path), **measure(path, seen)))
+            rows.append(dict(kind=kind, path=str(path), **measure(path, seen, mounts)))
 
     with transactions.locked(chosen, None) as root:
         filesystem = shutil.disk_usage(root)

@@ -126,6 +126,16 @@ def selected(data):
     return value
 
 
+def known(data):
+    records = data.get("known_libraries", {})
+    if not isinstance(records, dict) or any(
+            not isinstance(path, str) or not Path(path).is_absolute() or not isinstance(identity, str) or not identity
+            for identity, path in records.items()):
+        raise LibraryError("library-history", "Repair the damaged Library history before removing a Runtime.")
+    chosen = selected(data)
+    return {**records, **({chosen["id"]: chosen["path"]} if chosen else {})}
+
+
 def legacy_hint():
     conf = paths.config_home() / LEGACY
     try:
@@ -185,12 +195,17 @@ def use(path):
         found = probe(path, "explicit")
         if found["state"] != "ready":
             raise LibraryError("invalid-library", found.get("message") or "No Android Library marker at {}.".format(path))
+        history = known(data)
+        history[found["id"]] = str(path)
+        data["known_libraries"] = history
         data["library_selection"] = {"path": str(path), "id": found["id"]}
     return describe(data)
 
 
 def disconnect():
     with settings.edit() as data:
+        if selected(data):
+            data["known_libraries"] = known(data)
         data.pop("library_selection", None)
     return describe(data)
 
@@ -248,10 +263,13 @@ def create(path=None):
         if selected(data) is not None:
             raise LibraryError("library-selected", "A Library is already selected. Reconnect it, or explicitly "
                                "disconnect the selection before creating another Library.")
+        history = known(data)
         identity = create_marker(path)
         found = probe(path, "explicit", identity)
         if found["state"] != "ready":
             raise LibraryError("library-disconnected", "The new Library is unavailable. Reconnect its storage and "
                                "select it explicitly.")
+        history[identity] = str(path)
+        data["known_libraries"] = history
         data["library_selection"] = {"path": str(path), "id": identity}
     return describe(data)

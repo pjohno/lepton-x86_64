@@ -9,6 +9,19 @@ from support import HomeTestCase
 
 
 class Application(HomeTestCase):
+    def test_library_history_remembers_disconnected_and_replaced_identities(self):
+        root = self.work / "Library"
+        original = self.work / "Original"
+        before = self.leptron_json("library", "create", root, "--json")["library"]["id"]
+        self.leptron("library", "disconnect", check=0)
+        root.rename(original)
+        after = self.leptron_json("library", "create", root, "--json")["library"]["id"]
+        history = json.loads((self.home / ".config/leptron/config.json").read_text())["known_libraries"]
+        self.assertEqual(history, {before: str(root), after: str(root)})
+        self.leptron("library", "use", original, check=0)
+        history = json.loads((self.home / ".config/leptron/config.json").read_text())["known_libraries"]
+        self.assertEqual(history, {before: str(original), after: str(root)})
+
     def test_share_is_explicit_and_storage_deduplicates_hardlinks(self):
         root = self.work / "Library"
         share = self.work / "Share"

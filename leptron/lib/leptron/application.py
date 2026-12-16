@@ -156,8 +156,7 @@ def sharing(args):
     chosen, package, _, _ = app_config(args.app)
     with transactions.locked(chosen, package, write=action != "show") as root:
         directory, config, _ = fmt.load_app(root, package)
-        fmt.sharing(config)
-        value = config.get("shared_folders", {})
+        value = fmt.share_config(config)
         if action != "show":
             original = value.get("custom", [])
             custom = [item for item in original if item["name"].casefold() != args.name.casefold()]
@@ -299,11 +298,9 @@ def dependencies(tool, desc, extra=()):
     if "runtime-dependencies" not in (desc or {}).get("capabilities", []):
         return {"state": "unknown", "reason": "runtime-capability"}
     from leptron import library
-    chosen = library.selected(settings.load())
     command = ["runtime-dependencies", *extra]
-    if chosen:
-        transactions.selection()
-        command.extend(["--library", chosen["path"]])
+    for identity, path in sorted(library.known(settings.load()).items()):
+        command.extend(["--library-ref", path, identity])
     return require_ok(runtime.call(tool, command, 1800))
 
 
@@ -364,6 +361,8 @@ def batch_cleanup(args, action):
             packages = [item.name for item in fmt.app_entries(root)]
         else:
             base = root / fmt.PROFILES
+            if fmt.exists(base):
+                fmt.real_dir(base)
             packages = sorted(item.name for item in base.iterdir()
                               if fmt.PACKAGE.fullmatch(item.name) and fmt.exists(item / ".lepton-retained.json")
                               and not fmt.exists(root / item.name)) if fmt.exists(base) else []
@@ -407,7 +406,10 @@ def remove_library(args):
         with settings.edit() as state:
             if library.selected(state) != {"path": str(root), "id": chosen[1]}:
                 transactions.ensure_selected(chosen)
+            history = library.known(state)
+            history.pop(chosen[1], None)
             only.unlink()
             fmt.sync_dir(root)
             state.pop("library_selection", None)
+            state["known_libraries"] = history
     return dict(result, state="removed")

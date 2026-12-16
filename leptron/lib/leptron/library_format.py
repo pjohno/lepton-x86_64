@@ -277,9 +277,8 @@ def custom_share(item):
             not any(ord(char) < 32 or ord(char) == 127 for char in name + path))
 
 
-def sharing(config):
-    """The LEPTON_SHARED_FOLDERS value for the app's saved settings, or None
-    when the app keeps Lepton's default (no folder shared)."""
+def share_config(config):
+    """Read and validate a Library app's shared-folder settings."""
     settings = config.get("shared_folders", {})
     if not isinstance(settings, dict):
         raise ValueError("Invalid shared-folder configuration")
@@ -289,9 +288,7 @@ def sharing(config):
         raise ValueError("Invalid shared-folder defaults")
     if not isinstance(custom, list) or not all(map(custom_share, custom)):
         raise ValueError("Invalid custom shared folder")
-    items = [] if defaults is None else list(defaults) or ["none"]   # a copy: never the saved list
-    items += [f"{item['name']}={item['path']}:{'ro' if item['read_only'] else 'rw'}" for item in custom]
-    return ",".join(items) if items else None
+    return settings
 
 
 def discard_dir(directory, name):

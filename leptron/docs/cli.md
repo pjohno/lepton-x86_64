@@ -233,3 +233,8 @@ Base or an idle profile. No operation stops a running app on your behalf.
   `runtime remove R` previews removing one standalone installation.
   Incomplete evidence, bundled defaults, Steam registrations and
   dependencies can block removal.
+
+Leptron remembers the IDs and paths of previously selected Libraries in
+its own settings for dependency checks. Disconnecting one keeps that
+evidence. Reconnect a Library or explicitly select its new path when a
+Runtime removal is blocked by unavailable storage.
