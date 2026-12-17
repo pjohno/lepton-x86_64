@@ -29,12 +29,14 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 4}
+INTERFACE = {"major": 1, "minor": 5}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
 # outside its App Profile) and launch-start-fresh (a launch blocked by such
 # data offers to delete it; LEPTON_RESET_APP_DATA deletes it too).
+# 1.5 added describe-gapps: describe reports "gapps" (true when the bundle has
+# Google apps, so it can open Google Play).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
                 "recover-base", "recover-base-source", "base-remove", "sessions", "stop", "migrate",
@@ -42,7 +44,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
                 "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
-                "launch-start-fresh", "uninstall-with-other-data")
+                "launch-start-fresh", "uninstall-with-other-data", "describe-gapps")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -173,7 +175,7 @@ def describe(_args):
                 image_id=ident["image_id"], base_id=ident["base_id"], android=android,
                 variant=bundle.get("variant"), translator=bundle.get("translator"),
                 translator_info=translator_info(bundle.get("translator")), location=location(),
-                steam_registered=steam)
+                steam_registered=steam, gapps=bundle.get("gapps") is True)
 
 
 def verify(_args):

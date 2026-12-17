@@ -62,6 +62,10 @@ Interface 1.1 adds:
 Interface 1.2 adds `profile-inspect`, `profile-reconstruct` and
 `profile-reconstruct-undo`. See [Recovering an App Profile](app-profile-recovery.md).
 
+Interface 1.5 adds `describe-gapps`: `describe` reports `"gapps": true`
+when the bundle has Google apps and can open Google Play (Leptron's
+`steam add --google-play` needs it).
+
 Interface 1.4 adds `profile-other`, `launch-start-fresh` and
 `uninstall-with-other-data`. A Library app's data outside its App Profile
 (Steam's profile for an old shortcut, the old `leptron run` folder, or a
