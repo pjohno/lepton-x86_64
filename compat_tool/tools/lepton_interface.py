@@ -29,16 +29,20 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 3}
+INTERFACE = {"major": 1, "minor": 4}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
+# 1.4 added profile-other (list, set aside or delete a Library app's data
+# outside its App Profile) and launch-start-fresh (a launch blocked by such
+# data offers to delete it; LEPTON_RESET_APP_DATA deletes it too).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
                 "recover-base", "recover-base-source", "base-remove", "sessions", "stop", "migrate",
                 "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",
                 "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
-                "profile-copy-checked", "base-remove-checked", "runtime-previous-removal")
+                "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
+                "launch-start-fresh", "uninstall-with-other-data")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -671,12 +675,82 @@ def checked_plan(args, plan):
     return None
 
 
+def other_profiles(directory, canonical):
+    """Profiles the app's receipts name besides CANONICAL that still exist.
+    A receipt whose profile is gone records nothing that needs protecting."""
+    return sorted({str(record["profile"]) for record in core.profile_receipts(directory)
+                   if isinstance(record.get("profile"), str) and record["profile"] != str(canonical)
+                   and os.path.lexists(record["profile"])})
+
+
 def check_secondary_profiles(directory, canonical):
-    for record in core.profile_receipts(directory):
-        if record.get("profile") != str(canonical):
-            raise Refusal("profile-ownership-unknown",
-                          "The Library records data outside the canonical App Profile. Inspect and resolve that "
-                          "data before trying this operation again.")
+    others = other_profiles(directory, canonical)
+    if others:
+        raise Refusal("profile-ownership-unknown",
+                      f"{directory.name} also has data outside its App Profile: {', '.join(others)}. Delete it "
+                      f"with 'leptron profile remove PATH' (or 'lepton-runtime profile-other remove'), then try "
+                      "again.", other_profiles=others)
+
+
+def check_others_unused(directory, canonical):
+    """Uninstalling leaves other data where it is; it must not be in use."""
+    import lepton_other_profiles as others
+    for path in other_profiles(directory, canonical):
+        try:
+            others.unused(path)
+        except others.Busy as exc:
+            raise Refusal("busy", str(exc), BUSY, other_profiles=[path]) from None
+        except ValueError as exc:
+            raise Refusal("profile-ownership-unknown", str(exc), other_profiles=[path]) from None
+
+
+def profile_other(args):
+    """List, set aside or delete a Library app's data outside its App Profile."""
+    import lepton_other_profiles as others
+    root, _ = library_of(Path("/nonexistent"), args.library)
+    if not core.PACKAGE.fullmatch(args.package or ""):
+        raise Usage("Use the exact Library package ID.")
+    directory = root / args.package
+    if args.action == "list":
+        if core.check_marker(root) != args.library_id:
+            raise Refusal("library-replaced", "Reconnect the selected Library.")
+        with core.lock(root, False):
+            return dict(status="ok", package=args.package,
+                        profiles=others.find(root, args.package, args.library_id))
+    if not args.profile:
+        raise Usage(f"profile-other {args.action} needs --profile PATH")
+    with host.launcher_lock(), core.lock(root, False), contextlib.ExitStack() as locks:
+        if core.check_marker(root) != args.library_id:
+            raise Refusal("library-replaced", "Reconnect the selected Library.")
+        if core.exists(directory):
+            core.real_dir(directory)
+            locks.enter_context(core.lock(directory, True))
+        wanted = os.path.realpath(os.path.expanduser(args.profile))
+        rows = [row for row in others.find(root, args.package, args.library_id) if row["path"] == wanted]
+        if not rows:
+            raise Refusal("profile-unknown", f"{args.profile} is not data of {args.package} outside its App "
+                          "Profile. List that data with 'profile-other list'.")
+        row = rows[0]
+        if args.action == "set-aside":
+            if not core.exists(directory):
+                raise Refusal("unknown-app", "Only a Library app's data can be set aside.")
+            preview = checked_plan(args, {"action": "set-aside", "library": str(root), "id": args.library_id,
+                                          "package": args.package, "profile": row["path"]})
+            if preview:
+                return dict(preview, profile=row)
+            others.set_aside(root, args.package, row["path"])
+            return dict(status="ok", state="applied", profile=row)
+        plan = {"action": "remove", "library": str(root), "id": args.library_id, "package": args.package,
+                "profile": row["path"], "identity": others.identity_of(row["path"]),
+                "receipts": row["receipts"], "made_by": row["made_by"]}
+        preview = checked_plan(args, plan)
+        if preview:
+            return dict(preview, profile=row)
+        try:
+            messages = others.discard(root, args.package, row)
+        except others.Busy as exc:
+            raise Refusal("busy", str(exc), BUSY) from None
+    return dict(status="ok", state="applied", plan=plan, profile=row, messages=messages)
 
 
 def library_maintenance(args):
@@ -832,7 +906,10 @@ def retention(args):
         app_present, profile_present = core.exists(app), core.exists(profile)
         if app_present:
             locks.enter_context(core.lock(app, True))
-            check_secondary_profiles(app, profile)
+            if args.action in {"uninstall", "uninstall-delete"}:
+                check_others_unused(app, profile)
+            else:
+                check_secondary_profiles(app, profile)
         if profile_present:
             core.real_dir(profile)
             locks.enter_context(runtime.profile_lock(profile))
@@ -871,6 +948,7 @@ def retention(args):
                 "revision": active, "candidate": candidate, "previous": previous,
                 "profile": [info.st_dev, info.st_ino, data["profile_id"], pin] if info else None,
                 "retained": record,
+                "other_profiles": other_profiles(app, profile) if app_present else [],
                 "integration": "Existing shortcut and menu entries may be stale after uninstall."}
         if action.startswith("uninstall"):
             core.check_unmounted_tree(app)
@@ -1136,6 +1214,14 @@ def parser():
     sub.add_argument("--library", required=True)
     sub.add_argument("--library-id", required=True)
     sub.add_argument("--package")
+    sub.add_argument("--yes", action="store_true")
+    sub.add_argument("--expect")
+    sub = command("profile-other", profile_other, "list, set aside or delete an app's data outside its App Profile")
+    sub.add_argument("action", choices=("list", "remove", "set-aside"))
+    sub.add_argument("--library", required=True)
+    sub.add_argument("--library-id", required=True)
+    sub.add_argument("--package", required=True)
+    sub.add_argument("--profile")
     sub.add_argument("--yes", action="store_true")
     sub.add_argument("--expect")
     sub = command("library-maintenance", library_maintenance, "preview or run checked Library maintenance")

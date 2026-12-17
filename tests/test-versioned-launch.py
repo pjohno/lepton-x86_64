@@ -441,15 +441,72 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         with self.assertRaisesRegex(dispatch.OldProfileData, 'before v0.5.0 \\(v0.5.0-dev.18\\)') as caught:
             self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
         self.assertNotIsInstance(caught.exception, dispatch.ImportOffered)
-        with mock.patch.object(dispatch, 'player_dialog', return_value=dispatch.SHOWN) as dialog, \
-             mock.patch.object(dispatch.subprocess, 'run', side_effect=AssertionError('nothing is copied')):
-            self.assertEqual(dispatch.old_profile_data(caught.exception), 1)
-        (kind, title, text, ok), = [call[0] for call in dialog.call_args_list]
-        self.assertEqual((kind, ok), ('error', 'Exit'))
+        self.assertIn('leptron profile remove', str(caught.exception))
+        where = "Steam's profile for this shortcut"
+        # Exit at either question deletes nothing.
+        for answers in ([dispatch.DECLINED], [dispatch.SHOWN, dispatch.DECLINED]):
+            with mock.patch.object(dispatch, 'player_dialog', side_effect=answers) as dialog, \
+                 mock.patch.object(dispatch.subprocess, 'run', side_effect=AssertionError('nothing is copied')):
+                self.assertFalse(dispatch.offer_start_fresh(caught.exception, where))
+            self.assertEqual(dialog.call_count, len(answers))
+            self.assertEqual((steam / 'baked/data_overlay/save').read_bytes(), b'old save')
+        (kind, title, text, ok, cancel) = dialog.call_args_list[0][0]
+        self.assertEqual((kind, ok, cancel), ('question', 'Start fresh', 'Exit'))
         self.assertIn('Lepton v0.5.0-dev.18', text)
         self.assertNotIn('leptron', text)
-        self.assertEqual((steam / 'baked/data_overlay/save').read_bytes(), b'old save')
         self.assertFalse(self.profile.exists())
+        # Start fresh, confirmed: the old data goes and the launch continues
+        # with the App Profile.
+        with mock.patch.object(dispatch, 'player_dialog', return_value=dispatch.SHOWN):
+            self.assertTrue(dispatch.offer_start_fresh(caught.exception, where))
+        self.assertFalse(steam.exists())
+        environment = self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        self.assertEqual(environment['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+
+    def test_reset_app_data_also_deletes_the_blocking_older_data(self):
+        steam = self.home / 'steam-profile'
+        (steam / 'baked/data_overlay').mkdir(parents=True)
+        (steam / 'baked/data_overlay/save').write_bytes(b'old save')
+        (steam / 'baked/lepton-managed.json').write_text(json.dumps(
+            dict(package=self.package, original_tool_version='v0.4.3-beta.1')))
+        with self.assertRaises(dispatch.OldProfileData):
+            self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        environment = self.prepare(STEAM_COMPAT_DATA_PATH=str(steam), LEPTON_RESET_APP_DATA='true')
+        self.assertEqual(environment['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        self.assertFalse(steam.exists())
+
+    def test_data_in_two_profiles_offers_library_data_or_a_fresh_start(self):
+        self.pin()
+        steam = self.home / 'steam-profile'
+        (steam / 'baked/data_overlay').mkdir(parents=True)
+        (steam / 'baked/data_overlay/save').write_bytes(b'steam save')
+        (steam / 'baked/profile.json').write_text('{}')
+        with self.assertRaises(dispatch.TwoProfiles) as caught:
+            self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        with mock.patch.object(dispatch, 'player_dialog', side_effect=[dispatch.DECLINED, dispatch.DECLINED]):
+            self.assertFalse(dispatch.offer_two_profiles(caught.exception))
+        self.assertTrue(steam.exists())
+        # Use Library data: the Steam data is set aside, kept, and not asked about again.
+        with mock.patch.object(dispatch, 'player_dialog', return_value=dispatch.SHOWN):
+            self.assertTrue(dispatch.offer_two_profiles(caught.exception))
+        self.assertEqual((steam / 'baked/data_overlay/save').read_bytes(), b'steam save')
+        environment = self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        self.assertEqual(environment['STEAM_COMPAT_DATA_PATH'], str(self.profile))
+        self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
+
+    def test_two_profiles_start_fresh_deletes_both_copies(self):
+        self.pin()
+        steam = self.home / 'steam-profile'
+        (steam / 'baked/data_overlay').mkdir(parents=True)
+        (steam / 'baked/data_overlay/save').write_bytes(b'steam save')
+        (steam / 'baked/profile.json').write_text('{}')
+        with self.assertRaises(dispatch.TwoProfiles) as caught:
+            self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
+        answers = [dispatch.DECLINED, dispatch.SHOWN, dispatch.SHOWN]
+        with mock.patch.object(dispatch, 'player_dialog', side_effect=answers):
+            self.assertTrue(dispatch.offer_two_profiles(caught.exception))
+        self.assertFalse(steam.exists())
+        self.assertFalse((self.profile / 'baked/data_overlay/save').exists())
 
     def test_non_launch_verbs_and_unmanaged_targets_are_passed_through(self):
         env = {'STEAM_COMPAT_DATA_PATH': '/old/profile'}

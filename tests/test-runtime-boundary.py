@@ -22,7 +22,7 @@ RUNTIME = {
     "lepton_host", "lepton_library_core", "lepton_bundle_lib", "lepton_runtime", "lepton_launch",
     "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources", "lepton_migrate",
     "android-library-runtime", "lepton-register-tool", "lepton_reset", "lepton_interface", "lepton_dialogs", "lepton_import",
-    "lepton_steam_root", "lepton_reconstruct", "lepton_retained_guard",
+    "lepton_steam_root", "lepton_reconstruct", "lepton_retained_guard", "lepton_other_profiles",
 }
 
 # Primitives: they import no tool module except each other.

@@ -41,10 +41,20 @@ class ImportOffered(Refused):
 
 class OldProfileData(Refused):
     """The same, but the data was made before the v0.5.0 baseline (no
-    profile.json): it is never used or converted (unsupported), only kept."""
-    def __init__(self, message, package, source, origin, made_by=None):
+    profile.json): it is never used or converted (unsupported). A launch
+    with a display offers to delete it and start fresh (offer_start_fresh)."""
+    def __init__(self, message, package, source, origin, made_by=None, root=None):
         super().__init__(message)
         self.package, self.source, self.origin, self.made_by = package, Path(source), origin, made_by
+        self.root = Path(root) if root else None
+
+
+class TwoProfiles(Refused):
+    """A Library app has data both in Steam's profile for the shortcut and in
+    its App Profile. The player chooses (offer_two_profiles)."""
+    def __init__(self, message, package, steam, library, root):
+        super().__init__(message)
+        self.package, self.steam, self.library, self.root = package, Path(steam), Path(library), Path(root)
 
 
 
@@ -88,11 +98,11 @@ def choose_profile(steam_profile, package, root):
                 f"{'imported into it' if decided['status'] == 'imported' else 'set aside'} on "
                 f"{str(decided.get('time', ''))[:10]} and is kept unchanged (leptron profiles remove deletes it).")
         if steam_data:
-            raise Refused(
+            raise TwoProfiles(
                 f"{package} has Android data in two profiles: Steam's ({steam_profile}) and the Android "
-                f"Library's ({library_profile}). Leptron will not choose between them. Compare them with "
-                f"leptron profiles list, then keep one with leptron profiles import {package} --from steam "
-                "or --keep library. Nothing was changed.")
+                f"Library's ({library_profile}). Lepton will not choose between them. Keep the Library's with "
+                f"'leptron profile remove {steam_profile}', or start afresh with 'leptron reset {package} --all'. "
+                "Nothing was changed.", package, steam_profile, library_profile, root)
         return library_profile, True, None
     if steam_data:
         return steam_profile, False, (
@@ -112,8 +122,9 @@ def import_needed(source, root, package, compat_tool, origin):
         return OldProfileData(
             f"{package}'s data in {where} ({source}) was made by a Lepton build from before v0.5.0"
             f"{' (' + made_by + ')' if isinstance(made_by, str) else ''}. This Lepton Runtime cannot use or copy it; "
-            "it is kept unchanged. Nothing was changed.", package, source, origin,
-            made_by if isinstance(made_by, str) else None)
+            "it is kept unchanged. Nothing was changed. To start afresh, delete it with "
+            f"'leptron profile remove {source}', or launch once with LEPTON_RESET_APP_DATA=true.",
+            package, source, origin, made_by if isinstance(made_by, str) else None, root)
     if origin == "steam":
         runtime_command = (f"{shlex.quote(str(compat_tool.parent))}/lepton-runtime" if compat_tool
                            else "lepton-runtime")
@@ -243,6 +254,11 @@ def prepare(argv, compat_tool, environ):
             raise Refused(str(exc)) from None
         if Path(os.path.abspath(target)) != apk or apk.resolve() != apk:
             raise Refused(f'Expected the authoritative Library APK at {apk}. Nothing was changed.')
+        if environ.get('LEPTON_RESET_APP_DATA') == 'true':
+            # An explicit reset starts the game afresh: older data that would
+            # otherwise block the launch goes too (decision 2e.7 §3.11).
+            for message in discard_older_data(root, package, identity, environ.get("STEAM_COMPAT_DATA_PATH")):
+                print(f"LEPTON_RESET_APP_DATA=true: {message}", file=sys.stderr)
         profile, shared, note = choose_profile(environ.get("STEAM_COMPAT_DATA_PATH"), package, root)
         if not shared:
             raise import_needed(profile, root, package, compat_tool, "steam")
@@ -285,7 +301,8 @@ def prepare(argv, compat_tool, environ):
                 message = result['message']
                 if result.get('reason') == 'unsupported':
                     message += (f"\nTo start this game afresh, delete its Android data explicitly: "
-                                f"leptron profiles reset {shlex.quote(package)}")
+                                f"leptron reset {shlex.quote(package)} --all, or launch once with "
+                                "LEPTON_RESET_APP_DATA=true")
                 if result.get('reason') == 'image':
                     import lepton_migrate as migrate
                     key = runtime.tool_metadata(compat_tool)['tool_id']
@@ -310,6 +327,146 @@ def prepare(argv, compat_tool, environ):
     if note:
         print(note, file=sys.stderr)
     return environment
+
+
+def older_rows(root, package, identity, paths):
+    """lepton_other_profiles rows for PATHS (Steam's profile for this
+    shortcut, the old leptron run folder) that hold data of PACKAGE."""
+    import lepton_other_profiles as others
+    wanted = {os.path.realpath(path) for path in paths if path}
+    rows = [row for row in others.find(root, package, identity, sizes=False, extra=list(wanted))
+            if row["path"] in wanted and row["has_data"]]
+    return rows
+
+
+def discard_older_data(root, package, identity, steam_profile):
+    """Delete this launch's older data (caller holds the launcher and Library
+    locks): Steam's profile for the shortcut and the old leptron run folder."""
+    import lepton_other_profiles as others
+    canonical = os.path.realpath(root / core.PROFILES / package)
+    paths = [host.standalone_root() / package]
+    if steam_profile and os.path.realpath(steam_profile) != canonical:
+        paths.append(steam_profile)
+    messages = []
+    for row in older_rows(root, package, identity, paths):
+        try:
+            messages += others.discard(root, package, row)
+        except others.Busy as exc:
+            raise Refused(str(exc)) from None
+    return messages
+
+
+def start_fresh(root, package, paths, reset_library=False):
+    """Delete PATHS' older data of PACKAGE and, with RESET_LIBRARY, reset its
+    App Profile, with the same locks and checks as a launch."""
+    import lepton_other_profiles as others
+    root = Path(root)
+    with host.launcher_lock(), core.lock(root, False), core.lock(root / package, True):
+        identity = core.check_marker(root)
+        messages = []
+        for row in older_rows(root, package, identity, paths):
+            try:
+                messages += others.discard(root, package, row)
+            except others.Busy as exc:
+                raise Refused(str(exc)) from None
+        if reset_library:
+            import lepton_reset
+            profile = root / core.PROFILES / package
+            with runtime.profile_lock(profile):
+                saved = os.environ.get("LEPTON_RESET_APP_DATA")
+                os.environ["LEPTON_RESET_APP_DATA"] = "true"
+                try:
+                    plan = lepton_reset.reset_plan(profile, keep=(), library_root=root)
+                    if plan is not None:
+                        messages += lepton_reset.carry_out(plan, lock_profiles=False)
+                except host.Refused as exc:
+                    raise Refused(str(exc)) from None
+                finally:
+                    if saved is None:
+                        os.environ.pop("LEPTON_RESET_APP_DATA", None)
+                    else:
+                        os.environ["LEPTON_RESET_APP_DATA"] = saved
+    return messages
+
+
+def size_text(path):
+    size, _ = host.disk_usage(path)
+    return f"{size / 1e6:.0f} MB" if size >= 1e6 else "less than 1 MB"
+
+
+def confirm_start_fresh(name, what):
+    """The second, explicit question before anything is deleted."""
+    return player_dialog("question", "Lepton: start afresh",
+                         f"Permanently delete {what}?\n\n{name} then starts with new, empty data. This cannot be "
+                         "undone.", "Delete and start", "Exit") == SHOWN
+
+
+def run_start_fresh(request_root, package, paths, reset_library=False):
+    try:
+        for message in start_fresh(request_root, package, paths, reset_library):
+            print(f"Lepton: {message}", file=sys.stderr)
+        return True
+    except (Refused, ValueError, OSError, runtime.RuntimeError_) as exc:
+        first = (str(exc).strip().splitlines() or ["unknown error"])[0]
+        print(f"ERROR: starting afresh failed: {exc}", file=sys.stderr)
+        player_dialog("error", "Lepton: data not deleted", f"{first}\n\nThe details are in Steam's console log.",
+                      "Exit")
+        return False
+
+
+def offer_start_fresh(request, where):
+    """Older data blocks the launch: offer to delete it (two questions) or exit.
+    True when it was deleted and the launch may continue."""
+    if request.root is None:
+        return False
+    name = app_name(request.root, request.package)
+    back = f"Lepton {request.made_by}" if request.made_by else "the Lepton Runtime it was made with"
+    answer = player_dialog(
+        "question", "Lepton: older game data",
+        f"{name}'s data in {where} was made by an older Lepton (before v0.5.0). This Lepton Runtime cannot use "
+        f"or copy it.\n\nStart afresh? The old data ({size_text(request.source)}) is deleted and {name} starts "
+        f"with new data. To keep playing with the old data instead, choose {back} again in the game's "
+        "Properties > Compatibility.", "Start fresh", "Exit")
+    if answer != SHOWN:
+        if answer == NO_DIALOG:
+            print(f"ERROR: {request}", file=sys.stderr)
+        return False
+    if not confirm_start_fresh(name, f"{name}'s old data in {where} ({size_text(request.source)})"):
+        return False
+    return run_start_fresh(request.root, request.package, [request.source])
+
+
+def offer_two_profiles(request):
+    """Data in Steam's profile and in the App Profile: keep the Library's (the
+    Steam data is set aside, not deleted), start afresh, or exit. True when
+    the launch may continue."""
+    import lepton_other_profiles as others
+    name = app_name(request.root, request.package)
+    answer = player_dialog(
+        "question", "Lepton: game data in two places",
+        f"{name} has data in Steam's profile for this shortcut ({size_text(request.steam)}) and in its Android "
+        f"Library App Profile ({size_text(request.library)}). Lepton does not choose between them.\n\n"
+        "Use the Android Library's data? The Steam data is kept but no longer used.", "Use Library data",
+        "Other choices")
+    if answer == NO_DIALOG:
+        print(f"ERROR: {request}", file=sys.stderr)
+        return False
+    if answer == SHOWN:
+        try:
+            with host.launcher_lock(), core.lock(request.root, False), core.lock(request.root / request.package, True):
+                others.set_aside(request.root, request.package, request.steam)
+        except (ValueError, OSError) as exc:
+            tell_player(str(exc))
+            return False
+        print(f"Lepton: {request.package}: set aside {request.steam}; using the Library's App Profile",
+              file=sys.stderr)
+        return True
+    answer = player_dialog(
+        "question", "Lepton: start afresh",
+        f"Start {name} afresh instead? Both copies of its data are deleted.", "Start fresh", "Exit")
+    if answer != SHOWN or not confirm_start_fresh(name, f"both copies of {name}'s data"):
+        return False
+    return run_start_fresh(request.root, request.package, [request.steam], reset_library=True)
 
 
 def offer_migration(request, compat_tool):
@@ -368,14 +525,13 @@ def offer_import(request, compat_tool):
         f"{name} has data in {where}, from an earlier Lepton Runtime. This Lepton Runtime keeps each Android "
         "Library app's data in its own App Profile, which is still empty.\n\n"
         "Copy the data into the App Profile now? The original is kept unchanged. The game does not start this "
-        "time: start it again after the copy.", "Copy data", "Exit")
+        "time: start it again after the copy.", "Copy data", "Other choices")
     if answer == NO_DIALOG:
         print(f"ERROR: {request}", file=sys.stderr)
         return 1
     if answer != SHOWN:
-        print(f"Lepton: {request.package}: the data in {request.source} was not copied (the player chose Exit).",
-              file=sys.stderr)
-        return 1
+        print(f"Lepton: {request.package}: the data in {request.source} was not copied.", file=sys.stderr)
+        return START_FRESH if offer_fresh_instead(request, where, name) else 1
     print(f"Lepton: copying {request.source} into the App Profile of {request.package}", file=sys.stderr)
     # This tool's own interface, as for a migration: the same checks as
     # lepton-runtime profile copy, the source kept and the decision recorded.
@@ -391,9 +547,12 @@ def offer_import(request, compat_tool):
         print(f"ERROR: copying {request.source} failed: {reason}", file=sys.stderr)
         # The first line only: the rest names commands, which belong in the log.
         first = reason.strip().splitlines()[0].rstrip(":. ")
-        player_dialog("error", "Lepton: game data not copied",
-                      f"The data could not be copied: {first}.\n\nNothing was changed; the original is kept. "
-                      "The details are in Steam's console log.", "Exit")
+        answer = player_dialog("question", "Lepton: game data not copied",
+                               f"The data could not be copied: {first}.\n\nNothing was changed; the original is "
+                               "kept. The details are in Steam's console log.\n\nStart afresh instead?",
+                               "Other choices", "Exit")
+        if answer == SHOWN and offer_fresh_instead(request, where, name):
+            return START_FRESH
         return 1
     print(f"Lepton: copied into {outcome.get('profile')}; the original {request.source} is kept", file=sys.stderr)
     player_dialog("info", "Lepton: game data copied",
@@ -402,14 +561,37 @@ def offer_import(request, compat_tool):
     return 0
 
 
+START_FRESH = "start-fresh"
+
+
+def offer_fresh_instead(request, where, name):
+    answer = player_dialog(
+        "question", "Lepton: start afresh",
+        f"Start {name} afresh instead? Its data in {where} ({size_text(request.source)}) is deleted and it starts "
+        "with new data.", "Start fresh", "Exit")
+    if answer != SHOWN or not confirm_start_fresh(name, f"{name}'s data in {where}"):
+        return False
+    return run_start_fresh(request.root, request.package, [request.source])
+
+
 def entry(argv):
     compat_tool = Path(argv[0]).resolve()
     try:
         environment = prepare(argv[1:], compat_tool, os.environ)
     except ImportOffered as exc:
-        return offer_import(exc, compat_tool)
+        result = offer_import(exc, compat_tool)
+        if result != START_FRESH:
+            return result
+        return retry(argv, compat_tool)
     except OldProfileData as exc:
-        return old_profile_data(exc)
+        where = "Steam's profile for this shortcut" if exc.origin == "steam" else "the old leptron run folder"
+        if offer_start_fresh(exc, where):
+            return retry(argv, compat_tool)
+        return 1
+    except TwoProfiles as exc:
+        if offer_two_profiles(exc):
+            return retry(argv, compat_tool)
+        return 1
     except MigrationRequired as exc:
         if not offer_migration(exc, compat_tool):
             tell_player(str(exc))
@@ -422,6 +604,20 @@ def entry(argv):
     except (Refused, ValueError, OSError, runtime.RuntimeError_) as exc:
         tell_player(str(exc))
         return 1
+    return run(argv, compat_tool, environment)
+
+
+def retry(argv, compat_tool):
+    """Prepare again after the player resolved older data, then launch."""
+    try:
+        environment = prepare(argv[1:], compat_tool, os.environ)
+    except (Refused, ValueError, OSError, runtime.RuntimeError_) as error:
+        tell_player(str(error))
+        return 1
+    return run(argv, compat_tool, environment)
+
+
+def run(argv, compat_tool, environment):
     environment['LEPTON_VERSIONED_LAUNCH_READY'] = str(compat_tool)
     program = compat_tool / 'lepton-x86_64-entry'
     os.execve(program, [str(program), *argv[1:]], environment)

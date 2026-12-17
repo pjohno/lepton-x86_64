@@ -44,6 +44,7 @@
   "lepton_lifecycle.py": "0644",
   "lepton_menu.py": "0644",
   "lepton_migrate.py": "0644",
+  "lepton_other_profiles.py": "0644",
   "lepton_reconstruct.py": "0644",
   "lepton_reset.py": "0644",
   "lepton_retained_guard.py": "0644",

@@ -51,7 +51,7 @@ def install(tool, work):
     entry.write_text(RECORDER)
     entry.chmod(0o755)
     podman = work / "podman"
-    podman.write_text("#!/bin/sh\necho '[]'\n")
+    podman.write_text("#!/bin/sh\nif [ \"$1\" = unshare ]; then shift; exec \"$@\"; fi\necho '[]'\n")
     podman.chmod(0o755)
     return podman
 
@@ -463,6 +463,114 @@ class Interface(unittest.TestCase):
         self.assertIsNone(guards.guard(profile))
         self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
 
+    def other_data_fixture(self):
+        """A Library app with an old Steam shortcut profile (pre-v0.5.0, no
+        profile.json), a receipt naming it and a stale receipt."""
+        import hashlib
+        import lepton_library_core as core
+        library, apk = self.library_app()
+        apk.write_bytes(b"disposable fixture")
+        digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+        core.atomic_json(apk.parent / "config.json", dict(
+            schema_version=1, package=PACKAGE, name="Fixture", format=".apk", version_code=1, version_name="1",
+            sha256=digest, revision="a" * 32, apks={"base.apk": digest}))
+        steam = self.work / "Steam"
+        (steam / "steamapps").mkdir(parents=True)
+        (steam / "steamapps/libraryfolders.vdf").write_text('"libraryfolders"\n{\n}\n')
+        old = steam / "steamapps/compatdata/2630313801"
+        (old / "baked/data_overlay").mkdir(parents=True)
+        (old / "baked/data_overlay/save").write_text("old save")
+        core.atomic_json(old / "baked/lepton-managed.json", dict(
+            package=PACKAGE, original_tool_version="v0.4.3-beta.1",
+            library={"id": "library-1", "path": str(library)}))
+        receipts = apk.parent / ".profiles"
+        receipts.mkdir()
+        core.atomic_json(receipts / "old.json", dict(schema_version=1, profile=str(old), kind="steam"))
+        core.atomic_json(receipts / "gone.json", dict(schema_version=1, profile=str(steam / "steamapps/compatdata/1"),
+                                                      kind="steam"))
+        unrelated = steam / "steamapps/compatdata/42"
+        (unrelated / "baked").mkdir(parents=True)
+        core.atomic_json(unrelated / "baked/lepton-managed.json", dict(package="org.other"))
+        self.env["LEPTON_STEAM_ROOT"] = str(steam)
+        os.environ["LEPTON_STEAM_ROOT"] = str(steam)
+        return library, apk, old, unrelated
+
+    def test_other_data_is_listed_and_deleted_after_confirmation(self):
+        library, apk, old, unrelated = self.other_data_fixture()
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        code, data, result = self.run_interface("profile-other", "list", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        rows = {row["path"]: row for row in data["profiles"]}
+        self.assertEqual(set(rows), {str(old), str(self.work / "Steam/steamapps/compatdata/1")})
+        found = rows[str(old)]
+        self.assertEqual((found["origin"], found["appid"], found["supported"], found["made_by"], found["exists"]),
+                         ("steam", 2630313801, False, "v0.4.3-beta.1", True))
+        self.assertEqual(found["receipts"], ["old.json"])
+        self.assertFalse(rows[str(self.work / "Steam/steamapps/compatdata/1")]["exists"])
+        # Unknown paths and the unrelated app's data are never deleted.
+        code, data, _ = self.run_interface("profile-other", "remove", *args, "--profile", str(unrelated))
+        self.assertEqual((code, data["reason"]), (REFUSED, "profile-unknown"))
+        code, plan, result = self.run_interface("profile-other", "remove", *args, "--profile", str(old))
+        self.assertEqual((code, plan["state"]), (OK, "planned"), result.stdout)
+        self.assertTrue(old.exists())
+        code, data, _ = self.run_interface("profile-other", "remove", *args, "--profile", str(old), "--yes")
+        self.assertEqual((code, data["reason"]), (CONFIRM, "confirmation-required"))
+        code, data, result = self.run_interface("profile-other", "remove", *args, "--profile", str(old),
+                                                "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(old.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertFalse((apk.parent / ".profiles/old.json").exists())
+        # A stale receipt is removed on its own, with nothing else to delete.
+        stale = str(self.work / "Steam/steamapps/compatdata/1")
+        code, plan, _ = self.run_interface("profile-other", "remove", *args, "--profile", stale)
+        code, data, result = self.run_interface("profile-other", "remove", *args, "--profile", stale,
+                                                "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse((apk.parent / ".profiles/gone.json").exists())
+        code, data, _ = self.run_interface("profile-other", "list", *args)
+        self.assertEqual(data["profiles"], [])
+
+    def test_other_data_in_use_is_not_deleted(self):
+        import lepton_host as host
+        library, apk, old, _ = self.other_data_fixture()
+        sys.path.insert(0, str(self.tool / "tools"))
+        import lepton_other_profiles as others
+        with mock.patch.object(host, "processes", return_value=[(1, str(old / "baked"), "", "game")]):
+            with self.assertRaises(others.Busy):
+                others.unused(old)
+
+    def test_other_data_can_be_set_aside(self):
+        import lepton_library_core as core
+        library, apk, old, _ = self.other_data_fixture()
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE, "--profile", str(old))
+        code, plan, _ = self.run_interface("profile-other", "set-aside", *args)
+        code, data, result = self.run_interface("profile-other", "set-aside", *args, "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        decision = core.read_json(apk.parent / "config.json")["profile_sources"][str(old)]
+        self.assertEqual(decision["status"], "set-aside")
+        self.assertTrue((old / "baked/data_overlay/save").exists())
+
+    def test_uninstall_proceeds_when_other_data_exists_and_names_it(self):
+        library, apk, old, _ = self.other_data_fixture()
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        code, plan, result = self.run_interface("profile-retention", "uninstall", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertEqual(plan["plan"]["other_profiles"], [str(old)])
+        code, _, result = self.run_interface("profile-retention", "uninstall", *args, "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(apk.parent.exists())
+        self.assertEqual((old / "baked/data_overlay/save").read_text(), "old save")
+
+    def test_maintenance_refusal_names_the_other_data(self):
+        library, apk, old, _ = self.other_data_fixture()
+        self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        code, data, _ = self.run_interface("library-maintenance", "restore", "--library", str(library),
+                                           "--library-id", "library-1", "--package", PACKAGE)
+        self.assertEqual((code, data["reason"]), (REFUSED, "profile-ownership-unknown"))
+        self.assertEqual(data["other_profiles"], [str(old)])
+        self.assertIn("leptron profile remove", data["message"])
+
     def test_managed_session_identity_is_profile_scoped(self):
         import hashlib
         import lepton_library_core as core
@@ -599,7 +707,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 3})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 4})
         for capability in ("describe-1.1", "library-profile"):
             self.assertIn(capability, data["capabilities"])
         self.assertIn("release", data["android"])

@@ -62,6 +62,27 @@ Interface 1.1 adds:
 Interface 1.2 adds `profile-inspect`, `profile-reconstruct` and
 `profile-reconstruct-undo`. See [Recovering an App Profile](app-profile-recovery.md).
 
+Interface 1.4 adds `profile-other`, `launch-start-fresh` and
+`uninstall-with-other-data`. A Library app's data outside its App Profile
+(Steam's profile for an old shortcut, the old `leptron run` folder, or a
+profile its receipts name) can always be listed, set aside or deleted, so it
+never stops the app from being played:
+
+- `profile-other list` reports each folder with its origin, Steam AppID,
+  the Lepton version that made it, whether it predates v0.5.0, and its size.
+  A receipt whose folder is gone is listed with `exists: false`.
+- `profile-other remove` deletes one listed folder and the receipts naming
+  it, after `--yes --expect DIGEST`. It is refused while anything uses it.
+- `profile-other set-aside` records that the folder is kept but not used.
+- A launch that older data would block asks the player whether to start
+  afresh (Start fresh, then a second confirmation) or exit. With data in
+  both Steam's profile and the App Profile, the player can keep the
+  Library's data (the Steam data is set aside) or start afresh.
+- `LEPTON_RESET_APP_DATA=true` also deletes the launch's older data: Steam's
+  profile for the shortcut and the old `leptron run` folder of the package.
+- `profile-retention uninstall` and `uninstall-delete` leave other data in
+  place when nothing uses it, and list it in the plan (`other_profiles`).
+
 ## Commands
 
 | Command | Does |
@@ -76,6 +97,7 @@ Interface 1.2 adds `profile-inspect`, `profile-reconstruct` and
 | `profile reconstruct --profile P --undo [--yes]` | Restores the original metadata state while reconstruction is still unused and unchanged. |
 | `launch [options] TARGET` | Starts an APK or APKM the way Steam would. Replaces the calling process. |
 | `reset --profile P [--library L] [--expect DIGEST] [--yes]` | Resets the profile's Android data, as `LEPTON_RESET_APP_DATA=true` does. |
+| `profile-other list\|remove\|set-aside --library L --library-id ID --package PKG [--profile P] [--yes] [--expect DIGEST]` | Lists, deletes or sets aside a Library app's data outside its App Profile (interface 1.4). |
 | `recover-base --profile P [--library L] [--source TOOL] [--yes]` | Preserves a missing or damaged pinned base again, from an identical verified base. |
 | `base remove STORE BASE_ID [--yes]` | Deletes one preserved base that no profile pins and no launch holds. |
 | `sessions` | Lists Lepton's containers. |

@@ -317,7 +317,7 @@ class LaunchImportOfferTests(ImportCase):
                 mock.patch.object(dispatch.os, "execve", side_effect=AssertionError("the game must not start")):
             self.assertEqual(dispatch.offer_import(self.offer(), REPO / "compat_tool"), 0)
         self.assertEqual([(kind, ok, cancel) for kind, _, _, ok, cancel in shown],
-                         [("question", "Copy data", "Exit"), ("info", "Exit", None)])
+                         [("question", "Copy data", "Other choices"), ("info", "Exit", None)])
         self.assertIn("Example Game", shown[0][2])
         self.assertNotIn("lepton-runtime", shown[0][2] + shown[1][2])   # no commands in the dialogs
         self.assertIn("Start the game again", shown[1][2])
@@ -331,8 +331,9 @@ class LaunchImportOfferTests(ImportCase):
         with mock.patch.object(dispatch, "player_dialog", return_value=dispatch.DECLINED) as dialog, \
                 mock.patch.object(dispatch.subprocess, "run", side_effect=AssertionError("no copy")):
             self.assertEqual(dispatch.offer_import(self.offer(), REPO / "compat_tool"), 1)
-        self.assertEqual(dialog.call_count, 1)
+        self.assertEqual(dialog.call_count, 2)   # Other choices, then Exit at "Start fresh"
         self.assertFalse(self.target.exists())
+        self.assertTrue(self.steam_profile.exists())
 
     def test_without_a_display_only_the_terminal_message(self):
         with mock.patch.dict(os.environ, {}, clear=False) as env:
@@ -347,11 +348,15 @@ class LaunchImportOfferTests(ImportCase):
         (self.target / "baked").mkdir(parents=True)   # the App Profile got data meanwhile: refused
         (self.target / "baked/data").write_text("other")
         shown = []
-        with mock.patch.object(dispatch, "player_dialog",
-                               side_effect=lambda kind, title, text, ok=None, cancel=None:
-                               shown.append((kind, title, text, ok)) or dispatch.SHOWN):
+
+        def dialog(kind, title, text, ok=None, cancel=None):
+            shown.append((kind, title, text, ok))
+            return dispatch.SHOWN if len(shown) == 1 else dispatch.DECLINED
+
+        with mock.patch.object(dispatch, "player_dialog", side_effect=dialog):
             self.assertEqual(dispatch.offer_import(self.offer(), REPO / "compat_tool"), 1)
-        self.assertEqual([(kind, ok) for kind, _, _, ok in shown], [("question", "Copy data"), ("error", "Exit")])
+        self.assertEqual([(kind, ok) for kind, _, _, ok in shown],
+                         [("question", "Copy data"), ("question", "Other choices")])
         self.assertIn("could not be copied: The library already has a profile of", shown[1][2])
         self.assertNotIn("leptron", shown[1][2])
         self.assertEqual(management.tree(self.steam_profile), before)
