@@ -157,7 +157,7 @@ class InstallProfiles(unittest.TestCase):
         self.assertIn('[WARN] Steam integration unavailable: Steam not found', out)
         self.assertIn('Installing without Steam', out)
         self.assertIn('Not registered with Steam', out)
-        self.assertIn('Next steps without Steam', out)
+        self.assertNotIn("leptron ", out.lower())
         self.assertNotIn('add-to-steam', out)
         self.assert_profile('local-desktop', self.standalone)
         env = self.home / '.config/lepton-x86_64/lepton_test.env'
@@ -329,10 +329,32 @@ class InstallProfiles(unittest.TestCase):
         return out, json.loads(status.read_text())
 
     def shared_lepton_files(self):
-        # Shared files a direct install writes; a Runtime-only install leaves them.
+        # Existing user files that both installation modes must preserve.
         write(self.home / '.config/lepton-x86_64/other.env', 'LEPTON_X86_TOOL_ID=other\n')
         write(self.home / '.config/lepton-x86_64/default.env', 'LEPTON_X86_DEFAULT_TOOL=other\n')
         write(self.home / '.local/bin/unrelated', '#!/bin/sh\n', True)
+
+    def test_direct_standalone_install_and_replace_preserve_management_files(self):
+        self.shared_lepton_files()
+        for path in ('.local/bin/leptron', '.local/share/lepton-commands/lepton-play',
+                     '.local/share/lepton-release-manager/lepton-release-manager',
+                     '.local/share/applications/lepton-x86_64-add-game.desktop',
+                     'Desktop/lepton-release-manager.desktop',
+                     '.local/share/bash-completion/completions/leptron',
+                     '.local/share/zsh/site-functions/_leptron',
+                     '.config/fish/completions/leptron.fish'):
+            write(self.home / path, 'existing user file\n')
+        registration = self.home / '.local/share/Steam/compatibilitytools.d/lepton_test.vdf'
+        settings = self.home / '.config/lepton-x86_64/lepton_test.env'
+        for args in (('--dest', 'standalone'), ('--replace',)):
+            with self.subTest(args=args):
+                before = self.tree()
+                out = self.install(*args)
+                self.assertTrue(registration.is_file())
+                self.assertTrue((self.standalone / 'settings.json').is_file())
+                self.assertNotIn('leptron ', out.lower())
+                self.assert_only_changed(before, self.standalone, settings, registration,
+                                         self.home / '.cache/lepton', self.home / '.lepton-runtime/lepton.lock')
 
     def assert_runtime_alone(self):
         for absent in ('.local/share/lepton-commands', '.local/share/lepton-release-manager',

@@ -258,10 +258,8 @@ while `PRERELEASE_PERIOD = True` in `compat_tool/tools/lepton-release-manager`.
 Set it to `False` (and raise `MANAGER_VERSION`) in the commit for the first
 stable release, so stable releases become the default choice.
 
-Raise `MANAGER_VERSION` whenever the release manager changes. Every bundle's
-installer replaces the shared copy in `~/.local/share/lepton-release-manager`
-unless the installed copy's version is higher, so an unchanged number lets an
-older bundle installed later put its older copy back. Version 4 is the first
+Raise `MANAGER_VERSION` whenever the release manager changes. Current Lepton
+installers leave any existing shared manager unchanged. Version 4 is the first
 after v0.3.0-alpha (version 3). Released managers find later releases by
 their tags and asset names (`lepton-x86_64-TAG.tar.gz`, `.sha256`,
 `.install.sh`, `.sha256.sig`), so keep both unchanged.
@@ -275,7 +273,7 @@ their tags and asset names (`lepton-x86_64-TAG.tar.gz`, `.sha256`,
   and the installer, so it authenticates both.
 - The public keys the release manager trusts are in
   [compat_tool/release-keys/allowed_signers](compat_tool/release-keys/allowed_signers),
-  and every bundle installs them with the manager.
+  and remain in the bundle with the legacy manager.
 
 **Never commit a private key.** Keep it outside the repository (for example in
 `~/.config/lepton-release/`), with a passphrase, and keep a backup offline.
@@ -346,15 +344,8 @@ changes.**
 | 2 | Releases, updates, repair, signatures |
 | 3 | Installs in Steam's `compatibilitytools.d` (`--steam-compat`): asks where a new tool goes, keeps each install's layout on update and repair, refuses older installers for such installs, reports Steam-folder problems |
 
-**How installers update it:**
-- Every bundle installer copies the manager into
-  `~/.local/share/lepton-release-manager/`, together with `allowed_signers`,
-  but only if its copy is the same version or newer. An older release never
-  downgrades it.
-- Files are replaced by renaming, so a copy that's running is unaffected.
-- Users therefore get a new manager by installing (or repairing) any newer
-  release.
-- The manager doesn't download or update itself in any other way.
+The legacy manager remains in the bundle. The installer leaves any shared
+copy in `~/.local/share/lepton-release-manager/` and its trusted keys alone.
 
 **When it's removed:** `deck-clean-slate.sh` removes the manager with
 everything else. **Leptron: Manage Installs** never removes it.

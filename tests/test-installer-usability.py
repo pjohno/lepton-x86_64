@@ -182,9 +182,9 @@ class InstallerUsability(fixture.InstallProfiles):
         summary = out[out.index('Installed Lepton compatibility tool'):]
         for line in ('Tool ID:          lepton_test', f'Directory:        {self.dest}',
                      'Android build:    user;', 'ARM64 translator:', 'Optional parts:   none',
-                     f"Steam:            registered as lepton_test ({self.dest / 'compatibilitytool.vdf'})",
-                     'leptron install GAME.apk', 'leptron run PACKAGE', 'leptron add-to-steam PACKAGE'):
+                     f"Steam:            registered as lepton_test ({self.dest / 'compatibilitytool.vdf'})"):
             self.assertIn(line, summary)
+        self.assertNotIn("leptron ", out.lower())
         self.no_default(summary)
 
     def test_install_retires_duplicate_development_registrations_and_preserves_data(self):

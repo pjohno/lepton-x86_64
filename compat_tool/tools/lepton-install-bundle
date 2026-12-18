@@ -15,9 +15,8 @@
 # install into Steam's compatibility tools folder when available, otherwise
 # ~/.local/share/lepton/compatibilitytools.d/<install_directory>.
 # Register with Steam when available and record settings in
-# TOOL_ROOT/settings.json. Run directly, it also sets up the bundled
-# management (~/.config/lepton-x86_64/<tool_id>.env, menu entries, Leptron:
-# Tool Update); --runtime-only does none of that.
+# TOOL_ROOT/settings.json. Direct installs also record per-tool settings
+# for legacy consumers. Neither mode publishes management integrations.
 #
 # Google's Android Platform-Tools are not part of the Lepton bundle. This
 # installer downloads the official versioned ZIP from Google on this machine,
@@ -88,10 +87,8 @@ Options:
   --non-interactive  Ask nothing, even in a terminal
   --tool-only      Install and register a new self-contained Steam tool only.
                    Keep the current default, command links and desktop entries.
-  --runtime-only   Install and register the Lepton Runtime alone, as Leptron
-                   does: no settings in ~/.config/lepton-x86_64, command links,
-                   menu entries, Leptron: Tool Update or Google Play offer, and
-                   no questions. With --replace only for this bundle's own tool
+  --runtime-only   Non-interactive Runtime install without a legacy per-tool
+                   settings file. --replace applies only to this tool ID.
   --dest standalone|steam
                    Where a new Runtime goes: Lepton's standalone folder,
                    ~/.local/share/lepton/compatibilitytools.d (registered with
@@ -424,7 +421,6 @@ BUNDLE_ID="${meta[3]}"; HAS_GAPPS="${meta[4]}"; HAS_NDK="${meta[5]}"; HAS_WIDEVI
     fail "Invalid install directory name in BUNDLE.json: $INSTALL_NAME"
 MANAGE="$TEMP/compat_tool/tools/lepton-manage-installs"
 [[ -f "$MANAGE" ]] || fail 'Bundle lacks lepton-manage-installs'
-[[ -f "$TEMP/compat_tool/tools/lepton-desktop-launch" ]] || fail 'Bundle lacks the desktop dispatcher; use a matching installer and bundle'
 manage() { python3 "$MANAGE" "$@"; }
 # FOUND_DIR=<directory> of an install (status 0), or status 1 if there is
 # none. Other problems (e.g. two installs with this tool ID) stop here.
@@ -441,8 +437,7 @@ lookup_install() {
 # Steam's compatibility tools folder, from the shared resolver (~/.steam/root
 # first; refuses missing, Flatpak-only, untrusted or ambiguous Steam folders).
 # Steam is optional: without a usable Steam folder the tool is installed in
-# Lepton's folder and found through its settings file; leptron run, the menu
-# and the management commands work. Only --steam-compat needs Steam.
+# Lepton's folder. Only --steam-compat needs Steam.
 STEAM_AVAILABLE=true
 DEFAULT_LAYOUT=legacy
 if grep -q -- '--steam-tools' "$MANAGE"; then
@@ -450,7 +445,7 @@ if grep -q -- '--steam-tools' "$MANAGE"; then
         [[ "$STEAM_COMPAT" == false ]] || { FAILURE_REASON=steam-unavailable;
             fail "--steam-compat installs into Steam's folder, but: ${STEAM_TOOLS#ERROR: }"; }
         info "Installing without Steam: ${STEAM_TOOLS#ERROR: }"
-        info 'Games run with leptron run and the desktop menu. With Steam installed later, run this installer again with --replace to register the tool.'
+        info 'With Steam installed later, run this installer again with --replace to register the tool.'
         STEAM_TOOLS=''
         STEAM_AVAILABLE=false
     elif [[ -f "$TEMP/compat_tool/lepton-x86_64-entry" ]] &&
@@ -844,6 +839,7 @@ else
     info 'Not registered with Steam (Steam is not available)'
 fi
 
+STATUS_REGISTRATION=''
 STATUS_ROOT="$DEST"
 STATUS_LAYOUT=standalone
 [[ "$DEST_LAYOUT" != steam-compat ]] || STATUS_LAYOUT=steam
@@ -904,146 +900,7 @@ env_file="$CONFIG_DIR/$TOOL_ID.env"
     printf 'LEPTON_X86_DISPLAY=desktop\n'
 } > "$env_file.tmp"
 mv -f -- "$env_file.tmp" "$env_file"
-# Follow the newest valid base management tool; game assignments are separate.
-python3 "$DEST/compat_tool/tools/lepton-manage-installs" --ensure-default --new-id "$TOOL_ID" ||
-    rollback 'Could not select or preserve the default compatibility tool'
 pass "Settings: $env_file"
-bin_dir="$HOME/.local/bin"
-private_bin="$DATA_HOME/lepton-commands"
-
-# Earlier versions linked lepton-* commands into ~/.local/bin; remove those
-# links (only links to Lepton installs, never other programs' files).
-python3 "$DEST/compat_tool/tools/lepton-manage-installs" --remove-obsolete-commands ||
-    info "Could not remove old lepton-* commands from $bin_dir"
-pass "Tools for the menu entries: $private_bin"
-
-# Menu (and desktop) entries: usable without a keyboard. They use the
-# private links, so they always follow the default (latest) install. Their
-# file names never change, so an update replaces the entries in place.
-apps="$DATA_HOME/applications"
-mkdir -p -- "$apps"
-# The Leptron icons live outside every versioned install (beside Leptron: Tool
-# Update), so removing an install never leaves the entries without them.
-# Install Game, Tool Update, Manage Installs and Check Graphics use the icon
-# with a badge (+, arrows, spanner, display); Manage Games the plain icon.
-# Bundles without the artwork keep the generic system icons; bundles with only
-# the plain icon use it everywhere. The Google tools of GApps installs get the
-# icon with a G and their own badge, or their generic icons without it.
-icon_add=applications-games icon_check=video-display icon_manage=edit-delete icon_games=applications-games
-icon_update=system-software-update
-google_icon() { printf '%s' "$2"; }
-artwork="$DEST/compat_tool/artwork"
-if [[ -f "$artwork/leptron-icon.svg" ]]; then
-    icon_home="$DATA_HOME/lepton-release-manager"
-    mkdir -p -- "$icon_home"
-    for name in icon add update manage check google-add google-signin google-play google-artwork; do
-        [[ -f "$artwork/leptron-$name.svg" ]] || continue
-        install -m 644 "$artwork/leptron-$name.svg" "$icon_home/.leptron-$name.svg.new"
-        mv -f -- "$icon_home/.leptron-$name.svg.new" "$icon_home/leptron-$name.svg"
-    done
-    icon_games="$icon_home/leptron-icon.svg"
-    badged() { if [[ -f "$artwork/leptron-$1.svg" ]]; then printf '%s' "$icon_home/leptron-$1.svg"; else printf '%s' "$icon_games"; fi; }
-    icon_add="$(badged add)" icon_update="$(badged update)" icon_manage="$(badged manage)" icon_check="$(badged check)"
-    google_icon() { if [[ -f "$artwork/leptron-$1.svg" ]]; then printf '%s' "$icon_home/leptron-$1.svg"; else printf '%s' "$2"; fi; }
-fi
-if command -v konsole >/dev/null 2>&1; then
-    check_exec="konsole -e \"$private_bin/lepton-in-terminal\" \"$private_bin/lepton-run-apk\" --gpu-check --execute"; check_terminal=false
-else
-    check_exec="\"$private_bin/lepton-in-terminal\" \"$private_bin/lepton-run-apk\" --gpu-check --execute"; check_terminal=true
-fi
-cat > "$apps/lepton-x86_64-add-game.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Leptron: Install Game
-Comment=Add an APK to Steam with the Lepton x86_64 compatibility tool
-Exec="$private_bin/lepton-desktop-launch" "$private_bin/lepton-add-game-gui"
-Icon=$icon_add
-Terminal=false
-Categories=Game;
-DESKTOP
-cat > "$apps/lepton-x86_64-gpu-check.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Leptron: Check Graphics
-Comment=Boot Android once and check the selected graphics driver
-Exec="$private_bin/lepton-desktop-launch" $check_exec
-Icon=$icon_check
-Terminal=$check_terminal
-Categories=Game;
-DESKTOP
-cat > "$apps/lepton-x86_64-manage-installs.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Leptron: Manage Installs
-Comment=Refresh base management selection or remove Lepton compatibility tools and backups
-Exec="$private_bin/lepton-desktop-launch" "$private_bin/lepton-manage-installs" --gui-manage
-Icon=$icon_manage
-Terminal=false
-Categories=Game;
-DESKTOP
-cat > "$apps/lepton-x86_64-manage-games.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Leptron: Manage Games
-Comment=Reset, remove and clean up Android games, their data and the Android Library
-Exec="$private_bin/lepton-desktop-launch" "$private_bin/lepton-manage-games"
-Icon=$icon_games
-Terminal=false
-Categories=Game;
-DESKTOP
-desktop_dir="$HOME/Desktop"
-if [[ -d "$desktop_dir" ]]; then
-    for entry in lepton-x86_64-add-game.desktop lepton-x86_64-gpu-check.desktop lepton-x86_64-manage-installs.desktop \
-                 lepton-x86_64-manage-games.desktop; do
-        install -m 755 "$apps/$entry" "$desktop_dir/$entry"
-    done
-fi
-pass "Menu entries: Leptron: Install Game, Leptron: Manage Games, Leptron: Check Graphics, Leptron: Manage Installs"
-
-# Leptron: Tool Update lives outside every versioned install, so it
-# keeps working when all of them are removed. An older bundle never replaces a
-# newer copy; files are replaced by rename, so a running copy is unaffected.
-manager_src="$DEST/compat_tool/tools/lepton-release-manager"
-if [[ -f "$manager_src" ]]; then
-    manager_home="$DATA_HOME/lepton-release-manager"
-    new_version="$(python3 "$manager_src" --version)"
-    old_version=0
-    if [[ -f "$manager_home/lepton-release-manager" ]]; then
-        old_version="$(python3 "$manager_home/lepton-release-manager" --version 2>/dev/null)" || old_version=0
-        [[ "$old_version" =~ ^[0-9]+$ ]] || old_version=0
-    fi
-    if [[ "$new_version" =~ ^[0-9]+$ ]] && (( new_version >= old_version )); then
-        mkdir -p -- "$manager_home"
-        for file in lepton-release-manager lepton-manage-installs lepton_steam.py lepton-desktop-launch android_library.py android_profiles.py lepton_host.py lepton_library_core.py lepton_reset.py lepton_retention.py lepton_retained_guard.py lepton_menu.py lepton_standalone.py lepton_games.py leptron_completion.py leptron; do
-            install -m 755 "$DEST/compat_tool/tools/$file" "$manager_home/.$file.new"
-            mv -f -- "$manager_home/.$file.new" "$manager_home/$file"
-        done
-        install -m 644 "$DEST/compat_tool/release-keys/allowed_signers" "$manager_home/.allowed_signers.new"
-        mv -f -- "$manager_home/.allowed_signers.new" "$manager_home/allowed_signers"
-        cat > "$apps/lepton-release-manager.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Leptron: Tool Update
-Comment=Install, update or repair Lepton x86_64 from its GitHub releases
-Exec="$manager_home/lepton-desktop-launch" "$manager_home/lepton-release-manager"
-Icon=$icon_update
-Terminal=false
-Categories=Game;
-DESKTOP
-        [[ ! -d "$desktop_dir" ]] || install -m 755 "$apps/lepton-release-manager.desktop" "$desktop_dir/lepton-release-manager.desktop"
-        pass "Leptron: Tool Update (version $new_version) in $manager_home"
-    else
-        info "Kept the newer Leptron: Tool Update (version $old_version) in $manager_home"
-    fi
-fi
-# Completion definitions are also retained with the stable updater helpers.
-if [[ -d "$DEST/compat_tool/tools/completions" && -d "$DATA_HOME/lepton-release-manager" ]]; then
-    mkdir -p -- "$DATA_HOME/lepton-release-manager/completions"
-    cp -- "$DEST/compat_tool/tools/completions/"* "$DATA_HOME/lepton-release-manager/completions/"
-fi
-# Refresh shared Google entries after artwork and stable helpers are installed.
-python3 "$DEST/compat_tool/tools/lepton-manage-installs" --ensure-default --new-id "$TOOL_ID" ||
-    rollback 'Could not refresh shared Google utilities'
 
 installed_manage="$DEST/compat_tool/tools/lepton-manage-installs"
 # Move a saved app profile into the new copy. Within one filesystem this is a
@@ -1083,13 +940,12 @@ if [[ -n "$BACKUP" ]]; then
         # Saved app profiles (e.g. Google sign-in) live inside the install.
         KEEP_PREVIOUS=true
         info "Previous copy kept at $BACKUP: it contains saved app profiles (e.g. Google sign-in)."
-        info 'Remove it with "Leptron: Manage Installs" once they are no longer needed.'
     else
         # Never strand saved games: keep the previous copy while a profile
         # needs its Android image (exit 3). Bases shared with the new copy
         # are stored first.
         removal_status=0
-        removal_output="$(python3 "$installed_manage" --remove "$(basename -- "$BACKUP")" --execute \
+        removal_output="$(python3 "$installed_manage" --no-integrations --remove "$(basename -- "$BACKUP")" --execute \
             --keep-if-needed 2>&1)" || removal_status=$?
         if ((removal_status == 0)); then
             pass 'Previous copy removed'
@@ -1097,99 +953,28 @@ if [[ -n "$BACKUP" ]]; then
             KEEP_PREVIOUS=true
             info "Previous copy kept at $BACKUP: saved games need its Android image, which this version does not have:"
             printf '%s\n' "$removal_output" | sed 's/^WARNING: //; s/^/[INFO]   /'
-            info 'Their data and previous runtime are retained. Restore or reinstall a compatible versioned tool, or review leptron migrate before moving them to this version. Manage retained copies with "Leptron: Manage Installs".'
+            info 'Their data and previous runtime are retained.'
         else
-            info "Could not remove the previous copy at $BACKUP; use \"Leptron: Manage Installs\""
+            info "Could not remove the previous copy at $BACKUP"
         fi
     fi
 fi
 if ((${#REMOVE_IDS[@]})); then
-    python3 "$installed_manage" --remove "${REMOVE_IDS[@]}" --execute | sed 's/^/[PASS] /' ||
+    python3 "$installed_manage" --no-integrations --remove "${REMOVE_IDS[@]}" --execute | sed 's/^/[PASS] /' ||
         info 'Some installs were not removed; see above'
 elif [[ "$INTERACTIVE" == true ]]; then
-    python3 "$installed_manage" --gui --quiet-if-empty --exclude "$TOOL_ID" \
+    python3 "$installed_manage" --no-integrations --gui --quiet-if-empty --exclude "$TOOL_ID" \
         --prompt "Installed $TOOL_NAME. Optionally remove older Lepton compatibility tools:" || true
 fi
-# GApps installs: offer the Google Play shortcut. Only in a window opened for
-# the user (desktop icon or Leptron: Tool Update) with dialogs available;
-# otherwise never wait for input, just print the command (below). An existing
-# Google Play shortcut is never changed, so upgrades do not ask again.
-GOOGLE_PLAY_HINT=false
-if [[ "$HAS_GAPPS" == true && "$STEAM_AVAILABLE" == true && -f "$DEST/compat_tool/tools/lepton-google-play-gui" ]]; then
-    GOOGLE_PLAY_HINT=true
-    play_status="$(python3 "$DEST/compat_tool/tools/lepton-add-game" --google-play --status 2>/dev/null)" || play_status=''
-    if grep -Eq $'^[^\t]+\t[0-9]+\t' <<< "$play_status"; then
-        GOOGLE_PLAY_HINT=false
-        info 'Google Play (Lepton) is already in Steam; its shortcut, settings and artwork were left unchanged'
-    elif [[ "$PAUSE" == true && "$MODE" == execute && -z "${LEPTON_NO_GOOGLE_PLAY_OFFER:-}" &&
-            ( -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ) ]] &&
-         { command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1; }; then
-        if "$DEST/compat_tool/tools/lepton-google-play-gui" --offer; then
-            play_status="$(python3 "$DEST/compat_tool/tools/lepton-add-game" --google-play --status 2>/dev/null)" || play_status=''
-            if grep -Eq $'^[^\t]+\t[0-9]+\t' <<< "$play_status"; then
-                GOOGLE_PLAY_HINT=false
-                pass 'Google Play (Lepton) added to Steam'
-            fi
-        else
-            info 'Google Play was not added to Steam (see the message shown); the installation itself is complete'
-        fi
-    fi
-fi
-# Each game is given its Lepton compatibility tool when it is installed
-# (leptron install); there is no default tool to choose here.
 CHOICES="$DEST/compat_tool/tools/lepton_install_choices.py"
 # Retire obsolete development registrations, including duplicate copies.
 # No shortcuts or compatibility assignments are rewritten here.
 if [[ "$STEAM_AVAILABLE" == true ]]; then
     python3 "$DEST/compat_tool/tools/lepton_legacy_tools.py" || fail 'Could not retire obsolete Steam registrations'
 fi
-expected_driver='SwiftShader: software rendering'
-[[ "$amd" != true ]] || expected_driver=RADV
-[[ "$amd" == true || "$bundle_has_intel" != true ]] || expected_driver='Intel (ANV)'
-
-if [[ "$STEAM_AVAILABLE" == true ]]; then
-cat <<EOF
-
-Next steps (desktop icons or application menu > Games; no typing needed)
-  1. "Leptron: Check Graphics" (about a minute; should report $expected_driver)
-  2. "Leptron: Install Game": pick an APK or APKM; it is installed into
-     your Android Library. Exit Steam when asked, then start Steam
-     again once it reports success
-  3. In the game's controller layout enable Touchscreen Native Support
-  4. "Leptron: Tool Update": later versions, updates and repair
-Graphics check in a terminal: $private_bin/lepton-run-apk --gpu-check --execute
-EOF
-else
-cat <<EOF
-
-Next steps without Steam (desktop icons or application menu > Games)
-  1. "Leptron: Check Graphics" (about a minute; should report $expected_driver)
-  2. "Leptron: Install Game": pick an APK or APKM; it is installed into
-     your Android Library and gets a menu entry
-  3. "Leptron: Tool Update": later versions, updates and repair
-Graphics check in a terminal: $private_bin/lepton-run-apk --gpu-check --execute
-EOF
-fi
-if [[ "$STEAM_AVAILABLE" == true && "$DEST_LAYOUT" == steam-compat ]]; then
-    registered_by="$DEST/compatibilitytool.vdf"
-else
-    registered_by="$registration"
-fi
 if [[ ! -f "$CHOICES" ]] ||
-   ! python3 "$CHOICES" summary "$TOOL_ID" --registration "$registered_by" \
+   ! python3 "$CHOICES" summary "$TOOL_ID" --registration "$STATUS_REGISTRATION" \
        --steam "$([[ "$STEAM_AVAILABLE" == true ]] && echo yes || echo no)" \
        --steam-running "$STEAM_RUNNING"; then
-    printf '\nInstalled in: %s (%s layout)\n' "$DEST" "$DEST_LAYOUT"
-fi
-if [[ "$GOOGLE_PLAY_HINT" == true ]]; then
-    cat <<EOF
-
-Google Play in Steam (optional; this is a GApps install):
-  "Leptron: Add Google Play to Steam" (desktop icon or menu), or,
-  with Steam exited: $DEST/compat_tool/tools/lepton-add-game --google-play --tool-id $TOOL_ID
-  (several Steam accounts: add --userdata ~/.steam/root/userdata/<number>)
-EOF
-fi
-if [[ -n "$BACKUP" && "$KEEP_PREVIOUS" == true ]]; then
-    printf '\nPrevious install kept at %s (remove it with "Leptron: Manage Installs").\n' "$BACKUP"
+    pass "Lepton Runtime $TOOL_NAME is installed in $DEST"
 fi

@@ -33,7 +33,7 @@ def build_type(directory):
 def summary(tool_id, registration, steam, steam_running):
     entry = next((e for e in installs() if e["id"] == tool_id), None)
     if entry is None:
-        return f"Lepton compatibility tool {tool_id}: installed, but it is not listed as valid (see leptron tools list)."
+        return f"Lepton compatibility tool {tool_id}: installed, but it is not listed as valid."
     m = manager()
     caps = entry.get("capabilities", {})
     kind = build_type(entry["dir"])
@@ -56,13 +56,6 @@ def summary(tool_id, registration, steam, steam_running):
         f"  Optional parts:   {', '.join(extras) if extras else 'none'}",
         f"  Steam:            {steam_text}",
     ]
-    lines += ["", "Install and run applications:",
-              "  leptron install GAME.apk       (choose its Lepton compatibility tool; in a terminal it",
-              "                                 then offers shortcuts and a launch)",
-              "  leptron run PACKAGE"]
-    if steam == "yes":
-        lines.append("  leptron add-to-steam PACKAGE   (with Steam exited)")
-    lines.append("  leptron --help")
     return "\n".join(lines)
 
 

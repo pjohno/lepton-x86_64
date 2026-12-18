@@ -1,10 +1,11 @@
 # Install Leptron on a Steam Deck
 
 This guide gets Android games running from Steam on a Steam Deck with AMD
-hardware graphics. Leptron installs the **Lepton** compatibility tool, so
-Steam and this guide call the runtime Lepton; the `leptron` command and the
-five **Leptron:** desktop utilities manage your Android apps. Leptron is in
-beta: the Steam Deck is the main target, and desktop Linux is experimental.
+hardware graphics. The Lepton installer provides the compatibility tool.
+Install standalone Leptron separately for the command line and desktop
+utilities. Instructions for legacy management utilities below apply only
+if you already have those utilities installed.
+
 There are two ways to install:
 
 - **[From GitHub Releases](#install-from-github-releases)**: for most people. No
@@ -91,22 +92,16 @@ The installer:
 - installs into `~/.local/share` and registers the Steam compatibility tool.
 
 If anything fails, nothing is installed and existing installs are unchanged.
-Restart Steam afterwards. Then continue with
-[Check graphics](#4-check-graphics) and [Add a game](#5-add-a-game).
-
-The installer also adds these entries to the application menu and the desktop:
-
-| Entry | Use |
-| --- | --- |
-| **Leptron: Tool Update** | Later versions, updates and repair (below) |
-| **Leptron: Install Game** | Add an APK or APKM to Steam |
-| **Leptron: Manage Games** | Reset or remove games and their saves, clean up leftover game data, reset, remove or move the Android Library ([details](#removing-games-android-data-and-the-library)) |
-| **Leptron: Check Graphics** | Check the selected graphics driver |
-| **Leptron: Manage Installs** | Remove old installs |
+Restart Steam afterwards. Check the closing summary for the runtime location
+and registration. The installer leaves existing commands, completions,
+menu entries and release managers alone.
 
 ### Later versions, updates and repair
 
-Open **Leptron: Tool Update**. It lists the releases published on
+To reinstall the same runtime, run its installer again with `--replace`.
+To install another version alongside it, run that version's installer.
+
+If you have the legacy updater, open **Leptron: Tool Update**. It lists the releases published on
 GitHub and offers:
 
 - **Update** an installed version when a newer release exists. An installed
@@ -156,8 +151,8 @@ In those cases it explains why and changes nothing.
 
 **Leptron: Tool Update** lives in
 `~/.local/share/lepton-release-manager/`, outside the versioned installs, so it
-keeps working after every install is removed. Installing a newer release also
-updates it; an older release never replaces a newer copy of it.
+keeps working after every install is removed. Current Lepton installers
+leave this copy unchanged.
 
 **Authenticity:**
 - **Signed releases:** when the release manager has a Lepton release key (it
@@ -223,8 +218,7 @@ on the Deck's desktop.
 **Updating an existing install over SSH.** Add `--replace TOOL_ID` to install
 straight away, overwriting that install (its games keep working; no game from
 it may be running). The Deck needs internet access for this, because the
-installer downloads Google's `adb`. Tool IDs are shown by `~/.local/share/lepton-commands/lepton-manage-installs --list` on
-the Deck.
+installer downloads Google's `adb`. The installation summary shows the tool ID.
 
 **By USB drive.** Copy the three files into one folder on the Deck.
 
@@ -251,27 +245,9 @@ The installer:
    The version comes first so it shows in Steam's narrow menus; bundles with
    GApps, NDK or Widevine add them after it, for example
    **lepton v0.4.0-beta.1 x86_64 (community, GApps + NDK)**;
-5. writes `~/.config/lepton-x86_64/<tool id>.env` and makes it the default;
-6. links `leptron` into `~/.local/bin`, the only command it puts on your
-   `PATH`, and the tools the menu entries use (`lepton-add-game`,
-   `lepton-run-apk`, `lepton-manage-installs` and others) into
-   `~/.local/share/lepton-commands/`. It removes the `lepton-*` commands
-   earlier versions put in `~/.local/bin` (only links into Lepton installs);
-7. adds **Leptron: Install Game**, **Leptron: Manage Games**, **Leptron: Check
-   Graphics** and **Leptron: Manage Installs** to the desktop and the
-   application menu (Games), with the
-   Leptron icon (Install Game, Check Graphics and Manage Installs carry a +,
-   display or spanner badge; Leptron: Tool Update an up-and-down arrow); GApps
-   bundles also add **Leptron: Add Google Game**, **Leptron: Google Sign-in**,
-   **Leptron: Add Google Play to Steam** and **Leptron: Google Play Artwork**,
-   each named with the bundle (for example "Leptron: Add Google Game
-   (v0.4.0-beta.1-gapps)") and with the Leptron icon carrying a G and the
-   tool's badge (see [GAPPS.md](GAPPS.md));
-8. GApps bundles only: in a window opened for you, if Google Play is not yet in
-   Steam, asks **Would you like to add Google Play to your Steam library?**
-   ([Google Play in Steam](GAPPS.md#google-play-in-steam)). Declining changes
-   nothing else. Otherwise it prints the command to add it later
-   (`compat_tool/tools/lepton-add-game --google-play` in the install).
+5. records the runtime settings in `settings.json` under the tool directory
+   and writes `~/.config/lepton-x86_64/<tool id>.env` for compatibility.
+   It leaves management setup to the separate Leptron installer.
 
 When started from the desktop icon and other Lepton installs exist, the
 installer first asks whether to **install as a new tool** or **replace** one of
@@ -419,8 +395,7 @@ so installing another tool never changes what your games run on.
 At the end the installer shows a summary:
 - the tool ID, version, directory and Android build (user or userdebug);
 - the ARM64 translator and the optional parts (Google Play services, Widevine);
-- its Steam registration, and whether Steam needs restarting to show it;
-- the commands to install and run applications.
+- its Steam registration, and whether Steam needs restarting to show it.
 
 ## Installation folders
 
@@ -431,9 +406,10 @@ At the end the installer shows a summary:
 
 Without a terminal, or with `--non-interactive`, a new installation uses
 the same default as `--runtime-only`. It goes into Steam's folder when
-available and into Lepton's standalone folder otherwise. Running the
-installer directly still sets up the management commands, settings and
-desktop entries. Use `--runtime-only` to skip that integration.
+available and into Lepton's standalone folder otherwise. Direct installs also write
+the per-tool settings file under `~/.config/lepton-x86_64/`. The
+`--runtime-only` option skips that file and runs without prompts.
+Neither mode sets up management integrations.
 
 Both destinations use the same self-contained tool layout. For example,
 

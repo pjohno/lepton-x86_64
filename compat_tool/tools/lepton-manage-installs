@@ -1165,9 +1165,9 @@ class StillNeeded(Exception):
     """remove(keep_if_needed=True): a profile still needs one of the installs."""
 
 
-def remove(keys, execute, expected=None, keep_if_needed=False):
+def remove(keys, execute, expected=None, keep_if_needed=False, integrations=True):
     with installation_lock():
-        return remove_locked(keys, execute, expected, keep_if_needed)
+        return remove_locked(keys, execute, expected, keep_if_needed, integrations)
 
 
 def runtime_dependents(selected):
@@ -1207,7 +1207,7 @@ def app_data_removal_warnings(selected, dependents=None):
     return warnings
 
 
-def remove_locked(keys, execute, expected=None, keep_if_needed=False):
+def remove_locked(keys, execute, expected=None, keep_if_needed=False, integrations=True):
     installs = discover()
     selected = []
     for key in keys:
@@ -1252,7 +1252,7 @@ def remove_locked(keys, execute, expected=None, keep_if_needed=False):
             registration.rename(directory / DISABLED_REGISTRATION)
         remove_tree(entry["dir"])
         # Only positively identified installer-created legacy Google entries.
-        for icons in (DATA / 'applications', HOME / 'Desktop'):
+        for icons in ((DATA / 'applications', HOME / 'Desktop') if integrations else ()):
             for icon in icons.glob('lepton-x86_64-google-*.desktop'):
                 with contextlib.suppress(OSError, ValueError):
                     if legacy_google_entry(icon, [entry]):
@@ -1263,7 +1263,7 @@ def remove_locked(keys, execute, expected=None, keep_if_needed=False):
             Path(vdf).unlink(missing_ok=True)
         if entry.get("env"):
             Path(entry["env"]).unlink(missing_ok=True)
-    if execute:
+    if execute and integrations:
         refresh_google_desktops()
         remaining = valid_installs()
         current = default_tool()
@@ -1273,6 +1273,7 @@ def remove_locked(keys, execute, expected=None, keep_if_needed=False):
             reconcile_default()
             new_default = next((e for e in remaining if e['id'] == default_tool()), None)
             messages.append("Default install: " + (new_default["name"] if new_default else "none (no installs left)"))
+    if execute:
         if any(e["kind"] == "install" for e in selected):
             messages.append("Restart Steam when convenient to refresh its compatibility tool list.")
     else:
@@ -1357,7 +1358,7 @@ def management_description(entry):
     return message + describe(entry)
 
 
-def gui_remove(exclude, prompt, quiet_if_empty):
+def gui_remove(exclude, prompt, quiet_if_empty, integrations=True):
     ui = dialog_tool()
     candidates = [e for e in discover() if e["id"] not in exclude]
     if not candidates:
@@ -1378,7 +1379,7 @@ def gui_remove(exclude, prompt, quiet_if_empty):
                   "will need another compatibility tool.", ["--ok-label=Remove"] if ui == "zenity" else []):
         return 0
     try:
-        dialog(ui, "info", "\n".join(remove(picked, True, {p: snapshot[p] for p in picked})))
+        dialog(ui, "info", "\n".join(remove(picked, True, {p: snapshot[p] for p in picked}, integrations=integrations)))
     except (ValueError, OSError) as exc:
         dialog(ui, "error", str(exc))
         return 1
@@ -1460,6 +1461,8 @@ def main():
                         help="(installer) remove lepton-* commands earlier versions put in ~/.local/bin")
     parser.add_argument("--json", action="store_true", help="With --list: machine-readable output")
     parser.add_argument("--execute", action="store_true", help="With --remove: actually remove")
+    # Installer cleanup must not publish commands or refresh desktop entries.
+    parser.add_argument("--no-integrations", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--keep-if-needed", action="store_true",
                         help="With --remove: remove nothing (exit 3) if a profile would be left without its runtime")
     parser.add_argument("--exclude", action="append", default=[], help="With --gui: hide this tool ID")
@@ -1517,7 +1520,8 @@ def main():
         return 0
     if args.remove:
         try:
-            for line in remove(args.remove, args.execute, keep_if_needed=args.keep_if_needed):
+            for line in remove(args.remove, args.execute, keep_if_needed=args.keep_if_needed,
+                               integrations=not args.no_integrations):
                 print(line)
         except StillNeeded as exc:
             print(exc)
@@ -1553,7 +1557,7 @@ def main():
         if not (args.new_name and args.new_dir):
             fail("--gui-choose-layout needs --new-name and --new-dir")
         return gui_choose_layout(args.new_name, args.new_dir)
-    return gui_remove(set(args.exclude), args.prompt, args.quiet_if_empty)
+    return gui_remove(set(args.exclude), args.prompt, args.quiet_if_empty, integrations=not args.no_integrations)
 
 
 if __name__ == "__main__":

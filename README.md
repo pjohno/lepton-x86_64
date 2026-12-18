@@ -149,22 +149,14 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
    first (**lepton VERSION x86_64 (community)**), and ends with a summary. If
    anything fails, nothing is changed. Options such as `--local`,
    `--steam-compat` or `--non-interactive` answer the questions in advance.
-4. **Check graphics:** double-tap **Leptron: Check Graphics** on the desktop. It
-   should report the AMD (RADV) driver.
+4. **Check the summary** for the tool ID, installation directory and Steam
+   registration. Restart Steam to refresh its compatibility tool list.
+   Run the same installer with `--replace` to reinstall that version.
 
-Later versions, updates and repairs: double-tap
-**Leptron: Tool Update**
-([details](INSTALL-STEAM-DECK.md#later-versions-updates-and-repair)).
-**Leptron: Manage Installs** removes older installs; game data is never
-deleted with them.
-From the terminal, `leptron tools remove TOOL_ID` previews removal;
-add `--execute` to remove it. Multiple IDs or backup directory names are accepted.
-Removing the management default selects the newest remaining valid base tool.
-
-The installer adds five desktop and menu entries: **Leptron: Install Game**
-(add a game), **Leptron: Manage Games** (games, their data and the library),
-**Leptron: Tool Update**, **Leptron: Check Graphics** and **Leptron: Manage
-Installs**.
+Install **Leptron** separately for app management. The Lepton installer leaves
+existing commands, shell completions, desktop entries and release managers
+alone. References to legacy utilities below apply only to systems that already
+have them.
 
 ## Add and play a game
 
@@ -206,8 +198,8 @@ and keeps the data. It never resets data on its own
 ([details](INSTALL-STEAM-DECK.md#game-data-between-launches)).
 
 **Google Play (GApps bundles you build yourself).** A GApps install can add
-one Steam shortcut, **Google Play (Lepton)**. The installer offers it, and
-**Leptron: Add Google Play to Steam** adds it later. It opens the Play Store:
+one Steam shortcut, **Google Play (Lepton)**. On systems with the legacy utilities,
+**Leptron: Add Google Play to Steam** adds it separately. It opens the Play Store:
 install games there, play them, go back to Android's home screen with
 Steam + D-pad Left (Esc), and start another game. Steam's Stop ends the
 session. All games installed this way share that one shortcut's Android data,

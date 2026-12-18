@@ -77,8 +77,7 @@ else
     need 'Neither zenity nor kdialog is installed: the Lepton menu entries need one of them'
 fi
 
-# Steam is optional: installing, leptron run, the desktop menu and the
-# management commands work without it. With the native Steam package
+# Steam is optional. With the native Steam package
 # (~/.steam/root, usually the same folder as ~/.local/share/Steam, found by the
 # tool's own resolver, lepton_steam_root.py) the tool is also registered with
 # Steam. Flatpak Steam cannot start Podman containers on the host.
@@ -87,14 +86,14 @@ if have python3 && [[ -f "$resolver" ]]; then
     if steam_dir="$(python3 -E "$resolver" 2>&1)"; then
         pass "Steam ($steam_dir)"
     else
-        warn "Steam integration unavailable: ${steam_dir#ERROR: } Lepton installs and runs without it (leptron run, the desktop menu)."
+        warn "Steam integration unavailable: ${steam_dir#ERROR: } Lepton installs and runs without it."
     fi
 elif [[ -d "$HOME/.local/share/Steam" ]]; then
     pass "Steam ($HOME/.local/share/Steam)"
 elif [[ -d "$HOME/.var/app/com.valvesoftware.Steam" ]]; then
     warn 'Only Flatpak Steam was found, which cannot start Lepton games; Lepton installs and runs without Steam'
 else
-    warn 'Steam not found: Lepton installs and runs without it (leptron run, the desktop menu)'
+    warn 'Steam not found: Lepton installs and runs without it'
 fi
 
 # Graphics: AMD is supported; Intel requires an Intel-enabled bundle.
