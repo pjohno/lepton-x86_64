@@ -131,10 +131,11 @@ The full guide, with every step and troubleshooting, is **[INSTALL-STEAM-DECK.md
    ```bash
    cd ~/Downloads && bash lepton-x86_64-VERSION.install.sh
    ```
-   It checks the download and the Deck, then asks a few questions
-   ([details](INSTALL-STEAM-DECK.md#what-the-installer-asks)):
-   - where to install: the local user folder `~/.local/share` (recommended), or
-     Steam's own `~/.steam/root/compatibilitytools.d/`, like GE-Proton.
+   After the checks, press **Enter** for Steam's compatibility tools folder
+   (`~/.steam/root/compatibilitytools.d/`). Choose **1** for Lepton's
+   standalone folder (`~/.local/share/lepton/compatibilitytools.d/`).
+   Without supported Steam the installer uses the standalone folder
+   automatically. [See the installer options](INSTALL-STEAM-DECK.md#what-the-installer-asks).
 
    Select a versioned Lepton tool in each game’s Properties > Compatibility.
    A validated selection is recorded in the Android Library for desktop and CLI

@@ -12,7 +12,7 @@
 Two installation locations are recognised, also side by side. The historical
 layout labels below are retained for update/removal callers; new tools have
 the same self-contained internal structure at either location:
-  legacy        ~/.local/share/<dir>, registered by a standalone
+  legacy        ~/.local/share/lepton/compatibilitytools.d/<dir>, registered by a standalone
                 <steam>/compatibilitytools.d/<id>.vdf
   steam-compat  <steam>/compatibilitytools.d/<dir>, self-contained and
                 registered by its own compatibilitytool.vdf (like GE-Proton)
@@ -107,6 +107,10 @@ class SteamError(ValueError):
     """No usable, unambiguous Steam directory."""
 
 
+class SteamAbsent(SteamError):
+    """No native Steam. Standalone operations can continue."""
+
+
 # ---------------------------------------------------------------- Steam directory
 def steam_candidates():
     """(label, path) of the places a native Steam installation can be found,
@@ -148,13 +152,13 @@ _STEAM_ROOT = {}
 
 def steam_root(required=True):
     """The resolved native Steam directory. Raises SteamError when Steam is
-    missing (only if required), unsupported (Flatpak only), untrusted, or when
+    missing or Flatpak-only (if required), untrusted, or when
     ~/.steam/root and ~/.local/share/Steam are two different installations."""
     if "root" not in _STEAM_ROOT:
         _STEAM_ROOT["root"] = _resolve_steam_root()
     root = _STEAM_ROOT["root"]
     if isinstance(root, SteamError):
-        if required or not root.args[0].startswith("Steam not found"):
+        if required or not isinstance(root, SteamAbsent):
             raise root
         return None
     return root
@@ -184,9 +188,9 @@ def _resolve_steam_root():
     if found:
         return next(iter(found))
     if (HOME / ".var/app/com.valvesoftware.Steam").is_dir():
-        return SteamError("Only Flatpak Steam was found. Lepton needs the native Steam package "
+        return SteamAbsent("Only Flatpak Steam was found. Lepton needs the native Steam package "
                           "(Flatpak Steam is not supported).")
-    return SteamError("Steam not found (no ~/.steam/root or ~/.local/share/Steam): install the native "
+    return SteamAbsent("Steam not found (no ~/.steam/root or ~/.local/share/Steam): install the native "
                       "Steam package and start it once." + ("" if not problems else " " + "; ".join(problems)))
 
 
@@ -1415,8 +1419,8 @@ def gui_choose_layout(new_name, directory):
         steam = compat_tools_dir() / directory
     except (SystemExit, ValueError, OSError):
         steam = Path("~/.steam/root/compatibilitytools.d").expanduser() / directory
-    rows = [(LEGACY, "Lepton's own folder (recommended): %s" % (STANDALONE / directory), True),
-            (STEAM_COMPAT, "Steam's compatibility tools folder: %s" % steam, False)]
+    rows = [(LEGACY, "Lepton's own folder: %s" % (STANDALONE / directory), False),
+            (STEAM_COMPAT, "Steam's compatibility tools folder (recommended): %s" % steam, True)]
     picked = choose(ui, "Where should the Lepton compatibility tool " + new_name + " be installed? "
                         "Steam finds it either way.", rows, "Choose one", radio=True)
     if not picked:

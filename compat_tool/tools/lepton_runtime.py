@@ -443,9 +443,13 @@ def tool_metadata(compat_tool):
 def installed_tool_roots():
     """Install folders of Lepton tools (as android_profiles.installed_tools)."""
     parents = [data_home(), data_home() / "lepton/compatibilitytools.d"]
-    steam = Path.home() / ".steam/root/compatibilitytools.d"
-    if steam.is_dir():
-        parents.append(steam)
+    # Match the installer's native Steam lookup even before ~/.steam/root
+    # exists. Never scan an untrusted or ambiguous Steam installation.
+    import lepton_steam_root as steam
+    with contextlib.suppress(steam.SteamError, OSError):
+        root = steam.steam_root(required=False)
+        if root is not None:
+            parents.append(steam.compat_tools_dir(root))
     roots = []
     for parent in parents:
         with contextlib.suppress(OSError):

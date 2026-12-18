@@ -73,7 +73,7 @@ export FAKE_CURL_LOG="$work/curl.log" FAKE_ADB_ZIP="$work/good/platform-tools.zi
 deck() {
     local installer="$1"; shift
     env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u FAKE_CURL_FAIL LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 \
-        HOME="$home" PATH="$work/bin:$PATH" ${FAKE_FAIL:+FAKE_CURL_FAIL=1} bash "$installer" --install-profile steamos --allow-non-amd "$@"
+        HOME="$home" PATH="$work/bin:$PATH" ${FAKE_FAIL:+FAKE_CURL_FAIL=1} bash "$installer" --local --install-profile steamos --allow-non-amd "$@"
 }
 # Fails, says why, and leaves no install, registration, settings or temp files.
 expect_clean_failure() {

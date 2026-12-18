@@ -124,9 +124,9 @@ ones (a new Steam tool) or to **replace** one of them. Replacing keeps that
 tool's Steam ID, so games set to it keep using it. The manager warns before a
 **downgrade**. Nothing is installed or replaced until you confirm.
 
-A new tool also asks **where** to install it: Lepton's folder (as before) or
+A new tool also asks **where** to install it: Lepton's standalone folder or
 Steam's compatibility-tool folder (see
-[Installing into Steam's compatibility-tool folder](#installing-into-steams-compatibility-tool-folder-optional)).
+[Installing into Steam's compatibility-tool folder](#installation-folders)).
 Updates and repairs keep the folder an install already uses. Releases older
 than this choice can still be installed in Lepton's folder, but can't update an
 install that is in Steam's folder; the manager says so and changes nothing.
@@ -243,11 +243,11 @@ The installer:
 1. verifies the checksum and checks for AMD or supported Intel hardware and the
    bundle's matching driver (software testing requires explicit `--allow-non-amd`);
 2. downloads Google's `adb` and checks its SHA256 and version (see below);
-3. moves everything to `~/.local/share/<install directory>` (it refuses to
-   overwrite unless asked to replace), or with `--steam-compat` to
-   `~/.steam/root/compatibilitytools.d/<install directory>` (see
-   [below](#installing-into-steams-compatibility-tool-folder-optional));
-4. registers the Steam compatibility tool, for example **lepton v0.4.0-beta.1 x86_64 (community)**.
+3. installs in Steam's compatibility tools folder by default, or in
+   `~/.local/share/lepton/compatibilitytools.d/` without supported Steam.
+   [Destination options](#installation-folders) let you choose either folder.
+   The installer asks before replacing an existing tool.
+4. registers the tool when Steam is available, for example **lepton v0.4.0-beta.1 x86_64 (community)**.
    The version comes first so it shows in Steam's narrow menus; bundles with
    GApps, NDK or Widevine add them after it, for example
    **lepton v0.4.0-beta.1 x86_64 (community, GApps + NDK)**;
@@ -401,17 +401,16 @@ experimental (`--hotplug`) and exposes all host input devices to the container.
 
 ## What the installer asks
 
-Run from a terminal, the installer asks what the command line has not already
-decided. It shows the real paths it will use:
+For a new tool the terminal installer shows the folders it can use.
+When supported native Steam is available, press **Enter** to accept
+**2**, Steam's compatibility tools folder. Choose **1** for Lepton's
+standalone folder. The graphical installer preselects Steam too.
 
-1. **Where to install a new tool:**
-   - the **local user folder**, `~/.local/share/<directory>` (recommended); or
-   - **Steam's compatibility tools folder**, `~/.steam/root/compatibilitytools.d/<directory>`.
+Without supported Steam, including when only Flatpak Steam is installed,
+the installer uses Lepton's standalone folder automatically. If the tool
+is already installed, the installer offers to update it in place, keeping
+its Steam shortcuts and game data.
 
-   Steam finds the tool either way. Without a usable Steam the question is
-   skipped and the tool goes in the local user folder.
-   If this tool is already installed, the installer offers to update it where
-   it is, keeping its location, Steam shortcuts and game data.
 There is no default tool. Each game is given its Lepton compatibility tool
 when you install the game: the only one installed, or the one you choose
 (`leptron install` asks; Install Game shows a list). A game keeps that tool,
@@ -423,27 +422,20 @@ At the end the installer shows a summary:
 - its Steam registration, and whether Steam needs restarting to show it;
 - the commands to install and run applications.
 
-The same choices as options:
+## Installation folders
 
-| Question | Options |
+| Option for a new install | Destination |
 |---|---|
-| Location | `--local`, `--steam-compat` (also `--replace`, `--into`, `--new`, which keep or decide the location) |
-| Everything | `--non-interactive`: ask nothing |
+| `--steam-compat` or `--dest steam` | `~/.steam/root/compatibilitytools.d/<directory>`. Requires supported native Steam. |
+| `--local` or `--dest standalone` | `~/.local/share/lepton/compatibilitytools.d/<directory>`. Steam can also find it through a separate `<tool id>.vdf` registration. |
 
-Nothing is asked without a terminal. A script that names no option behaves
-as before:
-- a new tool goes to the local user folder;
-- obsolete dispatcher registrations are retired automatically.
+Without a terminal, or with `--non-interactive`, a new installation uses
+the same default as `--runtime-only`. It goes into Steam's folder when
+available and into Lepton's standalone folder otherwise. Running the
+installer directly still sets up the management commands, settings and
+desktop entries. Use `--runtime-only` to skip that integration.
 
-## Installing into Steam's compatibility-tool folder (optional)
-
-By default Lepton installs into `~/.local/share/<install directory>` and
-registers itself with a small file,
-`~/.steam/root/compatibilitytools.d/<tool id>.vdf`. With `--steam-compat` (or
-by choosing **Steam's compatibility-tool folder** in the installer window or
-the release manager), it changes the installation location. Both destinations
-use the same self-contained compatibility tool layout, like a manually
-installed GE-Proton:
+Both destinations use the same self-contained tool layout. For example,
 
 ```text
 ~/.steam/root/compatibilitytools.d/
@@ -479,25 +471,25 @@ location/registration; discovery's `tool_layout` reports the internal layout.
 Steam it is a link that usually resolves to `~/.local/share/Steam`. Lepton
 follows it and uses the folder it points to; `~/.local/share/Steam` is used when
 `~/.steam/root` is missing. The same folder reached through both paths counts
-once. Lepton stops with an explanation, and changes nothing, when:
+once. Lepton refuses to guess the destination when:
 - `~/.steam/root` and `~/.local/share/Steam` are two **different** Steam
   folders: remove the unused one, or name the right one with
   `LEPTON_STEAM_ROOT=/path/to/Steam` for the installer and
   `lepton-manage-installs`;
 - the folder is owned by another user, writable by everyone, or a link to a
-  folder outside your home that does not look like Steam;
-- only Flatpak Steam is installed (it is not supported);
-- there is no Steam at all (Lepton never creates a Steam folder; start Steam
-  once first).
+  folder outside your home that does not look like Steam.
+
+Lepton never creates a Steam installation. If you want to install into
+Steam, start native Steam once first.
 
 **Updating and repairing** (release manager, `--replace` or `--into`) keep an
 install where it is: a self-contained install is updated inside Steam's folder,
-a `~/.local/share` install stays there. Its tool ID, Steam shortcuts and game
+a standalone install stays in its own folder. Its tool ID, Steam shortcuts and game
 data are kept, and Steam shows the new version's name after a restart. A kept
 backup (`--keep-previous`) of a self-contained install has its registration
 disabled, so Steam never sees the tool twice.
 
-**Moving** an install from `~/.local/share` into Steam's folder is explicit:
+**Moving** a standalone install into Steam's folder is explicit:
 
 ```bash
 bash lepton-x86_64-VERSION.install.sh --steam-compat --into TOOL_ID   # or --replace
@@ -507,7 +499,7 @@ It keeps the tool ID (so game shortcuts keep working), moves saved app profiles
 (such as a Google sign-in) into the new copy, removes the old standalone
 registration and updates `~/.config/lepton-x86_64/<tool id>.env`, `leptron`
 and the menu entries' tools. The old copy stays as
-`~/.local/share/<directory>.previous-<date>` until the move has succeeded; if
+`<directory>.previous-<date>` beside the original until the move has succeeded; if
 anything fails, the old copy and its registration are put back.
 
 **Uninstalling** works the same for both: **Leptron: Manage Installs** or

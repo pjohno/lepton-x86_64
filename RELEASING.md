@@ -38,9 +38,9 @@ Renaming a signed release would invalidate its checksum manifest or signature.
   packaging is kept), and the installer applies the same rule to bundles named
   the older way (`Lepton x86_64 (community) - VERSION`). Replacing an install
   keeps its tool ID but shows the new version's name.
-- The same archive installs into Lepton's folder or, with `--steam-compat`,
-  into Steam's `compatibilitytools.d` as a self-contained tool (see
-  [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md#installing-into-steams-compatibility-tool-folder-optional)).
+- New tools go into Steam's `compatibilitytools.d` by default. Without
+  supported Steam or with `--local`, they go into Lepton's standalone folder (see
+  [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md#installation-folders)).
 - A version with a `-` part (alpha, beta, rc) is published as a GitHub
   **prerelease**.
 

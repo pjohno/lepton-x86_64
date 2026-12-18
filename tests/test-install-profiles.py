@@ -101,7 +101,8 @@ class InstallProfiles(unittest.TestCase):
             'install_directory': 'lepton_test', 'bundle_id': 'test', 'gapps': False, 'ndk': False, 'widevine': False,
         }))
         self.pack()
-        self.dest = self.home / '.local/share/lepton/compatibilitytools.d/lepton_test'
+        self.dest = self.home / '.local/share/Steam/compatibilitytools.d/lepton_test'
+        self.standalone = self.home / '.local/share/lepton/compatibilitytools.d/lepton_test'
         # No ZIP is extracted: the bundled fake adb matches the temporary pin.
         write(self.work / 'adb.zip', '')
 
@@ -158,12 +159,12 @@ class InstallProfiles(unittest.TestCase):
         self.assertIn('Not registered with Steam', out)
         self.assertIn('Next steps without Steam', out)
         self.assertNotIn('add-to-steam', out)
-        self.assert_profile('local-desktop')
+        self.assert_profile('local-desktop', self.standalone)
         env = self.home / '.config/lepton-x86_64/lepton_test.env'
-        self.assertIn(f"LEPTON_X86_INSTALL_DIR={self.dest}", env.read_text())
+        self.assertIn(f"LEPTON_X86_INSTALL_DIR={self.standalone}", env.read_text())
         self.assertFalse((self.home / '.local/share/Steam').exists(), 'no Steam folder is made up')
         self.assertFalse((self.home / '.steam').exists())
-        listing = subprocess.run(['python3', str(self.dest / 'compat_tool/tools/lepton-manage-installs'), '--list'],
+        listing = subprocess.run(['python3', str(self.standalone / 'compat_tool/tools/lepton-manage-installs'), '--list'],
                                  env=self.env, capture_output=True, text=True)
         self.assertEqual(listing.returncode, 0, listing.stderr)
         self.assertIn('lepton_test', listing.stdout)
@@ -175,7 +176,7 @@ class InstallProfiles(unittest.TestCase):
         out = self.install('--replace')
         self.assertIn('[PASS] Steam', out)
         registration = self.home / '.local/share/Steam/compatibilitytools.d/lepton_test.vdf'
-        self.assertIn('"install_path" "' + str(self.dest) + '"', registration.read_text())
+        self.assertIn('"install_path" "' + str(self.standalone) + '"', registration.read_text())
 
     def test_steamos_gaming_and_desktop(self):
         self.steam_os()
@@ -220,6 +221,31 @@ class InstallProfiles(unittest.TestCase):
         self.assert_profile('steamos')
         self.assertEqual(json.loads((self.dest / 'BUNDLE.json').read_text())['tool_id'], 'lepton_test')
         self.assertFalse((self.dest.parent / 'lepton_new').exists())
+
+    def test_direct_and_runtime_only_choose_the_same_destination(self):
+        status = self.work / 'direct.json'
+        for args, layout, folder in (((), 'steam', self.dest),
+                                     (('--dest', 'standalone'), 'standalone', self.standalone),
+                                     (('--dest', 'steam'), 'steam', self.dest)):
+            with self.subTest(args=args):
+                before = self.tree()
+                self.install('--check', '--status-file', str(status), *args)
+                direct = json.loads(status.read_text())
+                _, runtime = self.runtime_only('--check', *args)
+                for plan in (direct, runtime):
+                    self.assertEqual((plan['layout'], plan['root']), (layout, str(folder)))
+                self.assertEqual(self.changes(before), [])
+        # Flatpak alone is not a supported Steam installation.
+        shutil.rmtree(self.home / '.local/share/Steam')
+        (self.home / '.var/app/com.valvesoftware.Steam').mkdir(parents=True)
+        self.install('--check', '--status-file', str(status))
+        _, runtime = self.runtime_only('--check')
+        for plan in (json.loads(status.read_text()), runtime):
+            self.assertEqual((plan['layout'], plan['root']), ('standalone', str(self.standalone)))
+
+        self.install()
+        self.assertTrue((self.standalone / 'lepton-runtime').is_file())
+        self.assertFalse(self.dest.exists())
 
     def test_check_changes_no_install(self):
         out = self.install('--check')
@@ -340,9 +366,9 @@ class InstallProfiles(unittest.TestCase):
         before = self.tree()
         out, status = self.runtime_only()
         self.assertEqual((status['status'], status['layout'], status['registration']), ('ok', 'standalone', None), out)
-        self.assertEqual(status['root'], os.path.realpath(self.dest))
+        self.assertEqual(status['root'], os.path.realpath(self.standalone))
         self.assertIn("Lepton's own folder (no Steam registration)", out)
-        self.assert_only_changed(before, self.dest, self.home / '.cache/lepton')
+        self.assert_only_changed(before, self.standalone, self.home / '.cache/lepton')
         self.assertFalse((self.home / '.local/share/Steam').exists())
         self.assert_runtime_alone()
 
@@ -353,8 +379,8 @@ class InstallProfiles(unittest.TestCase):
         vdf = self.home / '.local/share/Steam/compatibilitytools.d/lepton_test.vdf'
         self.assertEqual((status['status'], status['layout']), ('ok', 'standalone'), out)
         self.assertEqual(os.path.realpath(status['registration']), os.path.realpath(vdf))
-        self.assertIn('"install_path" "' + os.path.realpath(self.dest), vdf.read_text())
-        self.assert_only_changed(before, self.dest, vdf, self.home / '.cache/lepton')
+        self.assertIn('"install_path" "' + os.path.realpath(self.standalone), vdf.read_text())
+        self.assert_only_changed(before, self.standalone, vdf, self.home / '.cache/lepton')
         self.assert_runtime_alone()
 
     def test_runtime_only_refusals_change_nothing_and_say_why(self):
@@ -377,17 +403,17 @@ class InstallProfiles(unittest.TestCase):
     def test_runtime_only_replace_keeps_settings_and_only_drops_a_plain_same_android_copy(self):
         self.runtime_only('--dest', 'standalone')
         custom = {'display': 'gamescope', 'rendering': 'software', 'schema': 1}
-        write(self.dest / 'settings.json', json.dumps(custom))
+        write(self.standalone / 'settings.json', json.dumps(custom))
         out, status = self.runtime_only('--dest', 'standalone', '--replace')
         self.assertEqual(status['status'], 'ok', out)
-        self.assertEqual(json.loads((self.dest / 'settings.json').read_text()), custom)
-        backups = lambda: sorted(self.dest.parent.glob('lepton_test.previous-*'))
+        self.assertEqual(json.loads((self.standalone / 'settings.json').read_text()), custom)
+        backups = lambda: sorted(self.standalone.parent.glob('lepton_test.previous-*'))
         self.assertEqual(backups(), [], out)
         # Asked to keep it, or it holds saved app profiles: kept.
         self.runtime_only('--dest', 'standalone', '--replace', '--keep-previous')
         self.assertEqual(len(backups()), 1)
         shutil.rmtree(backups()[0])
-        (self.dest / '.runtime-profile.game').mkdir()
+        (self.standalone / '.runtime-profile.game').mkdir()
         self.runtime_only('--dest', 'standalone', '--replace')
         kept = backups()
         self.assertEqual(len(kept), 1)
@@ -402,10 +428,10 @@ class InstallProfiles(unittest.TestCase):
         out, status = self.runtime_only('--dest', 'standalone', '--non-interactive', success=False)
         self.assertEqual((status['status'], status['reason'], status['rolled_back']),
                          ('failed', 'rolled-back', True), out)
-        self.assertFalse(self.dest.exists(), out)
+        self.assertFalse(self.standalone.exists(), out)
         self.assertEqual([p.name for p in tools.iterdir()], ['lepton_test.vdf'])
         self.assertEqual(list(self.home.glob('.local/share/**/.lepton-install.*')), [])
-        self.assert_only_changed(before, self.dest.parent, self.home / '.cache/lepton')
+        self.assert_only_changed(before, self.standalone.parent, self.home / '.cache/lepton')
 
     def test_runtime_only_check_reports_the_plan_and_identity_and_changes_nothing(self):
         before = self.tree()
@@ -413,7 +439,7 @@ class InstallProfiles(unittest.TestCase):
         self.assertEqual((status['status'], status['checked_only'], status['layout'], status['tool_id'],
                           status['bundle_id'], status['replaces']),
                          ('ok', True, 'standalone', 'lepton_test', 'test', None), out)
-        self.assertEqual(status['root'], os.path.realpath(self.dest))
+        self.assertEqual(status['root'], os.path.realpath(self.standalone))
         self.assertEqual(len(status['image_id']), 64)
         self.assertEqual(self.changes(before), [])
         # An existing copy: refused without --replace, with the identity known.
@@ -421,7 +447,8 @@ class InstallProfiles(unittest.TestCase):
         out, status = self.runtime_only('--check', success=False)
         self.assertEqual((status['reason'], status['bundle_id']), ('exists', 'test'), out)
         out, status = self.runtime_only('--check', '--replace')
-        self.assertEqual(status['replaces'], os.path.realpath(self.dest), out)
+        self.assertEqual(status['root'], os.path.realpath(self.standalone), out)
+        self.assertEqual(status['replaces'], os.path.realpath(self.standalone), out)
 
 if __name__ == '__main__':
     unittest.main()

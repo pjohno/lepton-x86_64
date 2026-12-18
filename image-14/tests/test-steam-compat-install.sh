@@ -134,11 +134,11 @@ before="$(snapshot)"
 inst v0.1.0-alpha --check --steam-compat || { cat "$work/out"; fail 'steam-compat check'; }
 grep -q 'as a self-contained Steam compatibility tool' "$work/out"
 grep -q "Install directory: $(realpath "$tools")/lepton_x86_64_v0_1_0_alpha" "$work/out"
-inst v0.1.0-alpha --check || { cat "$work/out"; fail 'legacy check'; }
+inst v0.1.0-alpha --check --local || { cat "$work/out"; fail 'legacy check'; }
 [[ "$(snapshot)" == "$before" ]] || fail '--check changed files'
 
 # 2. Traditional install: Lepton's folder plus a standalone registration.
-inst v0.1.0-alpha || { cat "$work/out"; fail 'legacy install'; }
+inst v0.1.0-alpha --local || { cat "$work/out"; fail 'legacy install'; }
 [[ -x "$legacy_dir/compat_tool/lepton" && -f "$tools/lepton_x86_64_v0_1_0_alpha.vdf" && ! -e "$steam_dir" ]]
 [[ "$(registered_name "$tools/lepton_x86_64_v0_1_0_alpha.vdf")" == 'lepton v0.1.0-alpha x86_64 (community)' ]] ||
     fail 'version-first name (legacy)'
@@ -243,7 +243,7 @@ rm "$steam_dir/marker"
 inst oldname --steam-compat || { cat "$work/out"; fail 'old-name bundle'; }
 [[ "$(registered_name "$tools/lepton_x86_64_oldname/compatibilitytool.vdf")" == 'lepton oldname x86_64 (community)' ]] ||
     fail 'old-style name not rewritten'
-inst custom || { cat "$work/out"; fail 'custom-name bundle'; }
+inst custom --dest standalone || { cat "$work/out"; fail 'custom-name bundle'; }
 [[ "$(registered_name "$tools/lepton_x86_64_custom.vdf")" == 'My Lepton' ]] || fail 'explicit name not kept'
 
 # 10. Two installs with one tool ID: listed as a conflict, never replaced.
@@ -278,8 +278,8 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$home" PATH="$work/gui-bin:$PATH" 
     { cat "$work/gui.out"; fail 'graphical install'; }
 grep -q "Where should the Lepton compatibility tool lepton gui x86_64 (community) be installed" "$work/gui.log"
 # The choice shows the real folders.
-grep -Fq "Lepton's own folder (recommended): $home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_gui" "$work/gui.log"
-grep -Fq "Steam's compatibility tools folder: $(realpath "$tools")/lepton_x86_64_gui" "$work/gui.log"
+grep -Fq "Lepton's own folder: $home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_gui" "$work/gui.log"
+grep -Fq "TRUE steam-compat Steam's compatibility tools folder (recommended): $(realpath "$tools")/lepton_x86_64_gui" "$work/gui.log"
 [[ -f "$tools/lepton_x86_64_gui/compatibilitytool.vdf" ]] || fail 'layout choice ignored'
 
 # 12. Removal of both layouts; other tools and game data stay.
@@ -300,7 +300,7 @@ printf 'ID=fedora\nNAME=Fedora\n' > "$work/fedora"
 package intel
 TEST_DRM="$intel_drm" TEST_OS_RELEASE="$work/fedora" inst intel --check --steam-compat ||
     { cat "$work/out"; fail 'Intel Steam-layout preflight'; }
-TEST_DRM="$intel_drm" TEST_OS_RELEASE="$work/fedora" inst intel --new ||
+TEST_DRM="$intel_drm" TEST_OS_RELEASE="$work/fedora" inst intel --new --local ||
     { cat "$work/out"; fail 'Intel legacy installation'; }
 [[ "$(envval lepton_x86_64_intel LEPTON_X86_RENDERING)" == intel ]] || fail 'Intel forced to software'
 [[ -f "$home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_intel/compat_tool/install-profile" ]] || fail 'Intel desktop profile missing'

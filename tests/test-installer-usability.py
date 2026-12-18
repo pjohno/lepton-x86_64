@@ -3,7 +3,7 @@
 """The bundle installer in a terminal: where a new tool goes (with the real
 paths), updating in place, no default tool (each game is given its tool
 when it is installed) and the closing summary. Nothing is asked without a
-terminal or when options decide; scripts keep their behaviour.
+terminal or when options decide. New installs prefer supported Steam.
 
 Uses the tiny bundle of test-install-profiles.py with the real installer,
 installation manager and Python modules; the terminal is a real pty.
@@ -103,30 +103,30 @@ class InstallerUsability(fixture.InstallProfiles):
     # Location --------------------------------------------------------------
 
     def test_location_choice_shows_real_paths_and_installs_into_steam(self):
-        out = self.terminal(answers=[(r'Choose 1 or 2', '2')])
+        out = self.terminal(answers=[(r'Choose 1 or 2', '')])
         self.assertIn(LOCATION, out)
-        self.assertIn(f"1. Lepton's own folder (recommended): {self.dest}", out)
-        self.assertIn(f"2. Steam's compatibility tools folder: {self.steam_tools / 'lepton_test'}", out)
+        self.assertIn(f"1. Lepton's own folder: {self.standalone}", out)
+        self.assertIn(f"2. Steam's compatibility tools folder (recommended): {self.steam_tools / 'lepton_test'}", out)
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
-        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.standalone.exists())
         self.no_default(out)
 
-    def test_enter_chooses_the_local_folder(self):
-        out = self.terminal(answers=[(r'Choose 1 or 2', '')])
-        self.assertTrue((self.dest / 'compat_tool').is_dir())
+    def test_explicit_local_choice(self):
+        out = self.terminal(answers=[(r'Choose 1 or 2', '1')])
+        self.assertTrue((self.standalone / 'compat_tool').is_dir())
         self.assertTrue((self.steam_tools / 'lepton_test.vdf').is_file(), 'Steam still finds it')
-        self.assertIn(f'Directory:        {self.dest}', out)
+        self.assertIn(f'Directory:        {self.standalone}', out)
 
     def test_options_and_non_interactive_ask_nothing(self):
         # --local decides the location only; the other questions remain.
         out = self.terminal('--local', answers=[])
         self.assertNotIn(LOCATION, out)
-        shutil.rmtree(self.dest)
+        shutil.rmtree(self.standalone)
+        (self.steam_tools / 'lepton_test.vdf').unlink()
         out = self.terminal('--non-interactive')
         self.assertNotIn(LOCATION, out)
         self.assertNotIn(DISPATCHER_Q, out)
         shutil.rmtree(self.dest)
-        (self.steam_tools / 'lepton_test.vdf').unlink()  # as removing the install does
         out = self.terminal('--steam-compat')
         self.assertNotIn(LOCATION, out)
         self.assertTrue((self.steam_tools / 'lepton_test').is_dir())
@@ -145,14 +145,14 @@ class InstallerUsability(fixture.InstallProfiles):
         self.assertNotIn(LOCATION, out)
         self.assertNotIn('dispatcher', out.lower().split('installed lepton compatibility tool')[0][-400:])
         self.assertIn('Steam:            not registered (Steam is not available', out)
-        self.assertTrue(self.dest.is_dir())
+        self.assertTrue(self.standalone.is_dir())
 
     def test_an_update_keeps_the_location(self):
         self.terminal(answers=[(r'Choose 1 or 2', '2')])
         out = self.terminal(answers=[(UPDATE_Q, '')])
         self.assertIn(f"is already installed in {self.steam_tools / 'lepton_test'}", out)
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
-        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.standalone.exists())
         self.no_default(out)
         # Declining changes nothing.
         out = self.terminal(answers=[(UPDATE_Q, 'n')], success=False)
@@ -160,7 +160,7 @@ class InstallerUsability(fixture.InstallProfiles):
         # Scripts: --replace keeps it there too.
         self.install('--replace')
         self.assertTrue((self.steam_tools / 'lepton_test/compatibilitytool.vdf').is_file())
-        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.standalone.exists())
 
     # No default tool -------------------------------------------------------
 
@@ -171,7 +171,9 @@ class InstallerUsability(fixture.InstallProfiles):
         self.no_default(out)
         self.assertTrue(second.is_dir())
         shutil.rmtree(second)
+        (self.steam_tools / 'lepton_test2.vdf').unlink()
         self.no_default(self.install('--new'))
+        self.assertTrue((self.steam_tools / 'lepton_test2/compatibilitytool.vdf').is_file())
         # The removed options are refused, not silently ignored.
         self.install('--new', '--make-default', success=False)
 
@@ -180,7 +182,7 @@ class InstallerUsability(fixture.InstallProfiles):
         summary = out[out.index('Installed Lepton compatibility tool'):]
         for line in ('Tool ID:          lepton_test', f'Directory:        {self.dest}',
                      'Android build:    user;', 'ARM64 translator:', 'Optional parts:   none',
-                     f"Steam:            registered as lepton_test ({self.steam_tools / 'lepton_test.vdf'})",
+                     f"Steam:            registered as lepton_test ({self.dest / 'compatibilitytool.vdf'})",
                      'leptron install GAME.apk', 'leptron run PACKAGE', 'leptron add-to-steam PACKAGE'):
             self.assertIn(line, summary)
         self.no_default(summary)
@@ -206,7 +208,7 @@ class InstallerUsability(fixture.InstallProfiles):
             self.assertTrue((directory / 'compatibilitytool.vdf.retired').is_file())
             self.assertEqual((directory / 'unknown-file').read_bytes(), b'keep this')
         self.assertEqual(old_version.read_bytes(), before)
-        self.assertTrue((self.steam_tools / 'lepton_test.vdf').is_file())
+        self.assertTrue((self.dest / 'compatibilitytool.vdf').is_file())
         self.install('--replace')  # repeat cleanup is harmless
 
     def test_obsolete_dispatcher_options_are_rejected(self):

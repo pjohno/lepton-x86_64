@@ -12,9 +12,9 @@
 #                                                   # the Lepton Runtime alone
 #
 # Steps: verify checksum, extract, download Google's ADB (needs internet),
-# move into ~/.local/share/lepton/compatibilitytools.d/<install_directory>
-# (or, with --steam-compat, into ~/.steam/root/compatibilitytools.d/
-# <install_directory>), register it with Steam, and record its settings in
+# install into Steam's compatibility tools folder when available, otherwise
+# ~/.local/share/lepton/compatibilitytools.d/<install_directory>.
+# Register with Steam when available and record settings in
 # TOOL_ROOT/settings.json. Run directly, it also sets up the bundled
 # management (~/.config/lepton-x86_64/<tool_id>.env, menu entries, Leptron:
 # Tool Update); --runtime-only does none of that.
@@ -78,14 +78,13 @@ Options:
   --keep-previous  With --replace/--into: keep the old copy as <dir>.previous-<date>
   --steam-compat   Install as a self-contained Steam compatibility tool in
                    ~/.steam/root/compatibilitytools.d/<dir> (like GE-Proton),
-                   registered by its own compatibilitytool.vdf. Without it, a
-                   new install goes to ~/.local/share/<dir>. Updates (--replace,
-                   --into) keep an install's layout; --steam-compat with them
-                   moves a ~/.local/share install into Steam's folder (same tool
+                   registered by its own compatibilitytool.vdf. Updates
+                   (--replace, --into) keep an install's layout unless
+                   --steam-compat moves a standalone install into Steam (same tool
                    ID, shortcuts and saved profiles; the old copy is kept until
                    the move has succeeded)
   --local          Install a new tool in the local user folder,
-                   ~/.local/share/<dir> (the default without a terminal)
+                   ~/.local/share/lepton/compatibilitytools.d/<dir>
   --non-interactive  Ask nothing, even in a terminal
   --tool-only      Install and register a new self-contained Steam tool only.
                    Keep the current default, command links and desktop entries.
@@ -97,8 +96,8 @@ Options:
                    Where a new Runtime goes: Lepton's standalone folder,
                    ~/.local/share/lepton/compatibilitytools.d (registered with
                    Steam when Steam is there), or Steam's compatibility tools
-                   folder (the same as --local or --steam-compat). With
-                   --runtime-only the default is Steam's folder when Steam is
+                   folder (the same as --local or --steam-compat). The
+                   default for new installs is Steam's folder when Steam is
                    available, otherwise the standalone folder
   --steam-root DIR Use this Steam folder (as LEPTON_STEAM_ROOT does)
   --status-file FILE
@@ -445,6 +444,7 @@ lookup_install() {
 # Lepton's folder and found through its settings file; leptron run, the menu
 # and the management commands work. Only --steam-compat needs Steam.
 STEAM_AVAILABLE=true
+DEFAULT_LAYOUT=legacy
 if grep -q -- '--steam-tools' "$MANAGE"; then
     if ! STEAM_TOOLS="$(manage --steam-tools 2>&1)"; then
         [[ "$STEAM_COMPAT" == false ]] || { FAILURE_REASON=steam-unavailable;
@@ -453,16 +453,14 @@ if grep -q -- '--steam-tools' "$MANAGE"; then
         info 'Games run with leptron run and the desktop menu. With Steam installed later, run this installer again with --replace to register the tool.'
         STEAM_TOOLS=''
         STEAM_AVAILABLE=false
+    elif [[ -f "$TEMP/compat_tool/lepton-x86_64-entry" ]] &&
+         grep -Fq '/lepton-x86_64-entry %verb%' "$TEMP/compat_tool/toolmanifest.vdf" 2>/dev/null; then
+        DEFAULT_LAYOUT=steam-compat
     fi
 else
     # A bundle older than this installer: Lepton's folder only, as before.
     [[ "$STEAM_COMPAT" == false ]] || fail 'This bundle is too old for --steam-compat; install it without that option'
     STEAM_TOOLS="$HOME/.local/share/Steam/compatibilitytools.d"
-fi
-# --runtime-only without --dest: Steam's folder when Steam is available,
-# otherwise the standalone folder (decision 149).
-if [[ "$RUNTIME_ONLY" == true && "$STEAM_COMPAT" == false && "$LOCAL" == false ]]; then
-    if [[ "$STEAM_AVAILABLE" == true ]]; then STEAM_COMPAT=true; else LOCAL=true; fi
 fi
 # What games need at launch (Podman, Binder, Gamescope, Steam...), checked
 # before anything is installed. Older bundles do not have the check.
@@ -486,16 +484,16 @@ if [[ "$INTERACTIVE" == true && -z "$INTO" && "$REPLACE" == false && "$NEW" == f
     choice="$(manage --gui-choose-target --new-id "$TOOL_ID" --new-name "$TOOL_NAME")" ||
         fail 'Installation cancelled; nothing was changed'
     [[ "$choice" == new ]] || INTO="$choice"
-    if [[ "$choice" == new && "$STEAM_COMPAT" == false && "$STEAM_AVAILABLE" == true ]] &&
+    if [[ "$choice" == new && "$STEAM_COMPAT" == false && "$LOCAL" == false && "$DEFAULT_LAYOUT" == steam-compat ]] &&
        grep -q -- '--gui-choose-layout' "$MANAGE"; then
         layout_choice="$(manage --gui-choose-layout --new-name "$TOOL_NAME" --new-dir "$INSTALL_NAME")" ||
             fail 'Installation cancelled; nothing was changed'
-        [[ "$layout_choice" != steam-compat ]] || STEAM_COMPAT=true
+        if [[ "$layout_choice" == steam-compat ]]; then STEAM_COMPAT=true; else LOCAL=true; fi
     fi
 fi
 # In a terminal (and not already asked in a window): the same questions as
 # text. Nothing is asked when the command line already decides, or without
-# a terminal, so scripts behave as before.
+# a terminal.
 TERMINAL=false
 if [[ "$MODE" == execute && "$PROMPTS" == true && "$INTERACTIVE" == false && -t 0 && -t 1 ]]; then
     TERMINAL=true
@@ -512,14 +510,13 @@ if [[ "$TERMINAL" == true && -z "$INTO" && "$REPLACE" == false && "$NEW" == fals
         ask 'Update it there? Its location, Steam shortcuts and game data are kept. [Y/n] ' y
         [[ "$REPLY" == [Yy]* ]] || fail 'Installation cancelled; nothing was changed'
         REPLACE=true
-    elif [[ "$STEAM_AVAILABLE" == true && -f "$TEMP/compat_tool/lepton-x86_64-entry" ]] &&
-         grep -Fq '/lepton-x86_64-entry %verb%' "$TEMP/compat_tool/toolmanifest.vdf" 2>/dev/null; then
+    elif [[ "$DEFAULT_LAYOUT" == steam-compat ]]; then
         printf '\nWhere should the Lepton compatibility tool %s be installed?\n' "$TOOL_NAME"
-        printf '  1. Lepton'"'"'s own folder (recommended): %s\n' "$STANDALONE/$INSTALL_NAME"
-        printf "  2. Steam's compatibility tools folder: %s\n" "$STEAM_TOOLS/$INSTALL_NAME"
+        printf '  1. Lepton'"'"'s own folder: %s\n' "$STANDALONE/$INSTALL_NAME"
+        printf "  2. Steam's compatibility tools folder (recommended): %s\n" "$STEAM_TOOLS/$INSTALL_NAME"
         printf '  Steam finds the tool either way.\n'
         while true; do
-            ask 'Choose 1 or 2 [1]: ' 1
+            ask 'Choose 1 or 2 [2]: ' 2
             case "$REPLY" in
                 1) LOCAL=true; break ;;
                 2) STEAM_COMPAT=true; break ;;
@@ -531,8 +528,11 @@ fi
 
 # These historical labels describe installation location/registration only.
 # Both locations receive the same self-contained internal tool layout.
-DEST_LAYOUT=legacy
-[[ "$STEAM_COMPAT" == false ]] || DEST_LAYOUT=steam-compat
+# Direct and Runtime-only installs share a default. Only an explicit
+# --steam-compat or --dest steam may move an existing installation.
+DEST_LAYOUT="$DEFAULT_LAYOUT"
+if [[ "$LOCAL" == true ]]; then DEST_LAYOUT=legacy; fi
+if [[ "$STEAM_COMPAT" == true ]]; then DEST_LAYOUT=steam-compat; fi
 TARGET_DIR=''
 TARGET_LAYOUT=''
 MIGRATE=false
@@ -624,7 +624,7 @@ else
     fi
     grep -Fq '/lepton-x86_64-entry %verb%' "$TEMP/compat_tool/toolmanifest.vdf" &&
         [[ -f "$TEMP/compat_tool/lepton-x86_64-entry" ]] ||
-        fail 'This bundle has no lepton-x86_64-entry launcher, so it cannot be a self-contained Steam tool; install it without --steam-compat'
+        fail 'This bundle has no lepton-x86_64-entry launcher, so it cannot be a self-contained Steam tool; install it with --local'
 fi
 
 # The current host/explicit override wins over both old and archived profiles.

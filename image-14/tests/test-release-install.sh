@@ -124,7 +124,7 @@ def check(condition, message):
     if not condition:
         sys.exit("FAIL: " + message)
 
-# 1. Install v0.1.0-alpha as a new tool, in Lepton's folder (the first choice).
+# 1. Install v0.1.0-alpha as a new tool, explicitly in Lepton's folder.
 ui = UI(answers=["legacy"])
 check(M.install(old, None, ui, T, keys=None) is True, "first install failed")
 tool_dir = share / "lepton/compatibilitytools.d/lepton_x86_64_v0_1_0_alpha"

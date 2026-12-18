@@ -212,7 +212,7 @@ if deck --pause --bogus < /dev/null > "$work/install-fail.log" 2>&1; then echo '
 grep -q 'closes by itself in 600 seconds' "$work/install-fail.log"
 dest="$deck_home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_fixture"
 [[ ! -e "$dest" && ! -e "$deck_home/.config" ]]
-deck > "$work/install.log"
+deck --local > "$work/install.log"
 [[ -x "$dest/compat_tool/lepton" && -f "$dest/BUNDLE.json" ]]
 # The installed tool has a working ADB at the expected path (downloaded once).
 [[ -x "$dest/tools/platform-tools/adb" && -f "$dest/tools/licenses/google-platform-tools-NOTICE.txt" ]]
@@ -395,7 +395,7 @@ grep -q 'zenity --list --checklist' "$work/gui-install.log"
 grep -q 'Press Enter to close' "$work/gui-install.out"
 # Double-clicking the installer of a bundle that is already installed offers
 # "Reinstall" (preselected) and replaces it in place; other installs stay.
-deck > "$work/fixture-again.log"
+deck --local > "$work/fixture-again.log"
 touch "$dest/stale-marker"
 cat > "$work/gui-bin/zenity" <<'SH'
 #!/bin/bash
@@ -420,7 +420,7 @@ if env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u LEPTON_NO_DIALOGS LEPTON_INSTALL_I
         bash "$pinned" --allow-non-amd --pause --new < /dev/null > "$work/gui-new.out" 2>&1; then
     echo 'FAIL: --new replaced an existing install'; exit 1
 fi
-grep -q 'Already installed' "$work/gui-new.out"
+grep -q 'Steam tool ID lepton_x86_64_fixture is already installed at' "$work/gui-new.out"
 [[ ! -e "$work/gui-new.log" ]] || not grep -q -- --radiolist "$work/gui-new.log"   # no dialog at all
 [[ -x "$dest/compat_tool/lepton" ]]
 if deck --new --replace > "$work/new-replace.log" 2>&1; then echo 'FAIL: --new --replace accepted'; exit 1; fi
@@ -447,7 +447,7 @@ g_home="$work/gapps-home"; mkdir -p "$g_home/Desktop" "$g_home/.local/share/Stea
 pin_installer "$out/lepton-x86_64-gapps-fixture.install.sh" "$out/gapps-pinned.install.sh" "$fake_sha"
 env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 HOME="$g_home" \
     bash "$out/gapps-pinned.install.sh" --allow-non-amd > "$work/gapps-install.log"
-g_dest="$g_home/.local/share/lepton/compatibilitytools.d/lepton_gapps_gapps_fixture"
+g_dest="$g_home/.local/share/Steam/compatibilitytools.d/lepton_gapps_gapps_fixture"
 for kind in add sign-in; do
     icon="$g_home/.local/share/applications/lepton-x86_64-google-$kind.desktop"
     grep -Fq "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" --google $kind" "$icon"
@@ -514,7 +514,7 @@ grep -Fqx 'Name=Leptron: Add Google Game' "$g_apps/lepton-x86_64-google-add.desk
 # The base bundle installs beside both: its own entries, the Google ones kept.
 env -u XDG_DATA_HOME -u XDG_CONFIG_HOME LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 HOME="$g_home" \
     bash "$pinned" --allow-non-amd > "$work/gapps-base-install.log"
-[[ -x "$g_home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_fixture/compat_tool/lepton" ]]
+[[ -x "$g_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_fixture/compat_tool/lepton" ]]
 grep -Fqx 'Name=Leptron: Install Game' "$g_apps/lepton-x86_64-add-game.desktop"
 [[ "$(compgen -G "$g_apps/lepton-x86_64-google-*" | wc -l)" == 4 ]]
 grep -Fq "Exec=\"$g_home/.local/share/lepton-commands/lepton-desktop-launch\" --google add" \
@@ -533,7 +533,7 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$g_home" python3 "$g_home/.local/s
 not compgen -G "$g_apps/lepton-x86_64-google-*" > /dev/null
 not compgen -G "$g_home/Desktop/lepton-x86_64-google-*" > /dev/null
 # The base install and its entries stay.
-[[ -x "$g_home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_fixture/compat_tool/lepton" && -f "$g_apps/lepton-x86_64-add-game.desktop" ]]
+[[ -x "$g_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_fixture/compat_tool/lepton" && -f "$g_apps/lepton-x86_64-add-game.desktop" ]]
 reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id invalid-tool --tool-id ../bad
 # The installer runs the bundled host check first: a computer without Binder
 # is refused before anything is installed (or downloaded).
