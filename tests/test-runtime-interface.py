@@ -495,6 +495,22 @@ class Interface(unittest.TestCase):
         os.environ["LEPTON_STEAM_ROOT"] = str(steam)
         return library, apk, old, unrelated
 
+    def test_remove_canonical_keeps_app_and_steam_data(self):
+        library, apk, old, _ = self.other_data_fixture()
+        profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        args = ("profile-retention", "remove-canonical", "--library", str(library),
+                "--library-id", "library-1", "--package", PACKAGE)
+        code, plan, result = self.run_interface(*args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertTrue(profile.exists())
+        self.assertEqual(self.run_interface(*args, "--yes", "--expect", "wrong")[0], REFUSED)
+        self.assertTrue(profile.exists())
+        code, _, result = self.run_interface(*args, "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(profile.exists())
+        self.assertTrue(apk.exists())
+        self.assertTrue(old.exists())
+
     def test_other_data_is_listed_and_deleted_after_confirmation(self):
         library, apk, old, unrelated = self.other_data_fixture()
         args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)

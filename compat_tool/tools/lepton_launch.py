@@ -309,7 +309,7 @@ def prepare(argv, compat_tool, environ):
                     try:
                         plan = migrate.plan(root, package, str(compat_tool.parent))
                         message += "\n" + migrate.summary(plan)
-                        message += (f"\nTo review and confirm the migration: leptron migrate {package} "
+                        message += (f"\nTo review and confirm the migration: leptron profile migrate {package} "
                                     f"--runtime {shlex.quote(str(compat_tool.parent))}, or "
                                     f"{shlex.quote(str(compat_tool.parent))}/lepton-runtime migrate plan --library "
                                     f"{shlex.quote(str(root))} --package {package}. ")
@@ -350,7 +350,7 @@ def discard_older_data(root, package, identity, steam_profile):
     messages = []
     for row in older_rows(root, package, identity, paths):
         try:
-            messages += others.discard(root, package, row)
+            messages += others.discard(root, package, row, launching=True)
         except others.Busy as exc:
             raise Refused(str(exc)) from None
     return messages
@@ -366,7 +366,7 @@ def start_fresh(root, package, paths, reset_library=False):
         messages = []
         for row in older_rows(root, package, identity, paths):
             try:
-                messages += others.discard(root, package, row)
+                messages += others.discard(root, package, row, launching=True)
             except others.Busy as exc:
                 raise Refused(str(exc)) from None
         if reset_library:

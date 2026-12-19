@@ -44,7 +44,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
                 "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
-                "launch-start-fresh", "uninstall-with-other-data", "describe-gapps")
+                "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -908,7 +908,9 @@ def retention(args):
         app_present, profile_present = core.exists(app), core.exists(profile)
         if app_present:
             locks.enter_context(core.lock(app, True))
-            if args.action in {"uninstall", "uninstall-delete"}:
+            if args.action == "remove-canonical":
+                core.load_app(root, args.package)
+            elif args.action in {"uninstall", "uninstall-delete"}:
                 check_others_unused(app, profile)
             else:
                 check_secondary_profiles(app, profile)
@@ -940,6 +942,11 @@ def retention(args):
                 previous = core.restore_previous(app, active, apk, dry_run=True)
         if action in {"remove", "restore", "adopt"} and not record:
             raise Refusal("retained-unknown", "A checked retention record is required. Inspect the App Profile.")
+        if action == "remove-canonical":
+            if not app_present or not info or record:
+                raise Refusal("profile-unknown", "Choose an installed app with an active App Profile.")
+            import lepton_reset
+            plan_receipts = lepton_reset.launch_receipts(profile, root)
         if action == "remove" and app_present:
             raise Refusal("app-present", "Uninstall the application before removing its retained profile.")
         if action == "restore":
@@ -952,6 +959,8 @@ def retention(args):
                 "retained": record,
                 "other_profiles": other_profiles(app, profile) if app_present else [],
                 "integration": "Existing shortcut and menu entries may be stale after uninstall."}
+        if action == "remove-canonical":
+            plan["receipts"] = plan_receipts
         if action.startswith("uninstall"):
             core.check_unmounted_tree(app)
         preview = checked_plan(args, plan)
@@ -968,13 +977,17 @@ def retention(args):
             retained.publish_guard(profile, record)
         if action.startswith("uninstall"):
             core.discard_dir(root, args.package)
-        if action in {"remove", "uninstall-delete"} and info:
+        if action in {"remove", "remove-canonical", "uninstall-delete"} and info:
             lepton_import.remove_in_namespace(profile)
             # A failed delete leaves the guard in place. Remove the legacy
             # record only after namespace removal has returned successfully.
             if core.exists(profile):
                 raise Refusal("profile-remove-incomplete", "The retained profile could not be removed completely.")
-            retained.clear_guard(profile, record)
+            if action == "remove-canonical":
+                for receipt in plan_receipts:
+                    lepton_reset.perform_core(dict(type="receipt", path=receipt), [])
+            else:
+                retained.clear_guard(profile, record)
         elif action == "restore":
             retained.clear_guard(profile, record)
         elif action == "adopt":
@@ -1212,7 +1225,7 @@ def parser():
         sub.add_argument("--expect")
         sub.set_defaults(function=profile_backup)
     sub = command("profile-retention", retention, "check or change canonical App Profile retention")
-    sub.add_argument("action", choices=("list", "uninstall", "uninstall-delete", "remove", "restore", "adopt"))
+    sub.add_argument("action", choices=("list", "uninstall", "uninstall-delete", "remove", "remove-canonical", "restore", "adopt"))
     sub.add_argument("--library", required=True)
     sub.add_argument("--library-id", required=True)
     sub.add_argument("--package")

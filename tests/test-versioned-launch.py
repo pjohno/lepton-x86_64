@@ -431,6 +431,20 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertEqual(save.read_bytes(), b'old save')
         self.assertFalse(self.profile.exists())
 
+    def test_only_launch_ancestors_may_inherit_shortcut_path(self):
+        import lepton_other_profiles as others
+        steam = self.home / "steam-profile"
+        steam.mkdir()
+        parent = (os.getppid(), "/", str(steam), "wrapper")
+        with mock.patch.dict(os.environ, STEAM_COMPAT_DATA_PATH=str(steam)), \
+                mock.patch.object(others.host, "processes", return_value=[parent]) as processes:
+            with self.assertRaises(others.Busy):
+                others.unused(steam)
+            others.unused(steam, launching=True)
+            processes.return_value.append((9999999, "/", str(steam), "game"))
+            with self.assertRaises(others.Busy):
+                others.unused(steam, launching=True)
+
     def test_steam_data_from_before_v050_is_kept_and_never_offered_for_copying(self):
         # MT-005: dev.18 left data but no profile.json (unsupported, 2026-12-14 policy).
         steam = self.home / 'steam-profile'

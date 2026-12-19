@@ -334,7 +334,7 @@ def plan(root, package, runtime_key):
         owners = [tool for tool in runtime.tools_for(base_id=source_pin["base_id"])]
         if not owners:
             reasons.append(f"the profile's Android base {source_pin['base_id'][:12]} is neither stored nor in an "
-                           "installed tool; reinstall the tool the profile was made with")
+                           "installed tool. " + runtime.missing_base_hint(data, package))
         else:
             base_source = owners[0]["path"]
     busy = runtime.containers_using(profile)

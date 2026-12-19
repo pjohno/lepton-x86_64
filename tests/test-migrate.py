@@ -262,9 +262,11 @@ class EligibilityTests(MigrateCase):
         with mock.patch("shutil.disk_usage", return_value=mock.Mock(free=1024)):
             self.refused("tool_b", "not enough free space")
         os.rename(self.tool, self.home / "moved-away")  # no longer installed
+        self.assertTrue(self.plan()["base_stored"])
         stored = runtime.library_base_store(self.root) / self.ident["base_id"]
         os.rename(stored, stored.with_name(".lost"))  # and the Library's copy gone
         self.refused("tool_b", "neither stored nor in an installed tool")
+        self.refused("tool_b", f"leptron profile remove {PACKAGE} canonical")
 
     def test_interrupted_state_and_missing_library_profile(self):
         data = runtime.read_profile(self.target)

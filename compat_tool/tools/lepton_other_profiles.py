@@ -152,7 +152,23 @@ def find(root, package, identity, sizes=True, extra=()):
     return sorted(rows.values(), key=lambda row: row["path"])
 
 
-def unused(path):
+def launch_parents(path):
+    """Steam wrappers inherit the shortcut path while waiting for this launch."""
+    supplied = os.environ.get("STEAM_COMPAT_DATA_PATH")
+    parents = set()
+    if supplied and os.path.realpath(supplied) == str(path):
+        pid = os.getppid()
+        while pid > 1 and pid not in parents:
+            parents.add(pid)
+            try:
+                status = (host.proc_root() / str(pid) / "status").read_text()
+                pid = int(next(line.split()[1] for line in status.splitlines() if line.startswith("PPid:")))
+            except (OSError, ValueError, IndexError, StopIteration):
+                break
+    return parents
+
+
+def unused(path, launching=False):
     """Refuse (Busy) while anything uses PATH; it must be an owned folder."""
     path = Path(path)
     if path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid():
@@ -165,8 +181,10 @@ def unused(path):
         containers = runtime.containers_using(path)
     except runtime.RuntimeError_ as exc:
         raise Busy(f"{exc}. Nothing was changed.") from None
+    parents = launch_parents(path) if launching else set()
     if (containers or any(host.inside(point, path) for point in points)
-            or any(host.inside(cwd, path) or host.inside(data, path) for _, cwd, data, _ in host.processes())):
+            or any(host.inside(cwd, path) or host.inside(data, path) and not (pid in parents and data == str(path))
+                   for pid, cwd, data, _ in host.processes())):
         raise Busy(f"{path} is in use. Quit the game first. Nothing was changed.")
 
 
@@ -177,7 +195,7 @@ def identity_of(path):
     return None
 
 
-def discard(root, package, row):
+def discard(root, package, row, launching=False):
     """Delete ROW's folder (when it exists), its receipts and any recorded
     decision about it. The caller holds the launcher lock and the app's
     exclusive Library lock."""
@@ -186,7 +204,7 @@ def discard(root, package, row):
     messages = []
     if os.path.lexists(path):
         with runtime.profile_lock(path):
-            unused(path)
+            unused(path, launching)
             lepton_import.remove_in_namespace(path)
         if os.path.lexists(path):
             raise ValueError(f"{path} could not be deleted completely.")

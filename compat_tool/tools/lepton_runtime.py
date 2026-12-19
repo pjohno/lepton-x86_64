@@ -1097,6 +1097,8 @@ def recover_base(profile, data, library_root=None, managed=False, current=None, 
     store, _ = base_store_of(profile, data, library_root, managed)
     sources = base_sources(base_id, current, log)
     if not sources:
+        if library_root and (data.get("app") or {}).get("package"):
+            raise BaseError("base-missing", missing_base_hint(data))
         raise BaseError("base-missing", f"No installed Lepton tool has the identical Android base {base_id[:12]}, "
                         "so it cannot be recovered. Install the tool the profile was made with "
                         f"({made_with(data)}), "
@@ -1500,6 +1502,12 @@ def made_with(data):
     return (data.get("tool_hint") or {}).get("display_name") or "the tool named in the profile's baked/profile.json"
 
 
+def missing_base_hint(data, package=None):
+    package = package or data["app"]["package"]
+    return (f'Install "{made_with(data)}" to recover data or reset the profile with '
+            f'leptron profile remove {package} canonical.')
+
+
 def base_refusal(found, base_id, data, log=None, current=None, profile=None):
     what = "is missing" if found["status"] == "missing" else f"is damaged ({found['problem']})"
     text = f"The profile's own Android base {base_id[:12]} {what}: {found['path']}. Nothing was changed. "
@@ -1512,6 +1520,9 @@ def base_refusal(found, base_id, data, log=None, current=None, profile=None):
         return text + (f"An installed Lepton tool ({sources[0][2].get('display_name') or 'this one'}) has the "
                        "identical base. "
                        + recover_hint(profile, tool))
+    package = (data.get("app") or {}).get("package")
+    if package and profile and Path(profile).name == package and Path(profile).parent.name == "compatdata":
+        return text + missing_base_hint(data)
     return text + ("No installed Lepton tool has the identical base; install the tool the profile was made with "
                    f"({made_with(data)}), then recover it. Your game data is kept. A different base is never "
                    "used instead.")
