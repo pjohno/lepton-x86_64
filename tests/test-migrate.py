@@ -117,6 +117,70 @@ class MigrateTests(MigrateCase):
                                                                              self.ident["image_id"]))
         self.assertEqual([item["id"] for item in migrate.backups(self.root)], [f"{PACKAGE}/{backup.name}"])
 
+    def allow_round_trip(self):
+        # Match tool_a's patch level so returning to it is a supported move.
+        (self.new / "compat_tool/images/rootfs/system/build.prop").write_text(
+            NEW_PROPS.replace("2024-09-05", "2024-08-05"))
+
+    def test_only_successful_migrations_rotate_the_previous_backup(self):
+        self.allow_round_trip()
+        def move(tool, ok=True):
+            return migrate.carry_out(self.root, self.plan(tool), log=lambda _: None,
+                                     boot=lambda *args: (ok, "fixture"), accept_unverified=True)
+
+        first = move("tool_b")
+        plan = self.plan("tool_a")
+        self.assertIn(first.name, migrate.summary(plan))
+        self.assertNotEqual(migrate.plan_digest(plan), migrate.plan_digest(dict(plan, previous_backups=[])))
+        with self.assertRaisesRegex(migrate.Refused, "put back as it was"):
+            move("tool_a", False)
+        self.assertTrue(first.is_dir())
+        second = move("tool_a")
+        self.assertFalse(first.exists())
+        third = move("tool_b")
+        self.assertFalse(second.exists())
+        self.assertEqual([row["path"] for row in migrate.backups(self.root)], [str(third)])
+
+    def test_existing_manual_import_and_restore_backups_are_not_rotated(self):
+        self.allow_round_trip()
+        first = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        record = json.loads((first / "backup.json").read_text())
+        record.pop("retention")
+        runtime.atomic_json(first / "backup.json", record)
+        for reason in ("manual backup", "replaced by import", "replaced by restore"):
+            other = first.parent / reason
+            other.mkdir()
+            runtime.atomic_json(other / "backup.json", dict(record, reason=reason))
+        previous = migrate.backups(self.root)
+        migrate.carry_out(self.root, self.plan("tool_a"), log=lambda _: None,
+                          boot=lambda *args: (True, "fixture"), accept_unverified=True)
+        self.assertEqual(len(migrate.backups(self.root)), 5)
+        self.assertTrue(all(Path(item["path"]).is_dir() for item in previous))
+
+    def test_changed_backup_is_kept_after_confirmation(self):
+        self.allow_round_trip()
+        first = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        plan = self.plan("tool_a")
+        self.assertEqual(len(plan["previous_backups"]), 1)
+        record = first / "backup.json"
+        runtime.atomic_json(record, dict(json.loads(record.read_text()), reason="manual backup"))
+        self.assertNotEqual(migrate.plan_digest(plan), migrate.plan_digest(self.plan("tool_a")))
+        second = migrate.carry_out(self.root, plan, log=lambda _: None,
+                                   boot=lambda *args: (True, "fixture"), accept_unverified=True)
+        self.assertTrue(first.is_dir())
+        self.assertTrue(second.is_dir())
+
+    def test_busy_backup_is_kept_and_retired_on_next_success(self):
+        self.allow_round_trip()
+        first = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        with runtime.profile_lock(first):
+            second = migrate.carry_out(self.root, self.plan("tool_a"), log=lambda _: None,
+                                       boot=lambda *args: (True, "fixture"), accept_unverified=True)
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+        last = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        self.assertEqual([row["path"] for row in migrate.backups(self.root)], [str(last)])
+
     def test_the_original_tool_can_go_after_a_migration(self):
         migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
         self.assertEqual(runtime.read_profile(self.target)["base"]["store"], "library")

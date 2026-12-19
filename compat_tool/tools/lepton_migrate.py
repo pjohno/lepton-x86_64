@@ -21,8 +21,8 @@ versioned launcher offers the assessed migration, or refuses incompatibility.
      starting the game (leptron apply's mode): boot completes, the library's
      package is reconciled and verified, Android shuts down. Only this boot
      may use the profile while it is "migrating" (a one-time token).
-  4. Success: state "ready", the backup is kept (leptron profiles restore
-     brings it back). Failure, or Android not starting: the profile is put
+  4. Success: state "ready", the new backup replaces this profile's previous
+     rolling migration backup. Failure, or Android not starting: the profile is put
      back from the backup, as it was.
 
 An interrupted migration (power loss, killed process) leaves the profile
@@ -300,6 +300,59 @@ def profile_of(root, package):
     return Path(root) / core.PROFILES / package
 
 
+def rolling_backup(path, profile, profile_id):
+    """Identify only completed migration copies enrolled in rolling retention."""
+    core.real_dir(path)
+    record = path / "backup.json"
+    core.regular(record)
+    raw = record.read_bytes()
+    item = json.loads(raw)
+    if not isinstance(item, dict) or not (
+            item.get("schema") == 1 and item.get("retention") == "rolling"
+            and item.get("reason") == "before migration" and item.get("validation") == "complete"
+            and item.get("package") == profile.name and item.get("original") == str(profile)
+            and item.get("profile_id") == profile_id):
+        return None
+    core.real_dir(path / "baked")
+    saved = runtime.read_profile(path)
+    if not saved or saved["profile_id"] != profile_id or saved["state"] != "ready":
+        return None
+    info = path.stat()
+    return dict(name=path.name, device=info.st_dev, inode=info.st_ino, record=hashlib.sha256(raw).hexdigest())
+
+
+def previous_backups(root, profile, profile_id):
+    previous = []
+    for record in sorted((root / ".lepton/backups" / profile.name).glob("*/backup.json")):
+        with contextlib.suppress(OSError, ValueError, runtime.RuntimeError_):
+            item = rolling_backup(record.parent, profile, profile_id)
+            if item:
+                previous.append(item)
+    return previous
+
+
+def retire_previous(result, backup, log):
+    """Cleanup is best effort after commit. Retry skipped copies on the next migration."""
+    if not result.get("previous_backups"):
+        return
+    import lepton_other_profiles as others
+    profile = Path(result["profile"])
+    for item in result["previous_backups"]:
+        path = backup.parent / item["name"]
+        if path.parent != backup.parent or path == backup:
+            continue
+        try:
+            core.real_dir(path)
+            with runtime.profile_lock(path):
+                if rolling_backup(path, profile, result["profile_id"]) != item:
+                    raise ValueError("backup record or folder changed")
+                others.unused(path)
+                lepton_import.remove_in_namespace(path)
+            log(f"Removed previous migration backup {path}")
+        except (OSError, ValueError, runtime.RuntimeError_, others.Busy) as exc:
+            log(f"Migration succeeded, but could not remove previous backup {path}: {exc}")
+
+
 def plan(root, package, runtime_key):
     """What a migration would do, or Refused with every reason. Changes nothing."""
     root = Path(root)
@@ -359,7 +412,7 @@ def plan(root, package, runtime_key):
                 source=source_pin, destination=new_pin, destination_tool=str(destination_root),
                 destination_name=runtime.tool_metadata(destination_root / "compat_tool")["display_name"],
                 base_stored=base is not None, base_source=base_source,
-                profile_id=data["profile_id"],
+                profile_id=data["profile_id"], previous_backups=previous_backups(root, profile, data["profile_id"]),
                 classification=assessment["classification"], warnings=assessment["unverified"],
                 basis=assessment["basis"])
 
@@ -367,7 +420,7 @@ def plan(root, package, runtime_key):
 def plan_digest(result):
     """Bind a front end's confirmation to its profile, runtime and warnings."""
     keys = ('package', 'profile', 'profile_id', 'apk', 'source', 'destination',
-            'destination_tool', 'classification', 'warnings', 'basis')
+            'destination_tool', 'classification', 'warnings', 'basis', 'previous_backups')
     return hashlib.sha256(json.dumps({key: result.get(key) for key in keys},
                                     sort_keys=True).encode()).hexdigest()
 
@@ -382,6 +435,8 @@ def summary(result):
         f"  keeping its Android base {source['base_id'][:12]}" +
         ("" if result["base_stored"] else f" (stored first, from {result['base_source']})"),
         f"  backup: a full copy ({result['size'] / 1e6:.0f} MB; {result['free'] / 1e6:.0f} MB free), kept afterwards",
+        *[f"  after successful validation, remove previous migration backup {result['package']}/{item['name']}"
+          for item in result.get("previous_backups", [])],
         "  then Android starts once on the new image, without the game, to update and verify the data;",
         "  if it does not, the profile is put back exactly as it was.",
         f"  transition: {result.get('classification', VERIFIED)}" +
@@ -436,7 +491,7 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         data = runtime.consume_reconstruction_undo(profile, data)
         make_backup(profile, backup, dict(reason="before migration", runtime=result["source"],
                                           migrated_to=result["destination"], profile_id=data["profile_id"],
-                                          validation="pending"))
+                                          validation="pending", retention="rolling"))
         operation = dict(kind="migrate", token=token, backup=str(backup), pid=os.getpid(), started=runtime.now(),
                          source=result["source"], destination=result["destination"],
                          classification=result.get("classification", VERIFIED),
@@ -474,6 +529,7 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
                               destination=result["destination"]["image_id"], backup=str(backup),
                               classification=result.get("classification", VERIFIED),
                               accepted_unverified=bool(result.get("warnings")))
+        retire_previous(result, backup, log)
     return backup
 
 
