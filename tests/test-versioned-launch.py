@@ -243,9 +243,8 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         runtime.record_new(self.profile, tool or self.a, package=self.package,
                            library_id=library_tests.lib.marker_id(self.root))
 
-    def test_steam_selection_uses_shared_profile_and_writes_no_assignment(self):
-        # R11: Steam's selection is Steam's; Lepton never records it as
-        # Leptron's assignment (config.json standalone_tool).
+    def test_preparing_steam_launch_does_not_yet_change_assignment(self):
+        # Only successful Android startup records the selected Runtime.
         self.pin()
         lib = library_tests.lib
         before = (self.root / self.package / 'config.json').read_bytes()

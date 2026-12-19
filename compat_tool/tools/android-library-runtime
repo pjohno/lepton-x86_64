@@ -449,6 +449,30 @@ def profile_install(root, package, baked, context, obb):
     print(hashlib.sha256(repr((live["dir"], sorted(live["code"].items()))).encode()).hexdigest())
 
 
+def remember_launch(root, package, baked):
+    """Run alongside the container wait, under the launcher's shared Library lock."""
+    import lepton_runtime
+    overlay = baked / "data_overlay"
+    started = overlay / "lepton-on-app-start"
+    exited = overlay / "lepton-on-app-exit"
+    deadline = time.monotonic() + 120
+    while not started.is_file():
+        if exited.exists() or time.monotonic() >= deadline:
+            return
+        time.sleep(0.25)
+
+    receipt = core.read_json(baked / "lepton-managed.json")
+    if receipt.get("package") != package or (receipt.get("library") or {}).get("id") != core.check_marker(root):
+        raise ValueError("Launch receipt does not match this Library app")
+    tool = lepton_runtime.tool_metadata(Path(__file__).resolve().parents[1])
+    assignment = {"tool_id": tool["tool_id"], "path": tool["path"]}
+    with core.lock(root / package, True, wait=5):
+        directory, config, _ = core.load_app(root, package)
+        if config.get("preferred_runtime") == assignment and config.get("standalone_tool") == assignment:
+            return
+        core.atomic_json(directory / "config.json", dict(config, preferred_runtime=assignment, standalone_tool=assignment))
+
+
 def install_pending(root, package, baked):
     """True when this launch will ask Android to install or replace code."""
     directory, config, _ = core.load_app(root, package)
@@ -525,7 +549,7 @@ def main():
     reset = actions.add_parser("reset-profile")
     reset.add_argument("--library", type=Path, help="the library of a managed launch: its receipts go too")
     reset.add_argument("profile", type=Path)
-    for name in ("install", "pending"):
+    for name in ("install", "pending", "launched"):
         action = actions.add_parser(name)
         action.add_argument("root", type=Path)
         action.add_argument("package")
@@ -573,6 +597,8 @@ def main():
             raise ValueError(str(exc)) from None
         for message in messages:
             print(message, file=sys.stderr)
+    elif args.action == "launched":
+        remember_launch(args.root, args.package, args.baked.resolve())
     elif args.action == "pending":
         sys.exit(0 if install_pending(args.root, args.package, args.baked.resolve()) else 1)
     else:

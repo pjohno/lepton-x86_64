@@ -148,6 +148,16 @@ get_app_id() { echo com.example.game; }
 get_app_activity() { echo .Main; }
 [[ "$(LEPTON_GOOGLE_SIGNIN=true lepton_launch_commands)" == *'-p com.android.vending' ]]
 [[ "$(lepton_launch_commands)" == 'am start com.example.game/.Main' ]]
+(
+    LEPTON_MANAGED_APP="$work/game"
+    command="$(lepton_launch_commands)"
+    am() { [[ "$*" == 'start -W com.example.game/.Main' ]] && echo "Status: $status"; }
+    touch() { [[ "$1" == /data/lepton-on-app-start ]] && printf 'started'; }
+    status=timeout
+    [[ -z "$(eval "$command" || true)" ]]
+    status=ok
+    [[ "$(eval "$command")" == $'Status: ok\nstarted' ]]
+)
 [[ "$(lepton_observed_app_id)" == com.example.game ]]
 
 # Simulate the first online Play Services replacement. A new APK path appears

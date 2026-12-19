@@ -212,8 +212,8 @@ def tell_player(message, title="Lepton: game could not start"):
 
 def prepare(argv, compat_tool, environ):
     """Route a library app's launch to its profile and check that this tool
-    may run it. Writes no preferences: which tool an app uses is Steam's
-    selection (or the caller's argument), never recorded here (R11)."""
+    may run it. The selected Runtime is recorded
+    only after Android starts the game."""
     environ = dict(environ)
     environ.pop("LEPTON_MANAGED_CONTEXT", None)
     if not argv or argv[0] not in LAUNCH_VERBS or len(argv) < 3:

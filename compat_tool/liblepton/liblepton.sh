@@ -689,6 +689,9 @@ function start_container()
     println "Launching lepton-${CONTEXT}"
 
     rm -f "$(onexit_path)"
+    if lepton_managed_app; then
+        rm -f -- "$(data_mount_path)/lepton-on-app-start"
+    fi
 
     ROOTFS="$(readlink -f "${LEPTON_DIR}"/../images/rootfs)"
     # --init=false is used to make sure our container init runs as PID=1,
@@ -882,6 +885,10 @@ function wait_for_container()
         (
             uninherit_lepton_lock
 
+            if lepton_managed_app && ! google_play_mode && [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]]; then
+                lepton_library_helper launched "$LEPTON_LIBRARY_ROOT" "$(get_app_id)" "$(get_baked_app_data_dir)" ||
+                    println "WARNING: could not save the launched Runtime for $(get_app_id)" >&2
+            fi
             wait_for_file "$(onexit_path)"
         ) &
 

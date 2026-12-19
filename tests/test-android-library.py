@@ -1182,6 +1182,28 @@ class ProfileTests(LibraryCase):
     def receipt(self, name="steam"):
         return lib.read_json(self.profile(name) / "lepton-managed.json")
 
+    def test_last_successful_runtime_replaces_missing_preference(self):
+        self.install(self.apk("v1.apk"))
+        config = self.root / package / "config.json"
+        lib.atomic_json(config, dict(lib.read_json(config), preferred_runtime={"tool_id": "missing"}))
+        self.launch()
+        baked = self.profile("steam")
+        overlay = baked / "data_overlay"
+        overlay.mkdir()
+        (overlay / "lepton-on-app-exit").touch()
+        before = config.read_bytes()
+        runtime.remember_launch(self.root, package, baked)
+        self.assertEqual(config.read_bytes(), before)
+        (overlay / "lepton-on-app-start").touch()
+        for name in ("steam-runtime", "cli-runtime"):
+            tool = {"tool_id": name, "path": str(self.home / name)}
+            with patch("lepton_runtime.tool_metadata", return_value=tool):
+                runtime.remember_launch(self.root, package, baked)
+            saved = lib.read_json(config)
+            self.assertEqual(saved["preferred_runtime"], tool)
+            self.assertEqual(saved["standalone_tool"], tool)
+            self.assertEqual(saved["revision"], json.loads(before)["revision"])
+
     def test_first_install_and_ndk_code_identity(self):
         self.install(self.apk("v1.apk"))
         code_dir, code_id = self.launch()

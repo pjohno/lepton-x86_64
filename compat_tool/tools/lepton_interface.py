@@ -37,7 +37,8 @@ INTERFACE = {"major": 1, "minor": 5}
 # data offers to delete it; LEPTON_RESET_APP_DATA deletes it too).
 # 1.5 added describe-gapps: describe reports "gapps" (true when the bundle has
 # Google apps, so it can open Google Play).
-CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-apply-only", "launch-reset",
+CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
+                "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
                 "recover-base", "recover-base-source", "base-remove", "sessions", "stop", "migrate",
                 "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",

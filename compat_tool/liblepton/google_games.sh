@@ -175,6 +175,10 @@ function lepton_launch_commands()
 {
     if google_play_mode || google_signin_mode; then
         print "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p ${LEPTON_LAUNCH_PACKAGE:-${PLAY_STORE_PACKAGE}}"
+    elif [[ -n "${LEPTON_MANAGED_APP:-}" ]]; then
+        # Android can reject a launch even after a successful installation.
+        # Only signal a successful Activity Manager start to the host.
+        print "am start -W $(get_app_id)/$(get_app_activity) | grep -Fx 'Status: ok' && touch /data/lepton-on-app-start"
     else
         print "$(run_app_commands "$(get_app_id)" "$(get_app_activity)" no-force-stop)"
     fi
