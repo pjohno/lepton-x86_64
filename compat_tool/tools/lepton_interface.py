@@ -44,7 +44,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "describe-1.1", "library-profile", "profile-inspect", "profile-reconstruct", "profile-reconstruct-undo",
                 "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
-                "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
+                "runtime-remove-registered", "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
@@ -996,6 +996,74 @@ def retention(args):
     return dict(status="ok", state="applied", plan=plan)
 
 
+def removal_registration(target, entry, manager, steam):
+    """Only retire the exact registration produced by this Runtime's installer."""
+    import runpy
+    import stat
+
+    def refuse(message):
+        raise Refusal("runtime-registration", message)
+
+    if not entry or entry["kind"] != "install" or entry["conflict"] or not manager.safe_dir(target):
+        refuse("Cannot identify a unique managed Runtime installation.")
+    root = manager.steam_root(required=False)
+    tools = manager.compat_tools_dir(root) if root else None
+    if target.parent not in (manager.STANDALONE, tools) or target.resolve() != target:
+        refuse("Only a canonical standalone or Steam installation can be removed.")
+    for path in (target, target.parent, target / "BUNDLE.json", target / "lepton-runtime"):
+        info = path.lstat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o022 or path.is_symlink():
+            refuse(f"Cannot establish ownership of {path}.")
+    tool = entry["id"]
+    meta = manager.bundle_metadata(target) or {}
+    if (not manager.TOOL_ID.fullmatch(tool) or not manager.complete_steam_compat(target, tool)
+            or meta.get("install_directory") != target.name
+            or not meta.get("bundle_id") or not meta.get("display_name")):
+        refuse("This installation does not have a complete, identifiable Runtime layout.")
+    if not (runtime.read_seal(target / "compat_tool") or {}).get("verified") or manager.validation(entry):
+        refuse("The Runtime or its Steam registration is incomplete or conflicting.")
+    registered = None
+    if root:
+        if steam.steam_running():
+            raise Refusal("busy", "Exit Steam before removing a Runtime.", BUSY)
+        config = root / "config/config.vdf"
+        if not config.is_file() or config.is_symlink():
+            refuse("Cannot check Steam compatibility selections. Keep this Runtime installed.")
+        try:
+            if not config.stat().st_size:
+                refuse("Steam configuration is empty. Check Steam before removing a Runtime.")
+            assignments, _ = steam.compatibility_assignments(root)
+        except (OSError, ValueError):
+            refuse("Steam compatibility selections could not be read. Keep this Runtime installed.")
+        if any(not isinstance(row["tool"], str) or row["tool"] == tool for row in assignments):
+            refuse("Check Steam compatibility selections and change any using this Runtime first.")
+        expected = target / manager.REGISTRATION if target.parent == tools else tools / (tool + ".vdf")
+        for path in (*tools.glob("*.vdf"), *tools.glob("*/" + manager.REGISTRATION)):
+            if path.is_symlink() or not path.is_file() or path.parent.is_symlink():
+                refuse(f"Cannot check Steam registration {path}.")
+            text = path.read_text(encoding="utf-8")
+            if path == expected:
+                registered = path
+            else:
+                other = manager.registration_root(text, path)
+                if (not manager.vdf_tool_id(text) or other is None or manager.vdf_tool_id(text) == tool
+                        or host.inside(other.resolve(), target)):
+                    refuse(f"Another Steam registration may reference this Runtime: {path}.")
+    if registered is None:
+        if target.parent == tools or entry["vdf"] != str(target / manager.REGISTRATION):
+            refuse("Cannot establish which Steam registration belongs to this Runtime.")
+        return None
+    info = registered.lstat()
+    if (info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_nlink != 1
+            or not stat.S_ISREG(info.st_mode) or str(registered) != entry["vdf"]):
+        refuse("Steam registration ownership is uncertain.")
+    generate = runpy.run_path(str(HERE / "lepton-register-tool"))["vdf"]
+    expected_text = generate(tool, "." if target.parent == tools else target, meta["display_name"])
+    if registered.read_bytes() != expected_text.encode("utf-8"):
+        refuse("The Steam registration has been edited. Keep the Runtime and review the registration.")
+    return str(registered)
+
+
 def runtime_dependencies(args):
     try:
         import android_profiles
@@ -1046,9 +1114,14 @@ def runtime_dependencies(args):
             for app in core.app_entries(root):
                 config = core.read_json(app / "config.json")
                 value = config.get("preferred_runtime", config.get("standalone_tool"))
-                if isinstance(value, dict) and ((entry and value.get("tool_id") == entry["id"])
-                                                or value.get("path") == str(target)):
-                    assignments.append({"library": str(root), "package": app.name})
+                if value is not None:
+                    if (not isinstance(value, dict) or not (value.get("tool_id") or value.get("path"))
+                            or not isinstance(value.get("path", ""), str)
+                            or not isinstance(value.get("tool_id", ""), str)):
+                        blockers.append(f"Cannot identify the preferred Runtime for {app.name}.")
+                    elif ((entry and value.get("tool_id") == entry["id"])
+                          or value.get("path") and os.path.realpath(value["path"]) == str(target)):
+                        assignments.append({"library": str(root), "package": app.name})
             for item in (root / core.PROFILES).glob("*"):
                 if core.PACKAGE.fullmatch(item.name):
                     inventory.setdefault(str(item), {"path": str(item), "package": item.name,
@@ -1080,8 +1153,13 @@ def runtime_dependencies(args):
             blockers.append("Some Library applications still prefer this Runtime.")
         if entry:
             blockers.extend(lepton_retention.removal_warnings([entry], valid, include_profiles=False))
-        if not entry or not previous and (location() != "standalone" or entry.get("conflict")):
-            blockers.append("Only an unambiguous standalone Runtime installation can be removed here.")
+        registration = None
+        if not previous and args.remove:
+            registration = removal_registration(target, entry, manager, lepton_steam)
+            if runtime.verify_tool(target / "compat_tool", log=log):
+                raise Refusal("modified", "The Runtime does not match its installation record. Keep it installed.")
+        elif not entry or not previous and (location() not in ("standalone", "steam") or entry.get("conflict")):
+            blockers.append("Only an unambiguous managed Runtime can be removed here.")
         if previous:
             if not entry or entry["kind"] != "backup":
                 blockers.append("The bundled inventory does not recognise this previous copy.")
@@ -1105,6 +1183,9 @@ def runtime_dependencies(args):
                 "installation": manager.removal_snapshot([entry])[str(target)] if entry else None}
         if not args.remove:
             return dict(status="ok", **plan)
+        if not previous:
+            plan.update(registration=registration, tool_id=entry["id"], version=entry["bundle"],
+                        identity=next((item for item in installed if item["path"] == str(target)), None))
         preview = checked_plan(args, plan)
         if preview:
             return preview
@@ -1114,8 +1195,18 @@ def runtime_dependencies(args):
             raise Refusal("busy", "The Runtime started while removal was being confirmed.", BUSY)
         manager.removal_guard(target)
         import lepton_import
+        if not previous:
+            current = next((item for item in manager.discover(read_only=True) if item["dir"] == str(target)), None)
+            if (current != entry or removal_registration(target, current, manager, lepton_steam) != registration
+                    or manager.removal_snapshot([entry])[str(target)] != plan["installation"]):
+                raise Refusal("changed", "The installation changed. Review removal again.")
+            # Unregister first. Never leave Steam pointing at a partially removed tree.
+            if registration:
+                Path(registration).unlink()
         lepton_import.remove_in_namespace(target)
-    return dict(status="ok", state="removed", path=str(target))
+        if os.path.lexists(target) or (registration and os.path.lexists(registration)):
+            raise OSError("Could not confirm Runtime removal. Inspect the installation before retrying.")
+    return dict(status="ok", state="removed", path=str(target), digest=args.expect)
 
 
 # ---------------------------------------------------------------- migration
@@ -1269,7 +1360,7 @@ def parser():
     sub.add_argument("--library-id")
     sub.set_defaults(function=base_remove)
     command("sessions", sessions, "running and stopped Lepton containers")
-    sub = command("runtime-dependencies", runtime_dependencies, "inspect and remove a standalone Runtime")
+    sub = command("runtime-dependencies", runtime_dependencies, "inspect and remove a managed Runtime")
     sub.add_argument("--library", action="append", default=[])
     sub.add_argument("--library-ref", nargs=2, action="append", default=[], metavar=("PATH", "ID"))
     sub.add_argument("--previous", metavar="PATH")

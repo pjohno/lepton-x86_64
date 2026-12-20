@@ -226,3 +226,25 @@ by default. This direct behaviour is kept only during the separation;
 removing it, so that the installer installs the Runtime alone whichever way
 it is started and management belongs to Leptron, is a requirement of
 Phase 2g.
+
+### Checked removal of one installed Runtime
+
+The optional `runtime-remove-registered` capability extends
+`runtime-dependencies --remove` to canonical standalone and native Steam
+installations. Pass known Libraries with repeated `--library-ref PATH ID`.
+Preview returns a plan, including blockers, target identity, registration
+or null, and a digest. A planned result can still contain blockers.
+Apply with the same references and `--yes --expect DIGEST`. Leptron
+separately protects its own new-app selection.
+
+The Runtime checks installation records, launcher and Library state,
+app assignments, preserved data, dependencies, sessions and mounts. It
+requires Steam to be closed when present and checks compatibility mappings
+and registration ownership. An external registration must exactly match
+the installer's generated file. Ambiguous or modified installations are
+retained. Missing inventory modules cause refusal. Successful application
+returns `state=removed`, path and confirmed digest.
+
+The matching registration is retired before tree deletion. An interruption
+can leave an unregistered partial installation. Inspect it before retrying.
+There is no automatic repair, reassignment or profile deletion.

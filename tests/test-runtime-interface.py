@@ -92,6 +92,131 @@ class Interface(unittest.TestCase):
             data = json.loads(result.stdout)
         return result.returncode, data, result
 
+    def managed(self, layout):
+        import runpy
+        steam = self.work / ".local/share/Steam"
+        tools = steam / "compatibilitytools.d"
+        if layout != "offline":
+            for name in ("config", "steamapps", "userdata", "compatibilitytools.d"):
+                (steam / name).mkdir(parents=True)
+            (steam / "config/config.vdf").write_text('"InstallConfigStore" {}')
+        parent = tools if layout == "steam" else self.work / "data/lepton/compatibilitytools.d"
+        parent.mkdir(exist_ok=True)
+        root = parent / self.tool.parent.name
+        self.tool.parent.rename(root)
+        self.tool = root / "compat_tool"
+        self.env["PATH"] = str(self.work) + os.pathsep + os.environ["PATH"]
+        self.env["XDG_RUNTIME_DIR"] = str(self.work)
+        self.env["LEPTON_PROC_ROOT"] = str(self.work / "proc")
+        (self.work / "proc").mkdir()
+        for name in ("lepton-manage-installs", "lepton-register-tool", "lepton-add-game", "leptron"):
+            shutil.copy2(TOOLS / name, self.tool / "tools" / name)
+        (self.tool / "lepton").touch()
+        (self.tool / "liblepton").mkdir()
+        (self.tool / "toolmanifest.vdf").write_text("/lepton-x86_64-entry %verb%")
+        meta = json.loads((root / "BUNDLE.json").read_text())
+        meta.update(bundle_id="v0.5.0", install_directory=root.name)
+        (root / "BUNDLE.json").write_text(json.dumps(meta))
+        register = runpy.run_path(str(TOOLS / "lepton-register-tool"))
+        register["prepare_layout"](root, True)
+        if layout != "offline":
+            register["register"](root, execute=True)
+        runtime.seal(self.tool, expect_image=self.ident["image_id"], expect_base=self.ident["base_id"])
+        return root, steam
+
+    def removal(self, *args, code=0):
+        rc, data, result = self.run_interface("runtime-dependencies", "--remove", *args)
+        self.assertEqual(rc, code, (data, result.stderr))
+        return data
+
+    def test_checked_removal(self):
+        root, steam = self.managed("standalone")
+        vdf = steam / "compatibilitytools.d" / (root.name + ".vdf")
+        preview = self.removal()
+        self.assertEqual(preview["plan"]["blockers"], [])
+        self.assertEqual(preview["plan"]["registration"], str(vdf))
+        self.removal("--yes", code=5)
+        self.removal("--yes", "--expect", "0" * 64, code=3)
+        self.assertTrue(root.exists() and vdf.exists())
+        self.removal("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists() or vdf.exists())
+
+    def test_checked_removal_steam(self):
+        root, steam = self.managed("steam")
+        config = steam / "config/config.vdf"
+        preview = self.removal()
+        config.write_text('"CompatToolMapping" { "42" { "name" "' + root.name + '" } }')
+        self.removal("--yes", "--expect", preview["digest"], code=3)
+        self.assertTrue(root.exists())
+        config.write_text('"CompatToolMapping" { "42" { "name" "other" } }')
+        original = config.read_bytes()
+        self.removal("--yes", "--expect", self.removal()["digest"])
+        self.assertFalse(root.exists())
+        self.assertEqual(config.read_bytes(), original)
+
+    def test_checked_removal_rejects_renamed_copy(self):
+        root, _ = self.managed("offline")
+        copy = root.with_name("unmanaged-copy")
+        shutil.copytree(root, copy)
+        self.removal(code=3)
+        self.assertTrue(root.exists())
+        root.rename(self.work / "saved")
+        self.tool = copy / "compat_tool"
+        self.assertEqual(self.removal(code=3)["reason"], "runtime-registration")
+        self.assertTrue(copy.exists())
+
+    def test_checked_removal_offline(self):
+        root, _ = self.managed("offline")
+        preview = self.removal()
+        self.assertIsNone(preview["plan"]["registration"])
+        self.removal("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists())
+
+    def test_checked_removal_requires_idle_host_and_complete_steam_state(self):
+        root, steam = self.managed("steam")
+        args = ("--yes", "--expect", self.removal()["digest"])
+        proc = self.work / "proc/345"
+        proc.mkdir()
+        (proc / "comm").write_text("steam")
+        self.removal(*args, code=4)
+        shutil.rmtree(proc)
+        (steam / "config/config.vdf").write_text('"CompatToolMapping" {')
+        self.removal(*args, code=3)
+        self.assertTrue((root / "compatibilitytool.vdf").is_file())
+
+    def test_checked_removal_blocks_app_and_last_image(self):
+        root, _ = self.managed("offline")
+        library = self.library()
+        app = library / PACKAGE
+        app.mkdir()
+        config = app / "config.json"
+        config.write_text(json.dumps(dict(schema_version=1, package=PACKAGE, preferred_runtime=dict(tool_id=root.name))))
+        profile = self.profile(PACKAGE, library / "compatdata", managed=True, library=library)
+        args = ("--library-ref", str(library), "library-1")
+        preview = self.removal(*args)
+        self.assertEqual(preview["plan"]["assignments"][0]["package"], PACKAGE)
+        self.assertEqual(preview["plan"]["dependencies"][0]["status"], "stranded")
+        self.removal(*args, "--yes", "--expect", preview["digest"], code=3)
+        self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
+        self.assertTrue(root.exists())
+
+    def test_checked_removal_active_session(self):
+        root, _ = self.managed("offline")
+        args = ("--yes", "--expect", self.removal()["digest"])
+        podman = self.work / "podman"
+        podman.write_text(podman.read_text().replace("echo '[]'", """echo '[{"Names":["game"],"State":"running"}]'"""))
+        self.assertTrue(self.removal()["plan"]["live_sessions"])
+        self.removal(*args, code=3)
+        self.assertTrue(root.exists())
+
+    def test_checked_removal_edited_registration(self):
+        root, steam = self.managed("standalone")
+        vdf = steam / "compatibilitytools.d" / (root.name + ".vdf")
+        preview = self.removal()
+        vdf.write_text(vdf.read_text() + "\n")
+        self.removal("--yes", "--expect", preview["digest"], code=3)
+        self.assertTrue(root.exists() and vdf.exists())
+
     def profile(self, name="123", where=None, managed=False, library=None):
         profile = (where or self.work / "compatdata") / name
         (profile / "baked").mkdir(parents=True)
