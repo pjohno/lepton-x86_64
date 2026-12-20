@@ -817,6 +817,110 @@ class Interface(unittest.TestCase):
         self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
         self.assertEqual((Path(restored["replaced"]) / "baked/data_overlay/save").read_text(), "level 9")
 
+    def test_deletion_is_not_blocked_by_recovery_links_or_damaged_records(self):
+        """Decision 193: only path, owner and use may stop a deletion."""
+        import subprocess as sp
+        library, apk, _, _ = self.other_data_fixture()
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        # An unfinished recovery whose Lepton process has gone.
+        profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        data = runtime.read_profile(profile)
+        stuck = dict(data, state="migrating", operation=dict(kind="migrate", pid=999999999, token="t"))
+        runtime.write_profile(profile, stuck)
+        code, data_, _ = self.run_interface("profile", "backup", "--package", PACKAGE, "--library", str(library))
+        self.assertEqual((code, data_["reason"]), (REFUSED, "profile-recovery"))
+        # ...but a running Lepton process still blocks it.
+        live = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)", "lepton-test"])
+        self.addCleanup(live.kill)
+        runtime.write_profile(profile, dict(stuck, operation=dict(stuck["operation"], pid=live.pid)))
+        code, data_, _ = self.run_interface("profile-retention", "remove-canonical", *args)
+        self.assertEqual((code, data_["reason"]), (BUSY, "busy"), data_)
+        runtime.write_profile(profile, stuck)
+        code, plan, result = self.run_interface("profile-retention", "remove-canonical", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        code, _, result = self.run_interface("profile-retention", "remove-canonical", *args,
+                                             "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(profile.exists())
+        # A linked baked folder: the link goes, its target stays.
+        outside = self.work / "outside-baked"
+        (outside / "data_overlay").mkdir(parents=True)
+        (outside / "data_overlay/keep").write_text("not ours")
+        profile = self.legacy_canonical(library)
+        shutil.rmtree(profile / "baked")
+        (profile / "baked").symlink_to(outside)
+        code, plan, result = self.run_interface("profile-retention", "remove-unverified", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        code, _, result = self.run_interface("profile-retention", "remove-unverified", *args,
+                                             "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(os.path.lexists(profile))
+        self.assertEqual((outside / "data_overlay/keep").read_text(), "not ours")
+        # A damaged profile.json.
+        profile = self.legacy_canonical(library)
+        runtime.profile_json_path(profile).write_text("{not json")
+        code, plan, result = self.run_interface("profile-retention", "remove-unverified", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        code, _, result = self.run_interface("profile-retention", "remove-unverified", *args,
+                                             "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(profile.exists())
+
+    def test_retained_profile_with_damaged_record_can_still_be_deleted(self):
+        import lepton_retained_guard as guards
+        library, apk, old, _ = self.other_data_fixture()
+        profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        code, plan, result = self.run_interface("profile-retention", "uninstall", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        code, _, result = self.run_interface("profile-retention", "uninstall", *args, "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        record = guards.guard(profile)
+        registry = guards.directory() / (record["id"] + ".json")
+        (profile / guards.GUARD).write_text(json.dumps(dict(record, package="org.damaged")))
+        code, data, _ = self.run_interface("profile-retention", "remove", *args)
+        self.assertEqual((code, data["reason"]), (REFUSED, "retained-identity"))
+        self.assertIn("unverified App Profile removal", data["message"])
+        code, plan, result = self.run_interface("profile-retention", "remove-unverified", *args)
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertIs(plan["plan"]["app_present"], False)
+        code, _, result = self.run_interface("profile-retention", "remove-unverified", *args,
+                                             "--yes", "--expect", plan["digest"])
+        self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(profile.exists())
+        self.assertFalse(registry.exists())
+        self.assertTrue(old.exists())
+
+    def test_damaged_or_awaited_backups_can_be_deleted(self):
+        import lepton_migrate as migration
+        library = self.library()
+        profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        common = ("--library", str(library))
+        code, preview, _ = self.run_interface("profile", "backup", "--package", PACKAGE, *common)
+        code, backup, result = self.run_interface("profile", "backup", "--package", PACKAGE, *common,
+                                                  "--yes", "--expect", preview["digest"])
+        self.assertEqual(code, OK, result.stdout)
+        damaged = library / ".lepton/backups" / PACKAGE / "20261201T000000Z-damaged"
+        (damaged / "baked").mkdir(parents=True)
+        (library / ".lepton/backups" / PACKAGE / ".writing.partial").mkdir()
+        listed = {item["id"]: item for item in migration.backups(library)}
+        self.assertEqual(set(listed), {backup["id"], f"{PACKAGE}/{damaged.name}"})
+        self.assertIs(listed[f"{PACKAGE}/{damaged.name}"]["damaged"], True)
+        # An unfinished operation that may still want backups no longer blocks deleting them.
+        data = runtime.read_profile(profile)
+        runtime.write_profile(profile, dict(data, state="migrating",
+                                            operation=dict(kind="migrate", pid=999999999, token="t")))
+        for key in (f"{PACKAGE}/{damaged.name}", backup["id"]):
+            args = ("profile", "delete-backup", "--backup-id", key, *common)
+            code, plan, result = self.run_interface(*args)
+            self.assertEqual(code, OK, result.stdout + result.stderr)
+            self.assertEqual(plan["plan"]["needed_by"], [str(profile)])
+            code, _, result = self.run_interface(*args, "--yes", "--expect", plan["digest"])
+            self.assertEqual(code, OK, result.stdout + result.stderr)
+        self.assertFalse(damaged.exists())
+        self.assertFalse(Path(backup["backup"]).exists())
+        self.assertTrue(profile.exists())
+
     def test_checked_base_cleanup_keeps_pinned_base_and_removes_unused_base(self):
         library = self.library()
         profile = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)

@@ -648,12 +648,21 @@ def backups(root, package=None):
     """[{id, package, path, ...backup.json}] of ROOT/.lepton/backups."""
     found = []
     base = Path(root) / ".lepton/backups"
-    for record in sorted(base.glob("*/*/backup.json")):
+    for folder in sorted(base.glob("*/*")):
+        if (package is not None and folder.parent.name != package) or folder.is_symlink() or not folder.is_dir():
+            continue
+        data = None
         with contextlib.suppress(OSError, ValueError):
-            data = json.loads(record.read_text())
-            if isinstance(data, dict) and (package is None or record.parent.parent.name == package):
-                found.append(dict(data, id=f"{record.parent.parent.name}/{record.parent.name}",
-                                  package=record.parent.parent.name, path=str(record.parent)))
+            data = json.loads((folder / "backup.json").read_text())
+        if not isinstance(data, dict):
+            # A backup without a readable record is still listed, so it can
+            # be deleted (decision 193). A hidden folder may be a backup that
+            # is still being written.
+            if folder.name.startswith("."):
+                continue
+            data = {"damaged": True}
+        found.append(dict(data, id=f"{folder.parent.name}/{folder.name}", package=folder.parent.name,
+                          path=str(folder)))
     return found
 
 

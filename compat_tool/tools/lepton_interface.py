@@ -623,9 +623,27 @@ def stop(args):
     return dict(status="ok", message=f"Stopped {args.session}; app data is kept.")
 
 
-def _idle(profile):
+def live_operation(metadata):
+    """True while the Lepton process recorded in an unfinished operation runs."""
+    pid = ((metadata or {}).get("operation") or {}).get("pid")
+    if type(pid) is not int or pid <= 0:
+        return False
+    try:
+        command = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    return b"lepton" in command
+
+
+def _idle(profile, deleting=False):
+    """Refuse unless PROFILE is this user's idle App Profile. DELETING allows
+    what only blocks keeping or reusing data (decision 193): a linked baked
+    folder (deletion never follows links), a damaged profile.json and an
+    unfinished recovery whose Lepton process has ended."""
     core.real_dir(profile)
-    if profile.stat().st_uid != os.getuid() or (profile / "baked").is_symlink():
+    if profile.stat().st_uid != os.getuid():
+        raise Refusal("unsafe-profile", "This App Profile belongs to another user. Nothing was changed.")
+    if (profile / "baked").is_symlink() and not deleting:
         raise Refusal("unsafe-profile", "Use an owned App Profile with a real Android data directory.")
     if not host.podman_available():
         raise Refusal("podman-unavailable", "Connect the Runtime's Podman store before changing an existing profile.")
@@ -635,9 +653,18 @@ def _idle(profile):
     if (runtime.containers_using(profile) or any(host.inside(point, profile) for point in points)
             or any(host.inside(cwd, profile) or host.inside(data, profile) for _, cwd, data, _ in host.processes())):
         raise Refusal("busy", "This App Profile is in use. Exit the application before maintenance.", BUSY)
-    metadata = runtime.read_profile(profile)
+    try:
+        metadata = runtime.read_profile(profile)
+    except runtime.RuntimeError_:
+        if not deleting:
+            raise
+        return None
     if metadata and metadata.get("state") != "ready":
-        raise Refusal("profile-recovery", "Finish the existing App Profile recovery before maintenance.")
+        if not deleting:
+            raise Refusal("profile-recovery", "Finish the existing App Profile recovery before maintenance.")
+        if live_operation(metadata):
+            raise Refusal("busy", "A Lepton operation on this App Profile is still running. Wait for it to "
+                          "finish, then try again.", BUSY)
     return metadata
 
 
@@ -845,32 +872,53 @@ def profile_backup(args):
     core.real_dir(target)
     with host.launcher_lock(), core.lock(root, args.action == "delete-backup"), runtime.profile_lock(target):
         marker = core.check_marker(root)
-        data = _idle(target)
+        deleting = args.action == "delete-backup"
+        data = _idle(target, deleting=deleting)
         st = target.stat()
         plan = {"action": args.action, "target": str(target), "marker": marker,
                 "identity": [st.st_dev, st.st_ino], "runtime": (data or {}).get("runtime")}
         if args.action == "delete-backup":
             record = target / "backup.json"
-            core.regular(record)
-            plan["record"] = core.sha256(record)
-            # An interrupted migration can still need this backup.
-            for directory in (root / core.PROFILES).glob("*"):
-                profile_data = runtime.read_profile(directory)
-                if profile_data and profile_data.get("state") != "ready":
-                    raise Refusal("profile-recovery", "Finish interrupted App Profile operations before deleting backups.")
+            plan["record"] = core.sha256(record) if record.is_file() and not record.is_symlink() else None
+            # An interrupted operation may still want this backup. Only a live
+            # one blocks deletion; otherwise the plan names it (decision 193).
+            needed = []
+            for directory in sorted((root / core.PROFILES).glob("*")):
+                try:
+                    profile_data = runtime.read_profile(directory)
+                except runtime.RuntimeError_:
+                    continue
+                if not profile_data or profile_data.get("state") == "ready":
+                    continue
+                wanted = (profile_data.get("operation") or {}).get("backup")
+                if wanted not in (None, str(target)):
+                    continue
+                if live_operation(profile_data):
+                    raise Refusal("busy", "A running Lepton operation is using this backup. Wait for it to finish.", BUSY)
+                needed.append(str(directory))
+            plan["needed_by"] = needed
         elif (not (target / "baked").is_dir()
               or not owns_managed_profile(target, data, root, args.package, marker)):
             raise Refusal("profile-unknown", "Inspect or reconstruct this App Profile before backing it up.")
         preview = checked_plan(args, plan)
         if preview:
             return preview
-        _idle(target)
+        _idle(target, deleting=deleting)
         if args.action == "delete-backup":
             lepton_import.remove_in_namespace(target)
             return dict(status="ok", deleted=args.backup_id)
         backup = lepton_import.backup_folder(root, args.package)
         migration.make_backup(target, backup, {"reason": "manual backup", "runtime": data["runtime"]})
         return dict(status="ok", backup=str(backup), id=f"{args.package}/{backup.name}")
+
+
+def retained_matches(record, info, root, package, identity, data):
+    pin = (data or {}).get("runtime") or {}
+    return bool(info and record.get("library", {}).get("id") == identity
+                and record["library"].get("path") == str(root) and record["package"] == package
+                and (record["device"], record["inode"]) == (info.st_dev, info.st_ino)
+                and record.get("fingerprint") == pin.get("legacy_fingerprint")
+                and not record.get("pending_target") and record.get("recovery_state") != "active")
 
 
 def remove_unverified(args, root):
@@ -893,14 +941,22 @@ def remove_unverified(args, root):
             locks.enter_context(core.lock(app, True))
         core.real_dir(profile)
         locks.enter_context(runtime.profile_lock(profile))
-        data = _idle(profile)
+        data = _idle(profile, deleting=True)
+        info = profile.stat()
+        damaged = False
         try:
             record = retained.guard(profile)
         except (OSError, ValueError):
-            record = None
-        if owns_managed_profile(profile, data, root, args.package, args.library_id) or record:
+            record, damaged = None, True   # a damaged retention record never blocks deletion
+        if record and not retained_matches(record, info, root, args.package, args.library_id, data):
+            record, damaged = None, True
+        # Refuse only when a checked removal would succeed: the retained
+        # removal (matching record, app gone) or the canonical removal (app
+        # present, no record, ownership confirmed). Otherwise this is the way out.
+        if ((record and not app_present) or (app_present and not record and not damaged
+                                              and owns_managed_profile(profile, data, root, args.package,
+                                                                       args.library_id))):
             raise Refusal("profile-verified", "This App Profile can be checked. Use the checked profile removal.")
-        info = profile.stat()
         receipts = lepton_reset.launch_receipts(profile, root)
         plan = {"action": "remove-unverified", "library": str(root), "id": args.library_id,
                 "package": args.package, "app_present": app_present, "ownership": "unverified",
@@ -908,7 +964,7 @@ def remove_unverified(args, root):
         preview = checked_plan(args, plan)
         if preview:
             return preview
-        _idle(profile)
+        _idle(profile, deleting=True)
         current = profile.stat()
         if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
             raise Refusal("changed", "The App Profile changed. Preview the operation again.")
@@ -973,24 +1029,26 @@ def retention(args):
                 check_others_unused(app, profile)
             else:
                 check_secondary_profiles(app, profile)
+        deleting = args.action in {"remove", "remove-canonical", "uninstall-delete"}
         if profile_present:
             core.real_dir(profile)
             locks.enter_context(runtime.profile_lock(profile))
-            data = _idle(profile)
+            data = _idle(profile, deleting=deleting)
             if not owns_managed_profile(profile, data, root, args.package, args.library_id):
                 raise Refusal("profile-ownership-unknown", "Confirm the canonical App Profile ownership in Runtime inspection.")
             info = profile.stat()
             pin = data["runtime"]
         else:
             data = info = pin = None
-        record = retained.guard(profile)
+        try:
+            record = retained.guard(profile)
+        except ValueError as exc:
+            raise Refusal("retained-identity", f"{exc} To delete this data anyway, use the unverified App Profile "
+                          "removal.") from None
         if record:
-            if (not info or record.get("library", {}).get("id") != args.library_id
-                    or record["library"].get("path") != str(root) or record["package"] != args.package
-                    or (record["device"], record["inode"]) != (info.st_dev, info.st_ino)
-                    or record.get("fingerprint") != pin["legacy_fingerprint"]
-                    or record.get("pending_target") or record.get("recovery_state") == "active"):
-                raise Refusal("retained-identity", "The retained profile record does not match the connected data.")
+            if not retained_matches(record, info, root, args.package, args.library_id, data):
+                raise Refusal("retained-identity", "The retained profile record does not match the connected data. "
+                              "To delete this data anyway, use the unverified App Profile removal.")
         action = args.action
         active = candidate = previous = None
         if action in {"uninstall", "uninstall-delete", "restore"}:
@@ -1026,7 +1084,7 @@ def retention(args):
         if preview:
             return preview
         if data:
-            _idle(profile)
+            _idle(profile, deleting=deleting)
         if action.startswith("uninstall") and info and record is None:
             record = dict(schema_version=1, id=retained.key(profile), path=str(profile), package=args.package,
                           name=active["name"], library={"id": args.library_id, "path": str(root)},
