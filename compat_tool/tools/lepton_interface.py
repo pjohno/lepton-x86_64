@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 5}
+INTERFACE = {"major": 1, "minor": 6}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -37,6 +37,8 @@ INTERFACE = {"major": 1, "minor": 5}
 # data offers to delete it; LEPTON_RESET_APP_DATA deletes it too).
 # 1.5 added describe-gapps: describe reports "gapps" (true when the bundle has
 # Google apps, so it can open Google Play).
+# 1.6 added profile-remove-unverified: after confirmation, delete a Library
+# app's canonical App Profile whose ownership no Runtime can confirm.
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -45,7 +47,8 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "launch-apply-headless-profile", "profile-session-name", "launch-json", "launch-checked-revision",
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
                 "runtime-remove-registered", "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
-                "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps")
+                "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
+                "profile-remove-unverified")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -870,10 +873,65 @@ def profile_backup(args):
         return dict(status="ok", backup=str(backup), id=f"{args.package}/{backup.name}")
 
 
+def remove_unverified(args, root):
+    """Delete a canonical App Profile this Runtime cannot prove it owns, such
+    as one made before v0.5.0. Nothing is converted or kept. The profile must
+    still be a real, idle directory of this user at the exact canonical path,
+    and the person confirms the previewed plan."""
+    import lepton_import
+    import lepton_reset
+    import lepton_retained_guard as retained
+    app = root / args.package
+    profile = root / core.PROFILES / args.package
+    with host.launcher_lock(), core.lock(root, True), contextlib.ExitStack() as locks:
+        if core.check_marker(root) != args.library_id:
+            raise Refusal("library-replaced", "Reconnect the selected Library.")
+        if not core.exists(profile):
+            raise Refusal("profile-unknown", "This app has no App Profile to delete.")
+        app_present = core.exists(app)
+        if app_present:
+            locks.enter_context(core.lock(app, True))
+        core.real_dir(profile)
+        locks.enter_context(runtime.profile_lock(profile))
+        data = _idle(profile)
+        try:
+            record = retained.guard(profile)
+        except (OSError, ValueError):
+            record = None
+        if owns_managed_profile(profile, data, root, args.package, args.library_id) or record:
+            raise Refusal("profile-verified", "This App Profile can be checked. Use the checked profile removal.")
+        info = profile.stat()
+        receipts = lepton_reset.launch_receipts(profile, root)
+        plan = {"action": "remove-unverified", "library": str(root), "id": args.library_id,
+                "package": args.package, "app_present": app_present, "ownership": "unverified",
+                "profile": [info.st_dev, info.st_ino, str(profile)], "receipts": receipts}
+        preview = checked_plan(args, plan)
+        if preview:
+            return preview
+        _idle(profile)
+        current = profile.stat()
+        if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+            raise Refusal("changed", "The App Profile changed. Preview the operation again.")
+        lepton_import.remove_in_namespace(profile)
+        if core.exists(profile):
+            raise Refusal("profile-remove-incomplete", "The App Profile could not be removed completely.")
+        for receipt in receipts:
+            lepton_reset.perform_core(dict(type="receipt", path=receipt), [])
+        stale = retained.directory() / (retained.key(profile) + ".json")
+        if stale.is_file() and not stale.is_symlink():
+            stale.unlink()
+            core.sync_dir(stale.parent)
+    return dict(status="ok", state="applied", plan=plan)
+
+
 def retention(args):
     import lepton_import
     import lepton_retained_guard as retained
     root, _ = library_of(Path("/nonexistent"), args.library)
+    if args.action == "remove-unverified":
+        if not core.PACKAGE.fullmatch(args.package or ""):
+            raise Usage("Use the exact package ID.")
+        return remove_unverified(args, root)
     if args.action == "list":
         identity = core.check_marker(root)
         if identity != args.library_id:
@@ -1317,7 +1375,8 @@ def parser():
         sub.add_argument("--expect")
         sub.set_defaults(function=profile_backup)
     sub = command("profile-retention", retention, "check or change canonical App Profile retention")
-    sub.add_argument("action", choices=("list", "uninstall", "uninstall-delete", "remove", "remove-canonical", "restore", "adopt"))
+    sub.add_argument("action", choices=("list", "uninstall", "uninstall-delete", "remove", "remove-canonical",
+                                        "remove-unverified", "restore", "adopt"))
     sub.add_argument("--library", required=True)
     sub.add_argument("--library-id", required=True)
     sub.add_argument("--package")

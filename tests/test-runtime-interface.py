@@ -636,6 +636,67 @@ class Interface(unittest.TestCase):
         self.assertTrue(apk.exists())
         self.assertTrue(old.exists())
 
+    def legacy_canonical(self, library):
+        """A canonical App Profile from before v0.5.0: no profile.json."""
+        profile = library / "compatdata" / PACKAGE
+        (profile / "baked/data_overlay").mkdir(parents=True)
+        (profile / "baked/data_overlay/save").write_text("old save")
+        (profile / "external/Documents").mkdir(parents=True)
+        return profile
+
+    def test_unverified_canonical_profile_is_deleted_only_after_confirmation(self):
+        library, apk, old, _ = self.other_data_fixture()
+        profile = self.legacy_canonical(library)
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        code, data, _ = self.run_interface("profile-retention", "remove-canonical", *args)
+        self.assertEqual((code, data["reason"]), (REFUSED, "profile-ownership-unknown"))
+        code, plan, result = self.run_interface("profile-retention", "remove-unverified", *args)
+        self.assertEqual((code, plan["state"]), (OK, "planned"), result.stdout + result.stderr)
+        self.assertEqual((plan["plan"]["ownership"], plan["plan"]["profile"][2], plan["plan"]["app_present"]),
+                         ("unverified", str(profile), True))
+        code, data, _ = self.run_interface("profile-retention", "remove-unverified", *args, "--yes")
+        self.assertEqual((code, data["reason"]), (CONFIRM, "confirmation-required"))
+        code, data, _ = self.run_interface("profile-retention", "remove-unverified", *args,
+                                           "--yes", "--expect", "0" * 64)
+        self.assertEqual((code, data["reason"]), (REFUSED, "changed"))
+        self.assertTrue(profile.exists())
+        code, data, result = self.run_interface("profile-retention", "remove-unverified", *args,
+                                                "--yes", "--expect", plan["digest"])
+        self.assertEqual((code, data["state"]), (OK, "applied"), result.stdout + result.stderr)
+        self.assertFalse(profile.exists())
+        self.assertTrue(apk.exists())
+        self.assertTrue(old.exists())
+        code, data, _ = self.run_interface("profile-retention", "remove-unverified", *args)
+        self.assertEqual((code, data["reason"]), (REFUSED, "profile-unknown"))
+
+    def test_unverified_removal_refuses_checked_busy_and_changed_profiles(self):
+        import lepton_host as host
+        library, apk = self.library_app()
+        args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
+        managed = self.profile(PACKAGE, where=library / "compatdata", managed=True, library=library)
+        code, data, _ = self.run_interface("profile-retention", "remove-unverified", *args)
+        self.assertEqual((code, data["reason"]), (REFUSED, "profile-verified"))
+        shutil.rmtree(managed)
+        profile = self.legacy_canonical(library)
+        code, plan, _ = self.run_interface("profile-retention", "remove-unverified", *args)
+        self.assertEqual(code, OK)
+        shutil.rmtree(profile)
+        self.legacy_canonical(library)
+        code, data, _ = self.run_interface("profile-retention", "remove-unverified", *args,
+                                           "--yes", "--expect", plan["digest"])
+        self.assertEqual((code, data["reason"]), (REFUSED, "changed"))
+        self.assertTrue(profile.exists())
+        sys.path.insert(0, str(self.tool / "tools"))
+        import lepton_interface
+        with mock.patch.object(host, "processes", return_value=[(1, str(profile / "baked"), "", "game")]):
+            with self.assertRaises(lepton_interface.Refusal) as caught:
+                lepton_interface._idle(profile)
+        self.assertEqual(caught.exception.reason, "busy")
+        code, data, _ = self.run_interface("profile-retention", "remove-unverified", "--library", str(library),
+                                           "--library-id", "other", "--package", PACKAGE)
+        self.assertEqual((code, data["reason"]), (REFUSED, "library-replaced"))
+        self.assertTrue(profile.exists())
+
     def test_other_data_is_listed_and_deleted_after_confirmation(self):
         library, apk, old, unrelated = self.other_data_fixture()
         args = ("--library", str(library), "--library-id", "library-1", "--package", PACKAGE)
@@ -848,9 +909,9 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 5})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 6})
         self.assertIs(data["gapps"], False)
-        for capability in ("describe-1.1", "library-profile", "describe-gapps"):
+        for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])
         self.assertIn("release", data["android"])
         self.assertIn("translator", data)  # the 1.0 string stays
