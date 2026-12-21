@@ -5,6 +5,7 @@
 # Makes each installed tool self-contained, so game shortcuts need no launch
 # options and switching a game's compatibility tool switches everything:
 #   - LEPTON_ADB and PATH point at this install's tools/ (unless already set);
+#     without an adb there, LEPTON_ADB is the adb on PATH, if any;
 #   - APP_WANTS_FLATSCREEN defaults to true (flatscreen-only port);
 #   - game launches (waitforexitandrun) run inside this install's
 #     direct Wayland for a local-desktop profile, otherwise Gamescope, unless
@@ -33,6 +34,9 @@ unset LEPTON_VERSIONED_LAUNCH_READY
 
 if [[ -z "${LEPTON_ADB:-}" && -x "$ROOT/tools/platform-tools/adb" ]]; then
     export LEPTON_ADB="$ROOT/tools/platform-tools/adb"
+elif [[ -z "${LEPTON_ADB:-}" ]] && type -P adb >/dev/null; then
+    # x86_64 port: no adb in this install, so use the one on PATH.
+    export LEPTON_ADB="$(type -P adb)"
 fi
 if [[ -d "$ROOT/tools/bin" ]]; then
     export PATH="$ROOT/tools/bin:$PATH"

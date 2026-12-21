@@ -61,6 +61,12 @@ run "$entry" getcompatpath /x
 not grep -qx bridge "$work/log"
 grep -qx 'lepton getcompatpath /x' "$work/log"
 
+# Without an adb in the install, the adb on PATH is used.
+mv "$root/tools/platform-tools/adb" "$work/bin/adb"
+run "$entry" waitforexitandrun -- a.apk
+grep -qx "ADB=$work/bin/adb" "$work/log"
+mv "$work/bin/adb" "$root/tools/platform-tools/adb"
+
 # Explicit settings win over the built-in defaults.
 run env LEPTON_ADB=/custom/adb APP_WANTS_FLATSCREEN=false "$entry" waitforexitandrun -- a.apk
 grep -qx 'ADB=/custom/adb' "$work/log" && grep -qx 'FLAT=false' "$work/log"
