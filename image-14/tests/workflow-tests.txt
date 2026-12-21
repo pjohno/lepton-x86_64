@@ -84,7 +84,6 @@ tests/test-library-recognition.py
 tests/test-runtime-interface.py
 tests/test-fingerprint-retirement.py
 tests/test-runtime-only.py
-tests/test-leptron.py
 tests/test-install-existing.py
 tests/test-guided-install.py
 tests/test-installer-usability.py

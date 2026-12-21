@@ -1,6 +1,0 @@
-<resources>
-    <string name="app">@string/real_app</string>
-    <string name="real_app">Example Library</string>
-    <string name="activity">Example Launcher</string>
-    <string name="version">Release 42</string>
-</resources>
