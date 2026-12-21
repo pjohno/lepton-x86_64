@@ -1,8 +1,8 @@
 # Android Library: design and maintenance notes
 
 How the Android Library installs, updates and recovers sideloaded apps, and
-why. The user-facing workflow is in the
-[README](../README.md#manage-sideloaded-apps-with-android-library), and
+why. The user-facing workflow is in
+[Leptron](https://github.com/pjohno/leptron), and
 recovery is in the
 [installation guide](../INSTALL-STEAM-DECK.md#android-library-profiles-and-recovery).
 

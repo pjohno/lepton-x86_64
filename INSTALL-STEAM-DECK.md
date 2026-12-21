@@ -740,9 +740,8 @@ setting both to `0` gives the old instant stop.
 
 ## Android Library profiles and recovery
 
-Start with [the Android Library quick start](README.md#manage-sideloaded-apps-with-android-library)
-in Konsole (Desktop Mode) or a Fedora terminal. It needs nothing beyond the
-Lepton bundle: no Java and no Android SDK.
+The Android Library is managed with [Leptron](https://github.com/pjohno/leptron).
+It needs no Java and no Android SDK.
 
 **Where things are.** The library location is remembered in
 `~/.config/lepton-x86_64/android-library.json`. Keep the drive mounted at
