@@ -95,12 +95,13 @@ launcher app, only Android's own Play Store and home screen.
   terminal, with Steam exited:
 
   ```bash
-  ~/.local/share/lepton-commands/lepton-add-game --google-play --tool-id TOOL_ID
+  leptron steam add --google-play --runtime TOOL_ID
   ```
 
-  Add `--dry-run` to check first (this works while Steam runs). With several
-  Steam accounts, add `--userdata ~/.steam/root/userdata/<account ID>`;
-  without it the command lists the accounts and stops. The desktop tools
+  This uses [Leptron](https://github.com/pjohno/leptron). Add `--dry-run` to
+  check first. With several Steam accounts, add `--steam-account ACCOUNT`
+  (an account ID or name); without it Leptron asks, or lists the accounts and
+  stops. The desktop tools
   (Google Play and **Leptron: Add Google Game**) show a list of the accounts, by
   profile name and account ID, when there is more than one.
 
@@ -166,7 +167,7 @@ and shows which installed tool created it. Select that tool in **Properties >
 Compatibility** to continue. Lepton never resets, migrates or repairs the
 profile by itself. There is no migration between Android builds yet. The only
 way to change images is an explicit reset (`LEPTON_RESET_APP_DATA=true`, see
-the [launch options](README.md#launch-options), or **Leptron: Manage Games**),
+the [launch options](USING.md#launch-options), or **Leptron: Manage Games**),
 which **deletes every game installed through Google Play, their saves and the
 sign-in**.
 
@@ -206,13 +207,13 @@ never touch artwork. Steam must be closed for the import.
 From a terminal, with Steam exited:
 
 ```bash
-~/.local/share/lepton-commands/lepton-add-game --google-play --artwork-only \
+leptron steam artwork --google-play \
   --artwork portrait=~/Downloads/cover.png --artwork hero=~/Downloads/hero.png
 ```
 
-Kinds are `portrait`, `horizontal`, `hero`, `logo` and `icon`. Add
-`--replace-artwork KIND` to replace existing artwork. `--google-play --status`
-shows the AppID and which artwork is present.
+Kinds are `portrait`, `horizontal`, `hero`, `logo` and `icon`. Add `--dry-run`
+to see what would change; `leptron steam list --google-play` shows the
+shortcut.
 
 ### Limitations
 
@@ -347,21 +348,31 @@ Install/play with the same profile; subsequent runs reuse unchanged packages:
   --network-sysctls --until-exit --execute
 ```
 
-Stop the running session, fully exit Steam, and add the saved-profile shortcut:
+The saved-profile runner never adds anything to Steam. To play the same game
+from Steam in Gaming Mode, stop the runner session, fully exit Steam, and add a
+normal shortcut with [Leptron](https://github.com/pjohno/leptron), choosing the
+GApps install as its Lepton Runtime (`leptron runtime list` shows them):
 
 ```bash
-~/.local/share/lepton-commands/lepton-add-game "$HOME/Downloads/com.google.android.play.games.apkm" \
-  --runtime-profile playgames-native --expect-abi x86_64 \
-  --name "Google Play Games (Lepton GApps)"
+leptron steam add "$HOME/Downloads/com.google.android.play.games.apkm" \
+  --runtime TOOL_ID --name "Google Play Games (Lepton GApps)"
 ```
 
-Restart Steam, then launch from Non-Steam in Gaming Mode. Keep compatibility-tool
-forcing unchecked on this shortcut: it starts the saved-profile runner through
-this bundle's Gamescope bridge. Enable **Touchscreen Native Support** in Steam
-Input; for Snake, map D-pad directions to arrow keys. The test runner disables
-native controller passthrough. The saved-profile shortcut has no observation
-timeout. Steam Stop should end the session; the Konsole stop command is a
-fallback. Gaming Mode shortcut behavior remains to be confirmed on the Deck.
+Start Steam and launch it from **Non-Steam games**. The shortcut uses the normal
+Steam launch path, with its own Android data in Steam (not the runner's saved
+profile), so sign in to Google again inside the game. Keep the `.apkm` where it
+is: the shortcut points to it. Enable **Touchscreen Native Support** in Steam
+Input; for Snake, map D-pad directions to arrow keys. If Google reports an
+uncertified device, read this shortcut's GSF Android ID (the AppID is in
+`leptron steam add --json` output) and register it as above:
+
+```bash
+podman unshare python3 TOOL_DIR/tests/runtime/read-gsf-id.py \
+  ~/.steam/root/steamapps/compatdata/APPID/baked/data_overlay/data/com.google.android.gsf/databases/gservices.db
+```
+
+When you are done, `leptron steam remove "$HOME/Downloads/com.google.android.play.games.apkm"`
+removes the shortcut (Steam closed); its data is kept until you delete it.
 
 Profiles live under `$stage/.runtime-profile.NAME/`. They retain Google identity,
 account data, game state and installed splits, and are never packaged. One game

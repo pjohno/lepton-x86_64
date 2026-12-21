@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Add a Steam non-Steam shortcut for an Android Library app (what leptron
-add-to-steam and Leptron: Install Game run), or a saved runtime profile.
+add-to-steam and Leptron: Install Game run).
 
 Sideloaded apps are installed with leptron install; their shortcuts point
 to the library APK. --unmanaged (internal: Google sign-in games of GApps
@@ -198,30 +198,6 @@ def registration(tool):
         fail("Steam tool ID %s is registered more than once (%s); remove the unwanted install "
              "with lepton-manage-installs first" % (tool, ", ".join(str(d) for _, d in found)))
     return found[0] if found else None
-
-
-def installed_rendering(tool, install):
-    """Use this install's saved graphics choice for persistent-profile launches:
-    its own TOOL_ROOT/settings.json, else the older ~/.config/lepton-x86_64
-    settings file."""
-    try:
-        settings = json.loads((Path(install) / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        settings = None
-    if isinstance(settings, dict) and "rendering" in settings:
-        if settings["rendering"] not in ("amd", "intel", "software"):
-            fail("Invalid saved rendering mode: " + str(settings["rendering"]))
-        return settings["rendering"]
-    path = CONFIG_DIR / (tool + ".env")
-    if not path.is_file():
-        return "amd"  # no saved settings (a --tool-only install): the original default
-    values = read_env(path)
-    if Path(values.get("LEPTON_X86_INSTALL_DIR", "")).resolve() != install.resolve():
-        fail("Saved graphics settings do not match the selected install")
-    rendering = values.get("LEPTON_X86_RENDERING", "amd")
-    if rendering not in ("amd", "intel", "software"):
-        fail("Invalid saved rendering mode: " + rendering)
-    return rendering
 
 
 def default_tool():
@@ -447,7 +423,7 @@ def existing_library_shortcut(args):
     an existing shortcut, nor require a choice just to report that it exists.
     """
     global STEAM
-    if args.google_play or args.runtime_profile or args.unmanaged or args.print_appid:return False
+    if args.google_play or args.unmanaged or args.print_appid:return False
     if STEAM is None:STEAM=manage_module().steam_root()
     selected=select_user(args.userdata)
     args.userdata=selected  # bind the account even if the user list changes
@@ -468,18 +444,6 @@ def existing_library_shortcut(args):
     print('Already in Steam for account '+selected.name+': '+', '.join(str(e.get('AppName',apk)) for e in matches)+'.')
     print('Existing AppIDs, shortcut targets, compatibility selections, launch options and artwork were kept.')
     return True
-
-
-def runner_launch_options(hotplug):
-    """Environment and bridge for shortcuts that run an install's runner directly
-    (saved runtime profiles), without a compatibility-tool mapping."""
-    return (
-        "APP_WANTS_FLATSCREEN=true "
-        + ("LEPTON_GAMEPAD_HOTPLUG=true " if hotplug else "")
-        + "LEPTON_ADB=" + shlex.quote(str(INSTALL / "tools/platform-tools/adb")) + " "
-        + "PATH=" + shlex.quote(str(INSTALL / "tools/bin")) + ":$PATH "
-        + shlex.quote(str(INSTALL / "compat_tool/tools/lepton-gamescope-bridge")) + " %command%"
-    )
 
 
 def tool_launch_options(hotplug):
@@ -748,9 +712,6 @@ def main():
     parser.add_argument("--tool-id", help="Explicit Steam compatibility-tool ID; otherwise confirm a selection")
     parser.add_argument("--install-dir", type=Path,
                         help="Root of the selected tool installation; found automatically for installed tool IDs")
-    parser.add_argument("--runtime-profile", help="Launch an existing persistent test profile (APK or APKM), without a compatibility-tool mapping")
-    parser.add_argument("--expect-abi", choices=("x86_64", "arm64-v8a"), default="x86_64",
-                        help="ABI for --runtime-profile (default: x86_64)")
     args = parser.parse_args()
     if args.list_users:
         STEAM = manage_module().steam_root()
@@ -758,8 +719,8 @@ def main():
             print("%s\t%s\t%s" % (user, user.name, name))
         return
     if args.google_play:
-        if args.apk is not None or args.name or args.runtime_profile:
-            fail("--google-play takes no APK, --name or --runtime-profile")
+        if args.apk is not None or args.name:
+            fail("--google-play takes no APK or --name")
     elif args.apk is None:
         fail("An APK file is required (or use --google-play)")
     elif args.artwork or args.artwork_only or args.status or args.replace_artwork:
@@ -771,17 +732,7 @@ def main():
         STEAM = manage_module().steam_root()
         google_play_status(STEAM)
         return
-    if args.runtime_profile:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.runtime_profile):
-            fail("Invalid runtime profile name")
-        if args.install_dir is None:
-            args.install_dir = INSTALL
-        if args.install_dir is None:
-            fail("--runtime-profile needs --install-dir (no default Lepton install was found)")
-        if args.hotplug:
-            fail("Runtime profile shortcuts do not support --hotplug")
-
-    if not (args.google_play or args.runtime_profile or args.unmanaged or args.print_appid) and args.apk and not library_apk(args.apk.expanduser().resolve(strict=True)):
+    if not (args.google_play or args.unmanaged or args.print_appid) and args.apk and not library_apk(args.apk.expanduser().resolve(strict=True)):
         fail("Steam shortcuts for sideloaded apps point to the Android Library. Install the file with "
              "Leptron: Install Game, or run: leptron install %s, then leptron add-to-steam PACKAGE. "
              "Nothing was changed." % shlex.quote(str(args.apk)))
@@ -799,7 +750,7 @@ def main():
         name = args.name or apk.stem
         print(zlib.crc32(('"' + str(apk) + '"' + name).encode("utf-8")) | 0x80000000)
         return
-    if args.tool_id is None and not (args.runtime_profile or args.unmanaged or args.print_appid or args.artwork_only):
+    if args.tool_id is None and not (args.unmanaged or args.print_appid or args.artwork_only):
         if args.apk and library_apk(args.apk.expanduser().resolve(strict=True)):
             import android_library as lib
             import lepton_library_core as core
@@ -817,7 +768,7 @@ def main():
             return
         args.tool_id = selected['id']
         args.install_dir = Path(selected['dir'])
-    if args.tool_id is not None and not (args.runtime_profile or args.unmanaged or args.print_appid or args.artwork_only):
+    if args.tool_id is not None and not (args.unmanaged or args.print_appid or args.artwork_only):
         selected = manage_module().select_tool(requested=args.tool_id,
                                                capability='gapps' if args.google_play else None)
         if args.install_dir is None:
@@ -838,7 +789,7 @@ def main():
         INSTALL = args.install_dir.expanduser().resolve(strict=True)
     if STEAM is None:
         STEAM = manage_module().steam_root()
-    registered = None if args.runtime_profile else registration(TOOL)
+    registered = registration(TOOL)
     if registered is not None and args.install_dir is not None:
         # An alternate tool must be registered for this same install.
         if registered[1].resolve() != INSTALL.resolve():
@@ -850,15 +801,10 @@ def main():
     # Lepton installs split-APK bundles (.apkm) on the normal launch path too.
     if not apk.is_file() or apk.suffix.lower() not in {".apk", ".apkm"}:
         fail("Expected an existing .apk or .apkm file")
-    if not args.runtime_profile and not args.unmanaged and not library_apk(apk):
+    if not args.unmanaged and not library_apk(apk):
         fail("Steam shortcuts for sideloaded apps point to the Android Library. Install the file with "
              "Leptron: Install Game, or run: leptron install %s, then leptron add-to-steam PACKAGE. "
              "Nothing was changed." % shlex.quote(str(apk)))
-    if args.runtime_profile:
-        runner = INSTALL / "tests/runtime/run-apk.sh"
-        profile = INSTALL / (".runtime-profile." + args.runtime_profile)
-        if not runner.is_file() or not (profile / "profile-fingerprint").is_file():
-            fail("Runtime runner or saved profile missing; complete setup first")
     # Never close or start Steam from here: the user exits Steam themselves.
     # A dry run only reads Steam's files, so it is allowed while Steam runs.
     if not args.dry_run and steam_running():
@@ -866,7 +812,7 @@ def main():
              "then try again. Nothing was changed.")
     if not (INSTALL / "compat_tool/tools/lepton-gamescope-bridge").is_file():
         fail("Lepton installation not found at " + str(INSTALL))
-    if not args.runtime_profile and registered is None:
+    if registered is None:
         fail("Lepton is not registered with Steam (no %s.vdf or self-contained %s in %s); "
              "reinstall the tool and restart Steam" % (TOOL, TOOL, STEAM / "compatibilitytools.d"))
     name = args.name or apk.stem
@@ -879,20 +825,16 @@ def main():
         fail("Steam config.vdf not found")
     original = shortcuts.read_bytes() if shortcuts.exists() else b""
     entries, data, insertion = read_binary(original)
-    executable = Path("/usr/bin/bash") if args.runtime_profile else apk
+    executable = apk
     exe = '"' + str(executable) + '"'
     for value in entries.values():
         if not isinstance(value, dict) or value.get("Exe") != exe:
             continue
-        if not args.runtime_profile or (
-            str(INSTALL / "tests/runtime/run-apk.sh") in value.get("LaunchOptions", "")
-            and ("--profile " + args.runtime_profile + " ") in value.get("LaunchOptions", "")
-        ):
-            # Steam can take a while to save a deleted shortcut (in practice
-            # sometimes only after a restart of the Deck).
-            fail("A shortcut for this APK/profile already exists: " + value.get("AppName", str(apk))
-                 + "\nIf you have deleted it in Steam, Steam may not have saved that yet: "
-                 "restart the Steam Deck and try again (or copy the file to another folder).")
+        # Steam can take a while to save a deleted shortcut (in practice
+        # sometimes only after a restart of the Deck).
+        fail("A shortcut for this APK already exists: " + value.get("AppName", str(apk))
+             + "\nIf you have deleted it in Steam, Steam may not have saved that yet: "
+             "restart the Steam Deck and try again (or copy the file to another folder).")
     slot = 0
     while str(slot) in entries:
         slot += 1
@@ -901,18 +843,9 @@ def main():
         if isinstance(value, dict) and value.get("appid") == appid:
             fail("Shortcut AppID collision; try a different --name")
 
-    if args.runtime_profile:
-        # Saved profiles run a specific install's runner (no compatibility tool).
-        options = runner_launch_options(args.hotplug) + " " + shlex.join([
-            str(runner), "--stage-dir", str(INSTALL), "--apk", str(apk),
-            "--expect-abi", args.expect_abi, "--app", "--profile", args.runtime_profile,
-            "--rendering", installed_rendering(TOOL, INSTALL), "--display", "desktop", "--network-sysctls",
-            "--until-exit", "--execute",
-        ])
-    else:
-        options = tool_launch_options(args.hotplug)
+    options = tool_launch_options(args.hotplug)
     new_shortcuts = data[:insertion] + shortcut_entry(
-        slot, appid, name, executable, options, INSTALL if args.runtime_profile else None
+        slot, appid, name, executable, options
     ) + (data[insertion:] if data else b"\x08")
     if not data:
         # Include the conventional implicit outer map terminator as well.
@@ -920,22 +853,21 @@ def main():
 
     new_config = None
     notes = []
-    if not args.runtime_profile:
-        # Steam keeps a deleted shortcut's game data (compatdata/<AppID>), and
-        # the same APK path + name gives the same AppID, so a re-added game
-        # continues with that data.
-        data_dir = STEAM / "steamapps/compatdata" / str(appid)
-        if data_dir.is_dir():
-            if ((data_dir / "lepton-google-game").is_file()
-                    and not (INSTALL / GOOGLE_SERVICES_APK).is_file()):
-                fail("A deleted shortcut with this name saved this game as a Google game, "
-                     "but " + TOOL + " has no Google services. Add it with a Lepton GApps "
-                     "tool, or use a different name to start with fresh game data.")
-            notes.append("Reusing the saved game data of an earlier shortcut with this name "
-                         "(" + str(data_dir) + "); use a different name to start fresh.")
-        new_config = mapped_config(config, appid, notes)
+    # Steam keeps a deleted shortcut's game data (compatdata/<AppID>), and
+    # the same APK path + name gives the same AppID, so a re-added game
+    # continues with that data.
+    data_dir = STEAM / "steamapps/compatdata" / str(appid)
+    if data_dir.is_dir():
+        if ((data_dir / "lepton-google-game").is_file()
+                and not (INSTALL / GOOGLE_SERVICES_APK).is_file()):
+            fail("A deleted shortcut with this name saved this game as a Google game, "
+                 "but " + TOOL + " has no Google services. Add it with a Lepton GApps "
+                 "tool, or use a different name to start with fresh game data.")
+        notes.append("Reusing the saved game data of an earlier shortcut with this name "
+                     "(" + str(data_dir) + "); use a different name to start fresh.")
+    new_config = mapped_config(config, appid, notes)
     if args.dry_run:
-        print("PASS: shortcut is valid; no Steam files modified" if args.runtime_profile else "PASS: shortcut and compatibility mapping are valid; no Steam files modified")
+        print("PASS: shortcut and compatibility mapping are valid; no Steam files modified")
         print("Proposed shortcut:", name, "| Steam AppID:", appid)
         print("Hotplug:", "enabled (experimental)" if args.hotplug else "off")
         for note in notes:
@@ -945,7 +877,7 @@ def main():
     print("Added Steam shortcut:", name)
     print("APK:", apk)
     print("Steam AppID:", appid)
-    print("Saved runtime profile:" if args.runtime_profile else "Compatibility tool:", args.runtime_profile or TOOL)
+    print("Compatibility tool:", TOOL)
     print("Hotplug:", "enabled (experimental)" if args.hotplug else "off (safe startup mounts)")
     for note in notes:
         print("Note:", note)

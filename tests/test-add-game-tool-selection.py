@@ -7,7 +7,6 @@ import importlib.util
 import io
 import json
 import os
-import shlex
 from pathlib import Path
 import sys
 import tempfile
@@ -113,65 +112,9 @@ class ToolSelectionTests(unittest.TestCase):
             self.run_main('--tool-id', 'lepton_ndk_x86_64_dev', '--install-dir', str(self.module.INSTALL))
         self.assertFalse((self.user / 'shortcuts.vdf').exists())
 
-    def prepare_profile(self):
-        runner = self.alt / 'tests/runtime/run-apk.sh'
-        runner.parent.mkdir(parents=True)
-        runner.touch()
-        profile = self.alt / '.runtime-profile.playgames-native'
-        profile.mkdir()
-        (profile / 'profile-fingerprint').write_text('test')
-        self.apk = self.root / 'Play Games.apkm'
-        self.apk.touch()
-        return runner
-
-    def test_profile_apkm_uses_runner_and_keeps_steam_mapping_unchanged(self):
-        runner = self.prepare_profile()
-        # A runtime profile needs no registered compatibility tool.
-        (self.module.STEAM / 'compatibilitytools.d/lepton_x86_64_dev.vdf').unlink()
-        original = self.config.read_bytes()
-        self.run_main('--install-dir', str(self.alt), '--runtime-profile', 'playgames-native')
-        self.assertEqual(self.config.read_bytes(), original)
-        entries, _, _ = self.module.read_binary((self.user / 'shortcuts.vdf').read_bytes())
-        entry = entries['0']
-        self.assertEqual(entry['Exe'], '"/usr/bin/bash"')
-        options = shlex.split(entry['LaunchOptions'])
-        tail = options[options.index('%command%') + 1:]
-        self.assertEqual(tail[0], str(runner))
-        self.assertEqual(tail[tail.index('--apk') + 1], str(self.apk))
-        self.assertEqual(tail[tail.index('--profile') + 1], 'playgames-native')
-        self.assertIn('--until-exit', tail)
-        self.assertNotIn('--accept-runtime-update', tail)
-
-    def test_profile_uses_selected_installs_saved_rendering(self):
-        self.prepare_profile()
-        self.module.CONFIG_DIR.mkdir(parents=True)
-        settings = self.module.CONFIG_DIR / (self.module.TOOL + '.env')
-        for rendering in ('intel', 'software', 'amd'):
-            with self.subTest(rendering=rendering):
-                settings.write_text('LEPTON_X86_INSTALL_DIR=' + shlex.quote(str(self.alt)) + '\n'
-                                    'LEPTON_X86_RENDERING=' + rendering + '\n')
-                self.run_main('--install-dir', str(self.alt), '--runtime-profile', 'playgames-native')
-                shortcuts = self.user / 'shortcuts.vdf'
-                entries, _, _ = self.module.read_binary(shortcuts.read_bytes())
-                options = shlex.split(entries['0']['LaunchOptions'])
-                self.assertEqual(options[options.index('--rendering') + 1], rendering)
-                shortcuts.unlink()
-        settings.write_text('LEPTON_X86_INSTALL_DIR=' + str(self.alt) + '\nLEPTON_X86_RENDERING=bogus\n')
-        with self.assertRaisesRegex(ValueError, 'Invalid saved rendering'):
-            self.run_main('--install-dir', str(self.alt), '--runtime-profile', 'playgames-native')
-        self.assertFalse((self.user / 'shortcuts.vdf').exists())
-
-    def test_profile_dry_run_and_duplicate_guard(self):
-        self.prepare_profile()
-        args = ('--install-dir', str(self.alt), '--runtime-profile', 'playgames-native')
-        self.run_main(*args, '--dry-run')
-        self.assertFalse((self.user / 'shortcuts.vdf').exists())
-        self.run_main(*args)
-        with self.assertRaisesRegex(ValueError, 'already exists'):
-            self.run_main(*args, '--name', 'Different display name')
-
-    def test_profile_requires_saved_setup(self):
-        with self.assertRaisesRegex(ValueError, 'saved profile missing'):
+    def test_runtime_profile_shortcuts_are_gone(self):
+        # Saved test profiles are run with run-apk.sh, never from Steam.
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.run_main('--install-dir', str(self.alt), '--runtime-profile', 'playgames-native')
         self.assertFalse((self.user / 'shortcuts.vdf').exists())
 

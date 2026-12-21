@@ -58,7 +58,7 @@ Repeat this last command for later sessions. Unchanged installed APKs are reused
 Android account and game data are retained. Try Snake with arrows, then the Deck
 screen. Desktop touch results do not establish Gaming Mode touch behavior. The
 previously tested Gaming Mode path also requires Gamescope's touch-mode setting
-and Steam Input's **Touchscreen Native Support**; use the saved-profile shortcut below for Gaming Mode.
+and Steam Input's **Touchscreen Native Support**; use the Steam shortcut below for Gaming Mode.
 
 Logs remain in `$stage/.runtime-profile.playgames-native/`, including
 `lepton.log`, `app-logcat.log`, `activities.txt`, `package.txt` and `screen.png`.
@@ -66,7 +66,7 @@ The profile contains personal account data; do not transfer it back or publish
 its contents wholesale. If the launch fails, report Konsole's first failure and
 we can select the relevant diagnostics.
 
-## Gaming Mode shortcut for the saved profile
+## Gaming Mode shortcut
 
 Stop the running test first. From another Deck Konsole, use:
 
@@ -74,27 +74,20 @@ Stop the running test first. From another Deck Konsole, use:
 pkill -INT -f '[/]tests/runtime/run-apk.sh.*--profile playgames-native'
 ```
 
-Wait for cleanup, then fully exit Steam from Desktop Mode. With the updated
-shortcut helper and runner installed, create the shortcut:
+Wait for cleanup, then fully exit Steam from Desktop Mode. The saved-profile
+shortcut this test originally used has been removed. Add a normal shortcut with
+[Leptron](https://github.com/pjohno/leptron) instead, choosing the GApps install
+as its Lepton Runtime:
 
 ```bash
-python3 "$HOME/.local/share/lepton-gapps-test-20261102/compat_tool/tools/lepton-add-game" \
-  "$HOME/Downloads/com.google.android.play.games.apkm" \
-  --install-dir "$HOME/.local/share/lepton-gapps-test-20261102" \
-  --runtime-profile playgames-native --expect-abi x86_64 \
-  --name "Google Play Games (Lepton GApps)"
+leptron steam add "$HOME/Downloads/com.google.android.play.games.apkm" \
+  --runtime TOOL_ID --name "Google Play Games (Lepton GApps)"
 ```
 
-Use `--dry-run` to check before writing. The helper retains all existing shortcuts. It refuses an existing shortcut for this profile
-and writes Steam's shortcuts only; it leaves compatibility-tool mappings
-unchanged. No new compatibility-tool registration is needed: the shortcut runs
-the saved-profile launcher through the installation's Gamescope bridge. Leave
-**Force the use of a specific Steam Play compatibility tool** unchecked.
+Use `--dry-run` to check before writing. The shortcut has its own Android data
+in Steam, not the runner's saved profile, so sign in to Google again inside it.
 
 Restart Steam, find the entry under **Non-Steam**, enable **Touchscreen Native
-Support** in its controller layout, then switch to Gaming Mode. The runner's
-controller passthrough remains disabled for this test; map D-pad directions to
-keyboard arrow keys for Snake. Touch and the bridge still need testing here.
-`--until-exit` keeps the session running until the app exits or the runner is
-stopped. Use Steam's Stop button first; if it fails to stop cleanly, use the
-Konsole stop command above. The saved account/profile remains in place.
+Support** in its controller layout, then switch to Gaming Mode. For Snake, map
+D-pad directions to keyboard arrow keys. Steam's Stop button ends the session.
+The runner's saved profile is unchanged.
