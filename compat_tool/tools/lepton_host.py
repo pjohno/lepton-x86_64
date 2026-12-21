@@ -51,7 +51,7 @@ def cache_home():
 
 
 def standalone_root():
-    """Where leptron run (lepton-play) keeps profiles by default."""
+    """Where earlier lepton-play (leptron run) kept profiles by default."""
     return data_home() / "lepton-compat-data"
 
 
@@ -60,7 +60,7 @@ def standalone_shaders():
 
 
 def standalone_appid(package):
-    """The AppID lepton-play gives PACKAGE (it names the container)."""
+    """The AppID earlier lepton-play gave PACKAGE (it names the container)."""
     import zlib
     return zlib.crc32(("lepton-play:" + package).encode()) | SHORTCUT_APPID
 

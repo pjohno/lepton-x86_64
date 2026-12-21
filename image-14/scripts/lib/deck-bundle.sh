@@ -171,8 +171,6 @@ for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compa
     [[ -f "$repo/$script" ]] || { echo "ERROR: missing Fedora source $script" >&2; exit 1; }
     bash -n "$repo/$script"
 done
-[[ -f "$repo/compat_tool/tools/lepton-add-game" ]] || { echo 'ERROR: missing shortcut installer' >&2; exit 1; }
-python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$repo/compat_tool/tools/lepton-add-game"
 [[ -f "$repo/compat_tool/liblepton/Vendor_28de_Product_11ff.kl" ]] || {
     echo "ERROR: missing Steam Input keylayout in Fedora source" >&2
     exit 1
@@ -315,16 +313,6 @@ python3 "$repo/image-14/scripts/internal/package-host-tools.py" "$repo" "$tmp/pa
 for document in MAINTENANCE.md compat_tool/android-library.md compat_tool/app-profile-recovery.md compat_tool/configuration.md compat_tool/container-recovery.md compat_tool/lepton-runtime.md; do
     install -m 644 "$repo/$document" "$tmp/payload/$document"
 done
-# The Leptron icon for the desktop and menu entries the installer adds, and
-# its badged variants for the utilities (install, update, manage, check) and
-# for the Google tools of GApps installs. Every bundle carries them, so a
-# GApps bundle customised from the base bundle has them too.
-install -D -m 644 "$repo/extra/artwork/leptron-icon-dark.svg" \
-    "$tmp/payload/compat_tool/artwork/leptron-icon.svg"
-for badge in add update manage check google-add google-signin google-play google-artwork; do
-    install -m 644 "$repo/extra/artwork/utilities/leptron-$badge-dark.svg" \
-        "$tmp/payload/compat_tool/artwork/leptron-$badge.svg"
-done
 # Client customisation (stage, inject, adb, sysbake, package) reuses this
 # bundle's compiled assets and helpers. None needs an AOSP checkout.
 mkdir -p "$tmp/payload/tools/customize/internal" "$tmp/payload/tools/customize/lib"
@@ -391,9 +379,7 @@ for script in "${runtime_scripts[@]}"; do
     bash -n "$tmp/payload/compat_tool/liblepton/$script"
 done
 grep -Fq 'no-force-stop' "$tmp/payload/compat_tool/liblepton/google_games.sh"
-for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compat_tool/tools/lepton-controller-hotplug-experiment \
-              compat_tool/tools/lepton-steam-account.sh compat_tool/tools/lepton-add-game-gui \
-              compat_tool/tools/lepton-google-game-gui compat_tool/tools/lepton-google-play-gui; do
+for script in compat_tool/lepton compat_tool/tools/lepton-gamescope-bridge compat_tool/tools/lepton-controller-hotplug-experiment; do
     bash -n "$tmp/payload/$script"
 done
 

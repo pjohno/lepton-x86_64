@@ -163,7 +163,7 @@ def default_acl(path):
 
 
 def make_private_dir(path, check_acl=True):
-    """As lepton-play: a new folder is mode 0700 and drops an inherited ACL
+    """As earlier lepton-play did: a new folder is mode 0700 and drops an inherited ACL
     (Android's overlays cannot use files carrying POSIX ACLs); an existing
     one must be a real folder of the user's, without a default ACL."""
     path = Path(path)

@@ -13,10 +13,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT=Path(__file__).resolve().parents[1]
-TESTS=('test-maintenance-packaging.py','test-session-recovery.py','test-signal-teardown.py','test-container-shutdown.py','test-v042.py','test-test-runner.py','test-python-compatibility.py','test-android-upload.py','test-progress-subprocess.py','test-android-library.py','test-install-existing.py','test-install-game-gui.py',
-       'test-profile-management.py','test-retained-data.py','test-game-management.py','test-leptron-completion.py','test-manage-games-gui.py','test-register-tool.py','test-private-storage.py',
-       'test-cli-version.py','test-add-game-tool-selection.py','test-release-manager.py',
-       'test-google-play-shortcut.py','test-runtime-layout.py','test-install-permissions.py','test-base-preservation.py','runtime/test-apkm.py')
+TESTS=('test-maintenance-packaging.py','test-session-recovery.py','test-signal-teardown.py','test-container-shutdown.py','test-v042.py','test-test-runner.py','test-python-compatibility.py','test-android-upload.py','test-progress-subprocess.py','test-android-library.py',
+       'test-profile-management.py','test-retained-data.py','test-register-tool.py','test-private-storage.py',
+       'test-cli-version.py','test-release-manager.py',
+       'test-runtime-layout.py','test-install-permissions.py','test-base-preservation.py','runtime/test-apkm.py')
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

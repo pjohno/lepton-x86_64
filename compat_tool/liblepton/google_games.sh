@@ -143,7 +143,7 @@ function lepton_session_name()
     if google_play_mode; then print "Google Play"; else print "$(get_app_id)"; fi
 }
 
-# Read a launch file (written by lepton-add-game --google-play): KEY=VALUE
+# Read a launch file (written by leptron steam add --google-play): KEY=VALUE
 # lines, '#' comments. Only "package=com.android.vending" is supported. The
 # Android data belongs to the Steam shortcut (compatdata), not to the package.
 function prepare_launch_file()

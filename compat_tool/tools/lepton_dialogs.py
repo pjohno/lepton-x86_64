@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Plain zenity or kdialog dialogs for the runtime (session recovery), so a
 launch never loads Leptron's management GUI to ask the player something.
-The same dialogs as lepton-manage-games uses, with no other dependency."""
+Lepton's zenity/kdialog dialogs, with no other dependency."""
 import subprocess
 
 

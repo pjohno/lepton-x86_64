@@ -86,7 +86,6 @@ Options:
                    ~/.local/share/lepton/compatibilitytools.d/<dir>
   --non-interactive  Ask nothing, even in a terminal
   --tool-only      Install and register a new self-contained Steam tool only.
-                   Keep the current default, command links and desktop entries.
   --runtime-only   Non-interactive Runtime install without a legacy per-tool
                    settings file. --replace applies only to this tool ID.
   --dest standalone|steam
@@ -850,6 +849,15 @@ fi
 if [[ "$TOOL_ONLY" == true ]]; then
     exit 0
 fi
+# Command links and utility menu entries earlier Lepton versions made into
+# this install's folder: replacing it removes Lepton's own (decision 218).
+remove_leftovers() {
+    local manage="$DEST/compat_tool/tools/lepton-manage-installs" line
+    grep -q -- '--remove-leftovers' "$manage" 2>/dev/null || return 0
+    while IFS= read -r line; do
+        [[ "$line" != 'Removed: '* ]] || info "$line (made by an earlier Lepton version)"
+    done < <(python3 "$manage" --remove-leftovers "$DEST" 2>/dev/null || true)
+}
 if [[ "$RUNTIME_ONLY" == true ]]; then
     if [[ -n "$BACKUP" ]]; then
         # The replaced copy goes once the new one is registered only when it
@@ -877,6 +885,7 @@ PYSAME
             rm -rf -- "$BACKUP" && pass 'Previous copy removed' || info "Could not remove the previous copy at $BACKUP"
         fi
     fi
+    remove_leftovers
     pass "Lepton Runtime $TOOL_NAME is installed in $DEST"
     [[ "$STEAM_RUNNING" != yes ]] || info 'Steam lists it after a restart (Steam menu > Exit, then start Steam again)'
     exit 0
@@ -885,7 +894,7 @@ fi
 mkdir -p -- "$CONFIG_DIR"
 env_file="$CONFIG_DIR/$TOOL_ID.env"
 {
-    printf '# Written by lepton-install-bundle; read by lepton-add-game and run-apk.sh.\n'
+    printf '# Written by lepton-install-bundle; read by run-apk.sh.\n'
     printf 'LEPTON_X86_TOOL_ID=%q\n' "$TOOL_ID"
     printf 'LEPTON_X86_TOOL_NAME=%q\n' "$TOOL_NAME"
     printf 'LEPTON_X86_BUNDLE_ID=%q\n' "$BUNDLE_ID"
@@ -962,19 +971,18 @@ fi
 if ((${#REMOVE_IDS[@]})); then
     python3 "$installed_manage" --no-integrations --remove "${REMOVE_IDS[@]}" --execute | sed 's/^/[PASS] /' ||
         info 'Some installs were not removed; see above'
-elif [[ "$INTERACTIVE" == true ]]; then
-    python3 "$installed_manage" --no-integrations --gui --quiet-if-empty --exclude "$TOOL_ID" \
-        --prompt "Installed $TOOL_NAME. Optionally remove older Lepton compatibility tools:" || true
 fi
-CHOICES="$DEST/compat_tool/tools/lepton_install_choices.py"
+remove_leftovers
 # Retire obsolete development registrations, including duplicate copies.
 # No shortcuts or compatibility assignments are rewritten here.
 if [[ "$STEAM_AVAILABLE" == true ]]; then
     python3 "$DEST/compat_tool/tools/lepton_legacy_tools.py" || fail 'Could not retire obsolete Steam registrations'
 fi
-if [[ ! -f "$CHOICES" ]] ||
-   ! python3 "$CHOICES" summary "$TOOL_ID" --registration "$STATUS_REGISTRATION" \
-       --steam "$([[ "$STEAM_AVAILABLE" == true ]] && echo yes || echo no)" \
-       --steam-running "$STEAM_RUNNING"; then
-    pass "Lepton Runtime $TOOL_NAME is installed in $DEST"
+pass "Lepton Runtime $TOOL_NAME is installed in $DEST"
+if [[ "$STEAM_AVAILABLE" != true ]]; then
+    info 'Not registered with Steam (Steam is not available); install again with --replace once it is'
+elif [[ "$STEAM_RUNNING" == yes ]]; then
+    info 'Steam lists it after a restart (Steam menu > Exit, then start Steam again)'
 fi
+info 'Add and play Android apps with Leptron: https://github.com/pjohno/leptron'
+

@@ -7,7 +7,6 @@ tests/test-v042.py
 tests/test-compat-maintenance.py
 tests/test-maintenance-packaging.py
 tests/test-maintenance-safety.py
-tests/test-usability-maintenance.py
 tests/test-cli-version.py
 tests/test-python-compatibility.py
 tests/test-test-runner.py
@@ -43,10 +42,7 @@ tests/test-customize-inject.py
 tests/test-customize-package.py
 tests/test-compare-bundles.py
 tests/test-build-integration.py
-tests/test-add-game-tool-selection.py
 tests/test-release-manager.py
-tests/test-steam-account-choice.sh
-tests/test-install-game-gui.py
 tests/test-manage-installs-gui.sh
 tests/test-tool-entry.sh
 tests/test-direct-wayland.sh
@@ -73,7 +69,6 @@ tests/test-profile-import.py
 tests/test-profile-reconstruction.py
 tests/test-migrate.py
 tests/test-lock-uninherit.sh
-tests/test-storage.py
 tests/test-shared-folders.sh
 tests/test-android-library.py
 tests/test-install-profiles.py
@@ -84,14 +79,9 @@ tests/test-library-recognition.py
 tests/test-runtime-interface.py
 tests/test-fingerprint-retirement.py
 tests/test-runtime-only.py
-tests/test-install-existing.py
-tests/test-guided-install.py
 tests/test-installer-usability.py
 tests/test-profile-management.py
 tests/test-retained-data.py
-tests/test-game-management.py
-tests/test-leptron-completion.py
-tests/test-manage-games-gui.py
 tests/test-library-launch.sh
 tests/test-launch-reset.sh
 tests/test-portrait-aspect.sh
@@ -101,11 +91,8 @@ tests/test-log-binary-logcat.sh
 tests/test-apk-set-identity.sh
 tests/test-graceful-stop.sh
 tests/test-shutdown-diagnostics.sh
-tests/test-google-game-gui.sh
-tests/test-google-play-shortcut.py
 tests/test-google-play-launch.sh
 tests/test-status-screen.sh
-tests/test-google-play-gui.sh
 tests/test-register-tool.py
 tests/test-probe-binderfs.py
 tests/test-private-storage.py
