@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 7}
+INTERFACE = {"major": 1, "minor": 8}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -43,6 +43,9 @@ INTERFACE = {"major": 1, "minor": 7}
 # then opens the Play Store to sign in to Google in the app's own profile;
 # Runtimes with Google apps only) and google-device-id (the profile's Google
 # device ID, for Google's uncertified-device registration).
+# 1.8 added runtime-remove-other: runtime-dependencies --target DIR runs the
+# same checked removal for another installed, managed Runtime (an older one
+# that cannot remove itself; decision 228).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -52,7 +55,8 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
                 "runtime-remove-registered", "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
-                "profile-remove-unverified", "launch-google-sign-in", "google-device-id")
+                "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
+                "runtime-remove-other")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -157,7 +161,11 @@ def location():
     "steam" (self-registered in Steam's folder), "standalone" (Lepton's
     standalone folder) or "other". External Steam registrations are found by
     the caller, which reads Steam's folder."""
-    root = tool_root()
+    return location_of(tool_root())
+
+
+def location_of(root):
+    """location() for the Runtime installed at ROOT."""
     if root.parent.name == "compatibilitytools.d" and (root / "compatibilitytool.vdf").is_file() \
             and root.parent != host.data_home() / "lepton/compatibilitytools.d":
         return "steam"
@@ -1201,6 +1209,27 @@ def removal_registration(target, entry, manager, steam):
     return str(registered)
 
 
+def running_text(live, inventory, root=None):
+    """'NAME is' / 'NAME and NAME are' for running Lepton sessions, by the
+    name of the app whose data each uses (ROOT: a Library whose App Profiles
+    are named from its apps)."""
+    names = []
+    for row in live:
+        data = os.path.realpath(row["data"]) if row.get("data") else None
+        profile = inventory.get(data) if data else None
+        name = (profile or {}).get("name") or (profile or {}).get("package")
+        if not name and data and root and Path(data).parent == Path(os.path.realpath(root / core.PROFILES)):
+            name = Path(data).name
+            with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+                name = core.load_app(root, name)[1].get("name") or name
+        name = name or row["name"]
+        if name not in names:
+            names.append(name)
+    if len(names) == 1:
+        return names[0] + " is"
+    return ", ".join(names[:-1]) + " and " + names[-1] + " are"
+
+
 def runtime_dependencies(args):
     try:
         import lepton_installs as manager
@@ -1210,6 +1239,14 @@ def runtime_dependencies(args):
         raise Refusal("inventory-unavailable", "The legacy Runtime inventory is unavailable. Keep the Runtime installed.") from exc
     target = tool_root()
     previous = getattr(args, "previous", None)
+    other = getattr(args, "target", None)
+    if other:
+        if previous:
+            raise Usage("Use either --previous or --target.")
+        target = Path(os.path.abspath(os.path.expanduser(other)))
+        core.real_dir(target)
+        if target == tool_root():
+            raise Usage("To remove this Runtime itself, leave out --target.")
     if previous:
         target = Path(os.path.abspath(os.path.expanduser(previous)))
         standalone = host.data_home() / "lepton/compatibilitytools.d"
@@ -1234,6 +1271,7 @@ def runtime_dependencies(args):
         if not environment.mounts_ok:
             blockers.append("Host or Podman mount state is unknown.")
         assignments = []
+        live = [row for row in environment.containers if row["running"]]
         for root in sorted(roots):
             expected = roots[root]
             try:
@@ -1244,7 +1282,14 @@ def runtime_dependencies(args):
             if expected and expected != {identity}:
                 blockers.append(f"A different Library is present at {root}.")
                 continue
-            locks.enter_context(core.lock(root, True))
+            try:
+                locks.enter_context(core.lock(root, True))
+            except ValueError:
+                raise Refusal("busy", (f"{running_text(live, inventory, root)} running from the Library. Stop it, then "
+                                       "remove the Runtime (Steam must be closed too). Nothing was removed.")
+                              if live else ("Another Lepton operation is using the Library (an app may be "
+                                            "starting or updating). Try again when it has finished. Nothing was "
+                                            "removed."), BUSY) from None
             if core.check_marker(root) != identity:
                 raise Refusal("library-replaced", "A known Library changed during Runtime inspection.")
             for app in core.app_entries(root):
@@ -1294,7 +1339,8 @@ def runtime_dependencies(args):
             registration = removal_registration(target, entry, manager, steam_inventory)
             if runtime.verify_tool(target / "compat_tool", log=log):
                 raise Refusal("modified", "The Runtime does not match its installation record. Keep it installed.")
-        elif not entry or not previous and (location() not in ("standalone", "steam") or entry.get("conflict")):
+        elif not entry or not previous and (location_of(target) not in ("standalone", "steam")
+                                            or entry.get("conflict")):
             blockers.append("Only an unambiguous managed Runtime can be removed here.")
         if previous:
             if not entry or entry["kind"] != "backup":
@@ -1308,9 +1354,8 @@ def runtime_dependencies(args):
             blockers.append("Podman is unavailable. Runtime usage could not be verified.")
         if manager.in_use(target):
             blockers.append("This Runtime is in use by a process.")
-        live = [row for row in environment.containers if row["running"]]
         if live:
-            blockers.append("There are running Lepton containers. Close the reported sessions before removing a Runtime.")
+            blockers.append(f"{running_text(live, inventory)} running. Stop it before removing a Runtime.")
         if args.remove:
             manager.removal_guard(target)
         allocated, complete = host.disk_usage(target)
@@ -1505,6 +1550,7 @@ def parser():
     sub.add_argument("--library", action="append", default=[])
     sub.add_argument("--library-ref", nargs=2, action="append", default=[], metavar=("PATH", "ID"))
     sub.add_argument("--previous", metavar="PATH")
+    sub.add_argument("--target", metavar="DIR", help="another installed Runtime to check or remove (1.8)")
     sub.add_argument("--remove", action="store_true")
     sub.add_argument("--yes", action="store_true")
     sub.add_argument("--expect")

@@ -79,6 +79,15 @@ Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
   google.com/android/uncertified when it says the device is not certified.
   The profile's database is only read.
 
+Interface 1.8 adds `runtime-remove-other`: `runtime-dependencies --target
+DIR [--remove [--yes --expect DIGEST]]` runs the same checked removal for
+another installed, managed Runtime at DIR, typically an older one without
+`runtime-remove-registered`. The checks and the plan are the same as for
+removing the Runtime itself: dependent App Profiles, Library assignments, its
+exact Steam registration, Steam closed and no running sessions. `--target`
+cannot name the Runtime itself and cannot be combined with `--previous`.
+While an app runs from a Library, removal is refused as `busy`, naming the app.
+
 Interface 1.4 adds `profile-other`, `launch-start-fresh` and
 `uninstall-with-other-data`. A Library app's data outside its App Profile
 (Steam's profile for an old shortcut, the old `leptron run` folder, or a

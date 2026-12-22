@@ -217,6 +217,63 @@ class Interface(unittest.TestCase):
         self.removal("--yes", "--expect", preview["digest"], code=3)
         self.assertTrue(root.exists() and vdf.exists())
 
+    def newer_tool(self):
+        """A second Runtime, outside the managed folders, whose interface
+        removes the managed one (runtime-remove-other, 1.8)."""
+        newer = fixtures.make_tool(self.work / "elsewhere", name="lepton_x86_64_interface_2")
+        install(newer, self.work)
+        for name in ("lepton-manage-installs", "lepton-register-tool"):
+            shutil.copy2(TOOLS / name, newer / "tools" / name)
+        return newer
+
+    def test_a_newer_runtime_removes_an_older_one(self):
+        root, steam = self.managed("standalone")
+        vdf = steam / "compatibilitytools.d" / (root.name + ".vdf")
+        newer = self.newer_tool()
+
+        def other(*args, code=0):
+            rc, data, result = self.run_interface("runtime-dependencies", "--remove", "--target", str(root), *args,
+                                                  tool=newer)
+            self.assertEqual(rc, code, (data, result.stderr))
+            return data
+
+        preview = other()
+        self.assertEqual((preview["plan"]["runtime"], preview["plan"]["blockers"]), (str(root), []))
+        self.assertEqual((preview["plan"]["tool_id"], preview["plan"]["registration"]), (root.name, str(vdf)))
+        self.assertEqual(other("--yes", "--expect", "0" * 64, code=REFUSED)["reason"], "changed")
+        self.assertTrue(root.exists() and vdf.exists())
+        other("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists() or vdf.exists())
+        self.assertTrue(newer.is_dir())
+
+    def test_remove_other_scope(self):
+        root, _ = self.managed("offline")
+        self.assertEqual(self.removal("--target", str(self.tool.parent), code=USAGE)["reason"], "usage")
+        self.assertEqual(self.removal("--target", str(root), "--previous", str(root), code=USAGE)["reason"], "usage")
+        unmanaged = self.newer_tool().parent
+        rc, data, result = self.run_interface("runtime-dependencies", "--remove", "--target", str(unmanaged))
+        self.assertEqual(rc, REFUSED, (data, result.stderr))
+        self.assertTrue(unmanaged.exists())
+
+    def test_removal_while_an_app_runs_names_it(self):
+        import lepton_library_core as core
+        root, _ = self.managed("offline")
+        library = self.library()
+        (library / PACKAGE).mkdir()
+        (library / PACKAGE / "config.json").write_text(json.dumps(dict(schema_version=1, package=PACKAGE,
+                                                                        name="Example Game")))
+        profile = self.profile(PACKAGE, library / "compatdata", managed=True, library=library)
+        podman = self.work / "podman"
+        podman.write_text(podman.read_text().replace("echo '[]'", "echo '[{\"Names\":[\"lepton-game\"],"
+                          "\"State\":\"running\",\"Labels\":{\"STEAM_COMPAT_DATA_PATH\":\"%s\"}}]'" % profile))
+        with core.lock(library, False):
+            data = self.removal("--library-ref", str(library), "library-1", code=BUSY)
+        self.assertEqual(data["reason"], "busy")
+        self.assertIn("running from the Library", data["message"])
+        self.assertIn("Steam must be closed", data["message"])
+        self.assertTrue(PACKAGE in data["message"] or "Example Game" in data["message"], data["message"])
+        self.assertTrue(root.exists())
+
     def profile(self, name="123", where=None, managed=False, library=None):
         profile = (where or self.work / "compatdata") / name
         (profile / "baked").mkdir(parents=True)
@@ -1009,7 +1066,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 7})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 8})
         self.assertIs(data["gapps"], False)
         for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])
