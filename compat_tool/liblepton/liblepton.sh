@@ -199,9 +199,30 @@ function existing_app_profile()
     # harmless, but their contents are not grounds to assume a fresh profile.
     for ENTRY in "$DIR"/* "$DIR"/.[!.]* "$DIR"/..?*; do
         [[ -e "$ENTRY" || -L "$ENTRY" ]] || continue
-        [[ "$ENTRY" == "$DIR/lepton-runtime-fingerprint" ]] || return 0
+        [[ "$ENTRY" == "$DIR/lepton-runtime-fingerprint" || "$ENTRY" == "$DIR/profile.json" ]] || return 0
     done
     return 1
+}
+
+# v0.4.4 bridge: record the profile for Lepton v0.5.0 (baked/profile.json,
+# tools/profile-pin). Only after the fingerprint check passed or a new
+# profile was made. A failure is logged and the game still starts; the next
+# launch tries again.
+function lepton_pin_profile()
+{
+    local DIR OUTPUT
+    DIR="$(get_baked_app_data_dir)"
+    [[ -d "$DIR" && ! -L "$DIR" ]] || return 0
+    [[ ! -e "$DIR/profile.json" && ! -L "$DIR/profile.json" ]] || return 0
+    if OUTPUT="$(timeout --foreground --kill-after=5s 600s python3 -I \
+            "${LEPTON_DIR}/../tools/profile-pin/lepton_profile_pin.py" "$(dirname -- "$DIR")" \
+            --rootfs "$(realpath -e -- "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}")" \
+            --sysbake "$BAKED_SYSTEM_DATA_DIR" 2>&1 </dev/null)"; then
+        println "Profile for Lepton v0.5.0: ${OUTPUT##*$'\n'}"
+    else
+        println "WARNING: profile not recorded for Lepton v0.5.0 (the game still starts; the next launch tries again): ${OUTPUT##*$'\n'}" >&2
+    fi
+    return 0
 }
 
 # Prints the display name of an installed Lepton tool whose Android runtime
@@ -321,6 +342,7 @@ function check_kept_app_data()
         fi
         println "Existing profile validated for reuse"
         APP_REUSE_VALIDATED=yes
+        lepton_pin_profile
     else
         if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
             die "No installed managed profile at $DIR. Launch the app with leptron run first."
@@ -329,6 +351,7 @@ function check_kept_app_data()
         mkdir -p "$DIR"
         print "$CURRENT" > "$FINGERPRINT_FILE"
         lepton_managed_profile "$DIR" new || return 1
+        lepton_pin_profile
     fi
 }
 
