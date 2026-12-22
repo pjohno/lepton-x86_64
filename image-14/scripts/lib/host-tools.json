@@ -39,5 +39,10 @@
   "lepton_steam.py": "0644",
   "lepton_tool_health.py": "0644",
   "leptron": "0755",
-  "leptron_completion.py": "0644"
+  "leptron_completion.py": "0644",
+  "profile-pin/lepton_bundle_lib.py": "0644",
+  "profile-pin/lepton_host.py": "0644",
+  "profile-pin/lepton_profile_pin.py": "0755",
+  "profile-pin/lepton_runtime.py": "0644",
+  "profile-pin/lepton_steam_root.py": "0644"
 }

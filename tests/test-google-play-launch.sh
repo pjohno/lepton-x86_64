@@ -32,6 +32,8 @@ done
 for fn in lepton_runtime_fingerprint existing_app_profile check_kept_app_data lepton_profile_refused lepton_tool_for_fingerprint; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
+# v0.4.4 records the profile for v0.5.0 after these checks; tested in test-profile-pin.
+function lepton_pin_profile() { PIN_CALLS=$((${PIN_CALLS:-0} + 1)); }
 eval "$(sed -n '/^function generate_app_launch_rc()/,/^}/p' "$repo/compat_tool/liblepton/mounting.sh")"
 is_sysbake() { return 1; }
 extract_app_id() { echo com.example.game; }

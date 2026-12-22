@@ -59,8 +59,12 @@ class CompatibilityAudit(unittest.TestCase):
                          'if: always()', 'needs.python.result'):
             self.assertIn(required,workflow)
 
+    # profile-pin/ holds unmodified v0.5.0 modules; this import sits on the
+    # managed-Library path of record_new, which the v0.4.4 pin never takes.
+    PROFILE_PIN_UNUSED={'lepton_library_core'}
+
     def test_no_newer_stdlib_apis_or_external_python_dependencies(self):
-        internal={p.stem for p in (ROOT/'compat_tool/tools').glob('*.py')}
+        internal={p.stem for p in (ROOT/'compat_tool/tools').rglob('*.py')}
         internal.update(p.stem for p in (ROOT/'tests/runtime').glob('*.py'))
         newer={'file_digest','tomllib','is_junction','walk_up','add_note','getmembers_static','TypeAliasType','pairwise','batched','TypeAlias','TypeGuard','ParamSpec','Self'}
         for name,text in python_sources():
@@ -85,7 +89,7 @@ class CompatibilityAudit(unittest.TestCase):
                     if isinstance(node,ast.Import):imports=[a.name.split('.')[0] for a in node.names]
                     if isinstance(node,ast.ImportFrom) and node.module and node.level==0:imports=[node.module.split('.')[0]]
                     for module in imports:
-                        if module in internal or module in sys.builtin_module_names or module=='__future__':continue
+                        if module in internal or (name.startswith('compat_tool/tools/profile-pin/') and module in self.PROFILE_PIN_UNUSED) or module in sys.builtin_module_names or module=='__future__':continue
                         spec=importlib.util.find_spec(module)
                         self.assertIsNotNone(spec,(name,module))
                         origin=spec.origin or ''

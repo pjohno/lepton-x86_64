@@ -27,6 +27,8 @@ for fn in profile_has_no_mounts clear_baked_app_data lepton_reset_notice lepton_
           existing_app_profile check_kept_app_data lepton_tool_for_fingerprint lepton_profile_refused; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/liblepton.sh")"
 done
+# v0.4.4 records the profile for v0.5.0 after these checks; tested in test-profile-pin.
+function lepton_pin_profile() { PIN_CALLS=$((${PIN_CALLS:-0} + 1)); }
 eval "$(sed -n "/^function get_baked_app_data_dir()/,/^}/p" "$LEPTON_DIR/baking.sh")"
 for fn in google_play_mode lepton_session_name; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/google_games.sh")"

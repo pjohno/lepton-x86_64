@@ -10,6 +10,8 @@ for fn in profile_has_no_mounts should_keep_app_data remove_baked_workdirs lepto
           lepton_tool_for_fingerprint lepton_profile_refused lepton_reset_notice; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/liblepton.sh")"
 done
+# v0.4.4 records the profile for v0.5.0 after these checks; tested in test-profile-pin.
+function lepton_pin_profile() { PIN_CALLS=$((${PIN_CALLS:-0} + 1)); }
 for fn in get_baked_app_data_dir app_install_complete_path app_apk_set_matches is_app_baked app_install_needed; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$repo/compat_tool/liblepton/baking.sh")"
 done
