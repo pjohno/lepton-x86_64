@@ -1203,10 +1203,9 @@ def removal_registration(target, entry, manager, steam):
 
 def runtime_dependencies(args):
     try:
-        import android_profiles
-        import lepton_retention
-        import lepton_steam
-        manager = lepton_steam.manage_module()
+        import lepton_installs as manager
+        import lepton_profile_inventory as profile_inventory
+        import lepton_steam_inventory as steam_inventory
     except (ImportError, OSError) as exc:
         raise Refusal("inventory-unavailable", "The legacy Runtime inventory is unavailable. Keep the Runtime installed.") from exc
     target = tool_root()
@@ -1220,8 +1219,8 @@ def runtime_dependencies(args):
     with host.launcher_lock(), contextlib.ExitStack() as locks:
         entries = manager.discover(read_only=True)
         entry = next((item for item in entries if item["dir"] == str(target)), None)
-        environment = android_profiles.Environment(sizes=False, tools=False)
-        profiles, stale = android_profiles.discover(environment)
+        environment = profile_inventory.Environment(sizes=False, tools=False)
+        profiles, stale = profile_inventory.discover(environment)
         inventory = {item["path"]: item for item in profiles}
         blockers = list(environment.warnings)
         roots = {Path(path): set() for path in args.library}
@@ -1289,10 +1288,10 @@ def runtime_dependencies(args):
         if assignments:
             blockers.append("Some Library applications still prefer this Runtime.")
         if entry:
-            blockers.extend(lepton_retention.removal_warnings([entry], valid, include_profiles=False))
+            blockers.extend(profile_inventory.removal_warnings([entry], valid, include_profiles=False))
         registration = None
         if not previous and args.remove:
-            registration = removal_registration(target, entry, manager, lepton_steam)
+            registration = removal_registration(target, entry, manager, steam_inventory)
             if runtime.verify_tool(target / "compat_tool", log=log):
                 raise Refusal("modified", "The Runtime does not match its installation record. Keep it installed.")
         elif not entry or not previous and (location() not in ("standalone", "steam") or entry.get("conflict")):
@@ -1334,7 +1333,7 @@ def runtime_dependencies(args):
         import lepton_import
         if not previous:
             current = next((item for item in manager.discover(read_only=True) if item["dir"] == str(target)), None)
-            if (current != entry or removal_registration(target, current, manager, lepton_steam) != registration
+            if (current != entry or removal_registration(target, current, manager, steam_inventory) != registration
                     or manager.removal_snapshot([entry])[str(target)] != plan["installation"]):
                 raise Refusal("changed", "The installation changed. Review removal again.")
             # Unregister first. Never leave Steam pointing at a partially removed tree.

@@ -23,17 +23,16 @@ RUNTIME = {
     "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources", "lepton_migrate", "lepton_google",
     "android-library-runtime", "lepton-register-tool", "lepton_reset", "lepton_interface", "lepton_dialogs", "lepton_import",
     "lepton_steam_root", "lepton_reconstruct", "lepton_retained_guard", "lepton_other_profiles",
+    "lepton_installs", "lepton_steam_inventory", "lepton_profile_inventory",
 }
 
 # Primitives: they import no tool module except each other.
 PRIMITIVES = {"lepton_host": set(), "lepton_library_core": set(), "lepton_dialogs": set(), "lepton_steam_root": set()}
 
 # (runtime module, management module): the phase that removes the dependency.
-TEMPORARY = {
-    ("lepton_interface", "android_profiles"): "2g: replace legacy Steam and profile inventory after transition",
-    ("lepton_interface", "lepton_retention"): "2g: replace legacy retained data dependency inventory",
-    ("lepton_interface", "lepton_steam"): "2g: replace optional bundled Runtime registration inventory",
-}
+# Empty since Phase 3g.2: the removal check reads lepton_installs,
+# lepton_steam_inventory and lepton_profile_inventory.
+TEMPORARY = {}
 
 
 def python_modules():

@@ -42,11 +42,9 @@ MANAGEMENT = {
 BUILD_TOOLS = {"lepton-customize", "lepton_customize_package.py", "lepton_customize_inject.py",
                "lepton-compare-bundles"}
 # (file, module it imports that a runtime-only tool lacks): why it is safe.
-EXCEPTIONS = {
-    ("lepton_interface", "android_profiles"): "optional legacy inventory; dependency operations fail closed",
-    ("lepton_interface", "lepton_retention"): "optional legacy inventory; dependency operations fail closed",
-    ("lepton_interface", "lepton_steam"): "optional legacy inventory; dependency operations fail closed",
-}
+# Empty since Phase 3g.2: the removal check reads the Runtime's own inventory
+# (lepton_installs, lepton_steam_inventory, lepton_profile_inventory).
+EXCEPTIONS = {}
 # (runtime file, management file it names by path): why it is allowed. A path
 # is not an import, so the import checks above cannot see it (the migration
 # boot of a6f1ab9 was such a case). Each entry names the phase that removes it.
@@ -178,7 +176,8 @@ class StaticDependencies(unittest.TestCase):
     def test_every_runtime_module_imports_without_management(self):
         modules = ["lepton_interface", "lepton_launch", "lepton_runtime", "lepton_reset", "lepton_import",
                    "lepton_migrate", "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources",
-                   "lepton_dialogs", "lepton_host", "lepton_library_core", "lepton_google"]
+                   "lepton_dialogs", "lepton_host", "lepton_library_core", "lepton_google",
+                   "lepton_installs", "lepton_steam_inventory", "lepton_profile_inventory"]
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import importlib\n"
                 "for name in sys.argv[2:]: importlib.import_module(name)\n"
                 "from importlib.machinery import SourceFileLoader\n"
