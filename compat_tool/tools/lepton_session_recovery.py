@@ -66,9 +66,8 @@ def guidance(name, application):
             'Container: '+name+'\n\n'
             'To stop it after checking that the session can be interrupted, run:\n'
             +shlex.quote(str(RUNTIME_COMMAND))+' stop '+shlex.quote(name)+'\n\n'
-            'Or, with Leptron: leptron containers stop '+shlex.quote(name)+', or open Leptron: Manage Games → '
-            'Running games and containers, select '+name+', '
-            'and choose Stop. Wait for shutdown to finish, then launch again. '
+            'Or, with Leptron: leptron session list, then leptron stop with the app\'s name. '
+            'Wait for shutdown to finish, then launch again. '
             'Do not reset or delete app data.')
 
 

@@ -288,7 +288,7 @@ class LaunchImportOfferTests(ImportCase):
     def offer(self):
         request = dispatch.import_needed(self.steam_profile, self.root, PACKAGE, REPO / "compat_tool", "steam")
         self.assertIsInstance(request, dispatch.ImportOffered)
-        self.assertIn("profiles import", str(request))  # the terminal text is unchanged
+        self.assertIn("leptron profile copy", str(request))
         return request
 
     def test_copy_then_one_success_dialog_with_exit_and_no_launch(self):

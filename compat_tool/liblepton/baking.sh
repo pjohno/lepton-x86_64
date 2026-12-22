@@ -166,7 +166,7 @@ function autobake()
 {
     if ! is_system_baked; then
         die "This Lepton tool's files are incomplete (no prepared Android system)." \
-            "Reinstall it from its bundle (or, if Leptron is installed, repair it with \"Leptron: Tool Update\" in Desktop Mode)."
+            "Reinstall it from its bundle (or, with Leptron, install that version again from the Runtimes page)."
     else
         # The depot does not contain xattrs, so we need to restore them from a
         # file. We perform this always in case someone interrupted the process.

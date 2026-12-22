@@ -84,8 +84,10 @@ leptron steam add "$HOME/Downloads/com.google.android.play.games.apkm" \
   --runtime TOOL_ID --name "Google Play Games (Lepton GApps)"
 ```
 
-Use `--dry-run` to check before writing. The shortcut has its own Android data
-in Steam, not the runner's saved profile, so sign in to Google again inside it.
+Use `--dry-run` to check before writing. The app uses its own App Profile in
+the Library, not the runner's saved profile, so sign in to Google again first:
+`leptron run com.google.android.play.games --google-sign-in`, or **Sign in to
+Google** in Leptron Launcher.
 
 Restart Steam, find the entry under **Non-Steam**, enable **Touchscreen Native
 Support** in its controller layout, then switch to Gaming Mode. For Snake, map

@@ -170,7 +170,7 @@ def watch(path):
         except (OSError, ValueError) as exc:
             status(path, 'retrying', str(exc))
             if time.monotonic() >= deadline:
-                status(path, 'failed', 'Shutdown incomplete: ' + str(exc) + '. Stop it with lepton-runtime sessions/stop (in the tool\'s folder) or leptron containers list/stop; never reset app data.')
+                status(path, 'failed', 'Shutdown incomplete: ' + str(exc) + '. Stop it with lepton-runtime sessions/stop (in the tool\'s folder) or leptron session list and leptron stop; never reset app data.')
                 return 1
             time.sleep(0.5)
 

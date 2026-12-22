@@ -232,7 +232,7 @@ class MigrateTests(MigrateCase):
         for tool in (self.tool, self.new):
             check = runtime.launch_check(self.target, tool / "compat_tool", PACKAGE, log=lambda _: None)
             self.assertEqual(check["reason"], "state")
-            self.assertIn("leptron profiles recover", check["message"])
+            self.assertIn("lepton-runtime migrate recover", check["message"])
         message = migrate.recover(self.root, PACKAGE, log=lambda _: None)
         self.assertIn("undone", message)
         self.assertEqual(management.tree(self.target), self.before)
@@ -333,10 +333,10 @@ class EligibilityTests(MigrateCase):
     def test_interrupted_state_and_missing_library_profile(self):
         data = runtime.read_profile(self.target)
         runtime.write_profile(self.target, dict(data, state="restoring"))
-        self.refused("tool_b", "leptron profiles recover")
+        self.refused("tool_b", "leptron profile restore")
         runtime.write_profile(self.target, dict(data, state="ready"))
         os.rename(self.target, self.target.with_name("elsewhere"))
-        self.refused("tool_b", "must be imported first")
+        self.refused("tool_b", "must be copied in first")
 
 class TransitionClassTests(MigrateCase):
     """Verified / unverified / known-incompatible transitions (user decisions 2026-12-11)."""

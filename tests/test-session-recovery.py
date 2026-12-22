@@ -87,8 +87,8 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError) as error:recovery.recover(self.snapshot,'Metrolist')
             self.assertIn('Metrolist',str(error.exception))
             self.assertIn('lepton-runtime stop lepton-steamlaunch-123',str(error.exception))
-            self.assertIn('leptron containers stop lepton-steamlaunch-123',str(error.exception))
-            self.assertIn('Leptron: Manage Games',str(error.exception));stop.assert_not_called()
+            self.assertIn('leptron session list',str(error.exception))
+            self.assertNotIn('Manage Games',str(error.exception));stop.assert_not_called()
 
     def test_profile_used_by_another_container_names_only_that_container(self):
         # leptron run (context 4084590530) while a Steam launch (AppID 3000000001) of the same profile runs.

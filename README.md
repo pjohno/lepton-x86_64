@@ -66,7 +66,7 @@ setup with Leptron Launcher, see
 
 | Guide | For |
 | --- | --- |
-| [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md) | Installing, updating, several installs side by side, troubleshooting |
+| [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md) | The Runtime itself: installing by hand, several installs side by side, display and touch, game data, troubleshooting |
 | [USING.md](USING.md) | Requirements, playing games, the Android Library, launch options, what works, limitations |
 | [GAMES.md](GAMES.md) | Tested games |
 | [BUILDING.md](BUILDING.md) | **How it is built:** from the Android sources to an installable bundle |

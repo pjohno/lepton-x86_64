@@ -51,8 +51,8 @@ and other folders are kept in the profile, like on a phone.
 **Lepton shares none of your folders unless you ask.** `LEPTON_SHARED_FOLDERS`
 chooses which host folders appear in shared storage, and each one is
 **read-only unless you add `:rw`**. Put it in the shortcut's Properties >
-Launch Options, before `%command%`, or use `leptron config` (or
-`leptron run --shared-folders`) for a library app.
+Launch Options, before `%command%`, or use `leptron config` for a library
+app.
 
 Five of your folders can be shared by name. Each appears as a folder called
 `Shared` inside Android's own folder of the same kind, so what apps save
@@ -96,20 +96,15 @@ LEPTON_SHARED_FOLDERS="Films=/run/media/deck/SD/Films" %command%
 LEPTON_SHARED_FOLDERS=none %command%
 ```
 
-for a standalone launch of a library app:
+and for a library app's saved settings, which apply from Leptron and from
+Steam:
 
 ```bash
-leptron run com.example.game --shared-folders "Documents:rw,Books"
-```
-
-and for a library app's saved settings:
-
-```bash
-leptron config com.example.game defaults all          # the five folders, read-only
-leptron config com.example.game defaults Music Pictures
-leptron config com.example.game defaults none         # none of them
-leptron config com.example.game share-add --name Books --path ~/Books            # read-only
-leptron config com.example.game share-add --name Saves --path ~/Saves --read-write
+leptron config media com.example.game on                       # Music, Pictures and Videos, read-only
+leptron config share com.example.game Books ~/Books            # read-only
+leptron config share com.example.game Saves ~/Saves --writable
+leptron config unshare com.example.game Saves
+leptron config show com.example.game
 ```
 
 Writing the value:

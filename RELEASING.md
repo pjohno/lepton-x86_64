@@ -172,9 +172,10 @@ bash image-14/tests/run-workflow-tests.sh
 
 Install it the way users will: copy the three files to the Deck's `Downloads`
 and run `bash lepton-x86_64-v0.1.0-alpha.install.sh`. Then check:
-- "Leptron: Check Graphics" (RADV);
-- a few APK and APKM games;
-- **Leptron: Tool Update** opens.
+- the graphics check (`tests/runtime/run-apk.sh --gpu-check --execute` in the
+  install's folder) reports RADV;
+- a few APK and APKM games, added with Leptron;
+- Leptron's Runtimes page lists the new Runtime.
 
 For a GApps candidate bundle (built yourself, never published as an official
 release), also run the

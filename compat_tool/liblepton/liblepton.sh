@@ -343,8 +343,8 @@ to its launch options (Properties > General), launch it once, then remove
 the option (while it is there, every launch resets the game). This
 permanently deletes the game's Android data (saves, sign-ins, settings) and
 installs the game again. The game's APK, its Steam shortcut and your files in
-its shared storage (Documents, Download...) are kept. In Desktop Mode,
-Leptron: Manage Games can reset it too."
+its shared storage (Documents, Download...) are kept. With Leptron,
+leptron reset APP resets it too."
     case "$REASON" in
         unsupported)
             MESSAGE="$GAME can't start: its Android data was made by a Lepton build from
@@ -361,7 +361,7 @@ Its Android data uses the Android image of another Lepton tool:
 $TOOL
 
 To keep your data, select that versioned tool in the game's Properties > Compatibility.
-To change Android images, review a migration first (leptron migrate, or for
+To change Android images, review a migration first (leptron profile migrate, or for
 an Android Library app: lepton-runtime migrate plan, in this tool's folder).
 
 $RESET"
@@ -631,9 +631,9 @@ function setup_container()
             RECOVERY_STATUS=0
             python3 -E "$RECOVERY_HELPER" "${RECOVERY_ARGS[@]}" --check || RECOVERY_STATUS=$?
         fi
-        (( RECOVERY_STATUS == 0 )) || die "Profile availability could not be verified; no second instance started. The message above names the container using the profile; $(lepton_runtime_command) sessions shows them all (or Leptron: Manage Games → Running games and containers)"
+        (( RECOVERY_STATUS == 0 )) || die "Profile availability could not be verified; no second instance started. The message above names the container using the profile; $(lepton_runtime_command) sessions shows them all (or leptron session list)"
     elif lepton_managed_app && is_context_live; then
-        die "Managed profile is already running. Run: $(lepton_runtime_command) stop lepton-${LEPTON_CONTEXT} (or use Leptron: Manage Games → Running games and containers)"
+        die "Managed profile is already running. Run: $(lepton_runtime_command) stop lepton-${LEPTON_CONTEXT} (or, with Leptron, leptron stop APP)"
     fi
     lepton_lock_profile || die "Profile is in use; existing data preserved"
     check_kept_app_data || die "Profile safety check failed; existing data preserved"

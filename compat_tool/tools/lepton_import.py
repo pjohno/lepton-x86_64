@@ -115,7 +115,7 @@ def resolve_source(package, source, discovered, root):
             return Path(os.path.abspath(os.path.expanduser(source)))
         matches = [item for item in discovered or () if source in (item.get("id"), item["path"])]
         if not matches:
-            raise ValueError(f"No Lepton profile {source}. Name its folder, or see leptron profiles list.")
+            raise ValueError(f"No Lepton profile {source}. Name its folder, or see leptron profile list.")
         return Path(matches[0]["path"])
     found = source_candidates(package, source, discovered, root)
     if not found:
@@ -185,8 +185,8 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
         raise ValueError(f"{path}: {exc}. Nothing was changed.") from None
     data = runtime.read_profile(path)
     if data and data["state"] != "ready":
-        raise ValueError(f"{path} is in the middle of an operation ({data['state']}). Run leptron profiles "
-                         "recover first. Nothing was changed.")
+        raise ValueError(f"{path} is in the middle of an operation ({data['state']}). Finish or undo "
+                         "that first (an interrupted migration: lepton-runtime migrate recover). Nothing was changed.")
     if pin:
         runtime_pin = {key: pin.get(key) for key in data["runtime"]}
         tools = runtime.tools_for(image_id=pin["image_id"])
@@ -205,7 +205,7 @@ def plan(root, package, source=None, replace_existing=False, keep=None, discover
         raise ValueError(
             f"The library already has a profile of {package} with data:\n  {target}  ({describe(target)})\n"
             f"and the profile to import is:\n  {path}  ({describe(path)})\nLepton never merges them. Keep the "
-            f"library's with: leptron profiles import {package} --keep library\nor replace it (it is kept as a "
+            f"library's (do nothing), or replace it (it is kept as a "
             "backup) with --replace-existing. Nothing was changed.")
     if os.path.lexists(target) and not existing:
         if target.is_symlink() or not target.is_dir():

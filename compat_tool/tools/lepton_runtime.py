@@ -1449,7 +1449,7 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
         return dict(status="refused", reason="image", stored=pin.get("legacy_fingerprint"),
                     pinned_image=pin["image_id"],
                     message=f"The profile needs Android image {pin['image_id'][:12]}; this tool has "
-                            f"{ident['image_id'][:12]}. Select a tool with that image, or migrate the app explicitly (lepton-runtime migrate plan for an Android Library app, or leptron migrate). Nothing was changed." + modified)
+                            f"{ident['image_id'][:12]}. Select a tool with that image, or migrate the app explicitly (leptron profile migrate APP --runtime R, or lepton-runtime migrate plan for an Android Library app). Nothing was changed." + modified)
     try:
         store, kind = base_store_of(profile, data, library_root, managed)
     except BaseError as exc:
@@ -1479,10 +1479,11 @@ def launch_check(profile, compat_tool=None, package=None, library_root=None, lib
 def state_hint(state, library_root=None, package=None):
     """How to finish or undo an interrupted operation, without Leptron where
     the runtime can (a Library app's migration)."""
-    if state == "migrating" and library_root and package:
-        return (f"Recover it with: lepton-runtime migrate recover --library {shlex.quote(str(library_root))} "
-                f"--package {package} (in this tool's folder), or leptron profiles recover {package}.")
-    return "Recover it with: leptron profiles recover."
+    if state == "migrating":
+        library = shlex.quote(str(library_root)) if library_root else "LIBRARY"
+        return (f"Recover it with: lepton-runtime migrate recover --library {library} "
+                f"--package {package or 'PACKAGE'} (in this tool's folder).")
+    return "Restore a backup to undo it (leptron profile backups, then leptron profile restore)."
 
 
 def recover_hint(profile=None, tool=None):

@@ -226,7 +226,7 @@ EOF_HELPER
 LEPTON_RUNTIME_HELPER="$work/resolve-helper" msg refuses
 grep -qx 'Lepton v0.5.0 (migrated)' "$work/dialog"
 grep -q 'select that versioned tool' "$work/dialog"
-grep -q 'leptron migrate' "$work/dialog"
+grep -q 'leptron profile migrate' "$work/dialog"
 grep -q "Profile's Android image is in installed tool: Lepton v0.5.0 (migrated)" "$work/messages"
 [[ "$(cat "$baked/lepton-runtime-fingerprint")" == "$stored" ]]
 # Only a regular file is written, never through a symlink.
@@ -257,7 +257,7 @@ import json, sys
 data = json.load(open(sys.argv[1])); data["state"] = "migrating"
 json.dump(data, open(sys.argv[2], "w"))
 PY
-msg refuses; grep -q 'leptron profiles recover' "$work/dialog"
+msg refuses; grep -Eq 'migrate recover|leptron profile restore' "$work/dialog"
 cp "$work/profile.json" "$baked/profile.json"; check_kept_app_data
 cp "$LEPTON_TOOL_SYSBAKE/system/packages.xml" "$work/sys-packages"
 # Another base in the tool (same image) no longer matters: the profile

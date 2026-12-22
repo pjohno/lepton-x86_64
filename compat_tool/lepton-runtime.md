@@ -161,7 +161,7 @@ target and the Library marker. No settings are needed.
 
 **One App Profile per Library app (1.1).** A Library app always launches
 with `LIBRARY/compatdata/PACKAGE`, whichever way it is started: Steam,
-`leptron run`, `lepton-play` or this command. Without `--profile` that
+`leptron run` or this command. Without `--profile` that
 profile is used; the same profile given explicitly is accepted; any other
 `--profile` is refused (reason `library-profile`) and nothing is created or
 changed. `check`, `profile status`, `profile copy`, `reset`, `recover-base`
@@ -249,14 +249,12 @@ lepton-x86_64-*.install.sh --runtime-only [--dest steam|standalone]
   Reasons: `exists`, `steam-unavailable`, `host-check`, `checksum`,
   `rolled-back` and `failed`.
 
-Without `--runtime-only` the installer keeps its earlier direct behaviour for
-people who install bundles by hand: it also installs the bundled commands,
-menu entries and release manager and writes `~/.config/lepton-x86_64/TOOL_ID.env`.
-New direct installs now also go into `$XDG_DATA_HOME/lepton/compatibilitytools.d`
-by default. This direct behaviour is kept only during the separation;
-removing it, so that the installer installs the Runtime alone whichever way
-it is started and management belongs to Leptron, is a requirement of
-Phase 2g.
+Without `--runtime-only`, for people who install bundles by hand, the
+installer may ask questions (new tool or replace, which folder, older
+installs to remove) and also writes `~/.config/lepton-x86_64/TOOL_ID.env`.
+Since v0.5.0 it installs the Runtime alone either way: no commands, menu
+entries, completions or release manager. It removes the ones an earlier
+version of the same install put there, and leaves everything else alone.
 
 ### Checked removal of one installed Runtime
 

@@ -759,40 +759,30 @@ adb (pinned SHA256 and version) plus Google's NOTICE.txt, and changes nothing
 if that download or check fails. Offline: --adb-zip FILE with a copy of the
 same official ZIP.
 
-The installer verifies the checksum, extracts to ~/.local/share/{directory},
-registers the Steam compatibility tool "{name}", and writes
-~/.config/lepton-x86_64/{tool}.env. With --steam-compat it installs instead
-into Steam's own folder, ~/.steam/root/compatibilitytools.d/{directory}, as
-one self-contained compatibility tool (like GE-Proton); updates keep the
-folder an install already uses. It never overwrites an existing install
+The installer verifies the checksum and installs the Steam compatibility
+tool "{name}" as one self-contained folder (like GE-Proton). With Steam it
+goes into ~/.steam/root/compatibilitytools.d/{directory}; without Steam, or
+with --local, into ~/.local/share/lepton/compatibilitytools.d/{directory}.
+It also writes ~/.config/lepton-x86_64/{tool}.env. Updates keep the folder
+an install already uses. It never overwrites an existing install
 unless you choose to: from the desktop icon it asks "new tool or replace?" and
 then offers to remove older installs; in a terminal use --into TOOL_ID,
---replace or --remove TOOL_ID. "Leptron: Manage Installs" cleans up later.
+--replace or --remove TOOL_ID.
 Steam does not need to be closed to install or remove; restart it afterwards.
 
-Then use the new desktop/menu entries (no typing needed):
-  "Leptron: Tool Update"       later versions from GitHub Releases,
-                               updates, repair; stays when installs are removed
-  "Leptron: Check Graphics"    confirms AMD RADV graphics
-  "Leptron: Install Game"      installs an APK/APKM into the Android Library
-                               and adds it to Steam; asks you to exit Steam,
-                               then says when it is safe to start Steam again
-  "Leptron: Manage Games"      resets or removes games, their Android data
-                               and saves, cleans up orphaned profiles, and
-                               resets, removes or moves the Android Library
-  "Leptron: Manage Installs"   removes old installs and backups
-Terminal equivalents:
-  ~/.local/share/lepton-commands/lepton-run-apk --gpu-check --execute
-  leptron install ~/path/to/game.apk               # then, with Steam exited:
-  leptron add-to-steam PACKAGE
+Check graphics (boots Android once without an app, about a minute):
+  bash TOOL_FOLDER/tests/runtime/run-apk.sh --gpu-check --execute
 
-Enable Touchscreen Native Support in the game's controller
-layout (Controller Settings > Edit Layout > Default Action Set >
-Always-On Command > System > Touchscreen Native Support).
+Add and play Android apps with Leptron, which also installs, updates and
+removes Lepton Runtimes: https://github.com/pjohno/leptron
+Its Steam Deck guide is docs/steam-deck.md.
 
-Save using the game's own save/exit function before pressing Steam Stop.
-In 2048, Exit or going back through moves saves the board. Steam Stop keeps
-the last saved board but does not guarantee that new moves are saved.
+Enable Touchscreen Native Support in the game's controller layout
+(Controller Settings > Edit Layout > Action Sets > Default >
+Add Always On Command > System > Touchscreen Native Support).
+
+Save using the game's own save/exit function before pressing Steam Stop:
+Lepton gives the game a few seconds to save, but can't make it save.
 
 For Google sign-in and APKM games in a persistent profile, see GAPPS.md.
 Saved profiles and credentials are never bundled.

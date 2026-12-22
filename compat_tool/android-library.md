@@ -1,20 +1,28 @@
 # Android Library: design and maintenance notes
 
 How the Android Library installs, updates and recovers sideloaded apps, and
-why. The user-facing workflow is in
-[Leptron](https://github.com/pjohno/leptron), and
-recovery is in the
+why. Since v0.5.0 the Library is managed with
+[Leptron](https://github.com/pjohno/leptron): its
+[command reference](https://github.com/pjohno/leptron/blob/main/docs/cli.md)
+and [Library format](https://github.com/pjohno/leptron/blob/main/docs/library-format.md)
+are the user-facing description. Lepton, the Runtime, launches Library apps,
+installs their updates into Android and keeps their App Profiles. What a launch
+does with a Library is in the
 [installation guide](../INSTALL-STEAM-DECK.md#android-library-profiles-and-recovery).
+
+This record was written while Lepton still carried its own `leptron` command,
+Manage Games and Install Game (removed in v0.5.0). Commands below use
+Leptron's current names, except in the Operations table and the v0.4.2 notes,
+which record what was built. Leptron prints the new name if you type an old one.
 
 | Code | Responsibility |
 | --- | --- |
-| `tools/leptron` | Command line: argument parsing, messages, `info`, `status` and `inspect` reports. `status --json`, `init --dry-run --json` and `inspect --json` are what the desktop tool reads, so it makes no decision of its own |
+| `tests/fixtures/android_library.py` | The Library writer the tests use to build Libraries as Leptron does (it was the in-bundle `leptron` back end) |
 | `tools/lepton_library_core.py` | The Library format the runtime relies on: app entries, locks, the `.update` journal, promoting or rejecting a staged update |
 | `tools/android-library-runtime` | Called by the launcher: launch decisions, Android package-manager installs, receipts |
 | `tools/lepton_host.py` | Runtime host primitives: processes, Podman, mounts, the launcher lock, safe deletion |
 | `tools/lepton_reset.py` | The Runtime's reset plans: the launch-option reset and the checked deletions it shares with Leptron |
 | `tools/lepton_profile_inventory.py`, `tools/lepton_steam_inventory.py`, `tools/lepton_installs.py` | Read-only inventory the Runtime uses to check what a removal would affect |
-| `tools/lepton-manage-games` | Leptron: Manage Games, a zenity/kdialog front end to those `leptron` commands; it reads their JSON and makes no decision of its own |
 | `liblepton/android_library.sh` | Launcher integration: every managed-route decision goes through its functions |
 | `liblepton/ndk_auxv/runtime.sh` | NDK preparation for both routes |
 | `liblepton/apk_extractor` | `apk-info-extractor --json`: package metadata without the Android SDK |
@@ -23,16 +31,13 @@ recovery is in the
 
 | Route | Used for | How the app is installed | Who updates it |
 | --- | --- | --- | --- |
-| **Managed** | Every sideloaded APK or APKM installed by Leptron: Install Game or `leptron install` | Android's package manager, natively, into `/data/app` in the profile | `leptron update` (or a newer file in Install Game); Android verifies and keeps data |
+| **Managed** | Every sideloaded APK, APKM or XAPK imported by Leptron (the Launcher's **Import application**, or `leptron install`), the Play Store's own APK included | Android's package manager, natively, into `/data/app` in the profile | `leptron update` (or **Update application**); Android verifies and keeps data |
 | **Legacy (baked overlay)** | Steam-distributed games, Steam shortcuts to APK files made before the library, Google sign-in games of GApps installs, development runs | Valve's route: installed once, code moved into the `app_overlay` and bind-mounted back | Replaced when the APK file changes |
-| **Google Play** | Apps installed from the Play Store in the shared Google Play profile | The Play Store | The Play Store |
+| **Google Play (old)** | Apps installed from the Play Store in the shared profile of the old **Google Play (Lepton)** shortcut, which no longer starts since v0.5.0; its data is kept until `leptron profile remove-google-play` deletes it | The Play Store | The Play Store |
 
 Managed installation is the only public route for new sideloaded apps:
-Leptron: Install Game is a front end to `leptron` (status, `init`, `inspect`,
-`install`/`update`, `add-to-steam`) and makes no library decision of its own,
-and `lepton-add-game` refuses a shortcut to an APK outside the library unless
-given the internal `--unmanaged` (used by the Google game tool and for
-development). The legacy route stays supported, because Steam-distributed
+Leptron imports them and adds their Steam shortcuts; the Runtime makes the
+launch decisions. The legacy route stays supported, because Steam-distributed
 games need it and existing shortcuts and profiles depend on it; nothing is
 migrated or deleted automatically. The launcher decides the route once, in
 `lepton_library_resolve`. Everywhere else it asks `lepton_managed_app` and
@@ -97,8 +102,8 @@ split, versionCode, versionCodeMajor, long version code, version name,
 minimum/target SDK, a literal label, the launcher activity,
 `extractNativeLibs` and the archive's ABIs. Split APKs without `<uses-sdk>`
 or a launcher are accepted. Labels given as resource references are not
-resolved; the package ID is used instead (`add-to-steam --name` overrides
-it). Bundles refuse an extractor without `--json`.
+resolved; the package ID is used instead (`leptron steam add --name`
+overrides it). Bundles refuse an extractor without `--json`.
 
 **Version codes.** Android 14 composes `(long) versionCodeMajor << 32 |
 (versionCode & 0xffffffff)` (`PackageInfo.composeLongVersionCode`). The low
@@ -257,8 +262,8 @@ Other cases:
 - **Removing or renaming an app.** `uninstall` deletes only the library's
   files in `ROOT/PACKAGE`. Container Storage and profiles are kept unless
   `--remove-profiles` or `--purge` is given ([below](#profiles-uninstalling-and-cleaning-up)).
-- **Changing the association.** `leptron forget` removes the settings
-  file only. `init --path` adopts an existing library by its marker.
+- **Changing the association.** `leptron library disconnect` clears the
+  selection only. `leptron library use PATH` adopts an existing library by its marker.
 
 ### Choosing a location
 
@@ -294,8 +299,8 @@ so its files never mix with the rest of a card or partition. `init` reads the
 mount points from the same `/proc/self/mountinfo` and refuses a location that
 is one, with `--yes` too; any other folder name inside it is fine.
 `init --dry-run --json` reports such a location as state `mount-root` with a
-`suggestion` (`<location>/Android_Library`); Leptron: Install Game offers to
-create that folder. A library created at a drive's top folder before this
+`suggestion` (`<location>/Android_Library`); Leptron offers to create that
+folder. A library created at a drive's top folder before this
 check keeps working: `status`, `list`, launches, `forget` and adopting it
 again with `init --path` are unaffected, and nothing is moved or deleted.
 
@@ -312,12 +317,13 @@ folders whose names merely look like package names (`notes.txt`,
 See [Recovering an App Profile](app-profile-recovery.md) for older data or
 profiles with missing or damaged metadata.
 
-`leptron profiles`, `uninstall --purge`, `remove-from-steam` and `library
-reset|remove` let a user reclaim storage without knowing where Lepton keeps
-anything. Leptron: Manage Games is their front end. All of them are in
-`tools/android_profiles.py`. They reuse the library's receipts, markers and
-locks, `lepton_steam.py`'s shortcut reading, and the launcher's runtime
-fingerprint.
+Leptron's `profile`, `uninstall`, `steam remove` and `library empty|remove`
+commands let a user reclaim storage without knowing where Lepton keeps
+anything. Until v0.5.0 they were the in-bundle `leptron profiles`,
+`uninstall --purge`, `remove-from-steam` and `library reset|remove`, in
+`tools/android_profiles.py`. The Runtime keeps the read-only inventory they
+rely on (`lepton_profile_inventory.py`, `lepton_steam_inventory.py`) and
+checks each deletion itself.
 
 ### What is a Lepton profile
 
@@ -364,9 +370,8 @@ is no evidence: `baked/` has neither of the above, its fingerprint is
 damaged, its `lepton-managed.json` is damaged, or there is no `baked/` at
 all, only `internal/`, `external/` or similar (for example what the old
 launch-option reset left). These are listed with the reasons. `clean` never
-touches them, and they are never orphans. `profiles remove --force` (and
-"Delete it anyway" in Manage Games, after a warning) deletes only Lepton's
-own folder names in one. Any other file is kept, and so is the folder then.
+touches them, and they are never orphans. `profiles remove --force`
+deleted only Lepton's own folder names in one. Any other file is kept, and so is the folder then.
 They cannot be reset.
 
 **Never deleted (`unsafe`, listed in `blockers`).** Proton files beside
@@ -427,7 +432,7 @@ is ever unmounted by force.
 
 ### Shared Library profiles
 
-Steam, the desktop menu, `leptron run` and `leptron apply` use
+Steam, the desktop menu, `leptron run` and `leptron update --now` use
 `ROOT/compatdata/PACKAGE`. The versioned launcher resolves this profile before
 Android starts. Every launch of a Library app uses this one profile: a
 direct launch naming another (`--data-root`, or `lepton-runtime launch
@@ -439,12 +444,12 @@ aside, launching stops. When the Library's profile is empty, the launch offers
 to copy the old data into it (`lepton-launch-dialog`, which also works in Gaming
 Mode); after the copy it ends, and the game is started again. Old data without
 `profile.json` (made before v0.5.0) is unsupported: the launch says so and keeps
-it. Without a display, the refusal names the `leptron profiles import`
+it. Without a display, the refusal names the `leptron profile copy`
 procedure. Two profiles with data are never silently merged or chosen. Old CLI data that
 positively belongs to another Library is left alone. Import copies data into the
 Library with confirmation and retains its source.
 
-`lepton-play` creates `ROOT/compatdata` (mode 0700, no inherited ACL) and
+A Library launch creates `ROOT/compatdata` (mode 0700, no inherited ACL) and
 refuses it if it is a link or not the user's. The launcher normally refuses a
 profile inside the library, so that no Steam folder or profile mount can
 expose the library. It allows exactly `ROOT/compatdata/PACKAGE`, a real
@@ -508,7 +513,7 @@ of a running profile, is refused with a message; nothing is changed.
 Restore, recovery and a failed migration's rollback put a backup folder in
 the profile's place: the backup is locked before it is renamed in, and a
 lock is only granted on the folder the profile path names at that moment, so
-a launch waiting meanwhile never runs on the folder that was replaced. `leptron profiles list` and `info` show the profile ID and pin.
+a launch waiting meanwhile never runs on the folder that was replaced. `leptron profile list` and `profile info` show the profile ID and pin.
 
 ### One profile for Steam, the menu and `leptron run`
 
@@ -537,7 +542,7 @@ launcher infrastructure; they are not additional Steam compatibility tools.
   `compat_tool/.lepton-runtime-seal.json`, and reading the whole image once
   also fills the identity cache. `compat_tool/tools/lepton_runtime.py verify
   TOOL/compat_tool` reports whether an installed tool still matches that
-  record, and what differs; it never changes anything. `leptron tools runtimes` shows each
+  record, and what differs; it never changes anything. `leptron runtime list` and `runtime info` show each
   tool's image, base and Android build, whether it still matches what was
   installed (a changed image is reported, and named when a launch is
   refused), and every profile whose runtime is no longer installed, with
@@ -549,7 +554,7 @@ launcher infrastructure; they are not additional Steam compatibility tools.
   copy: the installer says which games need it and keeps it as
   `<folder>.previous-<date>`. Launches refuse an incompatible replacement;
   restore or reinstall a compatible versioned tool, or confirm a migration.
-- **Remove** (`leptron tools remove`, Manage Installs): the preview lists the
+- **Remove** (`leptron runtime remove`): the preview lists the
   profiles that would be left without a runtime, and those whose base will be
   stored. Bases are stored before anything is deleted; if one cannot be, the
   removal stops and nothing is removed. Removing the last tool with a
@@ -568,17 +573,15 @@ A game's Android data can live outside the library: in Steam's
 single profile, import one of those:
 
 ```sh
-leptron profiles import PACKAGE --dry-run        # what would happen
-leptron profiles import PACKAGE --from steam     # or standalone, a profile ID, or a folder
-leptron profiles import PACKAGE --keep library   # the library's profile wins; others set aside
-leptron profiles import PACKAGE --from steam --replace-existing   # the library's profile becomes a backup
+leptron profile copy APP --from PROFILE              # shows the plan, then asks
+leptron profile copy APP --from PROFILE --replace    # the library's profile becomes a backup
 ```
 
 - Only a profile whose Android Library receipt names the game is imported,
   and only while it is not running (its lock is held for the whole copy).
 - The copy is made with `cp -a` in Podman's user namespace into a folder
   inside the locked target, and put in place when complete (`baked/` last).
-  The original is never changed: remove it with `leptron profiles remove`
+  The original is never changed: remove it with `leptron profile remove`
   when you no longer need it.
 - The copy's shared-storage link `data/media/0` points at
   `/lepton/profile-external`. Profiles made by early versions linked their own
@@ -598,18 +601,17 @@ leptron profiles import PACKAGE --from steam --replace-existing   # the library'
 - Steam shortcuts and artwork are not touched. To launch the imported
   profile from Steam, select a compatible versioned tool for the existing shortcut.
 
-### Moving a game to another Android image: `leptron migrate`
+### Moving a game to another Android image: `leptron profile migrate`
 
 A game's data never moves to another Android image by itself. To move it:
 
 ```sh
-leptron migrate PACKAGE --list               # installed tools, and why each is or is not eligible
-leptron migrate PACKAGE --runtime TOOL --dry-run
-leptron migrate PACKAGE --runtime TOOL       # asks first; --yes for scripts
-leptron profiles backups [PACKAGE]
-leptron profiles restore BACKUP_ID           # the current profile becomes a backup
-leptron profiles discard-backup BACKUP_ID
-leptron profiles recover PACKAGE             # undo an interrupted migration
+leptron runtime list --for APP                # installed Runtimes, and why each is or is not eligible
+leptron profile migrate APP --runtime R       # shows the plan, then asks; --yes for scripts
+leptron profile backups [APP]
+leptron profile restore BACKUP_ID             # the current profile becomes a backup
+leptron profile delete-backup BACKUP_ID
+TOOL_ROOT/lepton-runtime migrate recover --library LIBRARY --package PACKAGE   # undo an interrupted migration
 ```
 
 Only the library's profile (`ROOT/compatdata/PACKAGE`) is migrated; import a
@@ -626,7 +628,7 @@ Steam profile first. A migration:
    `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`), and marks the
    profile `migrating`, pinned to the new image on its own base.
 3. starts Android once on the new image through the destination tool, in
-   `leptron apply`'s mode: no game is started; Android boots, runs its update
+   `leptron update --now`'s mode: no game is started; Android boots, runs its update
    path, and the library's package is reconciled and verified; then it shuts
    down. Only this start may use the `migrating` profile (a one-time token).
 4. on success marks the profile `ready` and keeps the backup. If Android does
@@ -634,8 +636,8 @@ Steam profile first. A migration:
    profile is exactly as it was.
 
 If the machine stops during step 3, every launch refuses the profile and
-says to run `leptron profiles recover PACKAGE`, which puts the backup back.
-`leptron profiles restore` brings back any backup later; whatever was played
+says to run `lepton-runtime migrate recover`, which puts the backup back.
+`leptron profile restore` brings back any backup later; whatever was played
 since is not lost, because the profile it replaces becomes a backup too.
 
 #### Verified, unverified and known-incompatible moves
@@ -672,23 +674,22 @@ over a `verified` one.
 Not checked automatically in this release: Google accounts and GMS state, and
 keystore upgrade errors in the log. Google-services migration is not offered.
 
-### Disk space: `leptron storage`
+### Disk space
 
 Image transitions keep data on purpose: the original base of every profile,
 a full backup for each migration, restore and replacing import, and the Steam
 or standalone profile an import copied from.
 
 ```sh
-leptron storage                  # profiles, backups, stored bases, leftovers, with sizes
-leptron storage --json
-leptron storage reclaim --dry-run
-leptron storage reclaim          # asks first; --yes for scripts
+leptron storage                       # sizes of Library and Runtime contents
+leptron storage free                  # free space, previous Runtime copies
+leptron storage free --base BASE_ID   # preview deleting one unused preserved base
 ```
 
 The report marks profiles an import superseded and every backup with the
-command that deletes it (`leptron profiles remove`, `leptron profiles
-discard-backup`); those hold game data and are never deleted by `reclaim`.
-`reclaim` deletes only:
+command that deletes it (`leptron profile remove`, `leptron profile
+delete-backup`); those hold game data and are never deleted by the
+reclaiming operations, which delete only:
 
 - stored bases no profile and no backup is pinned to (a launch takes a base
   other than its tool's own from the store only); while any profile's
@@ -703,6 +704,11 @@ library on a disconnected drive, `reclaim` refuses (its profiles and backups
 could not be taken into account).
 
 ### Operations
+
+As built in the in-bundle `leptron` before v0.5.0. Leptron's equivalents are
+`reset`, `profile remove`, `profile clean`, `uninstall --keep-data|--delete-data`,
+`steam remove`, `library empty`, `library remove` and `library disconnect`;
+their plans are checked by the Runtime in the same way.
 
 | Command | Deletes | Keeps |
 | --- | --- | --- |
@@ -741,7 +747,7 @@ else is refused. `execute` then does the following:
    also takes the library root's exclusive lock, which every managed launch
    holds shared, so it fails while a library game runs.
 2. Builds the plan again and compares the digest with the confirmed one
-   (`--expect`; Manage Games always passes it). Any change refuses the run.
+   (`--expect`; Leptron always passes it). Any change refuses the run.
 3. Refuses if the plan has refusals, or if it changes shortcuts while Steam
    runs. Steam rewrites `shortcuts.vdf` from memory when it exits.
 4. Runs shortcut, artwork and container actions. Shortcuts are removed
@@ -769,8 +775,8 @@ command twice is safe.
 
 **Not automatic.** Nothing deletes profiles by itself. Installing, upgrading
 or removing a Lepton tool never runs these commands (a test checks the
-installer, Manage Installs, Tool Update, `lepton-play`, the runtime and the
-add-game tools), and the launcher's own reset stays the explicit
+installer, `lepton-manage-installs`, the old release manager and the
+runtime), and the launcher's own reset stays the explicit
 `LEPTON_RESET_APP_DATA`.
 
 ### The launch option reset
@@ -804,7 +810,7 @@ outside the library's locking. The launch now does the following:
    so it stops while `leptron` changes the library (exclusive lock). While
    it is held no `leptron` operation can start.
 2. Holds the launcher's per-user lock from the start, so no other game is
-   starting. Under `leptron apply` (`LEPTON_LIBRARY_APPLY_ONLY`) it
+   starting. Under `leptron update --now` (`LEPTON_LIBRARY_APPLY_ONLY`) it
    refuses: apply only updates an installed profile.
 3. `clear_baked_app_data` checks the profile path (`STEAM_COMPAT_DATA_PATH`,
    not `/` or `HOME`, `baked/` not a link). Podman must confirm that the
@@ -873,269 +879,20 @@ Reset preserves library APKs/OBBs and unrelated shared data; removing a shortcut
 preserves its profile. See [management](../MAINTENANCE.md) for audit, repair,
 profile cleanup and the separate stopped-container workflow.
 
-## Management tool identity
+## Moved to Leptron
 
-`leptron --version` or `leptron version` reports the executing tool from its own
-bundle metadata. `leptron version --verbose` also displays architecture, image
-variant, Android version/API, tool ID and the resolved installation path. This
-works without Steam, Podman or Android running; missing legacy fields are
-reported as unknown, with read-only platform-property fallbacks where available.
-
-`leptron tools list` displays separated installation blocks, including the default
-management tool, status and warnings. `tools list --json` preserves the existing
-machine-readable format.
-
-## Game management and app data (v0.4.1)
-
-**Android Library** stores APKs, OBBs, updates and application metadata. The
-**Steam Library** and Linux **application menu** hold launchers. Creating either
-launcher reuses the library files; it does not copy the APK or create app data.
-**Steam app data** and **standalone app data** store installed Android application
-state, saved progress, settings and sign-ins. They remain separate.
-
-`Leptron: Manage Games → Installed games → Game` offers View game details,
-Add to/Remove from Steam, Add to/Remove from application menu, Reset game data,
-Uninstall game, and Advanced profile management. Launcher actions reflect current
-resources. Reset appears when app data exists. Multiple Steam data folders are
-identified by AppID/account individually. Retained app data has its own top-level
-page even when its game is uninstalled or no compatible runtime is installed.
-
-```bash
-leptron install game.apk
-leptron list                         # game blocks, launchers, app data and sizes
-leptron info org.example.game
-leptron add-to-steam org.example.game --tool-id TOOL_ID
-leptron add-to-menu org.example.game --tool-id TOOL_ID
-leptron remove-from-steam org.example.game --dry-run
-leptron remove-from-menu org.example.game --yes
-leptron reset org.example.game --standalone --dry-run
-leptron reset org.example.game --steam
-leptron reset org.example.game --profile PROFILE_ID
-leptron reset org.example.game --all
-leptron uninstall org.example.game --remove-launchers
-leptron uninstall org.example.game --purge
-```
-
-Reset delegates to the existing Android-profile planner. It removes installed app
-data, progress, settings and accounts, retaining library files, launchers, runtime
-fingerprints and unrelated shared Documents/Downloads. With multiple data folders,
-an interactive reset asks which one; noninteractive reset needs explicit selection.
-`--steam` selects every applicable Steam data folder; use `--profile ID` for one.
-All destructive actions retain `--dry-run`, confirmation, locking, running/mount
-checks and confirmation digests. The advanced `profiles` commands remain supported.
-
-The GUI uninstall dialogue offers **Uninstall and keep app data** or **Uninstall
-and delete app data**, showing affected paths and estimated recoverable space.
-Existing CLI uninstall defaults remain unchanged: launcher removal is explicit.
-`--remove-launchers` removes Steam and owned menu launchers while retaining data;
-`--purge` deletes positively identified app data and owned launchers/artwork too.
-Common Container Storage and unrelated files are kept. Removing a launcher alone
-never deletes saved data. Existing JSON and TSV list interfaces remain unchanged;
-`list --details-json` supplies the additive resource report used by the GUI.
-Storage is measured without following symlinks; unavailable/incomplete usage is a
-lower bound. Disconnected storage is not reported as empty.
-
-### Retention and recovery
-
-Retention intent lives outside the library app and tool directories, under
-`$XDG_DATA_HOME/lepton-retained-data` (normally `~/.local/share/`). Records include
-library identity, package, data path/device/inode, Steam/standalone category,
-original tool ID/version when known, fingerprint and Steam account/AppID metadata.
-They survive uninstall, launcher removal and tool replacement. Ordinary orphan
-cleanup preserves these records and their data even with no compatible runtime.
-A damaged registry disables automatic data cleanup rather than guessing intent.
-
-```bash
-leptron retained list
-leptron retained info RECORD_ID --json
-# Reinstall the library APK before recovering app data:
-leptron retained recover RECORD_ID --tool-id MATCHING_TOOL --dry-run
-# Steam: create the new shortcut, choose its compatible tool in Steam, then exit Steam:
-leptron retained recover RECORD_ID --tool-id MATCHING_TOOL --appid NEW_APPID --steam-user ACCOUNT_ID
-# Optionally specify --steam-library /path/to/SteamLibrary.
-leptron retained remove RECORD_ID --dry-run
-leptron retained remove RECORD_ID --yes
-```
-
-The fingerprint is authoritative: another tool version is accepted only with the
-identical existing Android/sysbake fingerprint. Unknown, missing or mismatched
-identities refuse recovery and preserve data; they are never invented or rewritten.
-Reinstall the original runtime if no compatible tool remains. Tool removal warns
-when the complete remaining installation set has no matching runtime for active or
-retained data.
-
-Steam recovery can atomically move data to an explicitly selected changed AppID;
-it never overwrites or merges existing destination data. The selected account must
-match recorded ownership and its shortcut must target the reinstalled library APK.
-The target shortcut's Steam compatibility assignment must already name the selected
-matching runtime. Recovery never changes existing Steam assignments. Interrupted
-moves keep a durable journal and can be retried. Cross-account and cross-filesystem
-moves are conservatively refused; original data remains protected. Standalone
-recovery preserves recognised older standalone locations. Launching deliberately
-retained standalone data asks for explicit recovery first. Deliberately deleting
-retained data works without an installed APK or matching runtime, subject to the
-same identity, mount and in-use checks. Unavailable or changed data is preserved.
-
-### Application menu
-
-Managed `.desktop` files go under `$XDG_DATA_HOME/applications`, normally
-`~/.local/share/applications`; no physical desktop icon is created. Launchers use
-the game's label and available library/Steam artwork, with a generic Games icon
-when artwork is unavailable. Only small artwork assets are copied. A stable host
-dispatcher invokes `leptron run` against the original library identity and selected
-tool, including when general management selects an older installation. Switching
-the configured library never launches the same package from another library.
-The usual runtime fingerprint guard still applies. If the selected tool is removed, the launcher can use the newest remaining tool
-only with its recorded exact runtime fingerprint. Missing compatible tools or
-libraries produce visible errors. Re-add the menu launcher with a compatible tool to change runtime.
-Owned receipts and exact desktop-content hashes prevent replacement or deletion
-of unrelated or externally edited entries. Paths and Exec arguments use desktop
-quoting and percent escaping, without shell evaluation.
-
-### Bash, Zsh and Fish completion
-
-The installer updates owned user-level definitions automatically. Completion reads
-the current library on every request; games appear/disappear without restarting the
-shell. Commands, nested commands and flags come from the actual CLI parser.
-Packages, installed tool IDs, app-data/profile identifiers and APK/APKM/XAPK paths are
-dynamic. Steam/menu eligibility is filtered when cheaply established; ambiguous
-cases fall back to valid library packages. Completion performs no APK hashing,
-recursive size measurement, container queries, management operations or lock/journal
-recovery. A short deadline returns silently when discovery is unavailable. No extra
-Python packages are required. Existing low-level `lepton` completion is untouched.
-
-- Bash: `$XDG_DATA_HOME/bash-completion/completions/leptron` is auto-loaded by
-  bash-completion. The default path is
-  `~/.local/share/bash-completion/completions/leptron`. Without bash-completion,
-  run `source "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/leptron"`
-  in Bash after installation. Completion handles both `--tool-id VALUE` and
-  `--tool-id=VALUE`, quoted filenames and directory continuation.
-- Fish: `$XDG_CONFIG_HOME/fish/completions/leptron.fish` loads automatically.
-- Zsh: the definition is installed under `$XDG_DATA_HOME/zsh/site-functions`.
-  If that directory is not already in `fpath`, add it **before** your existing
-  `compinit` invocation:
-
-  ```zsh
-  fpath=("${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions" $fpath)
-  autoload -Uz compinit
-  compinit -i
-  ```
-
-`compinit -i` skips insecure completion directories instead of loading their
-contents. Correct ownership and permissions on the intended directory and its
-parents if the definition is skipped; do not use `compinit -u` to trust insecure
-paths. Interactive Zsh Tab-key tests cover commands, packages, filenames with
-spaces and continued directory paths, including an insecure-directory fixture.
-
-The installer does not edit shell startup files or overwrite user-owned completion
-definitions. Open a new shell or reload the shell's completion setup after
-updating; changes to the library itself appear on the next completion request.
-PATH must include `~/.local/bin` for shell command-name completion;
-`lep<Tab> add-to-s<Tab> org.and<Tab>` then completes the installed library package.
-Completion follows the parser of the management CLI currently resolved by
-`leptron`. General management follows the newest valid base installation;
-per-application tool assignments select game runtimes independently. Older
-management installations provide only the commands they implement.
-
-Recovery also checks every shortcut sharing the target AppID. It refuses a
-collision with another game or an account outside the recorded owners. If
-retained app data was placed inside a tool installation using `--data-root`,
-removal and replacement refuse to delete that installation.
-Keep it until the data has been explicitly dealt with; a surviving registry alone
-would not protect data inside a removed directory. Unidentified data remains
-unavailable for automatic recovery and protected from ordinary cleanup.
-
-### Guided install (v0.5.0)
-
-After a new install in a terminal, `leptron install` offers the rest of the
-setup, one question at a time. Each answer can be no:
-
-1. **Lepton compatibility tool.** Every new game gets one; there is no default
-   tool. With one tool installed it is used. Otherwise the guide lists every
-   installed tool and you choose by number. The choice is stored as the
-   game's tool (`leptron config PACKAGE tool set`), so `leptron run`, the
-   menu entry and Steam all start on
-   it. App data that already exists keeps the tool it was made with.
-2. **Steam shortcut,** only when Steam is installed and usable. The shortcut
-   uses the selected versioned tool directly. Steam must be closed: the guide waits for you to exit it,
-   or skips this step.
-3. **Application menu entry** (`leptron add-to-menu`).
-4. **Launch now,** through Steam (when it has a shortcut) or standalone.
-
-The shortcut name is the app's name from the APK. When the APK has none, the
-guide asks once and stores the answer as the app's name for every shortcut.
-
-Without a terminal nothing is asked. The game still gets its tool: the only
-one installed, or the one `--runtime` names. With several tools installed and
-no `--runtime`, `leptron install` refuses and installs nothing. Install Game
-asks for the tool in a window before installing. The other steps run only if
-their option is given:
-
-```bash
-leptron install game.apk --runtime lepton_x86_64_v0_5_0 --steam-shortcut --menu-shortcut --launch no
-leptron install game.apk --runtime lepton_x86_64_v0_5_0 --no-steam-shortcut --name "My Game"
-leptron install game.apk --no-guide --runtime TOOL_ID   # in a terminal: ask nothing
-```
-
-`--userdata DIR` chooses the Steam account when there are several. After an
-update or a repeated install, too, only the steps named by options run:
-launchers you removed stay removed.
-
-A game that runs without a tool (installed before v0.5.0) gets one on its
-first `leptron run`: the only tool installed, or the one you choose in a
-terminal; it is then recorded.
-
-The guide never changes an existing tool assignment (a different `--runtime`
-is ignored, with a note) and never duplicates a shortcut. An existing Steam
-shortcut or menu entry is reported and kept as it is. The steps reuse the
-individual commands, each of which still works on its own. A step that fails
-(Steam running, no Steam, a shortcut that cannot be written) is reported at
-the end with the command that retries it. The app stays installed, and
-`leptron install` still exits 0.
-
-### Installing an application that is already in the library
-
-`leptron install FILE` reads the actual APK/APKM package and version metadata.
-There is one library entry per Android package, regardless of download filename.
-For an existing package, an identical file reports already installed; an identical
-pending update reports already prepared. Different contents with the same version,
-downgrades and APK/APKM format switches are refused. Explicit advanced
-`update --replace-same-version` remains available with its existing safety checks.
-
-A newer version displays the current and proposed versions and asks whether to
-update in an interactive terminal. In automation, use either:
-
-```bash
-leptron update new-game.apk
-leptron install new-game.apk --update
-```
-
-`install --yes` only authorises first-use library initialisation as before; it does
-not approve updates. `--dry-run` previews without confirmation or file changes.
-Inspection confirmations bind the exact APK bytes and current library/update state;
-if either changes while confirmation is open, review again. `inspect --json` exposes
-an additive `update_token`; `install/update --expect TOKEN` can bind an operation to
-that inspection. `inspect --no-launchers` does not query Steam.
-
-Install Game offers the same update confirmation, then finishes. Existing and
-already-prepared applications never enter its new-install launcher selection flow.
-Updates preserve Steam AppIDs, targets, compatibility selections, launch options,
-artwork, menu launchers and both types of app data. Removed launchers stay removed;
-a game with no launchers stays that way. Add launchers explicitly through Manage
-Games, `add-to-steam` or `add-to-menu`. Repeating those commands for an existing
-user/entry keeps its configuration; a conflicting explicit runtime choice is
-refused rather than duplicating or changing the entry.
-
-Updates still use the existing internal prepared/previous APK transaction. The
-stable library target is replaced only after Android accepts the update, including
-its signing checks; existing runtime fingerprint validation is unchanged.
-
+Game management (launchers, reset and uninstall with or without app data),
+retained app data and its recovery, application-menu entries, shell
+completion, the guided install and updating an app already in the Library
+were part of the in-bundle `leptron` until v0.5.0. They are Leptron's now:
+see its [command reference](https://github.com/pjohno/leptron/blob/main/docs/cli.md)
+and [Launcher guide](https://github.com/pjohno/leptron/blob/main/docs/launcher.md).
 
 ## XAPK imports and origin metadata (v0.4.2)
 
 `leptron install`, `update` and `inspect` accept `.xapk` as well as `.apk` and
-`.apkm`. The desktop Install Game chooser and Bash/Zsh/Fish completion accept
-XAPK filenames. Each XAPK is converted into the existing single APK or APKM
+`.apkm` (in v0.4.2, the in-bundle importer; Leptron's importer accepts the
+same files, and `.zip` downloads holding them). Each XAPK is converted into the existing single APK or APKM
 library representation; OBBs use the existing package-named asset handling.
 Archive manifest.json is advisory: Android APK manifests and certificate checks
 supply package identity, versions, splits and signers. Android still makes the

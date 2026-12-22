@@ -36,6 +36,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -276,7 +277,7 @@ def find_tool(key):
     for root in runtime.installed_tool_roots():
         if key in (runtime.tool_metadata(root / "compat_tool")["tool_id"], root.name):
             return root
-    raise Refused(f"No installed Lepton tool {key}. See leptron tools list.")
+    raise Refused(f"No installed Lepton tool {key}. See leptron runtime list.")
 
 
 def candidates(source_pin):
@@ -360,14 +361,14 @@ def plan(root, package, runtime_key):
     profile = profile_of(root, package)
     if not lepton_import.has_data(profile):
         raise Refused(f"The Android Library has no profile with data for {package} ({profile}). A profile "
-                      f"in Steam must be imported first: leptron profiles import {package}. Nothing was changed.")
+                      f"in Steam must be copied in first: leptron profile copy {package} --from PROFILE. Nothing was changed.")
     data = runtime.read_profile(profile)
     if data is None:
         raise Refused(f"{profile}: {runtime.UNSUPPORTED}")
     else:
         if data["state"] != "ready":
-            raise Refused(f"{profile} is '{data['state']}' (an interrupted operation). Run leptron profiles recover "
-                          f"{package} first. Nothing was changed.")
+            raise Refused(f"{profile} is '{data['state']}' (an interrupted operation). "
+                          f"{runtime.state_hint(data['state'], root, package)} Nothing was changed.")
         source_pin = dict(data["runtime"])
     destination_root = find_tool(runtime_key)
     destination = runtime.identity(destination_root / "compat_tool")
@@ -379,7 +380,7 @@ def plan(root, package, runtime_key):
         # ignores the migrating state: it cannot run a pinned profile safely.
         reasons.append("the destination tool's launcher predates runtime pins (v0.4.x): it would start the profile "
                        "on its own Android base, without the profile lock; update that tool's launcher first, or "
-                       "go back by restoring a backup (leptron profiles backups)")
+                       "go back by restoring a backup (leptron profile backups)")
         assessment = dict(assessment, classification=INCOMPATIBLE)
     base = runtime.stored_base(source_pin["base_id"], root)
     base_source = None
@@ -519,7 +520,7 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         data = runtime.read_profile(profile)
         if (data.get("operation") or {}).get("token") != token:
             raise Refused("The profile was changed by something else during the migration; check it with "
-                          "leptron profiles info.")
+                          "leptron profile info.")
         # Keep proof of the completed validation with the backup. The new
         # fingerprint is written before boot and cannot prove completion.
         record = backup / "backup.json"
@@ -584,12 +585,12 @@ def swap_in(profile, backup, keep_current=None, log=lambda message: None, lock=N
 def locked_rollback(profile, package, log):
     """rollback() under the profile's lock, once the validation boot's launcher
     has let it go. If it cannot be taken, the profile stays 'migrating' (every
-    launch refuses it) for leptron profiles recover."""
+    launch refuses it) for lepton-runtime migrate recover."""
     try:
         with runtime.profile_lock(profile, wait=ROLLBACK_WAIT) as lock:
             return rollback(profile, log, lock)
     except runtime.Busy:
-        log(f"The profile is still in use; it stays as it is until: leptron profiles recover {package}")
+        log(f"The profile is still in use; it stays as it is until: lepton-runtime migrate recover --library LIBRARY --package {package}")
         raise
 
 
@@ -616,7 +617,7 @@ def recover(root, package, log=lambda message: print(message, file=sys.stderr)):
     try:
         data = runtime.read_profile(profile)
     except runtime.RuntimeError_ as exc:
-        raise Refused(f"{exc}. Nothing was changed; restore a backup with leptron profiles restore.") from None
+        raise Refused(f"{exc}. Nothing was changed; restore a backup with leptron profile restore.") from None
     if not data or data["state"] == "ready":
         return f"{package}: nothing to recover."
     operation = data.get("operation") or {}
@@ -670,7 +671,7 @@ def find_backup(root, key):
     for item in backups(root):
         if key in (item["id"], item["path"]):
             return item
-    raise Refused(f"No backup {key}. See leptron profiles backups.")
+    raise Refused(f"No backup {key}. See leptron profile backups.")
 
 
 def restore(root, key, log=lambda message: print(message, file=sys.stderr), *, check=None):
@@ -690,7 +691,8 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr), *, c
             raise Refused("The game is running; stop it first. Nothing was changed.")
         data = runtime.read_profile(profile)
         if data and data["state"] != "ready":
-            raise Refused("The profile is in the middle of an operation; run leptron profiles recover first.")
+            raise Refused("The profile is in the middle of an operation; finish or undo it first (an interrupted "
+                          "migration: lepton-runtime migrate recover).")
         if check:
             lock.also(item["path"])
             preview = check(item, profile)

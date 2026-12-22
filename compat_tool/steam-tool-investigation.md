@@ -99,8 +99,8 @@ development stages, so the updated bundle cannot reintroduce its registration co
 
 Keep an existing shortcut and change **Properties > Compatibility** to a versioned
 Lepton tool. Its AppID, artwork and controller configuration stay intact. With Steam
-exited, `leptron shortcuts set-tool APPID --tool-id TOOL_ID --yes` changes just the
-parsed compatibility assignment and saves a config backup. Existing Steam data
+exited, `leptron steam update APP --runtime TOOL_ID` changes just the
+compatibility assignment. Existing Steam data
 requires the explicit profile-import procedure before Library launches; the source
 is retained and two profiles with data are never silently merged or selected.
 

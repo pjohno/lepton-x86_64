@@ -71,7 +71,7 @@ a bundle as an additional Steam tool for side-by-side testing.
 | Area | Work |
 |---|---|
 | Reproducibility | Build the payload from independent output directories and account for embedded build paths and ELF build IDs. `PROVENANCE.txt` and the injection report record absolute build-machine paths. |
-| Upgrades | Profiles are pinned to their image by content (`profile.json`), so two Leptronator builds are told apart, and `leptron migrate` moves a profile between images with a backup and a validation boot ([android-library.md](../../compat_tool/android-library.md#moving-a-game-to-another-android-image-leptron-migrate)). Still to do: prove upgrades from NDK-translated profiles on cloned profiles; until then `leptron migrate` refuses NDK to Leptronator. |
+| Upgrades | Profiles are pinned to their image by content (`profile.json`), so two Leptronator builds are told apart, and `leptron profile migrate` moves a profile between images with a backup and a validation boot ([android-library.md](../../compat_tool/android-library.md#moving-a-game-to-another-android-image-leptron-migrate)). Still to do: prove upgrades from NDK-translated profiles on cloned profiles; until then `leptron profile migrate` refuses NDK to Leptronator. |
 | Compatibility and performance | Compare matched CPU workloads and GLES/Vulkan games with NDK translation, including frame times, sustained load, memory and stability; finish Steam Deck Gaming Mode checks; decide how to handle camera2 NDK, NNAPI and private Android libraries where apps need them. |
 | Distribution | Resolve the provenance items in Leptronator's `leptronator/docs/PROVENANCE.md` (27 Digitalis files without licence headers) and the open items in [leptronator-notices.md](leptronator-notices.md). Keep Google inputs and commercial APKs out of public archives. |
 
@@ -86,11 +86,11 @@ bundles. Google's NDK translation is deprecated:
   shim in `compat_tool/liblepton/ndk_auxv/`) apply only to those bundles; a
   Leptronator or native bundle ignores them.
 - A profile made with an NDK bundle keeps running on that bundle (its pin
-  names the image). `leptron migrate` refuses to move it to Leptronator until
+  names the image). `leptron profile migrate` refuses to move it to Leptronator until
   that path is proven on cloned profiles; starting the game afresh on the new
   bundle is the alternative. Profiles from bundles without an ARM64
   translator can be migrated to a Leptronator bundle, subject to the other
-  checks `leptron migrate` makes.
+  checks `leptron profile migrate` makes.
 
 Once Leptronator has replaced NDK translation in testing, the NDK-specific
 build options, payload tools, auxv shim and launcher paths will be removed in

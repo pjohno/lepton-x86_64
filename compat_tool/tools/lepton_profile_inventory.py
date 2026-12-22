@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 
 import lepton_host as host
 import lepton_library_core as core
@@ -513,7 +514,7 @@ def guard_tool(path):
         for candidate in (record['path'],record.get('pending_target')):
             if candidate and host.inside(candidate,path):
                 raise ValueError('Protected app data is inside this installation: '+candidate+
-                                 '. Installation removal/replacement is refused. Keep the installation or explicitly delete that app data with leptron retained remove '+record['id']+'.')
+                                 '. Installation removal/replacement is refused. Keep the installation or explicitly delete that app data with leptron profile remove '+shlex.quote(record['path'])+'.')
 
 
 def runtime_profiles():

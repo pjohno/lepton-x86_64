@@ -96,7 +96,7 @@ def choose_profile(steam_profile, package, root):
             return library_profile, True, (
                 f"Using the Android Library's profile; this game's Steam profile {steam_profile} was "
                 f"{'imported into it' if decided['status'] == 'imported' else 'set aside'} on "
-                f"{str(decided.get('time', ''))[:10]} and is kept unchanged (leptron profiles remove deletes it).")
+                f"{str(decided.get('time', ''))[:10]} and is kept unchanged (leptron profile remove deletes it).")
         if steam_data:
             raise TwoProfiles(
                 f"{package} has Android data in two profiles: Steam's ({steam_profile}) and the Android "
@@ -107,7 +107,7 @@ def choose_profile(steam_profile, package, root):
     if steam_data:
         return steam_profile, False, (
             f"Using this game's existing Steam profile {steam_profile}; the Android Library has none. "
-            f"leptron profiles import {package} --from steam moves it into the library.")
+            f"leptron profile copy {package} --from {shlex.quote(str(steam_profile))} copies it into the library.")
     return library_profile, True, None
 
 
@@ -128,12 +128,12 @@ def import_needed(source, root, package, compat_tool, origin):
     if origin == "steam":
         runtime_command = (f"{shlex.quote(str(compat_tool.parent))}/lepton-runtime" if compat_tool
                            else "lepton-runtime")
-        message = (f"Import this game's existing Steam profile first: leptron profiles import {package} --from steam, "
+        message = (f"Import this game's existing Steam profile first: leptron profile copy {package} --from {shlex.quote(str(source))}, "
                    f"or {runtime_command} profile copy --from {shlex.quote(str(source))} --library "
                    f"{shlex.quote(str(root))} --package {package}. "
                    "Review the import and confirm it; the source data is preserved.")
     else:
-        message = (f"Import the existing profile {source} first: leptron profiles import {package} --from standalone. "
+        message = (f"Import the existing profile {source} first: leptron profile copy {package} --from {shlex.quote(str(source))}. "
                    "Review and confirm the import; its source is preserved. Nothing was changed.")
     return ImportOffered(message, package, source, root, origin)
 
@@ -273,8 +273,8 @@ def prepare(argv, compat_tool, environ):
             if retained.get('guard_version') == 1:
                 raise Refused(f'This App Profile is retained. Restore it with leptron profile restore {package} '
                               f'--app {package}.')
-            raise Refused('This app data is deliberately retained. Recover it first with: '
-                          'leptron retained recover ' + retained['id'] + ' --tool-id TOOL_ID. Nothing was changed.')
+            raise Refused('This app data is deliberately retained (' + retained['id'] + '). Restore it first with '
+                          'leptron profile restore. Nothing was changed.')
         make_private_dir(profile.parent, check_acl=False)
         make_private_dir(profile)
         if (profile / 'baked').is_symlink():

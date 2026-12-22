@@ -1,14 +1,14 @@
-# Leptron {{VERSION}}
+# Lepton Runtime {{VERSION}}
 
 **Run Android games and applications on Linux.**
 
-**Beta.** Leptron is an independent community project that runs Android 14
-games and apps (APK and APKM) on x86_64 Linux, from Steam or with the
-`leptron` command. It builds on Valve's Lepton, installed as a Steam
-compatibility tool, and on Waydroid. It is not affiliated with or endorsed by
-Valve. This is the first beta: the Steam Deck is the main target, and
-desktop Linux and the features marked experimental below are still
-experimental.
+**The Lepton Runtime.** This release is the Steam compatibility tool that
+runs Android 14 games and apps on x86_64 Linux: Valve's Lepton, extended, on
+Waydroid. It is an independent community project, not affiliated with or
+endorsed by Valve. To add, play and remove games, and to install Runtimes
+without a terminal, use [Leptron](https://github.com/pjohno/leptron), released
+separately. The Steam Deck is the main target; desktop Linux and the features
+marked experimental below are still experimental.
 
 - Version: `{{VERSION}}`
 - Source commit: `{{COMMIT}}`
@@ -48,21 +48,26 @@ Unsupported GPUs can try slow software rendering: install with
 
 The installer needs an internet connection; it doesn't need root or a password.
 
-**From an earlier version:** open **Lepton: Install / Update / Repair** (from
-v0.3.0-alpha and earlier) or **Leptron: Tool Update**. It offers this beta as
-the update of an alpha install. Your games and their saves are kept (see
-"Game data" below). The new desktop entries replace the old ones.
+**With Leptron:** Leptron Launcher's Runtimes page > **Download official
+runtimes** installs this release; so does `leptron runtime install`.
 
-Then add games with **Leptron: Install Game**. See
+**From an earlier version:** install this release alongside it. Each game
+keeps its Runtime until you choose another, and its saves are kept (see
+"Game data" below). Remove older Runtimes with Leptron when no game needs
+them.
+
+Then add games with Leptron: see its
+[Steam Deck guide](https://github.com/pjohno/leptron/blob/main/docs/steam-deck.md).
 [INSTALL-STEAM-DECK.md](https://github.com/pjohno/lepton-x86_64/blob/{{COMMIT}}/INSTALL-STEAM-DECK.md)
-for details, including installing by double-click.
+covers the Runtime itself.
 
 ## What's included
 
-- **Included:** the Android 14 (x86_64) image, the Lepton compatibility tool,
-  the Steam integration, the `leptron` command and five desktop utilities:
-  **Leptron: Install Game**, **Manage Games**, **Tool Update**, **Check
-  Graphics** and **Manage Installs**.
+- **Included:** the Android 14 (x86_64) image, the Lepton compatibility tool
+  and its Steam registration, the Leptronator ARM64 translator, and the
+  Runtime's own interface (`lepton-runtime`), which Leptron uses. No
+  commands, menu entries or desktop utilities are installed: those are
+  Leptron's.
 - **Downloaded during installation:** Google's Android Debug Bridge (adb). The
   installer downloads the official Platform-Tools from Google and checks the
   pinned version and SHA256. adb is not redistributed here.
@@ -74,138 +79,25 @@ for details, including installing by double-click.
   Notes below that mention ARM64 games, Google Play or Widevine apply only to
   them.
 
-## Changes since v0.3.0-alpha
+## Changes in this release
 
-**Leptron.** The project is now called Leptron, with a new icon and logo.
-The desktop and menu entries are **Leptron: Install Game**, **Manage Games**,
-**Tool Update**, **Check Graphics** and **Manage Installs**, each with its
-own icon; upgrading replaces the old "Lepton: …" entries. The Steam
-compatibility tool keeps the name Lepton.
+<!-- Maintainer: list the changes since the previous release here. -->
 
-**The Android Library: one place for your sideloaded games.**
-- **Install Game and `leptron` install into it.** Both install APK and APKM
-  files into the Android Library: `~/Android_Library`, or a folder you choose
-  the first time, such as one on an ext4 SD card. Steam shortcuts point to
-  the library's copy, so the downloaded file is no longer needed.
-- **Native installation, data kept on update.** Android installs each game
-  natively, checks its signature, and keeps its data when it is updated. A
-  newer file (in Install Game, or `leptron update`) is staged and installed
-  on the next launch. A refused update or an older file changes nothing.
-- **No Java or Android SDK.** APK details come from the bundled extractor.
-- **One command.** `leptron` is the only command added to your `PATH`:
-  `install`, `update`, `run` (play without Steam, in a separate profile),
-  `add-to-steam`, `list`, `info`, `status`, `uninstall`, `profiles`,
-  `library` and more (`leptron --help`).
-- **Safe library locations.** A folder that already holds files becomes the
-  library only after you confirm, and its files are kept. FAT32, exFAT and
-  NTFS drives are refused before anything is created. A new library at a
-  drive's top folder is refused, with `<drive>/Android_Library` offered
-  instead.
-- **SD cards.** A library on a removed card is reported as not connected.
-  Its games stop with a message and nothing is created at the empty mount
-  point. Other games, Steam games and Google Play still start.
-- **Interruptions recovered.** An update interrupted while the library's
-  files were being replaced, or while Android was installing, is finished by
-  the next launch.
-- **`leptron run` keeps its data in the library.** A game played with
-  `leptron run` (no Steam) keeps its Android profile in the library's
-  `compatdata/<package>` folder, so it moves with the library, for example
-  to an SD card. A profile from an earlier version, in
-  `~/.local/share/lepton-compat-data`, keeps being used where it is when it
-  belongs to the library; nothing is moved. Steam games keep their data in
-  Steam's folders, as before.
-- **ARM64 games** (in bundles with NDK translation you build yourself): the
-  library's ARM64 apps are prepared for translation after every
-  installation and update.
-
-**Managing games and storage: Leptron: Manage Games.** A touch-friendly
-tool, also available as `leptron` commands:
-- **Installed games:** sizes and states; reset a game's data, remove a
-  profile or its Steam shortcut, uninstall it (keeping its saves), or remove
-  it completely with its artwork.
-- **Android profiles:** every Lepton profile, including those of earlier
-  versions. Open a profile's folder, reset or delete it, delete several at
-  once, or find and clean orphaned profiles (shortcut deleted, app
-  uninstalled).
-  - **Needs your check:** a folder Lepton cannot be sure about. It is never
-    deleted automatically, only with "Delete it anyway" after a warning.
-  - **Not safe to delete:** Proton files, links, or an unreadable folder.
-    Never deleted.
-- **Android Library:** reset or remove the library (Container Storage is
-  kept unless you ask), forget it, or move to a new location.
-- **Every deletion asks first.** It shows what will be deleted and kept and
-  the space freed, then asks. Running games, mounted data and Steam's own
-  files are never touched. Steam shortcuts are changed only while Steam is
-  closed.
-
-**Resetting a game.** `LEPTON_RESET_APP_DATA=true %command%` in a game's
-launch options now works for library games too, in Gaming Mode and Desktop
-Mode. It deletes the same data as **Reset game data** in Manage Games, and
-keeps the game, its shortcut and your shared files. A message when the game
-closes reminds you to remove the option: while it is set, every launch
-resets the game again.
-
-**Shared folders and Container Storage.**
-- **Nothing shared unless asked:** no host folder is shared by default.
-  `LEPTON_SHARED_FOLDERS` names the folders a game sees, each read-only
-  unless it ends in `:rw` (`LEPTON_SHARED_FOLDERS="Pictures,Documents:rw"`).
-  Clear popups explain a folder that can't be shared.
-- **Android's own folders kept:** Documents, Downloads, Videos, Music and
-  Pictures appear as `Shared` inside Android's own folder of that kind
-  (`Pictures/Shared`), so screenshots and files games save stay in the
-  profile, and read-only folders keep working thumbnails.
-- **Gallery and music apps:** Android now indexes shared storage and shared
-  folders ([#64](https://github.com/pjohno/lepton-x86_64/issues/64)). The
-  first launch with many files takes longer (about 70 s for 20,000 files),
-  later launches a few seconds.
-- **Container Storage:** no longer shared automatically; an existing folder
-  and its files are kept. Share it explicitly with
-  `LEPTON_SHARED_FOLDERS="Container Storage=~/Android_Library/Container Storage"`.
-
-**Several Steam accounts on one computer**
-([#43](https://github.com/pjohno/lepton-x86_64/issues/43)). Install Game no
-longer fails with "Found 3 Steam users". With more than one account it shows
-a tap-only list of them; with one it uses it. `leptron add-to-steam` lists
-the accounts and the option to choose one.
-
-**Video and audio.**
-- **Hardware video decoding (experimental, off by default).**
-  `LEPTON_VIDEO_HWACCEL=true` in an app's launch options decodes H.264, HEVC
-  (including Main10), VP9 and, on AMD, AV1 on the GPU through VA-API. The
-  GPU writes frames straight into Android's buffers. 4K60 10-bit HEVC played
-  at full rate in VLC on the tested Intel, AMD and Steam Deck GPUs.
-- **Intel media audio** (music and video apps) works without access to the
-  host's DMA-BUF heap, and no longer drops out every few seconds
-  ([#30](https://github.com/pjohno/lepton-x86_64/issues/30)).
-- **Opus audio** is decoded in floating point on x86_64, so loud music no
-  longer crackles.
-
-**GApps bundles you build yourself.**
-- **Renamed entries:** the Google entries are now **Leptron: Add Google Game**,
-  **Leptron: Google Sign-in**, **Leptron: Add Google Play to Steam** and
-  **Leptron: Google Play Artwork**. Each keeps its bundle name, and each has
-  a Leptron icon with a G and the tool's badge.
-- **Customised bundles keep the icons:** a bundle customised from this
-  release keeps the Leptron icons; earlier customised bundles lost them.
-- **Google games in Manage Games:** games added with Add Google Game are
-  listed as Google games and can be reset or deleted there.
-- **Shared Google Play profile:** it is never cleaned up automatically, and
-  resetting or deleting it asks a second time.
-
-**Building and recovery** (for people building their own bundles).
-- `prepare-x86_64.sh --add-projects` adds new Android projects to an
-  existing checkout, and a reset restores missing ones.
-- Incremental image builds accept the hardware composer patches.
-- Customising refuses stage folders with a default ACL before doing
-  anything.
-- Launcher-only repackaging of a validated stage is documented
-  (RELEASING.md).
+**Lepton is now the Runtime only.** The `leptron` command, Install Game,
+Manage Games, Tool Update, Check Graphics, Manage Installs, the Google
+utilities, completions and menu entries are no longer part of Lepton.
+[Leptron](https://github.com/pjohno/leptron) replaces them. The installer
+removes the ones an earlier version installed, and leaves your games, their
+data and Steam shortcuts alone. The **Google Play (Lepton)** shortcut no
+longer starts: with a Runtime that has Google apps, add the Play Store's APK
+to your Library as an app instead. Leptron can remove the old shortcut and
+its data.
 
 ## Game data, earlier versions and limitations
 
 - **Earlier shortcuts keep working.** Steam shortcuts that earlier versions
-  made straight to a downloaded APK still launch, with their saves. Leptron
-  never changes or deletes them, and no longer creates new ones. There is no
+  made straight to a downloaded APK still launch, with their saves. Lepton
+  never changes or deletes them, and Leptron doesn't create new ones. There is no
   migration: installing such a game into the library gives it a new
   shortcut and a new, separate Android profile, so its earlier saves stay
   with the old shortcut.
@@ -225,9 +117,6 @@ the accounts and the option to choose one.
   - it has been tested with VLC, not with other apps.
   Playback in apps such as YouTube is not established, and Widevine (in
   customised bundles) does not guarantee playback.
-- **Add Google Game bypasses the Android Library** (GApps bundles you build
-  yourself): such games keep their own profile and are updated through the
-  Play Store or by adding the newer file again, not with `leptron update`.
 - **Steam's Stop button** gives the game a few seconds to save before Android
   shuts down. A game that only saves at certain points can still lose
   progress since its last save; close the game from inside the game.

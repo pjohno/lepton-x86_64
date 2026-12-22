@@ -145,7 +145,7 @@ class ChooseProfileTests(DispatchCase):
         (self.steam / "baked").mkdir()
         profile, standalone, note = dispatch.choose_profile(self.steam, "org.example.game", self.root)
         self.assertEqual((profile, standalone), (self.steam, False))
-        self.assertIn("leptron profiles import org.example.game", note)
+        self.assertIn("leptron profile copy org.example.game --from", note)
 
     def test_two_profiles_with_data_are_never_chosen_between(self):
         (self.steam / "baked").mkdir()
@@ -333,7 +333,7 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         save = steam / 'baked/data_overlay/save'
         save.write_bytes(b'old save')
         (steam / 'baked/profile.json').write_text('{}')   # pinned: a v0.5.0 profile
-        with self.assertRaisesRegex(dispatch.ImportOffered, 'profiles import') as caught:
+        with self.assertRaisesRegex(dispatch.ImportOffered, 'profile copy') as caught:
             self.prepare(STEAM_COMPAT_DATA_PATH=str(steam))
         self.assertEqual((caught.exception.source, caught.exception.origin), (steam, 'steam'))
         self.assertEqual(save.read_bytes(), b'old save')
@@ -547,7 +547,7 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         (old / 'baked/save').write_bytes(b'legacy data')
         (old / 'baked/profile.json').write_text('{}')   # pinned: a v0.5.0 profile
         before = self.config_bytes()
-        with self.assertRaisesRegex(dispatch.ImportOffered, '--from standalone'):
+        with self.assertRaisesRegex(dispatch.ImportOffered, '--from .*lepton-compat-data'):
             self.prepare()
         self.assertEqual(self.config_bytes(), before)
         self.assertFalse(self.profile.exists())

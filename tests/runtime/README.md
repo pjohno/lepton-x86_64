@@ -238,7 +238,7 @@ mask by default; `--codec2` (`LEPTON_CODEC2=true`) forces that mode on older
 images too, where it crashes the AMD allocator at boot. Video output (AVC) is a
 separate, still open graphics-buffer problem. This runner's own audio output
 does not reach PipeWire for any app, so judge decoding here and listen in a
-normal `lepton-play` or Steam launch.
+normal `leptron run` or Steam launch.
 
 The probe shows where silent media audio stops (logcat tag `LeptonMediaSmoke`;
 the launcher log also says when media decoders are off):

@@ -4,8 +4,9 @@
 removed, as FILE-OWNERSHIP.tsv classifies them (Phase 2b). What remains must
 import nothing that is gone, except the documented exceptions below. Its
 interface, Library launch routing, staged update, reset and base recovery
-must still work, with management modules impossible to import. Disposable
-fixtures only; real Android runs are in the Phase 2b report."""
+must still work, with management modules impossible to import. Since Phase
+3g, the management front ends are not shipped at all (ShippedTool).
+Disposable fixtures only; real Android runs are in the Phase 2b report."""
 import ast
 import contextlib
 import importlib.abc
@@ -37,6 +38,14 @@ MANAGEMENT = {
     "android_library.py", "android_profiles.py", "lepton-add-game", "lepton-manage-installs",
     "lepton-install-bundle", "lepton-play",
 }
+# Management files the Runtime still ships on purpose (Phase 3g.2): the
+# installer and the install-time operations it uses, the old default's
+# recovery, and the legacy release manager for installs that have it.
+KEPT = {"lepton-install-bundle", "lepton-manage-installs", "lepton_legacy_tools.py", "lepton-release-manager"}
+# Menu entries of the removed front ends; the Runtime must not send people
+# to them.
+REMOVED_ENTRIES = ("Leptron: Manage Games", "Leptron: Install Game", "Leptron: Check Graphics",
+                   "Leptron: Tool Update", "Leptron: Add to Steam")
 # Build and packaging tools that stay in the tool folder but never run at
 # launch; they may still use management modules until extraction (Phase 3).
 BUILD_TOOLS = {"lepton-customize", "lepton_customize_package.py", "lepton_customize_inject.py",
@@ -102,6 +111,36 @@ class Blocker(importlib.abc.MetaPathFinder):
         if name in self.names:
             raise ImportError(f"management module {name} imported by the runtime")
         return None
+
+
+class ShippedTool(unittest.TestCase):
+    """Phase 3g: nothing management is shipped beyond KEPT."""
+
+    def test_removed_management_files_are_not_in_the_source(self):
+        present = sorted(name for name in MANAGEMENT - KEPT if os.path.lexists(TOOLS / name))
+        self.assertEqual(present, [])
+        # The old top-level CLI (3g.1); a checkout may keep untracked caches.
+        left = [str(path) for path in (ROOT / "leptron").rglob("*")
+                if path.is_file() and "__pycache__" not in path.parts]
+        self.assertEqual(left, [])
+
+    def test_bundle_manifest_lists_no_removed_management_file(self):
+        shipped = json.loads((ROOT / "image-14/scripts/lib/host-tools.json").read_text())
+        self.assertEqual(sorted(set(shipped) & (MANAGEMENT - KEPT)), [])
+        self.assertEqual(sorted(name for name in shipped if not (TOOLS / name).exists()), [])
+
+    def test_nothing_shipped_names_a_removed_menu_entry(self):
+        files = [path for path in TOOLS.iterdir() if path.is_file() and path.name not in KEPT]
+        files += [path for path in (ROOT / "compat_tool/liblepton").rglob("*") if path.is_file()]
+        files += [ROOT / "compat_tool/lepton-x86_64-entry", ROOT / "compat_tool/lepton"]
+        found = []
+        for path in files:
+            try:
+                text = path.read_text()
+            except (UnicodeDecodeError, OSError):
+                continue
+            found += [f"{path.name}: {entry}" for entry in REMOVED_ENTRIES if entry in text]
+        self.assertEqual(found, [])
 
 
 class StaticDependencies(unittest.TestCase):
