@@ -302,12 +302,13 @@ ln -sfn "$deck_home/.local/share/lepton-release-manager/lepton-release-manager" 
 ln -sfn /usr/bin/true "$bin/lepton-run-apk"                 # someone else's program
 printf '#!/bin/sh\n' > "$bin/lepton-manage-installs"; chmod +x "$bin/lepton-manage-installs"   # a real file
 printf '#!/bin/sh\n' > "$bin/other-tool"; chmod +x "$bin/other-tool"
-ls -lA "$bin" | grep -v ' lepton-add-game -> ' > "$work/commands.before"
+# (ls's "total" line counts blocks, which differ between filesystems.)
+ls -lA "$bin" | grep -v -e ' lepton-add-game -> ' -e '^total ' > "$work/commands.before"
 # Overwrite the legacy install: same tool ID and directory, new contents and name.
 deck --into lepton_x86_64_dev > "$work/into.log"
 [[ ! -e "$bin/lepton-add-game" && ! -L "$bin/lepton-add-game" ]]
 grep -Fq "Removed: $bin/lepton-add-game (made by an earlier Lepton version)" "$work/into.log"
-ls -lA "$bin" | cmp - "$work/commands.before"
+ls -lA "$bin" | grep -v '^total ' | cmp - "$work/commands.before"
 [[ -f "$legacy/BUNDLE.json" && ! -e "$deck_home/.local/share/lepton_x86_64_dev" ]]
 python3 - "$legacy/BUNDLE.json" <<'PYINTO'
 import json, sys

@@ -696,9 +696,10 @@ class RestoreTests(Harness, unittest.TestCase):
                         summary['sysbake_xattrs_identical'] and summary['fingerprint_inputs_identical'])
         self.assertTrue(summary['differences_confined_to_launcher_tooling_metadata'])
         self.assertIn('tools/platform-tools/adb', report['other_files']['removed'])
-        # Only ADB and private/local state may disappear in a repack.
+        # Only ADB, private/local state and the icons of the desktop entries
+        # Lepton no longer writes (decision 217) may disappear in a repack.
         allowed = re.compile(r'^(tools/platform-tools|\.runtime-profile|compat_tool/\.runtime-profile|compatdata|'
-                             r'compat_tool/install-profile|tools/\.ssh)')
+                             r'compat_tool/install-profile|tools/\.ssh|compat_tool/artwork)')
         unexpected = [n for n in report['other_files']['removed'] if not allowed.match(n)]
         self.assertEqual(unexpected, [], 'repackaging dropped distributable files')
         before, after = scan(self.base.archive), scan(repacked)
