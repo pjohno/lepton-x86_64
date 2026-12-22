@@ -178,7 +178,7 @@ class StaticDependencies(unittest.TestCase):
     def test_every_runtime_module_imports_without_management(self):
         modules = ["lepton_interface", "lepton_launch", "lepton_runtime", "lepton_reset", "lepton_import",
                    "lepton_migrate", "lepton_lifecycle", "lepton_session_recovery", "lepton_stale_resources",
-                   "lepton_dialogs", "lepton_host", "lepton_library_core"]
+                   "lepton_dialogs", "lepton_host", "lepton_library_core", "lepton_google"]
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import importlib\n"
                 "for name in sys.argv[2:]: importlib.import_module(name)\n"
                 "from importlib.machinery import SourceFileLoader\n"

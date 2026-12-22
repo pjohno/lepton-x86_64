@@ -23,6 +23,7 @@
   "lepton_dialogs.py": "0644",
   "lepton_launch.py": "0644",
   "lepton_legacy_tools.py": "0644",
+  "lepton_google.py": "0644",
   "lepton_host.py": "0644",
   "lepton_import.py": "0644",
   "lepton_interface.py": "0644",

@@ -468,6 +468,61 @@ class Interface(unittest.TestCase):
         self.assertEqual(record["env"]["LEPTON_RESET_APP_DATA"], "true")
         self.assertEqual(record["env"]["LEPTON_RECOVER_BASE"], "true")
 
+    # ------------------------------------------------------------ interface 1.7: Google sign-in
+
+    def give_google_services(self):
+        gms = self.tool / "images/rootfs/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
+        gms.parent.mkdir(parents=True, exist_ok=True)
+        gms.write_bytes(b"gms")
+
+    def test_google_sign_in_launch_needs_google_services(self):
+        apk = self.work / "game.apk"
+        apk.write_bytes(b"")
+        code, data, _ = self.run_interface("launch", "--package", PACKAGE, "--google-sign-in", str(apk))
+        self.assertEqual(code, REFUSED, data)
+        self.assertEqual(data["reason"], "no-google-apps")
+        self.assertFalse((self.work / "record.json").exists())
+        self.give_google_services()
+        # An inherited variable never turns sign-in on; the option does.
+        record = self.launch("--package", PACKAGE, str(apk), env=dict(LEPTON_GOOGLE_SIGNIN="true"))
+        self.assertNotIn("LEPTON_GOOGLE_SIGNIN", record["env"])
+        record = self.launch("--package", PACKAGE, "--google-sign-in", str(apk))
+        self.assertEqual(record["env"]["LEPTON_GOOGLE_SIGNIN"], "true")
+        self.assertEqual(record["argv"], ["waitforexitandrun", "--", str(apk)])
+        for other in ("--apply-only", "--reset", "--recover-base"):
+            code, _, result = self.run_interface("launch", "--package", PACKAGE, "--google-sign-in", other, str(apk))
+            self.assertEqual(code, USAGE, (other, result.stderr))
+
+    def test_google_sign_in_of_a_library_app_uses_its_own_profile(self):
+        self.give_google_services()
+        library, apk = self.library_app()
+        record = self.launch("--google-sign-in", str(apk))
+        self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(library / "compatdata" / PACKAGE))
+        self.assertEqual(record["env"]["LEPTON_GOOGLE_SIGNIN"], "true")
+
+    def test_google_device_id_is_read_from_the_profile(self):
+        import sqlite3
+        profile = self.work / "profiles/game"
+        code, data, result = self.run_interface("google-device-id", "--profile", str(profile))
+        self.assertEqual(code, OK, result.stderr)
+        self.assertIsNone(data["device_id"])
+        self.assertFalse(data["google_apps"])
+        database = profile / "baked/data_overlay/data/com.google.android.gsf/databases/gservices.db"
+        database.parent.mkdir(parents=True)
+        with sqlite3.connect(database) as connection:
+            connection.execute("create table main (name text, value text)")
+            connection.execute("insert into main values ('android_id', '3870000000000000000')")
+        before = database.read_bytes()
+        self.give_google_services()
+        code, data, result = self.run_interface("google-device-id", "--profile", str(profile))
+        self.assertEqual(code, OK, result.stderr)
+        self.assertEqual(data["device_id"], "3870000000000000000")
+        self.assertTrue(data["google_apps"])
+        self.assertEqual(database.read_bytes(), before)
+        with sqlite3.connect(database) as connection:
+            connection.execute("update main set value = '0'")
+        self.assertIsNone(self.run_interface("google-device-id", "--profile", str(profile))[1]["device_id"])
+
     def test_launch_defaults_to_the_packages_standalone_profile(self):
         apk = self.work / "game.apk"
         apk.write_bytes(b"")
@@ -954,7 +1009,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 6})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 7})
         self.assertIs(data["gapps"], False)
         for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])

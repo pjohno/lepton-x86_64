@@ -66,6 +66,19 @@ Interface 1.5 adds `describe-gapps`: `describe` reports `"gapps": true`
 when the bundle has Google apps and can open Google Play (Leptron's
 `steam add --google-play` needs it).
 
+Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
+- `launch --google-sign-in` installs the app as usual, then opens the Play
+  Store instead of the app, so the person can sign in to Google in the app's
+  own profile. The sign-in stays with that profile. The session ends only
+  when it is stopped (the Play Store restarts while Google services update).
+  A Runtime without Google apps refuses it (reason `no-google-apps`), and it
+  cannot be combined with `--apply-only`, `--reset` or `--recover-base`.
+- `google-device-id --profile DIR` reports `device_id`, the profile's Google
+  Services Framework ID, once Android has made one (else `null`), and
+  `google_apps` for this Runtime. Google asks for this ID at
+  google.com/android/uncertified when it says the device is not certified.
+  The profile's database is only read.
+
 Interface 1.4 adds `profile-other`, `launch-start-fresh` and
 `uninstall-with-other-data`. A Library app's data outside its App Profile
 (Steam's profile for an old shortcut, the old `leptron run` folder, or a
@@ -112,7 +125,8 @@ never stops the app from being played:
 
 `launch` takes every option as an argument, not as a variable inherited from
 the caller. Inherited `LEPTON_LIBRARY_APPLY_ONLY`, `LEPTON_RESET_APP_DATA`,
-`LEPTON_RECOVER_BASE` and `LEPTON_STANDALONE_PROFILE` are removed.
+`LEPTON_RECOVER_BASE`, `LEPTON_GOOGLE_SIGNIN` and `LEPTON_STANDALONE_PROFILE`
+are removed.
 
 | Option | Effect |
 |---|---|
@@ -124,6 +138,7 @@ the caller. Inherited `LEPTON_LIBRARY_APPLY_ONLY`, `LEPTON_RESET_APP_DATA`,
 | `--reset` | Resets the profile first. The launcher checks that this is safe. |
 | `--recover-base` | Recovers a missing or damaged base first, from an identical one. |
 | `--shared-folders LIST` | `LEPTON_SHARED_FOLDERS` for this launch. |
+| `--google-sign-in` | Installs the app, then opens the Play Store to sign in to Google (1.7; Runtimes with Google apps only). |
 
 A Library app's APK (`LIBRARY/PACKAGE/PACKAGE.apk`) is recognised from the
 target and the Library marker. No settings are needed.

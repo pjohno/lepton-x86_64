@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 6}
+INTERFACE = {"major": 1, "minor": 7}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -39,6 +39,10 @@ INTERFACE = {"major": 1, "minor": 6}
 # Google apps, so it can open Google Play).
 # 1.6 added profile-remove-unverified: after confirmation, delete a Library
 # app's canonical App Profile whose ownership no Runtime can confirm.
+# 1.7 added launch-google-sign-in (launch --google-sign-in installs the app,
+# then opens the Play Store to sign in to Google in the app's own profile;
+# Runtimes with Google apps only) and google-device-id (the profile's Google
+# device ID, for Google's uncertified-device registration).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -48,7 +52,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "library-maintenance", "profile-backup", "profile-retention", "runtime-dependencies",
                 "runtime-remove-registered", "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
-                "profile-remove-unverified")
+                "profile-remove-unverified", "launch-google-sign-in", "google-device-id")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -213,6 +217,13 @@ def check(args):
     refused_from(result)
 
 
+def google_device_id(args):
+    import lepton_google
+    profile = profile_path(args.profile)
+    return dict(status="ok", profile=str(profile), google_apps=lepton_google.has_google_services(compat_tool()),
+                device_id=lepton_google.device_id(profile))
+
+
 def profile_status(args):
     profile = profile_path(args.profile)
     library, managed = library_of(profile, args.library)
@@ -249,6 +260,13 @@ def launch(args):
     package = args.package or (library_app[1] if library_app else package_of(target))
     if not core.PACKAGE.fullmatch(package or ""):
         raise Refusal("package", f"Cannot read a valid Android package name from {target}. Nothing was changed.")
+    if args.google_sign_in:
+        import lepton_google
+        if args.apply_only or args.reset or args.recover_base:
+            raise Usage("--google-sign-in cannot be combined with --apply-only, --reset or --recover-base")
+        if not lepton_google.has_google_services(compat_tool()):
+            raise Refusal("no-google-apps", "Google sign-in needs a Lepton Runtime with Google apps (GApps). "
+                          "Nothing was changed.")
     appid = args.app_id if args.app_id is not None else host.standalone_appid(package)
     if library_app:
         # A Library app has one App Profile for every launch (decision 141).
@@ -278,7 +296,8 @@ def launch(args):
     environment = {key: value for key, value in os.environ.items()
                    if key not in ("STEAM_COMPAT_INSTALL_PATH", "STEAM_COMPAT_LIBRARY_PATHS", "LEPTON_STANDALONE_PROFILE",
                                   "LEPTON_LIBRARY_APPLY_ONLY", "LEPTON_RESET_APP_DATA", "LEPTON_RECOVER_BASE",
-                                  "LEPTON_EXPECT_LIBRARY", "LEPTON_EXPECT_REVISION", "LEPTON_EXPECT_CANDIDATE")}
+                                  "LEPTON_EXPECT_LIBRARY", "LEPTON_EXPECT_REVISION", "LEPTON_EXPECT_CANDIDATE",
+                                  "LEPTON_GOOGLE_SIGNIN")}
     # Internal to this tool: the profile is the caller's explicit choice.
     environment.update(LEPTON_STANDALONE_PROFILE="1", SteamAppId=str(appid), STEAM_COMPAT_DATA_PATH=str(profile),
                        STEAM_COMPAT_SHADER_PATH=str(shaders),
@@ -291,6 +310,8 @@ def launch(args):
         environment["LEPTON_RECOVER_BASE"] = "true"
     if args.shared_folders is not None:
         environment["LEPTON_SHARED_FOLDERS"] = args.shared_folders
+    if args.google_sign_in:
+        environment["LEPTON_GOOGLE_SIGNIN"] = "true"
     if args.expect_library:
         environment["LEPTON_EXPECT_LIBRARY"] = args.expect_library
     if args.expect_revision:
@@ -1388,6 +1409,8 @@ def parser():
     sub.add_argument("--reset", action="store_true", help="reset the profile's Android data first (confirmed)")
     sub.add_argument("--recover-base", action="store_true", help="recover a missing or damaged base (confirmed)")
     sub.add_argument("--shared-folders", help="LEPTON_SHARED_FOLDERS for this launch")
+    sub.add_argument("--google-sign-in", action="store_true",
+                     help="install the app, then open the Play Store to sign in to Google (GApps Runtimes only)")
     sub.add_argument("--expect-library")
     sub.add_argument("--expect-revision")
     sub.add_argument("--expect-candidate")
@@ -1477,6 +1500,8 @@ def parser():
     sub.add_argument("--library-id")
     sub.set_defaults(function=base_remove)
     command("sessions", sessions, "running and stopped Lepton containers")
+    sub = command("google-device-id", google_device_id, "the App Profile's Google device ID, if Android made one")
+    sub.add_argument("--profile", required=True)
     sub = command("runtime-dependencies", runtime_dependencies, "inspect and remove a managed Runtime")
     sub.add_argument("--library", action="append", default=[])
     sub.add_argument("--library-ref", nargs=2, action="append", default=[], metavar=("PATH", "ID"))
