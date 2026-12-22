@@ -7,7 +7,6 @@ tests/test-v042.py
 tests/test-compat-maintenance.py
 tests/test-maintenance-packaging.py
 tests/test-maintenance-safety.py
-tests/test-cli-version.py
 tests/test-python-compatibility.py
 tests/test-test-runner.py
 tests/test-workflow-runner.py

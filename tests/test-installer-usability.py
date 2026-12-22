@@ -36,7 +36,6 @@ class InstallerUsability(fixture.InstallProfiles):
         # The real modules the installer's questions and summary use.
         for path in TOOLS.glob('*.py'):
             shutil.copy2(path, self.payload / 'compat_tool/tools' / path.name)
-        shutil.copy2(TOOLS / 'leptron', self.payload / 'compat_tool/tools/leptron')
         fixture.write(self.payload / 'compat_tool/toolmanifest.vdf',
                       '"manifest"\n{\n  "commandline" "/lepton-x86_64-entry %verb%"\n}\n')
         fixture.write(self.payload / 'compat_tool/images/rootfs/system/build.prop', 'ro.build.type=user\n')
@@ -115,7 +114,7 @@ class InstallerUsability(fixture.InstallProfiles):
         out = self.terminal(answers=[(r'Choose 1 or 2', '1')])
         self.assertTrue((self.standalone / 'compat_tool').is_dir())
         self.assertTrue((self.steam_tools / 'lepton_test.vdf').is_file(), 'Steam still finds it')
-        self.assertIn(f'Directory:        {self.standalone}', out)
+        self.assertIn(f'is installed in {self.standalone}', out)
 
     def test_options_and_non_interactive_ask_nothing(self):
         # --local decides the location only; the other questions remain.
@@ -143,8 +142,8 @@ class InstallerUsability(fixture.InstallProfiles):
         shutil.rmtree(self.home / '.local/share/Steam')
         out = self.terminal()
         self.assertNotIn(LOCATION, out)
-        self.assertNotIn('dispatcher', out.lower().split('installed lepton compatibility tool')[0][-400:])
-        self.assertIn('Steam:            not registered (Steam is not available', out)
+        self.assertNotIn('dispatcher', out.lower())
+        self.assertIn('Not registered with Steam (Steam is not available); install again with --replace once it is', out)
         self.assertTrue(self.standalone.is_dir())
 
     def test_an_update_keeps_the_location(self):
@@ -177,15 +176,15 @@ class InstallerUsability(fixture.InstallProfiles):
         # The removed options are refused, not silently ignored.
         self.install('--new', '--make-default', success=False)
 
-    def test_summary(self):
+    def test_closing_lines(self):
+        # The installer reports the Runtime it installed and points to
+        # Leptron for apps; the old tool summary went with app management.
         out = self.install()
-        summary = out[out.index('Installed Lepton compatibility tool'):]
-        for line in ('Tool ID:          lepton_test', f'Directory:        {self.dest}',
-                     'Android build:    user;', 'ARM64 translator:', 'Optional parts:   none',
-                     f"Steam:            registered as lepton_test ({self.dest / 'compatibilitytool.vdf'})"):
-            self.assertIn(line, summary)
-        self.assertNotIn("leptron ", out.lower())
-        self.no_default(summary)
+        self.assertIn(f'[PASS] Lepton Runtime Lepton Test is installed in {self.dest}', out)
+        self.assertIn(f"(registered by {self.dest / 'compatibilitytool.vdf'})", out)
+        fixture.InstallProfiles.assert_only_leptron_hint(self, out)
+        self.assertNotIn('Tool ID:', out)
+        self.no_default(out)
 
     def test_install_retires_duplicate_development_registrations_and_preserves_data(self):
         self.steam_tools.mkdir(parents=True, exist_ok=True)

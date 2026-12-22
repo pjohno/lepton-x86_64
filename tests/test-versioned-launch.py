@@ -385,18 +385,6 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         env = self.prepare(LEPTON_STANDALONE_PROFILE='1', STEAM_COMPAT_DATA_PATH=str(self.profile))
         self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.profile))
 
-    def test_internal_play_never_uses_its_management_install_as_an_app_default(self):
-        tools = self.b / 'tools'
-        tools.mkdir()
-        shutil.copy2(TOOLS / 'lepton-play', tools / 'lepton-play')
-        (self.b / 'lepton-x86_64-entry').write_text('#!/bin/sh\nexit 0\n')
-        (self.b / 'lepton-x86_64-entry').chmod(0o755)
-        result = subprocess.run(['bash', str(tools / 'lepton-play'), str(self.target)],
-                                env=dict(os.environ), capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('no application tool selected', result.stderr)
-        self.assertFalse(self.profile.exists())
-
     def test_incompatible_change_preserves_profile_and_assignment(self):
         self.pin()
         self.prepare(self.a)

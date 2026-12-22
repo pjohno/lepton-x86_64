@@ -414,8 +414,7 @@ def validation(entry):
     root = Path(entry['dir'])
     if entry['kind'] != 'install' or entry['conflict']:
         problems.append('unregistered or conflicting tool ID')
-    for path in ('compat_tool/lepton', 'compat_tool/tools/leptron',
-                 'compat_tool/tools/lepton-add-game', 'compat_tool/images/rootfs/system/build.prop',
+    for path in ('compat_tool/lepton', 'compat_tool/images/rootfs/system/build.prop',
                  'compat_tool/images/rootfs/vendor/build.prop', 'compat_tool/images/rootfs/system/framework/services.jar',
                  'compat_tool/sysbake/system/packages.xml'):
         if not (root / path).is_file():
@@ -1276,7 +1275,7 @@ def main():
             print("No Lepton compatibility tools found.")
         else:
             for entry in installs:
-                print(("* " if entry["default"] else "  ") + entry["id"] + "\n      " + describe(entry))
+                print("  " + entry["id"] + "\n      " + describe(entry))
         return 0
     if args.remove:
         try:

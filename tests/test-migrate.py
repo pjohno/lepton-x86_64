@@ -258,9 +258,6 @@ class MigrateTests(MigrateCase):
         before = management.tree(self.target)
         with self.assertRaisesRegex(migrate.Refused, "before v0.5.0"):
             self.plan()
-        refused = self.leptron("migrate", PACKAGE, "--list", check=False)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("before v0.5.0", refused.stderr)
         self.assertEqual(management.tree(self.target), before)
 
 
@@ -339,36 +336,6 @@ class EligibilityTests(MigrateCase):
         runtime.write_profile(self.target, dict(data, state="ready"))
         os.rename(self.target, self.target.with_name("elsewhere"))
         self.refused("tool_b", "must be imported first")
-
-    def test_command_line(self):
-        listing = self.leptron("migrate", PACKAGE, "--list")
-        self.assertIn("tool_b: eligible, verified", listing.stdout)
-        self.assertIn("tool_a: refused: the profile already uses this Android image", listing.stdout)
-        dry = self.leptron("migrate", PACKAGE, "--runtime", "tool_b", "--dry-run")
-        self.assertIn("Migrate org.example.game", dry.stdout)
-        self.assertEqual(management.tree(self.target), self.before)
-        changed = self.leptron("migrate", PACKAGE, "--runtime", "tool_b", "--yes",
-                               "--expect", "a-previously-reviewed-plan", check=False)
-        self.assertNotEqual(changed.returncode, 0)
-        self.assertIn('plan changed after confirmation', changed.stderr)
-        self.assertEqual(management.tree(self.target), self.before)
-        refused = self.leptron("migrate", PACKAGE, "--runtime", "tool_a", check=False)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("nothing to migrate", refused.stderr)
-        self.assertIn("No backups.", self.leptron("profiles", "backups").stdout)
-        self.assertIn("nothing to recover", self.leptron("profiles", "recover", PACKAGE).stdout)
-        # A profile in use is refused with a message, not a traceback.
-        data = runtime.read_profile(self.target)
-        runtime.write_profile(self.target, dict(data, state="migrating",
-                                                operation=dict(kind="migrate", token="t", pid=2 ** 22 + 1)))
-        with runtime.profile_lock(self.target):
-            busy = self.leptron("profiles", "recover", PACKAGE, check=False)
-        self.assertEqual(busy.returncode, 1, busy.stdout + busy.stderr)
-        self.assertIn("leptron:", busy.stderr)
-        self.assertIn("in use", busy.stderr)
-        self.assertNotIn("Traceback", busy.stderr)
-
-
 
 class TransitionClassTests(MigrateCase):
     """Verified / unverified / known-incompatible transitions (user decisions 2026-12-11)."""
@@ -461,17 +428,6 @@ class TransitionClassTests(MigrateCase):
         data = runtime.read_profile(self.target)
         self.assertEqual((data["state"], data["history"][-1]["classification"],
                           data["history"][-1]["accepted_unverified"]), ("ready", "unverified", True))
-
-    def test_command_line_unverified(self):
-        self.unverified_plan()
-        listing = self.leptron("migrate", PACKAGE, "--list")
-        self.assertIn("tool_ndk: eligible, unverified (needs --accept-unverified)", listing.stdout)
-        refused = self.leptron("migrate", PACKAGE, "--runtime", "tool_ndk", "--yes", check=False)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("add --accept-unverified", refused.stderr)
-        self.assertIn("WARNING: the build variant changes", refused.stdout)
-        self.assertEqual(management.tree(self.target), self.before)
-
 
 class LockAcrossReplacementTests(MigrateCase):
     """The profile lock follows the profile path when a folder is renamed into its place."""

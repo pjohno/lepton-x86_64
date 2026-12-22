@@ -61,8 +61,7 @@ class Home(unittest.TestCase):
         (directory / 'compat_tool/liblepton').mkdir(parents=True)
         (directory / 'compat_tool/sysbake/system').mkdir(parents=True)
         for asset in ('compat_tool/images/rootfs/system/build.prop', 'compat_tool/images/rootfs/vendor/build.prop',
-                     'compat_tool/images/rootfs/system/framework/services.jar', 'compat_tool/tools/leptron',
-                     'compat_tool/tools/lepton-add-game'):
+                     'compat_tool/images/rootfs/system/framework/services.jar'):
             target = directory / asset
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('fixture')

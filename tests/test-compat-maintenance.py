@@ -21,7 +21,6 @@ sys.path.insert(0, str(TOOLS))
 import lepton_steam as steam
 import android_profiles as profiles
 import lepton_host as host
-import lepton_tool_health as health
 import lepton_stale_resources as resources
 
 
@@ -56,8 +55,7 @@ class InstallCase(unittest.TestCase):
         registry = self.steam / 'compatibilitytools.d'
         registry.mkdir(exist_ok=True)
         directory = (registry if self_contained else self.home / '.local/share') / identifier
-        for name in ('compat_tool/lepton', 'compat_tool/tools/leptron', 'compat_tool/tools/lepton-add-game',
-                     'compat_tool/lepton-x86_64-entry', 'compat_tool/tools/lepton-manage-installs',
+        for name in ('compat_tool/lepton', 'compat_tool/lepton-x86_64-entry', 'compat_tool/tools/lepton-manage-installs',
                      'compat_tool/sysbake/system/packages.xml', 'compat_tool/images/rootfs/system/build.prop',
                      'compat_tool/images/rootfs/vendor/build.prop', 'compat_tool/images/rootfs/system/framework/services.jar',
                      'compat_tool/toolmanifest.vdf', 'toolmanifest.vdf', 'lepton-x86_64-entry'):
@@ -76,166 +74,12 @@ class InstallCase(unittest.TestCase):
     def entry(self, identifier):
         return self.manager.lookup(self.manager.discover(), identifier)
 
-    def test_both_layouts_default_config_older_format_and_links(self):
-        for identifier, directory in (('lepton_a', self.a), ('lepton_b', self.b), ('lepton_a', self.a)):
-            self.manager.set_default(self.entry(identifier))
-            self.assertEqual(self.manager.default_tool(), identifier)
-            default = self.manager.CONFIG / 'default.env'
-            self.assertEqual(default.resolve(), self.manager.CONFIG / (identifier + '.env'))
-            self.assertEqual(self.manager.read_env(default)['LEPTON_X86_INSTALL_DIR'], str(directory))
-            self.assertEqual((self.manager.BIN / 'leptron').resolve(), directory / 'compat_tool/tools/leptron')
-            self.assertTrue(self.entry(identifier)['default'])
-            self.assertEqual(self.entry(identifier)['capabilities']['gapps'], False)
-
-    def test_cli_list_default_and_set_default_without_a_library(self):
-        cli = TOOLS / 'leptron'
-        for args in (('tools', 'set-default', 'lepton_b'), ('tools', 'default'), ('tools', 'list', '--json')):
-            result = subprocess.run([sys.executable, str(cli), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.manager.default_tool(), 'lepton_b')
-        rows = json.loads(result.stdout)
-        self.assertEqual(len(rows), 2)
-        self.assertTrue(next(r for r in rows if r['id'] == 'lepton_b')['default'])
-
-    def test_gui_default_and_cancel(self):
-        with patch.object(self.manager, 'dialog_tool', return_value='zenity'), \
-             patch.object(self.manager, 'dialog', return_value=True), \
-             patch.object(self.manager, 'choose', return_value=['lepton_b']), \
-             patch.object(sys, 'argv', ['manage', '--gui-default']):
-            self.manager.main()
-        self.assertEqual(self.manager.default_tool(), 'lepton_b')
-        with patch.object(self.manager, 'choose', return_value=None), \
-             patch.object(self.manager, 'dialog_tool', return_value='kdialog'), \
-             patch.object(self.manager, 'dialog', return_value=True), \
-             patch.object(sys, 'argv', ['manage', '--gui-default']):
-            self.manager.main()
-        self.assertEqual(self.manager.default_tool(), 'lepton_b')
-
-    def test_cli_remove_previews_then_removes_default_without_a_library(self):
-        cli = load(TOOLS / 'leptron')
-        self.manager.set_default(self.entry('lepton_b'))
-        registration = self.b / 'compatibilitytool.vdf'
-        with patch.object(steam, 'manage_module', return_value=self.manager):
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(cli.main(['tools', 'remove', 'lepton_b']), 0)
-            self.assertIn('Would remove:', output.getvalue())
-            self.assertTrue(registration.is_file())
-            self.assertEqual(self.manager.default_tool(), 'lepton_b')
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(cli.main(['tools', 'remove', 'lepton_b', '--execute']), 0)
-            self.assertIn('Removed:', output.getvalue())
-            self.assertFalse(self.b.exists())
-            self.assertTrue(self.a.is_dir())
-            self.assertEqual(self.manager.default_tool(), 'lepton_a')
-
-    def test_cli_remove_checks_all_targets_before_deleting(self):
-        cli = load(TOOLS / 'leptron')
-        with patch.object(steam, 'manage_module', return_value=self.manager):
-            with self.assertRaisesRegex(ValueError, 'No Lepton install'):
-                cli.main(['tools', 'remove', 'lepton_a', 'missing', '--execute'])
-            with patch.object(self.manager, 'in_use', side_effect=lambda path: path == str(self.b)):
-                with self.assertRaisesRegex(ValueError, 'is running'):
-                    cli.main(['tools', 'remove', 'lepton_a', 'lepton_b', '--execute'])
-            self.assertTrue(self.a.is_dir())
-            self.assertTrue(self.b.is_dir())
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(cli.main(['tools', 'remove', 'lepton_a', 'lepton_b', '--execute']), 0)
-            self.assertFalse(self.a.exists())
-            self.assertFalse(self.b.exists())
-
-    def test_base_runtime_is_automatic_and_explicit_choice_can_cancel(self):
-        self.manager.set_default(self.entry('lepton_a'))
-        (self.b / 'compat_tool/images/rootfs/system/build.prop').unlink()
-        with patch.object(sys.stdin, 'isatty', return_value=False):
-            self.assertEqual(self.manager.select_tool()['id'], 'lepton_a')
-            with self.assertRaisesRegex(ValueError, '--tool-id'):
-                self.manager.select_tool(force=True)
-        with patch.object(sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value=''):
-            self.assertIsNone(self.manager.select_tool(force=True))
-        self.assertEqual(self.manager.select_tool(requested='lepton_a')['id'], 'lepton_a')
-
-    def test_broken_conflicting_tools_are_not_selectable(self):
-        (self.a / 'compat_tool/sysbake/system/packages.xml').unlink()
-        self.assertTrue(self.manager.validation(self.entry('lepton_a')))
-        with self.assertRaises(ValueError):
-            self.manager.set_default(self.entry('lepton_a'))
-        duplicate = self.steam / 'compatibilitytools.d/duplicate.vdf'
-        duplicate.write_text('"compatibilitytools" { "compat_tools" { "lepton_b" { "install_path" "/missing/compat_tool" } } }')
-        self.assertEqual(self.manager.valid_installs(), [])
-        report = health.audit()
-        self.assertTrue(any('duplicate compatibility tool ID' in r['problems'] for r in report['registrations']))
-        self.assertFalse(report['default_available'])
-
-    def test_failed_and_interrupted_default_transactions_recover(self):
-        self.manager.set_default(self.entry('lepton_a'))
-        replace = self.manager.replace_link
-        count = 0
-        def fail_once(path, target):
-            nonlocal count
-            count += 1
-            if count == 3:
-                raise OSError('interrupted write')
-            return replace(path, target)
-        with patch.object(self.manager, 'replace_link', side_effect=fail_once):
-            with self.assertRaises(OSError):
-                self.manager.set_default(self.entry('lepton_b'))
-        self.assertEqual(self.manager.default_tool(), 'lepton_a')
-        self.assertEqual((self.manager.BIN / 'leptron').resolve(), self.a / 'compat_tool/tools/leptron')
-        journal = self.manager.CONFIG / '.default-transaction.json'
-        journal.write_text(json.dumps({str(self.manager.CONFIG / 'default.env'): 'lepton_a.env'}))
-        self.manager.replace_link(self.manager.CONFIG / 'default.env', 'lepton_b.env')
-        self.assertEqual(self.manager.default_tool(), 'lepton_a')
-        self.assertFalse(journal.exists())
-
-    def test_regular_older_default_setting_is_supported(self):
-        self.manager.CONFIG.mkdir(parents=True)
-        (self.manager.CONFIG / 'default.env').write_text('LEPTON_X86_TOOL_ID=lepton_a\n')
-        self.manager.set_default(self.entry('lepton_b'))
-        self.assertEqual(self.manager.default_tool(), 'lepton_b')
-
-    def test_unrelated_command_is_preserved(self):
-        self.manager.BIN.mkdir(parents=True)
-        command = self.manager.BIN / 'leptron'
-        command.write_text('user command')
-        with contextlib.redirect_stderr(io.StringIO()) as err:
-            self.manager.set_default(self.entry('lepton_a'))
-        self.assertIn('Lepton does not replace it', err.getvalue())
-        self.assertEqual(command.read_text(), 'user command')
-        self.assertEqual(self.manager.default_tool(), 'lepton_a')
-        self.assertEqual((self.manager.PRIVATE_BIN / 'lepton-add-game').resolve(),
-                         self.a / 'compat_tool/tools/lepton-add-game')
-
-    def test_an_independent_leptron_command_is_never_replaced_or_removed(self):
-        # Phase 2b, R6: Leptron installed on its own (versioned folders, a
-        # current link, ~/.local/bin/leptron) keeps its command.
-        app = self.home / '.local/share/leptron/0.1.0/bin/leptron'
-        app.parent.mkdir(parents=True)
-        app.write_text('#!/bin/sh\n')
-        (self.home / '.local/share/leptron/current').symlink_to('0.1.0')
-        self.manager.BIN.mkdir(parents=True)
-        command = self.manager.BIN / 'leptron'
-        command.symlink_to(self.home / '.local/share/leptron/current/bin/leptron')
-        before = os.readlink(command)
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.manager.set_default(self.entry('lepton_a'))
-            self.manager.set_default(self.entry('lepton_b'))
-            self.manager.set_default(None)
-        self.assertEqual(os.readlink(command), before)
-        self.assertTrue(app.is_file())
-        # A link of Lepton's own, even to an install that is gone, is still updated.
-        command.unlink()
-        command.symlink_to(self.home / 'removed_tool/compat_tool/tools/leptron')
-        self.manager.set_default(self.entry('lepton_a'))
-        self.assertEqual(command.resolve(), self.a / 'compat_tool/tools/leptron')
-
-    def test_removing_current_default_preserves_other_install(self):
-        self.manager.set_default(self.entry('lepton_a'))
+    def test_removing_an_install_preserves_the_other_install(self):
         with patch.object(self.manager, 'in_use', return_value=False), patch.object(self.manager, 'remove_tree', side_effect=lambda p: __import__('shutil').rmtree(p)):
             self.manager.remove(['lepton_a'], True)
-        self.assertEqual(self.manager.default_tool(), 'lepton_b')
+        self.assertFalse(self.a.exists())
         self.assertTrue(self.b.is_dir())
+        self.assertEqual([e['id'] for e in self.manager.discover() if e['kind'] == 'install'], ['lepton_b'])
 
     def test_first_cleanup_and_launch_share_a_new_private_lock(self):
         directory = self.home / '.lepton-runtime'
@@ -250,23 +94,6 @@ class InstallCase(unittest.TestCase):
                 with self.manager.installation_lock():
                     self.fail('cleanup entered the held launcher lock')
 
-    def test_clearing_default_preserves_unrelated_desktop_file(self):
-        apps = self.home / '.local/share/applications'
-        apps.mkdir(parents=True)
-        unrelated = apps / 'lepton-x86_64-add-game.desktop'
-        unrelated.write_text('[Desktop Entry]\nExec=/usr/bin/unrelated\n')
-        owned = apps / 'lepton-x86_64-manage-installs.desktop'
-        owned.write_text('[Desktop Entry]\nExec="' + str(self.manager.PRIVATE_BIN / 'lepton-manage-installs') + '" --gui-manage\n')
-        self.manager.set_default(None)
-        self.assertTrue(unrelated.exists())
-        self.assertFalse(owned.exists())
-
-    def test_default_does_not_touch_steam_configuration(self):
-        config = self.steam / 'config/config.vdf'
-        config.parent.mkdir()
-        config.write_bytes(b'unchanged Steam config')
-        self.manager.set_default(self.entry('lepton_b'))
-        self.assertEqual(config.read_bytes(), b'unchanged Steam config')
 
 
 class SteamTests(unittest.TestCase):

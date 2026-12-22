@@ -34,13 +34,13 @@ make_bundle() {
         > "$payload/compat_tool/toolmanifest.vdf"
     printf '<packages/>\n' > "$payload/compat_tool/sysbake/system/packages.xml"
 # Complete platform metadata is required before selecting a default tool.
-for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
+for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar; do
     mkdir -p "$payload/compat_tool/$(dirname "$fixture_file")"
     [[ -f "$payload/compat_tool/$fixture_file" ]] || printf 'fixture\n' > "$payload/compat_tool/$fixture_file"
 done
 
     printf '#!/bin/sh\n' > "$payload/tools/bin/inotifywait"
-    cp "$repo/compat_tool/tools/lepton-desktop-launch" "$repo/compat_tool/tools/lepton_steam.py" "$repo/compat_tool/tools/lepton_legacy_tools.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
+    cp "$repo/compat_tool/tools/lepton_steam.py" "$repo/compat_tool/tools/lepton_legacy_tools.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
         "$payload/compat_tool/tools/"
     # Every Python module, as in a real bundle (the installer verifies with them).
     cp "$repo"/compat_tool/tools/*.py "$payload/compat_tool/tools/"

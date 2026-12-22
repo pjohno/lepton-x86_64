@@ -209,21 +209,6 @@ class ImportTests(ImportCase):
         media.chmod(0o550)
         self.assertEqual(management.tree(self.steam_profile), before)
 
-    def test_command_line(self):
-        dry = self.leptron("profiles", "import", PACKAGE, "--from", "steam", "--dry-run")
-        self.assertIn(f"Import {self.steam_profile}", dry.stdout)
-        self.assertFalse(self.target.exists())
-        refused = self.leptron("profiles", "import", PACKAGE, "--from", "steam", check=False)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("Confirm with --yes", refused.stderr)
-        done = self.leptron("profiles", "import", PACKAGE, "--from", "steam", "--yes")
-        self.assertIn("Imported into", done.stdout)
-        self.assertIn("Properties > Compatibility", done.stdout)
-        self.assertTrue((self.target / "baked/profile.json").is_file())
-        again = self.leptron("profiles", "import", PACKAGE, "--from", "steam", "--dry-run", check=False)
-        self.assertIn("never merges", again.stderr)
-
-
 class ImportBaseTests(ImportCase):
     """The imported profile's Android base goes to the library's shared store
     (or the identical copy already there is used) before the import commits;

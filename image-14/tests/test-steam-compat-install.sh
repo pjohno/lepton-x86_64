@@ -5,7 +5,7 @@
 # ~/.local/share/Steam and an unrelated GE-Proton. Covers --check, traditional
 # and --steam-compat installs and updates, explicit migration (tool ID, saved
 # profiles and game mappings kept), rollback, duplicate tool IDs, names,
-# add-game, the graphical layout choice and removal. ADB is a fake download;
+# the graphical layout choice and removal. ADB is a fake download;
 # no real Steam, Podman or Android is used.
 set -Eeuo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -30,7 +30,7 @@ printf '#!/bin/sh\n' > "$stage/compat_tool/images/rootfs_overlay/system/bin/bind
 chmod +x "$stage/compat_tool/images/rootfs_overlay/system/bin/binderfs-ensure"
 printf '<packages/>\n' > "$stage/compat_tool/sysbake/system/packages.xml"
 # Complete platform metadata is required before selecting a default tool.
-for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
+for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar; do
     mkdir -p "$stage/compat_tool/$(dirname "$fixture_file")"
     [[ -f "$stage/compat_tool/$fixture_file" ]] || printf 'fixture\n' > "$stage/compat_tool/$fixture_file"
 done
@@ -205,15 +205,6 @@ not compgen -G "$home/.local/share/lepton/compatibilitytools.d/lepton_x86_64_v0_
 [[ "$(manage --print-layout lepton_x86_64_v0_1_0_alpha)" == steam-compat ]]
 grep -Fq '"commandline" "/lepton-x86_64-entry %verb% --"' "$steam_dir/toolmanifest.vdf"
 [[ -x "$steam_dir/lepton-x86_64-entry" && -x "$steam_dir/tools/platform-tools/adb" ]]
-# add-game finds the self-contained registration (dry run: Steam may be running here).
-HOME="$home" python3 "$steam_dir/compat_tool/tools/lepton-add-game" --dry-run --userdata "$steam/userdata/1" \
-    "$repo/README.md" > "$work/add-game.out" 2>&1 && fail 'add-game accepted a non-APK'
-cp "$out/lepton-x86_64-v0.1.0-alpha.tar.gz" "$work/game.apk"
-# A placeholder file outside any Android Library: only the internal route
-# takes one; this checks the tool's registration, not the library.
-HOME="$home" python3 "$steam_dir/compat_tool/tools/lepton-add-game" --dry-run --userdata "$steam/userdata/1" \
-    --unmanaged "$work/game.apk" > "$work/add-game.out" 2>&1 || { cat "$work/add-game.out"; fail 'add-game with a steam-compat tool'; }
-grep -q 'PASS: shortcut and compatibility mapping are valid' "$work/add-game.out"
 
 # 7. Updates of a self-contained install stay there; a kept backup is not
 #    registered, so Steam still sees the tool once.
@@ -316,4 +307,4 @@ TEST_DRM="$intel_drm" inst intel --new --steam-compat ||
 [[ "$(envval lepton_x86_64_intel LEPTON_X86_RENDERING)" == intel ]] || fail 'new Steam install lost Intel'
 manage --remove lepton_x86_64_intel --execute > /dev/null
 
-echo 'PASS: steam-compat install: --check changes nothing, both layouts, updates keep layout and refresh the version-first name, migration keeps tool ID/profiles/mappings/data with one registration, rollback, duplicate tool IDs refused, names, add-game, layout window, removal leaves GE-Proton'
+echo 'PASS: steam-compat install: --check changes nothing, both layouts, updates keep layout and refresh the version-first name, migration keeps tool ID/profiles/mappings/data with one registration, rollback, duplicate tool IDs refused, names, layout window, removal leaves GE-Proton'

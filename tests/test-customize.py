@@ -94,6 +94,7 @@ class CustomizeTests(unittest.TestCase):
                  b'ro.system.product.cpu.abilist64=x86_64\nro.system.product.cpu.abilist32=\n', 0o644)
         self.put(M.ROOTFS + 'vendor/build.prop', b'ro.vendor.product.cpu.abilist=x86_64\n', 0o644)
         self.put(M.ROOTFS + 'system/etc/unchanged.conf', b'preserved rootfs bytes', 0o640)
+        # Icons of the desktop entries an earlier Lepton wrote.
         for icon in ('leptron-icon', 'leptron-add', 'leptron-google-add', 'leptron-google-play'):
             self.put(f'compat_tool/artwork/{icon}.svg', f'<svg>{icon}</svg>'.encode(), 0o644)
         self.put('compat_tool/sysbake/system/packages.xml', b'old final sysbake', 0o000)
@@ -202,15 +203,13 @@ class CustomizeTests(unittest.TestCase):
         self.assertFalse(identity['authenticated'])
         self.assertTrue(json.loads((self.stage / 'STAGE.json').read_text())['sysbake_required'])
         self.assertFalse((self.stage / 'BUNDLE.json').exists())
-        # The desktop entries' icons are kept, so a customised (GApps) bundle
-        # installs the Leptron and Google icons, not generic ones.
         for name in (M.SHIM, M.EXTRACTOR, M.INOTIFY, M.INOTIFY_LIB, 'tools/bin/inotifywait',
-                     M.ROOTFS + 'system/build.prop', M.ROOTFS + 'system/etc/unchanged.conf',
-                     'compat_tool/artwork/leptron-icon.svg', 'compat_tool/artwork/leptron-google-add.svg'):
+                     M.ROOTFS + 'system/build.prop', M.ROOTFS + 'system/etc/unchanged.conf'):
             self.assertEqual((self.stage / name).read_bytes(), self.nodes[name][0])
         self.assertEqual((self.stage / (M.ROOTFS + 'system/etc/unchanged.conf')).stat().st_mode & 0o777, 0o640)
         self.assertEqual(os.readlink(self.stage / (M.ROOTFS + 'system/bin/sh')), 'mksh')
-        for name in ('compat_tool/sysbake', 'compat_tool/sysbake.xattrs', '.runtime-profile.google',
+        # Lepton writes no desktop entries any more, so their icons are dropped.
+        for name in ('compat_tool/artwork', 'compat_tool/sysbake', 'compat_tool/sysbake.xattrs', '.runtime-profile.google',
                      'compat_tool/.runtime-profile.google', 'compatdata', 'tools/.ssh',
                      'compat_tool/install-profile', 'tools/platform-tools/adb'):
             self.assertFalse((self.stage / name).exists(), name)

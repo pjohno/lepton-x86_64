@@ -40,26 +40,26 @@ if __name__=='__main__':unittest.main()
         with tempfile.TemporaryDirectory() as temp:
             report=Path(temp)/'timings.json'
             result=subprocess.run([sys.executable,str(ROOT/'tests/run-python-compatibility.py'),
-                '--test','test-cli-version.py','--test','test-python-compatibility.py',
+                '--test','test-register-tool.py','--test','test-python-compatibility.py',
                 '--jobs','2','--timings',str(report)],capture_output=True,text=True,timeout=30)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn('focused development',result.stdout)
             self.assertNotIn('full compatibility selection',result.stdout)
             self.assertNotIn('real subprocess uploads',result.stdout)
             data=json.loads(report.read_text())
-            self.assertEqual({s['suite'] for s in data['suites']},{'test-cli-version.py','test-python-compatibility.py'})
+            self.assertEqual({s['suite'] for s in data['suites']},{'test-register-tool.py','test-python-compatibility.py'})
             self.assertTrue(all(s['exit_code']==0 for s in data['suites']))
             # Every case of both sample suites, however many they have.
             expected=sum(text.count('\n    def test_') for text in
-                         ((ROOT/'tests'/name).read_text() for name in ('test-cli-version.py','test-python-compatibility.py')))
+                         ((ROOT/'tests'/name).read_text() for name in ('test-register-tool.py','test-python-compatibility.py')))
             self.assertEqual(len(data['tests']),expected)
 
     def test_named_case_runs_exactly_one_real_test(self):
         with tempfile.TemporaryDirectory() as temp:
             report=Path(temp)/'timings.json'
-            case='VersionTests.test_aliases_symlink_renaming_and_executing_version_ignore_default'
+            case='RegistrationTests.test_registers_android_to_linux'
             result=subprocess.run([sys.executable,str(ROOT/'tests/run-python-compatibility.py'),
-                '--test','test-cli-version.py','--case',case,'--timings',str(report)],capture_output=True,text=True,timeout=20)
+                '--test','test-register-tool.py','--case',case,'--timings',str(report)],capture_output=True,text=True,timeout=20)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             data=json.loads(report.read_text())
             self.assertEqual(data['selected_cases'],[case])

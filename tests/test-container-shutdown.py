@@ -232,7 +232,7 @@ int main(int argc, char **argv) {
 
     def test_concurrent_manual_requests(self):
         row,data=self.create('concurrent');before=self.identity(data)
-        clients=[subprocess.Popen([sys.executable,str(REPO/'compat_tool/tools/leptron'),'containers','stop',row['id'],'--yes'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True) for _ in range(2)]
+        clients=[subprocess.Popen([sys.executable,str(REPO/'compat_tool/tools/lepton_interface.py'),'stop',row['id']],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True) for _ in range(2)]
         results=[(p.communicate(timeout=15),p.returncode) for p in clients]
         self.assertTrue(any(status==0 for _,status in results),results)
         self.assertTrue(all(status==0 or b'Shutdown is already in progress' in streams[1] for streams,status in results),results)

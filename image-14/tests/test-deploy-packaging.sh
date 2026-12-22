@@ -147,15 +147,15 @@ for file in compat_tool/tools/lepton-customize compat_tool/tools/lepton_customiz
 done
 
 tar -xOf "$archive" ./tools/customize/internal/private_storage.py | cmp - "$repo/image-14/scripts/internal/private_storage.py"
-# Legacy artwork remains in the bundle.
-tar -xOf "$archive" ./compat_tool/artwork/leptron-icon.svg | cmp - "$repo/extra/artwork/leptron-icon-dark.svg"
-# Every bundle carries the Google tools' icons too, so a GApps bundle
-# customised from the base bundle has them; the base installer never uses them.
-for badge in add update manage check google-add google-signin google-play google-artwork; do
-    tar -xOf "$archive" "./compat_tool/artwork/leptron-$badge.svg" | cmp - "$repo/extra/artwork/utilities/leptron-$badge-dark.svg"
+# App management moved to Leptron (Phase 3g): none of it, and none of its
+# menu artwork, is in the bundle, even when the reused stage still had it.
+not grep -Eq '^\./compat_tool/artwork/' "$work/contents"
+for file in leptron leptron_completion.py completions/leptron.bash lepton-add-game lepton-add-game-gui \
+            lepton-google-game-gui lepton-google-play-gui lepton-steam-account.sh lepton-manage-games \
+            lepton_games.py lepton_guided_install.py lepton-desktop-launch lepton_tool_health.py \
+            lepton_storage.py lepton_install_choices.py lepton-play; do
+    not grep -Fxq "./compat_tool/tools/$file" "$work/contents"
 done
-# The Steam account choice the add-game and Google GUIs source.
-tar -xOf "$archive" ./compat_tool/tools/lepton-steam-account.sh | cmp - "$repo/compat_tool/tools/lepton-steam-account.sh"
 
 tar -xOf "$archive" ./compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so > "$work/packaged-shim.so"
 cmp "$shim" "$work/packaged-shim.so"
@@ -231,20 +231,13 @@ no_integrations() {
     not compgen -G "$root/Desktop/*.desktop" > /dev/null
 }
 no_integrations "$deck_home"
-not grep -Ei 'leptron([ :]|$)|lepton-add-game|Tool Update' "$work/install.log"
+# The only mention of Leptron is the optional pointer (R12); no command of it.
+grep -Fxq '[INFO] Add and play Android apps with Leptron (optional): https://github.com/pjohno/leptron' "$work/install.log"
+grep -Fv 'Leptron (optional): https://github.com/pjohno/leptron' "$work/install.log" |
+    not grep -Ei 'leptron([ :]|$)|lepton-add-game|Tool Update'
 ( source "$deck_home/.config/lepton-x86_64/lepton_x86_64_fixture.env"; [[ "$LEPTON_X86_INSTALL_DIR" == "$dest" ]] )
-[[ -x "$dest/compat_tool/tools/leptron" ]]
-[[ -x "$dest/compat_tool/tools/android-library-runtime" && -f "$dest/compat_tool/tools/android_library.py" && -f "$dest/compat_tool/tools/lepton_steam.py" ]]
-[[ -f "$dest/compat_tool/tools/lepton-steam-account.sh" ]]
-[[ -f "$dest/compat_tool/tools/android_profiles.py" ]]
-# The bundled helper still resolves its own install without flags.
-HOME="$deck_home" python3 - "$dest/compat_tool/tools/lepton-add-game" "$dest" <<'PYADD'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader('add_game', sys.argv[1])
-module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-loader.exec_module(module)
-assert (module.TOOL, str(module.INSTALL)) == ('lepton_x86_64_fixture', sys.argv[2]), (module.TOOL, module.INSTALL)
-PYADD
+[[ ! -e "$dest/compat_tool/tools/leptron" && ! -e "$dest/compat_tool/tools/lepton-add-game" ]]
+[[ -x "$dest/compat_tool/tools/android-library-runtime" && -x "$dest/lepton-runtime" ]]
 if deck > "$work/reinstall.log" 2>&1; then echo 'FAIL: installer overwrote an existing install'; exit 1; fi
 grep -q -- '--replace' "$work/reinstall.log"
 # --replace overwrites in place and removes the old copy unless --keep-previous.
@@ -257,8 +250,6 @@ manage --list | grep -q '1 saved app profile(s)'
 deck --replace > "$work/replace-profile.log"
 grep -q 'Moved 1 saved app profile(s) into the new install' "$work/replace-profile.log"
 no_integrations "$deck_home"
-# Exercise the legacy manager explicitly for its separate maintenance tests.
-manage --ensure-default --new-id lepton_x86_64_fixture
 [[ "$(cat "$dest/.runtime-profile.playgames/profile-fingerprint")" == signed-in ]]
 not compgen -G "$dest.previous-*" > /dev/null
 # A profile left in an old copy (e.g. a name clash) still keeps that copy.
@@ -272,7 +263,7 @@ manage --remove "$(basename "$backup_dir")" --execute > /dev/null
 deck --replace --keep-previous > "$work/replace-keep.log"
 compgen -G "$dest.previous-*" > /dev/null
 manage --list > "$work/list.log"
-grep -q '^\* lepton_x86_64_fixture$' "$work/list.log"
+grep -q '^  lepton_x86_64_fixture$' "$work/list.log"
 grep -q 'Backup of lepton_x86_64_fixture' "$work/list.log"
 backup="$(basename "$(compgen -G "$dest.previous-*")")"
 manage --remove "$backup" > "$work/remove-check.log"
@@ -301,8 +292,9 @@ if deck --into lepton_x86_64_dev > "$work/into-busy.log" 2>&1; then echo 'FAIL: 
 grep -q 'is running' "$work/into-busy.log"
 if manage --remove lepton_x86_64_dev --execute > "$work/remove-busy.log" 2>&1; then echo 'FAIL: removed a running install'; exit 1; fi
 kill "$busy"; wait "$busy" 2>/dev/null || true
-# An upgrade leaves existing commands alone, including dangling links.
-bin="$deck_home/.local/bin"
+# An upgrade removes only Lepton's own command links into the install it
+# replaces (decision 218); every other command, dangling or not, stays.
+bin="$deck_home/.local/bin"; mkdir -p "$bin"
 ln -sfn "$legacy/compat_tool/tools/lepton-add-game" "$bin/lepton-add-game"
 ln -sfn "$dest/compat_tool/tools/lepton-play" "$bin/lepton-play"
 ln -sfn "$deck_home/.local/share/gone/compat_tool/tools/lepton-library" "$bin/lepton-library"
@@ -310,9 +302,11 @@ ln -sfn "$deck_home/.local/share/lepton-release-manager/lepton-release-manager" 
 ln -sfn /usr/bin/true "$bin/lepton-run-apk"                 # someone else's program
 printf '#!/bin/sh\n' > "$bin/lepton-manage-installs"; chmod +x "$bin/lepton-manage-installs"   # a real file
 printf '#!/bin/sh\n' > "$bin/other-tool"; chmod +x "$bin/other-tool"
-ls -lA "$bin" > "$work/commands.before"
+ls -lA "$bin" | grep -v ' lepton-add-game -> ' > "$work/commands.before"
 # Overwrite the legacy install: same tool ID and directory, new contents and name.
 deck --into lepton_x86_64_dev > "$work/into.log"
+[[ ! -e "$bin/lepton-add-game" && ! -L "$bin/lepton-add-game" ]]
+grep -Fq "Removed: $bin/lepton-add-game (made by an earlier Lepton version)" "$work/into.log"
 ls -lA "$bin" | cmp - "$work/commands.before"
 [[ -f "$legacy/BUNDLE.json" && ! -e "$deck_home/.local/share/lepton_x86_64_dev" ]]
 python3 - "$legacy/BUNDLE.json" <<'PYINTO'
@@ -323,20 +317,14 @@ PYINTO
 grep -Fq "\"$legacy\"" "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
 grep -Fq '"lepton fixture x86_64 (community)"' "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
 not compgen -G "$legacy.previous-*" > /dev/null
-[[ "$(readlink "$deck_home/.config/lepton-x86_64/default.env")" == lepton_x86_64_fixture.env ]]
-[[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game")" == "$dest/compat_tool/tools/lepton-add-game" ]]
 # --into requires an existing install.
 if deck --into lepton_missing > "$work/into-missing.log" 2>&1; then echo 'FAIL: --into missing accepted'; exit 1; fi
-# Explicit selection is preserved on install; removal selects a valid survivor.
-manage --set-default lepton_x86_64_dev
-# Remove the default install: default moves to the remaining install.
+# Removing one install leaves the other complete and creates nothing.
 manage --remove lepton_x86_64_dev --execute > "$work/remove-default.log"
 [[ ! -e "$legacy" && ! -e "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf" ]]
-[[ "$(readlink "$deck_home/.config/lepton-x86_64/default.env")" == lepton_x86_64_fixture.env ]]
-[[ "$(readlink -f "$deck_home/.local/share/lepton-commands/lepton-add-game")" == "$dest/compat_tool/tools/lepton-add-game" ]]
-[[ "$(readlink -f "$deck_home/.local/bin/leptron")" == "$dest/compat_tool/tools/leptron" ]]
-[[ -x "$dest/compat_tool/tools/android-library-runtime" && -f "$dest/compat_tool/tools/android_library.py" && -f "$dest/compat_tool/tools/lepton_steam.py" ]]
-grep -q 'Default install: lepton fixture x86_64 (community)' "$work/remove-default.log"
+[[ -x "$dest/compat_tool/lepton" && -x "$dest/compat_tool/tools/android-library-runtime" ]]
+not grep -q 'Default install' "$work/remove-default.log"
+[[ ! -e "$deck_home/.local/bin/leptron" && ! -L "$deck_home/.local/bin/leptron" ]]
 # Installer --remove: validated before any change, applied after success.
 mkdir -p "$legacy/compat_tool/liblepton" && printf '#!/bin/sh\n' > "$legacy/compat_tool/lepton"
 manage --list | grep -q 'Unregistered lepton-x86_64-dev'
@@ -346,7 +334,8 @@ grep -q 'would remove the install being created' "$work/remove-self.log"
 deck --replace --remove "$(basename "$legacy")" > "$work/replace-remove.log"
 [[ ! -e "$legacy" && -x "$dest/compat_tool/lepton" ]]
 # Desktop-icon install (--pause + display): scripted zenity chooses to replace
-# a registered legacy install, then ticks the fixture install for removal.
+# a registered legacy install. No "remove older tools" list follows (decision
+# 217), so the fixture install stays.
 mkdir -p "$legacy/compat_tool/liblepton" && printf '#!/bin/sh\n' > "$legacy/compat_tool/lepton"
 printf '"compatibilitytools"\n{\n "compat_tools"\n {\n  "lepton_x86_64_dev"\n  {\n   "install_path" "%s/compat_tool"\n   "display_name" "Lepton dev"\n  }\n }\n}\n' "$legacy" \
     > "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_dev.vdf"
@@ -364,12 +353,11 @@ env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u LEPTON_NO_DIALOGS LEPTON_INSTALL_IN_T
     WAYLAND_DISPLAY=test-display UI_LOG="$work/gui-install.log" PATH="$work/gui-bin:$PATH" HOME="$deck_home" \
     bash "$pinned" --allow-non-amd --pause < /dev/null > "$work/gui-install.out"
 grep -q 'zenity --list --radiolist' "$work/gui-install.log"
-grep -q 'zenity --list --checklist' "$work/gui-install.log"
-[[ -f "$legacy/BUNDLE.json" && ! -e "$dest" ]]
-[[ ! -e "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_fixture.vdf" ]]
-# Removing the selected tool must not repoint the user's management links.
-[[ "$(readlink "$deck_home/.config/lepton-x86_64/default.env")" == lepton_x86_64_fixture.env ]]
+not grep -q 'zenity --list --checklist' "$work/gui-install.log"
+[[ -f "$legacy/BUNDLE.json" && -x "$dest/compat_tool/lepton" ]]
 grep -q 'Press Enter to close' "$work/gui-install.out"
+manage --remove lepton_x86_64_fixture --execute > /dev/null
+[[ ! -e "$dest" && ! -e "$deck_home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_fixture.vdf" ]]
 # Double-clicking the installer of a bundle that is already installed offers
 # "Reinstall" (preselected) and replaces it in place; other installs stay.
 deck --local > "$work/fixture-again.log"

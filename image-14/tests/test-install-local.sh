@@ -26,7 +26,7 @@ printf '#!/bin/sh\n' > "$stage/compat_tool/images/rootfs_overlay/system/bin/bind
 chmod +x "$stage/compat_tool/images/rootfs_overlay/system/bin/binderfs-ensure"
 printf '<packages/>\n' > "$stage/compat_tool/sysbake/system/packages.xml"
 # Complete platform metadata is required before selecting a default tool.
-for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
+for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar; do
     mkdir -p "$stage/compat_tool/$(dirname "$fixture_file")"
     [[ -f "$stage/compat_tool/$fixture_file" ]] || printf 'fixture\n' > "$stage/compat_tool/$fixture_file"
 done

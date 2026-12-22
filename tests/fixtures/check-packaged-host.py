@@ -60,22 +60,8 @@ with patch.object(recovery.containers, 'podman', side_effect=[
 # CLI help must work without any host executables or GUI tools on PATH.
 cli_probe = ('import runpy,sys; sys.path.insert(0,sys.argv[1]); '
              'p=sys.argv[2]; sys.argv=[p,"--help"]; runpy.run_path(p,run_name="__main__")')
-# Manage Games is a GUI, with no --help parser. Exercise its real main loop
-# with a cancelled first choice, and fail if it tries to invoke a dialog.
-gui_probe = """import runpy,sys
-from unittest.mock import Mock,patch
-sys.path.insert(0,sys.argv[1])
-namespace=runpy.run_path(sys.argv[2])
-choose=Mock(return_value=None)
-with patch.dict(namespace['main'].__globals__,
-                dialog_tool=Mock(return_value='zenity'), choose=choose,
-                run_dialog=Mock(side_effect=AssertionError('Unexpected host GUI invocation'))):
-    assert namespace['main']() == 0
-    choose.assert_called_once()
-"""
-for name in ('lepton_session_recovery.py', 'lepton_lifecycle.py', 'leptron', 'lepton-manage-games'):
-    result = subprocess.run([sys.executable, '-I', '-c',
-        gui_probe if name == 'lepton-manage-games' else cli_probe,
+for name in ('lepton_session_recovery.py', 'lepton_lifecycle.py'):
+    result = subprocess.run([sys.executable, '-I', '-c', cli_probe,
         str(tools), str(tools / name)], capture_output=True, text=True, cwd=payload,
         env={**os.environ, 'PATH': ''}, timeout=30)
     assert result.returncode == 0, (name, result.stderr)

@@ -984,5 +984,5 @@ if [[ "$STEAM_AVAILABLE" != true ]]; then
 elif [[ "$STEAM_RUNNING" == yes ]]; then
     info 'Steam lists it after a restart (Steam menu > Exit, then start Steam again)'
 fi
-info 'Add and play Android apps with Leptron: https://github.com/pjohno/leptron'
+info 'Add and play Android apps with Leptron (optional): https://github.com/pjohno/leptron'
 

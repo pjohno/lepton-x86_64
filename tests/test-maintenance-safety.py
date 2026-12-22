@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Shortcut repair races and conservative cleanup, using disposable fixtures."""
+"""Install removal and conservative cleanup safeguards, using disposable fixtures."""
 import contextlib
 import importlib.util
 import io
@@ -15,7 +15,6 @@ spec = importlib.util.spec_from_file_location('maintenance_fixtures', REPO / 'te
 fixtures = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixtures)
 import lepton_clean_slate as cleanup
-import lepton_tool_health as health
 import lepton_steam as steam
 import android_profiles as profiles
 import lepton_host as host
@@ -26,72 +25,10 @@ class SafetyTests(unittest.TestCase):
 
     def setUp(self):
         fixtures.InstallCase.setUp(self)
-        self.config = self.steam / 'config/config.vdf'
-        self.config.parent.mkdir()
-        self.config.write_text('"CompatToolMapping" { "3000000001" { "name" "lepton_missing" } "456" { "name" "proton_experimental" } }')
-        self.vdf = self.steam / 'userdata/1/config/shortcuts.vdf'
-        self.vdf.parent.mkdir(parents=True)
-        self.vdf.write_bytes(b'shortcut fixture snapshot')
-        self.target = self.home / 'google-play.lepton-launch'
-        self.target.write_text('package=com.android.vending')
-        self.shortcut = dict(appid=3000000001, user='1', name='Google Play', exe=str(self.target),
-                             vdf=str(self.vdf), launch_options='')
-        self.entry = self.manager.lookup(self.manager.discover(), 'lepton_b')
-        self.entry['capabilities']['gapps'] = True
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch.object(steam, 'manage_module', return_value=self.manager))
-        self.stack.enter_context(patch.object(self.manager, 'select_tool', return_value=self.entry))
-        self.stack.enter_context(patch.object(steam, 'all_shortcuts', return_value=([self.shortcut], True)))
-        self.stack.enter_context(patch.object(steam, 'google_play_target', return_value=self.target))
-        self.stack.enter_context(patch.object(steam, 'steam_running', return_value=False))
         self.stack.enter_context(patch.object(host, 'launcher_lock', contextlib.nullcontext))
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-
-    def test_repair_backs_up_and_preserves_unrelated_mapping_and_profile(self):
-        before = self.config.read_bytes()
-        persistent = self.home / 'profile-data'
-        persistent.write_bytes(b'saves')
-        health.change_shortcut(3000000001, 'lepton_b', None, yes=True)
-        self.assertEqual(self.config.with_name('config.vdf.leptron-backup').read_bytes(), before)
-        self.assertIn('"456" { "name" "proton_experimental" }', self.config.read_text())
-        self.assertIn('lepton_b', self.config.read_text())
-        self.assertEqual(self.vdf.read_bytes(), b'shortcut fixture snapshot')
-        self.assertEqual(persistent.read_bytes(), b'saves')
-
-    def test_retired_dispatcher_shortcut_can_be_reassigned_without_changes_to_shortcut(self):
-        self.config.write_text(self.config.read_text().replace('lepton_a', 'lepton_leptron'))
-        before = self.vdf.read_bytes()
-        health.change_shortcut(3000000001, 'lepton_b', None, yes=True)
-        self.assertIn('"name" "lepton_b"', self.config.read_text())
-        self.assertEqual(self.vdf.read_bytes(), before)
-
-    def test_change_during_confirmation_refuses_without_overwriting(self):
-        def change(_):
-            self.config.write_text('Steam changed this after the plan')
-            return 'y'
-        with patch.object(health.os, 'isatty', return_value=True), patch('builtins.input', side_effect=change):
-            with self.assertRaisesRegex(ValueError, 'Steam files changed'):
-                health.change_shortcut(3000000001, 'lepton_b', None)
-        self.assertEqual(self.config.read_text(), 'Steam changed this after the plan')
-        self.assertFalse(self.config.with_name('config.vdf.leptron-backup').exists())
-
-    def test_cancellation_dry_run_and_store_game_are_preserved(self):
-        before = self.config.read_bytes()
-        health.change_shortcut(3000000001, 'lepton_b', None, dry_run=True)
-        with patch.object(health.os, 'isatty', return_value=False), self.assertRaisesRegex(ValueError, 'Cancelled'):
-            health.change_shortcut(3000000001, 'lepton_b', None)
-        with self.assertRaisesRegex(ValueError, 'exactly one'):
-            health.change_shortcut(456, 'lepton_b', None, yes=True)
-        self.assertEqual(self.config.read_bytes(), before)
-
-    def test_active_steam_and_legacy_launch_options_refused(self):
-        for active, options, message in ((True, '', 'Exit Steam'), (False, 'lepton-gamescope-bridge', 'Legacy')):
-            self.shortcut['launch_options'] = options
-            before = self.config.read_bytes()
-            with patch.object(steam, 'steam_running', return_value=active), self.assertRaisesRegex(ValueError, message):
-                health.change_shortcut(3000000001, 'lepton_b', None, yes=True)
-            self.assertEqual(before, self.config.read_bytes())
 
     def test_install_removal_refuses_changed_confirmed_plan(self):
         entry = self.manager.lookup(self.manager.discover(), 'lepton_a')

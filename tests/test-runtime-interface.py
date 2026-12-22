@@ -109,7 +109,7 @@ class Interface(unittest.TestCase):
         self.env["XDG_RUNTIME_DIR"] = str(self.work)
         self.env["LEPTON_PROC_ROOT"] = str(self.work / "proc")
         (self.work / "proc").mkdir()
-        for name in ("lepton-manage-installs", "lepton-register-tool", "lepton-add-game", "leptron"):
+        for name in ("lepton-manage-installs", "lepton-register-tool"):
             shutil.copy2(TOOLS / name, self.tool / "tools" / name)
         (self.tool / "lepton").touch()
         (self.tool / "liblepton").mkdir()
@@ -467,40 +467,6 @@ class Interface(unittest.TestCase):
         self.assertEqual(record["env"]["LEPTON_LIBRARY_APPLY_ONLY"], "true")
         self.assertEqual(record["env"]["LEPTON_RESET_APP_DATA"], "true")
         self.assertEqual(record["env"]["LEPTON_RECOVER_BASE"], "true")
-
-    def test_lepton_play_turns_the_players_settings_into_launch_options(self):
-        """LEPTON_RECOVER_BASE=true, LEPTON_RESET_APP_DATA=true and
-        LEPTON_LIBRARY_APPLY_ONLY=true still work with lepton-play (and so
-        leptron run): it passes them to the interface as options, which
-        ignores inherited variables."""
-        shutil.copy2(TOOLS / "lepton-play", self.tool / "tools/lepton-play")
-        extractor = self.tool / "liblepton/apk_extractor/bin/apk-info-extractor"
-        extractor.parent.mkdir(parents=True)
-        extractor.write_text(f"#!/bin/sh\necho {PACKAGE}\n")
-        extractor.chmod(0o755)
-        apk = self.work / "game.apk"
-        apk.write_bytes(b"")
-        data = self.work / "standalone"
-
-        def play(**settings):
-            record = self.work / "record.json"
-            record.unlink(missing_ok=True)
-            result = subprocess.run(["bash", str(self.tool / "tools/lepton-play"), "--tool", str(self.tool),
-                                     "--data-root", str(data), str(apk)], capture_output=True, text=True,
-                                    env=dict(self.env, **settings), timeout=60)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            return json.loads(record.read_text())["env"]
-
-        env = play()
-        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(data / PACKAGE))
-        for name in ("LEPTON_RECOVER_BASE", "LEPTON_RESET_APP_DATA", "LEPTON_LIBRARY_APPLY_ONLY"):
-            self.assertNotIn(name, env)
-        env = play(LEPTON_RECOVER_BASE="true", LEPTON_RESET_APP_DATA="true", LEPTON_LIBRARY_APPLY_ONLY="true")
-        for name in ("LEPTON_RECOVER_BASE", "LEPTON_RESET_APP_DATA", "LEPTON_LIBRARY_APPLY_ONLY"):
-            self.assertEqual(env.get(name), "true", f"{name}=true was lost on the way to the launcher")
-        env = play(LEPTON_RECOVER_BASE="1", LEPTON_RESET_APP_DATA="yes")
-        self.assertNotIn("LEPTON_RECOVER_BASE", env)  # only "true" counts, as in the launcher
-        self.assertNotIn("LEPTON_RESET_APP_DATA", env)
 
     def test_launch_defaults_to_the_packages_standalone_profile(self):
         apk = self.work / "game.apk"
@@ -985,31 +951,6 @@ class Interface(unittest.TestCase):
             self.assertEqual((code, data["status"]), (OK, "new"))
         record = self.launch("--package", PACKAGE, str(external))
         self.assertEqual(record["env"]["STEAM_COMPAT_DATA_PATH"], str(self.work / "data/lepton-compat-data" / PACKAGE))
-
-    def test_lepton_play_leaves_a_library_apps_profile_to_the_tool(self):
-        library, apk = self.library_app()
-        shutil.copy2(TOOLS / "lepton-play", self.tool / "tools/lepton-play")
-        extractor = self.tool / "liblepton/apk_extractor/bin/apk-info-extractor"
-        extractor.parent.mkdir(parents=True)
-        extractor.write_text(f"#!/bin/sh\necho {PACKAGE}\n")
-        extractor.chmod(0o755)
-
-        def play(*args):
-            return subprocess.run(["bash", str(self.tool / "tools/lepton-play"), "--tool", str(self.tool), *args,
-                                   str(apk)], capture_output=True, text=True, env=self.env, timeout=60)
-        result = play()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        env = json.loads((self.work / "record.json").read_text())["env"]
-        self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(library / "compatdata" / PACKAGE))
-        self.assertFalse((self.work / "data/lepton-compat-data").exists())
-        (self.work / "record.json").unlink()
-        result = play("--data-root", str(self.work / "elsewhere"))
-        self.assertEqual(result.returncode, REFUSED, result.stderr)
-        self.assertIn("always uses its own App Profile", result.stderr)
-        self.assertFalse((self.work / "elsewhere").exists())
-        self.assertFalse((self.work / "record.json").exists())
-        result = play("--data-root", str(library / "compatdata"))
-        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")

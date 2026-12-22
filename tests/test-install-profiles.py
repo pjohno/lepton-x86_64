@@ -18,6 +18,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / 'compat_tool/tools'
+# The installer's one pointer to Leptron, which now manages apps (decision 217).
+LEPTRON_HINT = '[INFO] Add and play Android apps with Leptron (optional): https://github.com/pjohno/leptron'
 
 
 def write(path, contents, executable=False):
@@ -63,7 +65,7 @@ class InstallProfiles(unittest.TestCase):
         self.env.pop('LEPTON_INSTALL_PROFILE', None)
         self.payload = self.work / 'payload'
         for name in ('lepton-install-bundle', 'lepton-host-check',
-                     'lepton-manage-installs', 'lepton-desktop-launch', 'lepton_steam.py', 'lepton_legacy_tools.py', 'lepton-register-tool',
+                     'lepton-manage-installs', 'lepton_steam.py', 'lepton_legacy_tools.py', 'lepton-register-tool',
                      'lepton-direct-wayland', 'lepton-display-common.sh', 'lepton-dialog-common.sh'):
             target = self.payload / 'compat_tool/tools' / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -80,8 +82,7 @@ class InstallProfiles(unittest.TestCase):
         (self.payload / 'compat_tool/liblepton').mkdir()
         write(self.payload / 'compat_tool/sysbake/system/packages.xml', 'fixture\n')
         for name in ('compat_tool/images/rootfs/system/build.prop', 'compat_tool/images/rootfs/vendor/build.prop',
-                     'compat_tool/images/rootfs/system/framework/services.jar', 'compat_tool/tools/leptron',
-                     'compat_tool/tools/lepton-add-game'):
+                     'compat_tool/images/rootfs/system/framework/services.jar'):
             write(self.payload / name, 'fixture\n')
         write(self.payload / 'compat_tool/images/rootfs/sentinel', 'unchanged\n')
         # Even an archived local profile must be discarded on SteamOS.
@@ -122,6 +123,11 @@ class InstallProfiles(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
+    def assert_only_leptron_hint(self, out):
+        """Leptron appears once, in the closing pointer, and nowhere else."""
+        self.assertEqual(out.splitlines().count(LEPTRON_HINT), 1, out)
+        self.assertNotIn('leptron', out.replace(LEPTRON_HINT, '').lower())
+
     def install(self, *args, success=True):
         return self.run_script(self.installer, '--allow-non-amd', '--adb-zip',
                                str(self.work / 'adb.zip'), *args, success=success)
@@ -157,7 +163,7 @@ class InstallProfiles(unittest.TestCase):
         self.assertIn('[WARN] Steam integration unavailable: Steam not found', out)
         self.assertIn('Installing without Steam', out)
         self.assertIn('Not registered with Steam', out)
-        self.assertNotIn("leptron ", out.lower())
+        self.assert_only_leptron_hint(out)
         self.assertNotIn('add-to-steam', out)
         self.assert_profile('local-desktop', self.standalone)
         env = self.home / '.config/lepton-x86_64/lepton_test.env'
@@ -352,7 +358,7 @@ class InstallProfiles(unittest.TestCase):
                 out = self.install(*args)
                 self.assertTrue(registration.is_file())
                 self.assertTrue((self.standalone / 'settings.json').is_file())
-                self.assertNotIn('leptron ', out.lower())
+                self.assert_only_leptron_hint(out)
                 self.assert_only_changed(before, self.standalone, settings, registration,
                                          self.home / '.cache/lepton', self.home / '.lepton-runtime/lepton.lock')
 
