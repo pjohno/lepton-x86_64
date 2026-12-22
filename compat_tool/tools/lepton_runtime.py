@@ -441,7 +441,7 @@ def tool_metadata(compat_tool):
 
 
 def installed_tool_roots():
-    """Install folders of Lepton tools (as android_profiles.installed_tools)."""
+    """Install folders of Lepton tools (as Leptron finds them)."""
     parents = [data_home(), data_home() / "lepton/compatibilitytools.d"]
     # Match the installer's native Steam lookup even before ~/.steam/root
     # exists. Never scan an untrusted or ambiguous Steam installation.
@@ -649,7 +649,7 @@ def runtime_report(profiles=None, log=None):
     images = {t.get("image_id") for t in tools}
     missing = []
     # The profiles to check are the caller's: finding them (Steam, the
-    # Library, standalone) is management (android_profiles.runtime_profiles).
+    # Library, standalone) is inventory (lepton_profile_inventory.runtime_profiles).
     for item in profiles or ():
         try:
             pin = profile_pin(item["path"])

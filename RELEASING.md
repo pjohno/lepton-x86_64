@@ -347,8 +347,8 @@ changes.**
 The legacy manager remains in the bundle. The installer leaves any shared
 copy in `~/.local/share/lepton-release-manager/` and its trusted keys alone.
 
-**When it's removed:** `deck-clean-slate.sh` removes the manager with
-everything else. **Leptron: Manage Installs** never removes it.
+**When it's removed:** nothing removes it automatically. Removing Lepton
+Runtimes never removes it; delete the folder by hand when no Lepton needs it.
 
 ## Troubleshooting the publisher
 
@@ -398,7 +398,7 @@ bash image-14/tests/test-deploy-compat-rootfs-source.sh
 The tests inspect actual extracted host payloads, compare manifest bytes and
 modes, import every local Python module without checkout imports, and exercise
 recovery and lifecycle entrypoints. They also reject missing recovery,
-lifecycle, and clean-slate modules. The Python compatibility CI matrix includes
+and lifecycle modules. The Python compatibility CI matrix includes
 the maintenance packaging regression under Python 3.9 through 3.15. Set
 `PACKAGED_PYTHON=/path/to/python3.9` for the shell tests to execute their packaged
 runtime checks with Python 3.9 as well.

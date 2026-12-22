@@ -6,14 +6,14 @@ Unknown contents, symlinks, versioned bundles and all Steam assignments stay int
 """
 import argparse
 from pathlib import Path
-import lepton_steam
+import lepton_installs
 
 # The shipped dispatcher ID and the historical unversioned checkout registration.
 DISPATCHER_IDS = frozenset({'lepton_leptron', 'lepton_x86_64_dev'})
 
 
 def cleanup(tools, manager=None):
-    manager = manager or lepton_steam.manage_module()
+    manager = manager or lepton_installs
     retired = []
     tools = Path(tools)
     for path in sorted(tools.glob('*.vdf')) + sorted(tools.glob('*/compatibilitytool.vdf')):
@@ -53,7 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tools', nargs='?', type=Path)
     args = parser.parse_args()
-    manager = lepton_steam.manage_module()
+    manager = lepton_installs
     tools = args.tools or manager.compat_tools_dir()
     for path in cleanup(tools, manager):
         print(f'Retired obsolete Steam development registration: {path}')

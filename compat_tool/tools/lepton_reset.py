@@ -6,7 +6,7 @@ holds (identify), what a reset deletes (reset_actions), and carrying out a
 plan (carry_out) by staging every deletion in the folder's .lepton-removing
 directory first, so an interrupted removal is finished later instead of
 leaving a half-deleted profile that looks valid. LEPTON_RESET_APP_DATA uses
-launch_reset. Leptron's plans (android_profiles) build on the same Plan,
+launch_reset. Leptron's plans build on the same Plan,
 identification and executor, and add their own kinds of action.
 """
 import contextlib
@@ -444,7 +444,7 @@ def launch_receipts(path, library_root=None):
 def perform_core(action, messages):
     """Carry out one of the runtime's own actions: stopped containers,
     receipts and empty folders. Deletions are staged by _carry_out. The
-    management modules extend this with theirs (android_profiles.perform)."""
+    Leptron extends this with its own."""
     kind = action["type"]
     if kind == "rmdir":
         path = Path(action["path"])

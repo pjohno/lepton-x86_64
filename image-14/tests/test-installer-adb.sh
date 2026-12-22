@@ -40,7 +40,7 @@ for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.p
 done
 
     printf '#!/bin/sh\n' > "$payload/tools/bin/inotifywait"
-    cp "$repo/compat_tool/tools/lepton_steam.py" "$repo/compat_tool/tools/lepton_legacy_tools.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
+    cp "$repo/compat_tool/tools/lepton_legacy_tools.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
         "$payload/compat_tool/tools/"
     # Every Python module, as in a real bundle (the installer verifies with them).
     cp "$repo"/compat_tool/tools/*.py "$payload/compat_tool/tools/"

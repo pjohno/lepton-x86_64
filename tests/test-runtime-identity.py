@@ -15,7 +15,8 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "compat_tool/tools"))
-import android_profiles as profiles  # noqa: E402
+import lepton_profile_inventory as inventory  # noqa: E402
+import lepton_reset as reset  # noqa: E402
 import lepton_host as host  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
@@ -76,7 +77,7 @@ class IdentityTests(RuntimeCase):
         ia, ib = runtime.identity(a), runtime.identity(b)
         self.assertEqual(ia["image_id"], ib["image_id"])
         self.assertEqual(ia["base_id"], ib["base_id"])
-        self.assertEqual(ia["legacy_fingerprint"], profiles.runtime_fingerprint(a))
+        self.assertEqual(ia["legacy_fingerprint"], inventory.runtime_fingerprint(a))
         self.assertEqual(ia["manifest"]["sdk"], 34)
         self.assertEqual(ia["manifest"]["build_tags"], "test-keys")
 
@@ -393,29 +394,29 @@ class ProfileManagementTests(RuntimeCase):
         profile = self.profile()
         (profile / "baked" / runtime.FINGERPRINT).write_text(runtime.identity(tool)["legacy_fingerprint"])
         data = runtime.record_new(profile, tool, package="com.example.game")
-        found = profiles.identify(profile)
+        found = reset.identify(profile)
         self.assertTrue(found["identified"])
         self.assertEqual(found["metadata"]["profile_id"], data["profile_id"])
-        plan = profiles.Plan("reset", str(profile))
-        profiles.reset_actions(plan, profile, found["owned"], sizes=False)
+        plan = reset.Plan("reset", str(profile))
+        reset.reset_actions(plan, profile, found["owned"], sizes=False)
         deleted = {Path(a["path"]).name for a in plan.actions if a["type"] == "delete"}
         self.assertIn("data_overlay", deleted)
         self.assertNotIn("profile.json", deleted)
         self.assertNotIn(runtime.FINGERPRINT, deleted)
         (profile / "baked/profile.json").write_text("{")
-        found = profiles.identify(profile)
+        found = reset.identify(profile)
         self.assertFalse(found["identified"])
         self.assertTrue(any("profile.json" in p for p in found["problems"]))
         self.assertFalse(found["blockers"], "damaged metadata is not a reason to refuse a reset")
 
     def test_deleting_from_a_locked_profile_is_refused(self):
         profile = self.profile()
-        plan = profiles.Plan("reset", str(profile))
+        plan = reset.Plan("reset", str(profile))
         plan.delete(profile / "baked/data_overlay", profile, "Android data", False)
         with runtime.profile_lock(profile):
             with mock.patch.object(host, "mount_points", return_value=([], True)):
-                with self.assertRaises(profiles.Refused):
-                    profiles.carry_out(plan)
+                with self.assertRaises(host.Refused):
+                    reset.carry_out(plan)
         self.assertTrue((profile / "baked/data_overlay/save").exists())
 
 

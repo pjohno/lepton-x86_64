@@ -10,12 +10,11 @@ recovery is in the
 | --- | --- |
 | `tools/leptron` | Command line: argument parsing, messages, `info`, `status` and `inspect` reports. `status --json`, `init --dry-run --json` and `inspect --json` are what the desktop tool reads, so it makes no decision of its own |
 | `tools/lepton_library_core.py` | The Library format the runtime relies on: app entries, locks, the `.update` journal, promoting or rejecting a staged update |
-| `tools/android_library.py` | Library management built on it: location, initialisation, APK import and staging |
 | `tools/android-library-runtime` | Called by the launcher: launch decisions, Android package-manager installs, receipts |
 | `tools/lepton_host.py` | Runtime host primitives: processes, Podman, mounts, the launcher lock, safe deletion |
-| `tools/android_profiles.py` | Profile discovery, and the plans that reset or remove profiles, uninstall apps completely and reset or remove the library ([below](#profiles-uninstalling-and-cleaning-up)) |
+| `tools/lepton_reset.py` | The Runtime's reset plans: the launch-option reset and the checked deletions it shares with Leptron |
+| `tools/lepton_profile_inventory.py`, `tools/lepton_steam_inventory.py`, `tools/lepton_installs.py` | Read-only inventory the Runtime uses to check what a removal would affect |
 | `tools/lepton-manage-games` | Leptron: Manage Games, a zenity/kdialog front end to those `leptron` commands; it reads their JSON and makes no decision of its own |
-| `tools/lepton_steam.py` | Reading Steam shortcuts and library folders (shared with `lepton-add-game`); removing shortcuts while Steam is closed |
 | `liblepton/android_library.sh` | Launcher integration: every managed-route decision goes through its functions |
 | `liblepton/ndk_auxv/runtime.sh` | NDK preparation for both routes |
 | `liblepton/apk_extractor` | `apk-info-extractor --json`: package metadata without the Android SDK |
@@ -788,7 +787,7 @@ is removed, so a refused reset does not change the assignment.
 
 It uses the same reset as `profiles reset`: `check_kept_app_data` calls
 `clear_baked_app_data`, which calls `android-library-runtime reset-profile`,
-which calls `android_profiles.launch_reset`. That function uses
+which calls `lepton_reset.launch_reset`. That function uses
 `reset_actions` and `carry_out`, which `profiles reset` uses too. Only the
 unpacked APK cache (`lepton-apkm/`) stays, because the launch is already
 using it.
@@ -849,11 +848,6 @@ data was reset". A failure later in the same launch replaces the notice.
   library receipt. Legacy standalone profiles there are not found.
 - Disk use counts blocks once per inode. When files cannot be read, it asks
   `podman unshare du`, and without Podman it reports a lower bound (`+`).
-- `deck-clean-slate.sh --game-data` stays self-contained, because it must
-  work with broken installs and it removes them. It uses the same
-  identification rule and deletes only Lepton's folders, but it scans only
-  Steam's main library and `lepton-compat-data`, not a library's
-  `compatdata`.
 
 ## Launcher changes outside the library
 
@@ -1046,7 +1040,7 @@ management installations provide only the commands they implement.
 Recovery also checks every shortcut sharing the target AppID. It refuses a
 collision with another game or an account outside the recorded owners. If
 retained app data was placed inside a tool installation using `--data-root`,
-removal, replacement and clean-slate cleanup refuse to delete that installation.
+removal and replacement refuse to delete that installation.
 Keep it until the data has been explicitly dealt with; a surviving registry alone
 would not protect data inside a removed directory. Unidentified data remains
 unavailable for automatic recovery and protected from ordinary cleanup.

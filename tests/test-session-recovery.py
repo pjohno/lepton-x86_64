@@ -19,7 +19,6 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'compat_tool/tools'))
 import lepton_session_recovery as recovery
 recovery._other_users_unpatched=recovery.other_users  # setUp patches other_users out
-import android_profiles as profiles
 
 
 class RecoveryTests(unittest.TestCase):
@@ -144,7 +143,7 @@ class LauncherRecoveryTests(unittest.TestCase):
             shutil.copytree(ROOT/'compat_tool/liblepton',tool/'liblepton')
             (tool/'tools').mkdir();(work/'bin').mkdir()
             # The real per-profile lock (lepton_runtime.py hold-lock) and what it imports.
-            for name in ('lepton_runtime.py','lepton_bundle_lib.py','android_profiles.py','android_library.py','lepton_host.py','lepton_library_core.py','lepton_reset.py','lepton_steam.py'):
+            for name in ('lepton_runtime.py','lepton_bundle_lib.py','lepton_host.py','lepton_library_core.py','lepton_reset.py'):
                 shutil.copy2(ROOT/'compat_tool/tools'/name,tool/'tools'/name)
             # Shell-launched helpers must use this matrix interpreter too.
             (work/'bin/python3').symlink_to(sys.executable)

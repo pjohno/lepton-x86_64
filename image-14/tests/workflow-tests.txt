@@ -56,7 +56,6 @@ tests/test-standalone-without-steam.sh
 tests/test-launcher-prefix-cleanup.sh
 tests/test-host-check.sh
 tests/test-gpu-selection.sh
-tests/test-deck-clean-slate.sh
 tests/test-steamlaunch-install-route.sh
 tests/test-keep-app-data.sh
 tests/test-runtime-identity.py

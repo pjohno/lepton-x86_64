@@ -12,7 +12,10 @@ RETIRED_DIRS = ('completions',)
 RETIRED = ('lepton_dispatch.py', 'completions', 'leptron', 'leptron_completion.py', 'lepton-add-game',
            'lepton-add-game-gui', 'lepton-google-game-gui', 'lepton-google-play-gui', 'lepton-steam-account.sh',
            'lepton-manage-games', 'lepton_games.py', 'lepton_guided_install.py', 'lepton-desktop-launch',
-           'lepton_tool_health.py', 'lepton_storage.py', 'lepton_install_choices.py', 'lepton-play')
+           'lepton_tool_health.py', 'lepton_storage.py', 'lepton_install_choices.py', 'lepton-play',
+           # 3g.2: management modules; the Runtime keeps its own inventory.
+           'android_library.py', 'android_profiles.py', 'lepton_clean_slate.py', 'lepton_menu.py',
+           'lepton_retention.py', 'lepton_standalone.py', 'lepton_steam.py')
 
 def main():
     repo = Path(sys.argv[1])

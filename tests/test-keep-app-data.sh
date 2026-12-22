@@ -62,7 +62,7 @@ podman() {
         *) return 0 ;;
     esac
 }
-# The reset itself runs in the real runtime helper (android_profiles.py) with
+# The reset itself runs in the real runtime helper (lepton_reset.py) with
 # a stand-in Podman: no containers, no mounts in its namespace.
 lepton_library_helper() { python3 -E "$repo/compat_tool/tools/android-library-runtime" "$@"; }
 cat > "$work/podman-fake" <<'PODMAN'

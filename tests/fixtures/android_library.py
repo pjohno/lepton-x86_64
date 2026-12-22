@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: MIT
-"""Host-side Android Library storage, package metadata and update staging.
+"""Test fixture: write Android Libraries the way Leptron and earlier Lepton did.
+
+Lepton no longer creates Libraries or imports APKs (Leptron does, Phase 3g).
+Runtime tests still need real Libraries to launch from, so this keeps the
+writer that left compat_tool/tools in Phase 3g.2. It is never packaged.
+
+Host-side Android Library storage, package metadata and update staging.
 
 Library layout (compat_tool/android-library.md describes the design):
 
@@ -40,7 +46,7 @@ import lepton_library_core as core
 # importable from here. Code in this module uses core.NAME, so a test that
 # patches lepton_library_core reaches every caller.
 from lepton_host import mount_table  # noqa: F401
-from lepton_library_core import (  # noqa: F401  re-exported for management callers
+from lepton_library_core import (  # noqa: F401  re-exported for tests
     is_app_entry, app_entries, PACKAGE, DIGEST, STORAGE, PROFILES, MARKER, CANDIDATE, JOURNAL, PREVIOUS, FORMATS, DEFAULTS,
     METADATA, OBB_NAME, Unavailable, Interrupted, read_json, sync_dir, atomic_json, exists,
     real_dir, regular, lock, marker_id, sha256, copy_file, obb_files, check_metadata, load_app,
@@ -744,14 +750,6 @@ def normalized_import(source):
                 shutil.copyfileobj(src, out, 1 << 20)
             obbs.append(target)
         yield result, obbs
-
-
-def steam_shortcuts(apk, *, removing=False):
-    from lepton_steam import shortcuts_for, steam_running
-
-    if removing and steam_running():
-        raise ValueError("Exit Steam before removing library apps. Steam may have unsaved shortcuts.")
-    yield from shortcuts_for(apk)
 
 
 # Library transactions -------------------------------------------------------

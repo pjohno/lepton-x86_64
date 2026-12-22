@@ -16,7 +16,7 @@ import re
 import lepton_host as host
 import lepton_library_core as core
 import lepton_reset as reset
-import lepton_retained_guard as retained
+import lepton_retained_guard as retained_guard
 import lepton_steam_inventory as steam_files
 
 TOOLS = Path(__file__).resolve().parent
@@ -366,7 +366,7 @@ def describe(directory, location, steam_library, env, index, owners):
         "runtime_pin": (found.get("metadata") or {}).get("runtime"),
     }
     try:
-        retained=retained.find(profile['path'])
+        retained=retained_guard.find(profile['path'])
         profile['retained']=bool(retained)
         profile['app_data_state']=retained.get('recovery_state','retained') if retained else 'active'
     except (OSError,ValueError):
@@ -387,7 +387,7 @@ def orphan_reason(profile, env):
     # An unreadable registry must never turn deliberately retained data into
     # an automatic cleanup candidate.
     try:
-        if retained.find(profile['path']):return None
+        if retained_guard.find(profile['path']):return None
     except (OSError,ValueError):return None
     if not profile["identified"] or profile["in_use"] != "no" or profile["shared"] or profile["interrupted"]:
         return None
@@ -448,7 +448,7 @@ def assign_ids(profiles):
 
 def discover(env):
     """(profiles, stale receipts): every Lepton (and ambiguous) profile."""
-    try:retained.read_all()
+    try:retained_guard.read_all()
     except (OSError,ValueError) as exc:
         env.warnings.append('Retained app-data registry unavailable; automatic orphan cleanup preserves data: '+str(exc))
     index, owners, stale = receipt_index(env)
@@ -493,7 +493,7 @@ def removal_warnings(selected, installed, include_profiles=True):
     image by lepton_runtime.dependents; their Android bases are their own)."""
     removed={e['dir'] for e in selected}
     remaining=[e for e in installed if e['dir'] not in removed]
-    records=list(retained.read_all())
+    records=list(retained_guard.read_all())
     env=Environment(tools=False)
     for profile in discover(env)[0] if include_profiles else ():
         if profile['identified'] and profile.get('fingerprint'):
@@ -509,8 +509,21 @@ def removal_warnings(selected, installed, include_profiles=True):
 
 def guard_tool(path):
     """A registry surviving removal is insufficient if its data is inside the tool."""
-    for record in retained.read_all():
+    for record in retained_guard.read_all():
         for candidate in (record['path'],record.get('pending_target')):
             if candidate and host.inside(candidate,path):
                 raise ValueError('Protected app data is inside this installation: '+candidate+
                                  '. Installation removal/replacement is refused. Keep the installation or explicitly delete that app data with leptron retained remove '+record['id']+'.')
+
+
+def runtime_profiles():
+    """[{path, package, name, id, location, library_root}] of every Lepton
+    profile discover() finds, for the runtime's per-profile reports
+    (lepton_runtime.runtime_report and dependents)."""
+    found = []
+    for item in discover(Environment(sizes=False, tools=False))[0]:
+        library = item.get("library") if isinstance(item.get("library"), dict) else {}
+        found.append(dict(path=item["path"], package=item.get("package"), name=item.get("name"),
+                          id=item.get("id"), location=item.get("location"),
+                          library_root=library.get("path") if library.get("available", True) else None))
+    return found

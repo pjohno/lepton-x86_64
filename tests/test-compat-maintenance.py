@@ -18,8 +18,8 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = REPO / 'compat_tool/tools'
 sys.path.insert(0, str(TOOLS))
-import lepton_steam as steam
-import android_profiles as profiles
+import lepton_steam_inventory as steam
+import lepton_reset as reset
 import lepton_host as host
 import lepton_stale_resources as resources
 
@@ -86,10 +86,10 @@ class InstallCase(unittest.TestCase):
         self.assertFalse(directory.exists())
         with self.manager.installation_lock():
             self.assertTrue(directory.is_dir())
-            with self.assertRaises(profiles.Refused):
-                with profiles.launcher_lock(wait=0):
+            with self.assertRaises(host.Refused):
+                with host.launcher_lock(wait=0):
                     self.fail('launcher entered the held cleanup lock')
-        with profiles.launcher_lock(wait=0):
+        with host.launcher_lock(wait=0):
             with self.assertRaisesRegex(ValueError, 'starting'):
                 with self.manager.installation_lock():
                     self.fail('cleanup entered the held launcher lock')
@@ -121,9 +121,8 @@ class SteamTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 steam.text_vdf(bad)
 
-    def test_install_and_clean_slate_checks_scope_uid(self):
+    def test_install_checks_scope_uid(self):
         self.assertIn('pgrep -u "$(id -u)" -x', (TOOLS / 'lepton-install-bundle').read_text())
-        self.assertIn('pgrep -u "$(id -u)" -f', (REPO / 'image-14/scripts/deck-clean-slate.sh').read_text())
 
 
 class PermissionTests(unittest.TestCase):
@@ -132,7 +131,7 @@ class PermissionTests(unittest.TestCase):
         with patch.object(Path, 'lstat', side_effect=PermissionError), \
              patch.object(host, 'podman_available', return_value=True), \
              patch.object(host, 'run_podman', return_value=types.SimpleNamespace(returncode=0, stdout='ab' * 32)) as run:
-            self.assertEqual(profiles.read_small(path), 'ab' * 32)
+            self.assertEqual(reset.read_small(path), 'ab' * 32)
         arguments = run.call_args.args
         self.assertEqual(arguments[:4], ('unshare', 'python3', '-I', '-c'))
         self.assertIn('O_NOFOLLOW', arguments[4])
@@ -144,10 +143,10 @@ class PermissionTests(unittest.TestCase):
             secret.write_text('not profile metadata')
             link = Path(temp) / 'link'
             link.symlink_to(secret)
-            self.assertIsNone(profiles.read_small(link))
+            self.assertIsNone(reset.read_small(link))
             parent = Path(temp) / 'linked-parent'
             parent.symlink_to(Path(temp), target_is_directory=True)
-            self.assertIsNone(profiles.read_small(parent / 'secret'))
+            self.assertIsNone(reset.read_small(parent / 'secret'))
 
 
 class ContainerTests(unittest.TestCase):

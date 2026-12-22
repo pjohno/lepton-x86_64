@@ -16,7 +16,7 @@ Library layout (compat_tool/android-library.md describes the design):
 This module holds what a launch needs: reading and verifying an app entry,
 locking, the update journal, and promoting or rejecting a staged update
 once Android has decided. Creating Libraries and importing APKs are
-management operations (android_library), built on this module.
+Leptron's operations, built on this module.
 
 Android's package manager is authoritative for signatures, signing-key
 rotation, replacement and downgrades. A staged update becomes the active APK

@@ -20,6 +20,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = REPO / "compat_tool/tools"
 sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))  # android_library: the test Library writer
 
 
 def load(name, path):

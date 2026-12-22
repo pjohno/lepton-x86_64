@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Shared versioned launcher profile resolution and runtime validation
-(lepton_runtime.profile_runtime, lepton_standalone.select), on disposable
+(lepton_runtime.profile_runtime and the launch dispatch), on disposable
 fixture tools, profiles and a fixture Android Library. No Steam, Podman or
 Android: the tools' entry points only record what they were given."""
 import importlib.util
@@ -18,6 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "compat_tool/tools"
 sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))  # android_library: the test Library writer
 import lepton_launch as dispatch  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
@@ -156,59 +157,6 @@ class ChooseProfileTests(DispatchCase):
         self.assertEqual(dispatch.choose_profile(self.steam, None, self.root), (self.steam, False, None))
 
 
-class StandaloneSelectTests(DispatchCase):
-    """leptron run/apply: an existing profile runs on its pinned runtime."""
-
-    def manager(self, *roots):
-        installs = [dict(id=root.name, dir=str(root), capabilities={}) for root in roots]
-        manager = mock.Mock()
-        manager.valid_installs.return_value = installs
-        manager.select_tool.side_effect = AssertionError("must not prompt")
-        return mock.patch("lepton_steam.manage_module", return_value=manager)
-
-    def test_incompatible_assignment_is_refused_instead_of_overridden(self):
-        import lepton_standalone as standalone
-        root = self.library()
-        a = self.tool("tool_a")
-        b = self.tool("tool_b", image="image-2")
-        profile = self.pinned_profile(root / "compatdata/org.example.game", a)
-        config = dict(standalone_tool=dict(tool_id="tool_b"))
-        before = (profile / 'baked/profile.json').read_bytes()
-        with self.manager(a, b), self.assertRaisesRegex(ValueError, 'migrate'):
-            standalone.select(root, "org.example.game", config, profile=profile)
-        self.assertEqual((profile / 'baked/profile.json').read_bytes(), before)
-
-    def test_a_missing_base_is_left_to_the_launcher_without_migration_advice(self):
-        # separation-base.1 F1/F3: leptron run refused a missing or damaged
-        # base itself (so LEPTON_RECOVER_BASE never reached the launcher)
-        # and advised a migration that has nothing to do with it.
-        import lepton_standalone as standalone
-        root = self.library()
-        a = self.tool("tool_a")
-        profile = self.pinned_profile(root / "compatdata/org.example.game", a)
-        shutil.rmtree(profile / runtime.PROFILE_BASES)
-        with self.manager(a):
-            entry, source = standalone.select(root, "org.example.game", dict(standalone_tool=dict(tool_id="tool_a")),
-                                              profile=profile)
-        self.assertEqual((entry["dir"], source), (str(a), "application"))
-        data = runtime.read_profile(profile)
-        runtime.write_profile(profile, dict(data, state="importing"), "test")
-        with self.manager(a), self.assertRaises(ValueError) as refused:
-            standalone.select(root, "org.example.game", dict(standalone_tool=dict(tool_id="tool_a")), profile=profile)
-        self.assertNotIn("migrat", str(refused.exception).split("(an interrupted")[0])
-        self.assertNotIn("Review migration", str(refused.exception))
-
-    def test_new_profile_keeps_the_existing_policy(self):
-        import lepton_standalone as standalone
-        root = self.library()
-        b = self.tool("tool_b")
-        with self.manager(b):
-            entry, source = standalone.select(root, "org.example.game", dict(standalone_tool=dict(tool_id="tool_b")),
-                                              profile=root / "compatdata/org.example.game")
-        self.assertEqual((entry["dir"], source), (str(b), "application"))
-
-
-
 spec = importlib.util.spec_from_file_location('library_tests', ROOT / 'tests/test-android-library.py')
 library_tests = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(library_tests)
@@ -223,11 +171,6 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.a = runtime_tests.make_tool(self.home / 'data', name='lepton_a')
         self.b = runtime_tests.make_tool(self.home / 'data', name='lepton_b')
         self.entries = [dict(id=t.parent.name, dir=str(t.parent)) for t in (self.a, self.b)]
-        manager = mock.Mock()
-        manager.valid_installs.return_value = self.entries
-        patch = mock.patch('lepton_steam.manage_module', return_value=manager)
-        patch.start()
-        self.addCleanup(patch.stop)
         self.profile = self.root / 'compatdata' / self.package
         self.argv = ['waitforexitandrun', '--', str(self.target)]
 
@@ -274,10 +217,12 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertEqual((self.profile / 'baked/data_overlay/save').read_bytes(), b'precious progress')
 
     def test_explicit_steam_tool_runs_and_leaves_the_assignment_alone(self):
-        import lepton_standalone
+        import lepton_profile_inventory as inventory
         lib = library_tests.lib
         config = lib.load_app(self.root, self.package)[1]
-        lepton_standalone.set_app(self.root, self.package, config, 'lepton_a')
+        # Leptron's assignment, as its run --runtime records it.
+        value = dict(tool_id='lepton_a', runtime_fingerprint=inventory.runtime_fingerprint(self.a))
+        lib.atomic_json(self.root / self.package / 'config.json', dict(config, preferred_runtime=value, standalone_tool=value))
         # Management preferences cannot replace Steam's explicit choice, and
         # Steam's choice does not overwrite Leptron's assignment (R11).
         (self.home / 'config/lepton-x86_64/default.env').write_text('LEPTON_X86_TOOL_ID=lepton_a\n')
@@ -341,30 +286,6 @@ class VersionedLaunchTests(library_tests.LibraryCase):
             self.prepare(LEPTON_RESET_APP_DATA='true')
         self.assertEqual(self.config_bytes(), before)
         self.assertTrue((self.profile / 'baked').is_symlink())
-
-    def test_multiple_tools_require_a_choice_despite_management_preferences(self):
-        import lepton_standalone
-        (self.home / 'config/lepton-x86_64/default.env').write_text('LEPTON_X86_TOOL_ID=lepton_a\n')
-        config = library_tests.lib.load_app(self.root, self.package)[1]
-        before = self.config_bytes()
-        with mock.patch.object(sys.stdin, 'isatty', return_value=False), self.assertRaisesRegex(ValueError, 'several'):
-            lepton_standalone.select(self.root, self.package, config, remember=True, profile=self.profile)
-        self.assertEqual(self.config_bytes(), before)
-
-    def test_missing_assigned_tool_requires_replacement_choice_and_validation(self):
-        import lepton_standalone
-        self.pin()
-        config = library_tests.lib.load_app(self.root, self.package)[1]
-        config['standalone_tool'] = dict(tool_id='missing_tool')
-        library_tests.lib.atomic_json(self.root / self.package / 'config.json', config)
-        manager = lepton_standalone.lepton_steam.manage_module()
-        manager.select_tool.return_value = self.entries[1]
-        entry, source = lepton_standalone.select(self.root, self.package, config, remember=True,
-                                                 profile=self.profile)
-        manager.select_tool.assert_called_once_with(force=True, ask_all=True)
-        self.assertEqual((entry['id'], source), ('lepton_b', 'application'))
-        saved = library_tests.lib.load_app(self.root, self.package)[1]
-        self.assertEqual(saved['standalone_tool']['tool_id'], 'lepton_b')
 
     def test_standalone_override_does_not_change_recorded_assignment(self):
         self.prepare(self.a)
@@ -620,8 +541,8 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertNotIn('standalone_tool', config)
 
     def test_steam_refuses_to_create_a_profile_beside_unimported_cli_data(self):
-        import android_profiles
-        old = android_profiles.standalone_root() / self.package
+        import lepton_host
+        old = lepton_host.standalone_root() / self.package
         (old / 'baked').mkdir(parents=True)
         (old / 'baked/save').write_bytes(b'legacy data')
         (old / 'baked/profile.json').write_text('{}')   # pinned: a v0.5.0 profile

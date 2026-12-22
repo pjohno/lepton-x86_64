@@ -87,7 +87,7 @@ class PackagingTests(unittest.TestCase):
                     path.chmod(member.mode)
         subprocess.run([sys.executable, '-I', '-B', str(REPO / 'tests/fixtures/check-packaged-host.py'),
                         str(payload), str(REPO)], check=True, cwd=self.root)
-        for name in ('lepton_session_recovery.py', 'lepton_lifecycle.py', 'lepton_clean_slate.py'):
+        for name in ('lepton_session_recovery.py', 'lepton_lifecycle.py', 'lepton_installs.py'):
             path = payload / 'compat_tool/tools' / name
             data, mode = path.read_bytes(), path.stat().st_mode
             path.unlink()

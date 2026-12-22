@@ -722,9 +722,7 @@ Library, or while the library's drive is disconnected. It never runs under
 launch stops with a message. A folder where Lepton finds a link or Proton
 files is never reset. `LEPTON_KEEP_APP_DATA=false` is ignored with a
 warning: inherited launch options cannot authorise deletion. `cleanup_all`
-stops and removes containers and keeps profiles. The separate Deck
-clean-slate utility is an explicitly confirmed destructive administrative
-action; do not use it for persistence tests.
+stops and removes containers and keeps profiles.
 
 When you press Stop in Steam, Lepton first sends the game to the background
 (as if you pressed Home) and waits 3 seconds so it can save, then lets Android
@@ -939,23 +937,10 @@ the card itself is never removed.
 
 ## Starting again from a clean slate
 
-To remove every Lepton install and trace from a Deck, run from the build
-computer (SSH as in step 2; Steam may stay open, no game may be running):
-
-```bash
-bash image-14/scripts/deck-clean-slate.sh --deck-ip 192.168.1.50 --check     # list
-bash image-14/scripts/deck-clean-slate.sh --deck-ip 192.168.1.50 --execute   # remove
-```
-
-It removes installs, backups, Steam tool registrations, settings, command links,
-menu/desktop icons, downloaded bundles and stopped Lepton containers. Android app
-data (game saves) is kept unless you add `--game-data`. That option recognises
-game data as `leptron profiles` does, deletes only the folders Lepton creates,
-and lists look-alikes that it keeps. To remove only games and their data, use
-[Leptron: Manage Games](#removing-games-android-data-and-the-library)
-instead. Delete the game shortcuts
-in Steam yourself and restart Steam afterwards. On the Deck itself, use `--local`
-instead of `--deck-ip`.
+Lepton no longer has a clean-slate script (it left with app management in
+Phase 3g). Use Leptron: remove the apps and their App Profiles, then the
+Libraries, then each Lepton Runtime. Every removal is checked first and
+lists what it would delete.
 
 Closing a direct Wayland game window requests Android task removal and launcher
 teardown when the image contains patch 0012. It does not guarantee the game saved

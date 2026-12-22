@@ -65,7 +65,7 @@ class InstallProfiles(unittest.TestCase):
         self.env.pop('LEPTON_INSTALL_PROFILE', None)
         self.payload = self.work / 'payload'
         for name in ('lepton-install-bundle', 'lepton-host-check',
-                     'lepton-manage-installs', 'lepton_steam.py', 'lepton_legacy_tools.py', 'lepton-register-tool',
+                     'lepton-manage-installs', 'lepton_installs.py', 'lepton_legacy_tools.py', 'lepton-register-tool',
                      'lepton-direct-wayland', 'lepton-display-common.sh', 'lepton-dialog-common.sh'):
             target = self.payload / 'compat_tool/tools' / name
             target.parent.mkdir(parents=True, exist_ok=True)

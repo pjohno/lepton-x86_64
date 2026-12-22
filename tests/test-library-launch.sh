@@ -28,6 +28,7 @@ python3 -B - "$repo/compat_tool/tools" "$library" <<'PY'
 import sys, uuid
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, str(Path(sys.argv[1]).parents[1] / "tests/fixtures"))
 import android_library as lib
 root = lib.initialize(Path(sys.argv[2]))
 app = root / "org.example.game"
@@ -144,6 +145,7 @@ python3 -B - "$repo/compat_tool/tools" "$library" <<'PY'
 import os, sys, uuid
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, str(Path(sys.argv[1]).parents[1] / "tests/fixtures"))
 import android_library as lib
 app = Path(sys.argv[2]) / "org.example.game"
 _, old, apk = lib.load_app(app.parent, app.name)

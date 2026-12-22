@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Android profile fixtures (ProfileCase) and the profile module checks that
-do not go through a command line. The leptron profiles, library and
-uninstall command tests left with the CLI in Phase 3g; Leptron tests its own.
+"""Android profile fixtures (ProfileCase) and the Runtime's own profile checks
+(the launch-option reset). Profile listing, removal, Steam shortcut and
+artwork management left Lepton in Phase 3g; Leptron tests its own.
 
 Everything runs in a disposable home: a fake Steam folder (two Steam
 libraries, two accounts), fake profiles, a stand-in Podman, a fake /proc
@@ -25,11 +25,11 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = REPO / "compat_tool/tools"
 sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))  # android_library: the test Library writer
 import android_library as lib  # noqa: E402
-import android_profiles as profiles  # noqa: E402
 import lepton_host as host  # noqa: E402
 import lepton_reset  # noqa: E402
-import lepton_steam  # noqa: E402
+import lepton_steam_inventory as steam_inventory  # noqa: E402
 
 
 def load(name, path):
@@ -144,7 +144,7 @@ class ProfileCase(library_tests.LibraryCase):
         (baked / "data_overlay/data").mkdir()
         (baked / "data_overlay/data/locked").mkdir(mode=0o000)  # Android leaves mode-000 folders
         if fingerprint is not None:
-            (baked / profiles.FINGERPRINT).write_text(fingerprint + "\n")
+            (baked / lepton_reset.FINGERPRINT).write_text(fingerprint + "\n")
         (path / "internal" / package).mkdir(parents=True)
         (path / "internal" / package / "settings").write_text("settings")
         (path / "external/Android/data" / package).mkdir(parents=True)
@@ -155,7 +155,7 @@ class ProfileCase(library_tests.LibraryCase):
             receipt = {"schema_version": 1, "package": package, "installed": {"revision": "r"}, "pending": None}
             if self.receipt_library:
                 receipt["library"] = {"id": self.library_id, "path": str(self.root)}
-            lib.atomic_json(baked / profiles.RECEIPT, receipt)
+            lib.atomic_json(baked / lepton_reset.RECEIPT, receipt)
             index = self.root / package / ".profiles"
             if not index.parent.is_dir():
                 return path  # its app is not (or no longer) in the library: no receipt there
@@ -169,12 +169,12 @@ class ProfileCase(library_tests.LibraryCase):
 
     def shortcut(self, user, appid, name, target, slot=None):
         vdf = user / "shortcuts.vdf"
-        entries, data, insertion = (lepton_steam.read_binary(vdf.read_bytes()) if vdf.exists() else ({}, b"", 0))
+        entries, data, insertion = (steam_inventory.read_binary(vdf.read_bytes()) if vdf.exists() else ({}, b"", 0))
         vdf.write_bytes(steam_shortcuts.append_shortcut(data, insertion, entries, appid, name, Path(target), ""))
         return appid
 
     def steam_appid(self, apk, name):
-        return lepton_steam.shortcut_appid(apk, name)
+        return steam_inventory.shortcut_appid(apk, name)
 
     def podman_calls(self):
         return [json.loads(line) for line in self.podman_log.read_text().splitlines()] \
@@ -198,9 +198,9 @@ class ProfileCase(library_tests.LibraryCase):
         self.appid = self.steam_appid(apk, "Example Game")
         self.shortcut(self.user, self.appid, "Renamed in Steam", apk)
         self.managed = self.profile(self.compat / str(self.appid), managed=True)
-        self.standalone = self.profile(profiles.standalone_root() / PACKAGE, managed=True)
+        self.standalone = self.profile(host.standalone_root() / PACKAGE, managed=True)
         self.legacy = self.profile(self.compat / "3000000001", package="org.example.legacy")
-        self.google = self.profile(self.compat / str(lepton_steam.google_play_appid()), package="com.android.vending")
+        self.google = self.profile(self.compat / str(steam_inventory.google_play_appid()), package="com.android.vending")
         (self.google / "baked/app_hash").unlink()
         self.store = self.profile(self.compat / "1234560", package="com.valve.game")
         self.proton = self.compat / "3000000002"
@@ -218,24 +218,24 @@ class ProfileOperationTests(ProfileCase):
         with patch.dict(os.environ, {"LEPTON_RESET_APP_DATA": "true"}):
             lib.atomic_json(self.containers, [{"Names": ["lepton-x"], "State": "running",
                                                "Labels": {"STEAM_COMPAT_DATA_PATH": str(self.managed)}}])
-            with self.assertRaisesRegex(profiles.Refused, "lepton-x is running"):
-                profiles.launch_reset(self.managed)
+            with self.assertRaisesRegex(host.Refused, "lepton-x is running"):
+                lepton_reset.launch_reset(self.managed)
             self.containers.unlink()
             os.environ["PODMAN_FAKE_BROKEN"] = "1"
-            with self.assertRaisesRegex(profiles.Refused, "Podman did not answer"):
-                profiles.launch_reset(self.managed)
+            with self.assertRaisesRegex(host.Refused, "Podman did not answer"):
+                lepton_reset.launch_reset(self.managed)
             del os.environ["PODMAN_FAKE_BROKEN"]
             (self.managed / "pfx").mkdir()
-            with self.assertRaisesRegex(profiles.Refused, "Proton"):
-                profiles.launch_reset(self.managed)
+            with self.assertRaisesRegex(host.Refused, "Proton"):
+                lepton_reset.launch_reset(self.managed)
             (self.managed / "pfx").rmdir()
-            with self.assertRaisesRegex(profiles.Refused, "real, absolute folder"):
-                profiles.launch_reset(Path(str(self.managed) + "/../" + self.managed.name))
+            with self.assertRaisesRegex(host.Refused, "real, absolute folder"):
+                lepton_reset.launch_reset(Path(str(self.managed) + "/../" + self.managed.name))
             for root in ("/", str(Path.home())):
-                with self.assertRaises(profiles.Refused):
-                    profiles.launch_reset(root)
+                with self.assertRaises(host.Refused):
+                    lepton_reset.launch_reset(root)
             # A folder with nothing of Lepton's in it: nothing to do.
-            self.assertEqual(profiles.launch_reset(self.unrelated), [])
+            self.assertEqual(lepton_reset.launch_reset(self.unrelated), [])
             self.assertTrue((self.unrelated / "something").is_dir())
         self.assertEqual(tree(self.managed), before)
 
@@ -252,47 +252,13 @@ class ProfileOperationTests(ProfileCase):
                 raise PermissionError(13, "Permission denied")
             real_rename(source, target)
 
-        with patch.object(profiles.os, "rename", rename):
-            self.leptron_reset_in_process(f"steam-{self.appid}")
-        self.assertEqual(os.listdir(self.managed / "baked"), [profiles.FINGERPRINT])
+        with patch.object(lepton_reset.os, "rename", rename):
+            with patch.dict(os.environ, {"LEPTON_RESET_APP_DATA": "true"}):
+                lepton_reset.launch_reset(self.managed)
+        self.assertEqual(os.listdir(self.managed / "baked"), [lepton_reset.FINGERPRINT])
         moves = [call for call in self.podman_calls() if call[:3] == ["unshare", "python3", "-I"]]
         self.assertEqual(len(moves), 1)
         self.assertEqual(moves[0][-2], str(refused[0]))
-
-    def leptron_reset_in_process(self, key):
-        profiles.execute(lambda world: profiles.profile_plan(world, profiles.discover(world)[0], key, "reset"))
-
-    def test_a_starting_game_blocks_removal(self):
-        self.world()
-        import fcntl
-        with open(self.home / "run/lepton.lock", "w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            with patch.object(host.time, "monotonic", side_effect=[0, 100]), \
-                    self.assertRaisesRegex(profiles.Refused, "is starting"):
-                profiles.execute(lambda world: profiles.clean_plan(world, *profiles.discover(world)))
-        self.assertTrue(self.legacy.exists())
-
-
-class SteamFileTests(ProfileCase):
-    def test_shortcut_removal_keeps_other_entries_and_renumbers(self):
-        apk = self.app()
-        for index in range(4):
-            self.shortcut(self.user, 3000000100 + index, f"Game {index}", apk if index == 1 else f"/x/{index}")
-        vdf = self.user / "shortcuts.vdf"
-        self.assertEqual(lepton_steam.remove_shortcuts(vdf, {3000000101}, {3000000101: "/elsewhere"}), [])
-        self.assertEqual(lepton_steam.remove_shortcuts(vdf, {3000000101, 3000000103}), [3000000101, 3000000103])
-        entries, _, _ = lepton_steam.read_binary(vdf.read_bytes())
-        self.assertEqual(sorted(entries), ["0", "1"])
-        self.assertEqual([entries[key]["AppName"] for key in ("0", "1")], ["Game 0", "Game 2"])
-        self.steam_running()
-        with self.assertRaisesRegex(ValueError, "Exit Steam"):
-            lepton_steam.remove_shortcuts(vdf, {3000000100})
-
-    def test_artwork_of_store_games_is_never_returned(self):
-        grid = self.steam / "userdata/123/config/grid"
-        grid.mkdir()
-        (grid / "1234560p.png").write_text("x")
-        self.assertEqual(lepton_steam.artwork_files(self.steam, "123", 1234560), [])
 
 
 class NoAutomaticCleanupTests(unittest.TestCase):

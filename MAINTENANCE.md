@@ -201,13 +201,9 @@ Stopped-container cleanup is separate from profile cleanup, uses labelled
 container IDs with reinspection and non-forced removal, and never prunes global
 Podman storage. Inventory errors retain resources and report the reason.
 
-`image-14/scripts/deck-clean-slate.sh --local --check` uses repository helpers,
-even if installed tools are broken. `--execute` authorises deletion of the
-listed identified tools; `--game-data` separately authorises canonical profile
-removal. Exit Steam and Lepton first. Downloads, settings, logs, support folders
-and ambiguous files are retained for manual review. The script does not remove
-stopped containers; use `leptron containers clean` separately. Remote operation
-transfers the same helpers to a temporary directory; it needs no working install.
+The Deck clean-slate script (`deck-clean-slate.sh`) left Lepton in Phase 3g.2
+with the rest of app management. Leptron removes Runtimes, App Profiles and
+Libraries, each with its own checks.
 
 Manual container shutdown uses bounded, noninteractive Podman clients and keeps
 persistent profiles. The original launching tool owns its cleanup, even when

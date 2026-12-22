@@ -17,17 +17,19 @@ import shutil
 import stat
 import subprocess
 
-HOME = Path.home()
+HOME = DATA = STANDALONE = CONFIG = None
 
 
-DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
-
-
-# New Lepton Runtimes go here when Steam is not used (Phase 2d).
-STANDALONE = DATA / "lepton" / "compatibilitytools.d"
-
-
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "lepton-x86_64"
+def configure():
+    """Read the home and XDG folders from the environment (done on import;
+    programs that change the environment first call it again)."""
+    global HOME, DATA, STANDALONE, CONFIG
+    HOME = Path.home()
+    DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+    # New Lepton Runtimes go here when Steam is not used (Phase 2d).
+    STANDALONE = DATA / "lepton" / "compatibilitytools.d"
+    CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "lepton-x86_64"
+    _STEAM_ROOT.clear()
 
 
 LEGACY, STEAM_COMPAT = "legacy", "steam-compat"
@@ -110,6 +112,7 @@ def untrusted(resolved, via_link):
 
 
 _STEAM_ROOT = {}
+configure()
 
 
 def steam_root(required=True):

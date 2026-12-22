@@ -3,7 +3,7 @@
 # LEPTON_RESET_APP_DATA=true for an Android Library app (a Steam launch
 # option, Gaming Mode or Desktop Mode alike). Real launcher functions
 # (android_library.sh, check_kept_app_data, clear_baked_app_data) and the
-# real runtime helper, which shares Leptron's reset (android_profiles.py).
+# real runtime helper and its reset (lepton_reset.py).
 # A fake Podman, Steam folder and library; nothing real is touched.
 #
 # Before the fix the launch stopped with "Refusing LEPTON_RESET_APP_DATA for
@@ -93,6 +93,7 @@ python3 -B - "$repo/compat_tool/tools" "$library" "$profile" "$other" <<'PY'
 import sys, uuid
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, str(Path(sys.argv[1]).parents[1] / "tests/fixtures"))
 import android_library as lib
 root = lib.initialize(Path(sys.argv[2]))
 app = root / "org.example.game"

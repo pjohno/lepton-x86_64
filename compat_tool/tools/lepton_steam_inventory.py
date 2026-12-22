@@ -78,7 +78,9 @@ GOOGLE_PLAY_NAME = "Google Play (Lepton)"
 
 def steam_root(required=True):
     """The native Steam directory Lepton uses, or None if Steam is absent and
-    not required. Raises ValueError for an unsupported or ambiguous Steam."""
+    not required. Raises ValueError for an unsupported or ambiguous Steam.
+    Found afresh on every call, as before the inventory moved here."""
+    lepton_installs._STEAM_ROOT.clear()
     return lepton_installs.steam_root(required=required)
 
 

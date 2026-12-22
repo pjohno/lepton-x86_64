@@ -4,8 +4,8 @@
 The minimum the Lepton runtime needs from the host to launch, stop and
 recover Android sessions and to maintain its own profiles. Nothing here reads
 Leptron's settings, Steam's registrations or any management state; the
-management modules (android_profiles, lepton_steam, ...) import these
-primitives instead of the other way round.
+inventory modules (lepton_profile_inventory, lepton_steam_inventory) import
+these primitives instead of the other way round.
 """
 import contextlib
 import fcntl

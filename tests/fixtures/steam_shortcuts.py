@@ -30,7 +30,7 @@ def shortcut_entry(slot, appid, name, target, options="", start_dir=None):
 
 def append_shortcut(data, insertion, entries, appid, name, target, options="", start_dir=None):
     """shortcuts.vdf bytes with one more entry (DATA, INSERTION and ENTRIES
-    as lepton_steam.read_binary returns them; empty for a new file)."""
+    as lepton_steam_inventory.read_binary returns them; empty for a new file)."""
     slot = 0
     while str(slot) in entries:
         slot += 1

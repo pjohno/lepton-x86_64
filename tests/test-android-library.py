@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Android Library storage, staging and package-manager transaction regressions.
 
+The Runtime's side (lepton_library_core, android-library-runtime) is the
+subject; Libraries are written with the test fixture tests/fixtures/
+android_library.py, the writer Lepton used before Leptron took it over.
+
 Package metadata comes from a stand-in for the bundled apk-info-extractor
 (--json) that reads a JSON "manifest" from each test APK. No Android SDK is
 needed. A stand-in apksigner covers the optional host signature check.
@@ -25,6 +29,7 @@ import zipfile
 
 tools = Path(__file__).resolve().parents[1] / "compat_tool/tools"
 sys.path.insert(0, str(tools))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))  # android_library: the test Library writer
 import android_library as lib  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 

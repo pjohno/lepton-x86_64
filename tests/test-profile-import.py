@@ -17,6 +17,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = REPO / "compat_tool/tools"
 sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'fixtures'))  # android_library: the test Library writer
 
 
 def load(name, path):
@@ -30,7 +31,7 @@ management = load("profile_management_tests", REPO / "tests/test-profile-managem
 runtime_tests = load("runtime_identity_tests", REPO / "tests/test-runtime-identity.py")
 import android_library as lib  # noqa: E402
 import lepton_launch as dispatch  # noqa: E402
-import android_profiles  # noqa: E402
+import lepton_profile_inventory as inventory  # noqa: E402
 import lepton_import  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
@@ -67,7 +68,7 @@ class ImportCase(management.ProfileCase):
         return path
 
     def plan(self, **options):
-        return lepton_import.plan(self.root, PACKAGE, discovered=android_profiles.runtime_profiles(), **options)
+        return lepton_import.plan(self.root, PACKAGE, discovered=inventory.runtime_profiles(), **options)
 
     def config(self):
         return json.loads((self.root / PACKAGE / "config.json").read_text())
@@ -115,7 +116,7 @@ class ImportTests(ImportCase):
         import lepton_interface
         args = ["--json", "profile", "copy", "--from", str(self.steam_profile), "--library", str(self.root),
                 "--package", PACKAGE]
-        with mock.patch.object(android_profiles, "runtime_profiles", side_effect=AssertionError("discovery")):
+        with mock.patch.object(inventory, "runtime_profiles", side_effect=AssertionError("discovery")):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(lepton_interface.main(args), 5)
@@ -128,11 +129,11 @@ class ImportTests(ImportCase):
         self.assertEqual(runtime.read_profile(self.target)["history"][-1]["event"], "imported")
 
     def test_several_candidates_are_never_chosen_between(self):
-        self.legacy_profile(management.profiles.standalone_root() / PACKAGE)
+        self.legacy_profile(management.host.standalone_root() / PACKAGE)
         with self.assertRaisesRegex(ValueError, "has 2 profiles that could be imported"):
             self.plan()
         self.assertEqual(self.plan(source="standalone")["source"],
-                         str(management.profiles.standalone_root() / PACKAGE))
+                         str(management.host.standalone_root() / PACKAGE))
         second = self.legacy_profile(self.sd_steam / "steamapps/compatdata" / str(self.appid))
         with self.assertRaisesRegex(ValueError, "Import one with --from FOLDER"):
             self.plan(source="steam")
@@ -182,7 +183,7 @@ class ImportTests(ImportCase):
             self.plan(source="steam")
         pin_file.write_bytes(pinned)
         # A receipt for another game.
-        receipt = self.steam_profile / "baked" / management.profiles.RECEIPT
+        receipt = self.steam_profile / "baked" / management.lepton_reset.RECEIPT
         original = receipt.read_text()
         receipt.write_text(original.replace(PACKAGE, "org.other.game"))
         with self.assertRaisesRegex(ValueError, "does not record that it belongs"):
