@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 8}
+INTERFACE = {"major": 1, "minor": 9}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -46,6 +46,9 @@ INTERFACE = {"major": 1, "minor": 8}
 # 1.8 added runtime-remove-other: runtime-dependencies --target DIR runs the
 # same checked removal for another installed, managed Runtime (an older one
 # that cannot remove itself; decision 228).
+# 1.9 added google-play-data-remove: list and, after a checked plan, delete
+# the shared Android data of the old Google Play (Lepton) shortcut, which has
+# no Library receipt (decision 230).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -56,7 +59,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "runtime-remove-registered", "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
                 "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
-                "runtime-remove-other")
+                "runtime-remove-other", "google-play-data-remove")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -1209,6 +1212,52 @@ def removal_registration(target, entry, manager, steam):
     return str(registered)
 
 
+def google_play_data(args):
+    """The old Google Play (Lepton) shortcut's shared Android data: list it,
+    or delete it after a checked plan. Its games, saves and sign-in are in
+    one Steam profile with no Library receipt, so no other removal finds it."""
+    import lepton_import
+    import lepton_other_profiles as others
+    import lepton_profile_inventory as profile_inventory
+    with host.launcher_lock():
+        environment = profile_inventory.Environment(sizes=True, tools=False)
+        found = [item for item in profile_inventory.discover(environment)[0] if item.get("type") == "google-play"]
+        rows = [{"path": item["path"], "steam_appid": item["steam_appid"], "size": item["size"],
+                 "size_complete": item["size_complete"], "shortcut_exists": item["shortcut_exists"],
+                 "in_use": item["in_use"], "in_use_reasons": item["in_use_reasons"], "blockers": item["blockers"]}
+                for item in found]
+        if args.action == "list":
+            return dict(status="ok", profiles=rows)
+        if not rows:
+            return dict(status="ok", state="unchanged", profiles=[],
+                        message="No data of the old Google Play (Lepton) shortcut was found. Nothing was changed.")
+        blockers = []
+        for row in rows:
+            if row["in_use"] != "no":
+                blockers.append(f"{row['path']} is in use: {'; '.join(row['in_use_reasons'])}.")
+            blockers += [f"{row['path']}: {reason}" for reason in row["blockers"]]
+        plan = {"action": "google-play-data-remove", "blockers": blockers,
+                "profiles": [{"path": row["path"], "steam_appid": row["steam_appid"],
+                              "identity": others.identity_of(row["path"])} for row in rows]}
+        preview = checked_plan(args, plan)
+        if preview:
+            return dict(preview, profiles=rows)
+        if blockers:
+            raise Refusal("busy", "Stop what uses the old Google Play data, then try again. Nothing was removed.",
+                          BUSY, plan=plan)
+        removed = []
+        for item in plan["profiles"]:
+            path = Path(item["path"])
+            with runtime.profile_lock(path):
+                if others.identity_of(path) != item["identity"]:
+                    raise Refusal("changed", "The old Google Play data changed. Preview the removal again.")
+                lepton_import.remove_in_namespace(path)
+            if os.path.lexists(path):
+                raise OSError(f"{path} could not be deleted completely.")
+            removed.append(str(path))
+    return dict(status="ok", state="removed", removed=removed, plan=plan, digest=args.expect)
+
+
 def running_text(live, inventory, root=None):
     """'NAME is' / 'NAME and NAME are' for running Lepton sessions, by the
     name of the app whose data each uses (ROOT: a Library whose App Profiles
@@ -1544,6 +1593,10 @@ def parser():
     sub.add_argument("--library-id")
     sub.set_defaults(function=base_remove)
     command("sessions", sessions, "running and stopped Lepton containers")
+    sub = command("google-play-data", google_play_data, "list or delete the old Google Play shortcut's shared data")
+    sub.add_argument("action", choices=("list", "remove"))
+    sub.add_argument("--yes", action="store_true")
+    sub.add_argument("--expect")
     sub = command("google-device-id", google_device_id, "the App Profile's Google device ID, if Android made one")
     sub.add_argument("--profile", required=True)
     sub = command("runtime-dependencies", runtime_dependencies, "inspect and remove a managed Runtime")

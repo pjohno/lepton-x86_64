@@ -79,6 +79,13 @@ Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
   google.com/android/uncertified when it says the device is not certified.
   The profile's database is only read.
 
+Interface 1.9 adds `google-play-data-remove`: `google-play-data list` reports
+the shared Android data of the old **Google Play (Lepton)** shortcut (games
+installed through it, their saves and the sign-in), which has no Library
+receipt. `google-play-data remove [--yes --expect DIGEST]` deletes it after a
+checked plan. The plan names each folder and its identity; anything using it
+(a running session, a process, a mount) blocks removal.
+
 Interface 1.8 adds `runtime-remove-other`: `runtime-dependencies --target
 DIR [--remove [--yes --expect DIGEST]]` runs the same checked removal for
 another installed, managed Runtime at DIR, typically an older one without

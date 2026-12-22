@@ -274,6 +274,43 @@ class Interface(unittest.TestCase):
         self.assertTrue(PACKAGE in data["message"] or "Example Game" in data["message"], data["message"])
         self.assertTrue(root.exists())
 
+    def test_old_google_play_data_is_listed_and_removed_after_a_checked_plan(self):
+        import lepton_steam_inventory as steam_inventory
+        steam = self.work / ".local/share/Steam"
+        for name in ("config", "userdata", "steamapps/compatdata"):
+            (steam / name).mkdir(parents=True)
+        (steam / "config/config.vdf").write_text('"InstallConfigStore" {}')
+        data = steam / "steamapps/compatdata" / str(steam_inventory.google_play_appid())
+        baked = data / "baked"
+        (baked / "data_overlay/system").mkdir(parents=True)
+        (baked / "data_overlay/system/packages.xml").write_text("com.android.vending")
+        (baked / "data_overlay/data/locked").mkdir(parents=True, mode=0o000)
+        (baked / "lepton-runtime-fingerprint").write_text("ab" * 32 + "\n")
+        (data / "internal/com.android.vending").mkdir(parents=True)
+        (data / "external/Android/data/com.yodo1.crossyroad").mkdir(parents=True)
+        (data / "external/Android/data/com.yodo1.crossyroad/save").write_text("top=42")
+        other = steam / "steamapps/compatdata/3000000001"
+        (other / "baked").mkdir(parents=True)
+        env = {"LEPTON_STEAM_ROOT": str(steam)}
+
+        def call(*args, code=0):
+            rc, result, process = self.run_interface("google-play-data", *args, env=env)
+            self.assertEqual(rc, code, (result, process.stderr))
+            return result
+
+        rows = call("list")["profiles"]
+        self.assertEqual([row["path"] for row in rows], [str(data)])
+        preview = call("remove")
+        self.assertEqual((preview["state"], preview["plan"]["blockers"]), ("planned", []))
+        self.assertEqual(call("remove", "--yes", code=CONFIRM)["reason"], "confirmation-required")
+        self.assertEqual(call("remove", "--yes", "--expect", "0" * 64, code=REFUSED)["reason"], "changed")
+        self.assertTrue((data / "external/Android/data/com.yodo1.crossyroad/save").exists())
+        done = call("remove", "--yes", "--expect", preview["digest"])
+        self.assertEqual(done["removed"], [str(data)])
+        self.assertFalse(os.path.lexists(data))
+        self.assertTrue(other.is_dir())
+        self.assertEqual(call("remove")["state"], "unchanged")
+
     def profile(self, name="123", where=None, managed=False, library=None):
         profile = (where or self.work / "compatdata") / name
         (profile / "baked").mkdir(parents=True)
@@ -1066,7 +1103,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 8})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 9})
         self.assertIs(data["gapps"], False)
         for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])

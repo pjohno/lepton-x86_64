@@ -937,9 +937,21 @@ the card itself is never removed.
 ## Starting again from a clean slate
 
 Lepton no longer has a clean-slate script (it left with app management in
-Phase 3g). Use Leptron: remove the apps and their App Profiles, then the
-Libraries, then each Lepton Runtime. Every removal is checked first and
-lists what it would delete.
+Phase 3g). Use Leptron instead. Every removal shows what it would delete and
+asks first; add `--dry-run` to only look. With Steam closed (Steam menu >
+Exit) and no game running:
+
+1. Remove the Steam shortcuts: `leptron steam remove APP` for each app (see
+   `leptron steam list`), and `leptron steam remove --google-play` for an old
+   **Google Play (Lepton)** shortcut.
+2. Uninstall each app with its data: `leptron uninstall APP --delete-data`.
+   Then remove kept profiles with `leptron profile clean`, and the old Google
+   Play shortcut's data with `leptron profile remove-google-play`.
+3. Remove the empty Library: `leptron library remove`.
+4. Remove each Lepton Runtime: `leptron runtime remove R`, or **Remove** on
+   Leptron Launcher's Runtimes page. Restart Steam afterwards.
+
+Leptron never deletes data you did not confirm, and says what it kept.
 
 Closing a direct Wayland game window requests Android task removal and launcher
 teardown when the image contains patch 0012. It does not guarantee the game saved

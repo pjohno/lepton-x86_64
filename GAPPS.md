@@ -202,12 +202,11 @@ shows how to add the Play Store as a Library app instead, and deletes nothing.
 
 - Remove the shortcut with Steam closed: `leptron steam remove --google-play`.
 - Its Android data (games installed through it, their saves and the sign-in)
-  stays in `steamapps/compatdata/<AppID>`; `leptron steam list --google-play
-  --json` shows the AppID while the shortcut exists. It does not move into the
-  Play Store app's App Profile. To delete it, with Steam closed and no Lepton
-  session running: `podman unshare rm -rf ~/.steam/steam/steamapps/compatdata/<AppID>`.
-  Android's files there belong to Podman's subordinate IDs, which is why
-  `podman unshare` is needed.
+  stays in `steamapps/compatdata/<AppID>`. It does not move into the Play
+  Store app's App Profile. Delete it with `leptron profile remove-google-play`
+  (preview with `--dry-run`): Leptron shows the folder and its size, asks, and
+  a Runtime from 1.9 on deletes it with its checks. It refuses while anything
+  still uses that data.
 
 ## Limitations
 
