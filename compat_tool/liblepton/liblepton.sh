@@ -345,15 +345,6 @@ permanently deletes the game's Android data (saves, sign-ins, settings) and
 installs the game again. The game's APK, its Steam shortcut and your files in
 its shared storage (Documents, Download...) are kept. In Desktop Mode,
 Leptron: Manage Games can reset it too."
-    if google_play_mode; then
-        RESET="To use this tool instead, reset Google Play's data: add
-LEPTON_RESET_APP_DATA=true %command%
-to its launch options (Properties > General), launch it once, then remove
-the option (while it is there, every launch resets it). This permanently
-deletes ALL of its Android data: every game installed from Google Play, their
-saves and the Google sign-in. Your files in its shared storage (Documents,
-Download...) are kept."
-    fi
     case "$REASON" in
         unsupported)
             MESSAGE="$GAME can't start: its Android data was made by a Lepton build from
@@ -450,7 +441,7 @@ function check_kept_app_data()
         lepton_profile_refused layout
         return 1
     fi
-    println "Profile: Steam AppID=${SteamAppId:-unknown}; package=$(get_app_id)${LEPTON_LAUNCH_PACKAGE:+(launcher: ${LEPTON_LAUNCH_PACKAGE})}; tool=${LEPTON_ENTRYPOINT:-$LEPTON_DIR}; data=$DIR"
+    println "Profile: Steam AppID=${SteamAppId:-unknown}; package=$(get_app_id); tool=${LEPTON_ENTRYPOINT:-$LEPTON_DIR}; data=$DIR"
     [[ "${LEPTON_KEEP_APP_DATA:-true}" != false ]] || println "WARNING: LEPTON_KEEP_APP_DATA=false ignored; use an explicit per-game reset"
     if [[ "${LEPTON_RESET_APP_DATA:-false}" == true ]]; then
         lepton_managed_check_reset
@@ -885,7 +876,7 @@ function wait_for_container()
         (
             uninherit_lepton_lock
 
-            if lepton_managed_app && ! google_play_mode && [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]]; then
+            if lepton_managed_app && [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]]; then
                 lepton_library_helper launched "$LEPTON_LIBRARY_ROOT" "$(get_app_id)" "$(get_baked_app_data_dir)" ||
                     println "WARNING: could not save the launched Runtime for $(get_app_id)" >&2
             fi
@@ -1044,7 +1035,7 @@ function run_in_container()
 function auto_install_apps()
 {
     # Only auto-install apps if this is a dev context
-    if is_app || google_play_mode; then
+    if is_app; then
         return;
     fi
 

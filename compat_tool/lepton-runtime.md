@@ -63,8 +63,8 @@ Interface 1.2 adds `profile-inspect`, `profile-reconstruct` and
 `profile-reconstruct-undo`. See [Recovering an App Profile](app-profile-recovery.md).
 
 Interface 1.5 adds `describe-gapps`: `describe` reports `"gapps": true`
-when the bundle has Google apps and can open Google Play (Leptron's
-`steam add --google-play` needs it).
+when the bundle has Google apps (Leptron uses it for Google sign-in and to keep
+an app on Runtimes of one kind).
 
 Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
 - `launch --google-sign-in` installs the app as usual, then opens the Play

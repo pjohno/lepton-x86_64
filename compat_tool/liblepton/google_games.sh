@@ -7,16 +7,10 @@
 #   - LEPTON_GOOGLE_SIGNIN=true: install the game but open the Play Store
 #     (sign-in is kept with the game's data);
 #   - games marked as needing Google services refuse non-GApps tools;
-#   - Google Play launcher: a Steam shortcut whose target is a *.lepton-launch
-#     file starts Android without an APK and opens Google Play. Games installed
-#     from the Play Store live in that shortcut's Android data (compatdata),
-#     and Android keeps running, whatever app is open, until Steam's Stop.
+#   - the old Google Play launcher (a Steam shortcut to a *.lepton-launch file)
+#     is refused with directions: the Play Store is now a Library app.
 
 PLAY_STORE_PACKAGE="com.android.vending"
-
-# Set only by prepare_launch_file for this launch; never inherited.
-LEPTON_LAUNCH_PACKAGE=""
-export -n LEPTON_LAUNCH_PACKAGE
 
 function lepton_rootfs_dir() { print "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}"; }
 
@@ -134,33 +128,20 @@ function google_signin_mode() { [[ "${LEPTON_GOOGLE_SIGNIN:-false}" == true ]]; 
 
 function is_launch_file_path() { [[ "${1,,}" == *.lepton-launch ]]; }
 
-# True for a Google Play launcher session (no APK; is_app is false).
-function google_play_mode() { [[ -n "${LEPTON_LAUNCH_PACKAGE:-}" ]]; }
-
-# Name used in messages when there is no game package.
+# Name used in messages about this launch.
 function lepton_session_name()
 {
-    if google_play_mode; then print "Google Play"; else print "$(get_app_id)"; fi
+    print "$(get_app_id)"
 }
 
-# Read a launch file (written by leptron steam add --google-play): KEY=VALUE
-# lines, '#' comments. Only "package=com.android.vending" is supported. The
-# Android data belongs to the Steam shortcut (compatdata), not to the package.
-function prepare_launch_file()
+# The old "Google Play (Lepton)" shortcut, made by earlier Lepton and Leptron
+# versions. Its Android data (games installed from the store) is kept, and
+# Leptron can still remove the shortcut and that data.
+function refuse_launch_file()
 {
-    local FILE="$1" PACKAGE
-    [[ -n "${STEAM_COMPAT_DATA_PATH:-}" ]] ||
-        die "The Google Play launcher needs a Steam launch (STEAM_COMPAT_DATA_PATH)."
-    [[ -f "${FILE}" && -r "${FILE}" ]] ||
-        die "Cannot read the Google Play launch file: ${FILE}" \
-            "Add Google Play to Steam again with \"Leptron: Add Google Play to Steam\"."
-    PACKAGE="$(sed -n 's/^package=\([A-Za-z0-9_.]*\)[[:space:]]*$/\1/p' -- "${FILE}" | head -n 1)"
-    [[ "${PACKAGE}" == "${PLAY_STORE_PACKAGE}" ]] ||
-        die "Unsupported launch file (only Google Play can be opened this way): ${FILE}"
-    rootfs_has_google_services ||
-        die "Google Play needs a Lepton tool with Google services (a GApps bundle)." \
-            "Select a Lepton GApps tool in the shortcut's Properties > Compatibility. Nothing has been deleted."
-    LEPTON_LAUNCH_PACKAGE="${PACKAGE}"
+    die "The Google Play launcher was removed in Lepton 0.5." \
+        "Add the Play Store APK (com.android.vending) to your Android Library in Leptron, then add it to Steam." \
+        "This shortcut's Android data has not been deleted; Leptron can remove the shortcut and its data."
 }
 
 # Package whose process decides when the session ends (process observer).
@@ -169,12 +150,11 @@ function lepton_observed_app_id()
     if google_signin_mode; then print "${PLAY_STORE_PACKAGE}"; else print "$(get_app_id)"; fi
 }
 
-# The command the app-launch rc runs once the app is installed (or, for the
-# Google Play launcher, once Android is ready).
+# The command the app-launch rc runs once the app is installed.
 function lepton_launch_commands()
 {
-    if google_play_mode || google_signin_mode; then
-        print "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p ${LEPTON_LAUNCH_PACKAGE:-${PLAY_STORE_PACKAGE}}"
+    if google_signin_mode; then
+        print "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p ${PLAY_STORE_PACKAGE}"
     elif [[ -n "${LEPTON_MANAGED_APP:-}" ]]; then
         # Android can reject a launch even after a successful installation.
         # Only signal a successful Activity Manager start to the host.

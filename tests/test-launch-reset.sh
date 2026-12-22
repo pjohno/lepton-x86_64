@@ -31,7 +31,7 @@ for fn in profile_has_no_mounts clear_baked_app_data lepton_reset_notice lepton_
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/liblepton.sh")"
 done
 eval "$(sed -n "/^function get_baked_app_data_dir()/,/^}/p" "$LEPTON_DIR/baking.sh")"
-for fn in google_play_mode lepton_session_name; do
+for fn in lepton_session_name; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/google_games.sh")"
 done
 die() { printf 'DIE: %s\n' "$*"; lepton_tell_player "$@"; exit 3; }

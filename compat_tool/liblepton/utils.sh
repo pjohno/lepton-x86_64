@@ -54,10 +54,6 @@ function lepton_status_screen_available()
 function lepton_game_title()
 {
     local NAME=""
-    if declare -F google_play_mode >/dev/null && google_play_mode; then
-        printf '%s\n' "Google Play"
-        return
-    fi
     if declare -F lepton_managed_app >/dev/null && lepton_managed_app && [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]]; then
         NAME="$(python3 -E -c 'import json, sys; print(json.load(open(sys.argv[1])).get("name") or "")' \
             "${LEPTON_LIBRARY_ROOT}/$(get_app_id)/config.json" 2>/dev/null | head -n 1 | tr -d '\000-\037')" || NAME=""

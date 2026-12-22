@@ -59,34 +59,14 @@ You should be able to touch the screen and it register now. The steam deck contr
 
 ![In game screeshot](extra/screenshots/20261110095457_1.jpg)
 
-## Google Play launcher (GApps bundles only)
+## Google Play (GApps Runtimes only)
 
-Release bundles have no Google services. If you install a GApps bundle you
-built yourself ([GAPPS.md](GAPPS.md)), the installer asks **Would you like to
-add Google Play to your Steam library?** If you answer **Add to Steam**:
-
-1. Exit Steam when asked (Steam menu > Exit) and tap **Steam is closed**.
-   Lepton never closes or starts Steam itself.
-2. Optionally import artwork you downloaded yourself, for example from
-   <https://www.steamgriddb.com/game/5451976>. Pick one file per kind; Cancel
-   skips a kind.
-3. Start Steam again. **Google Play (Lepton)** is under Non-Steam games.
-4. Turn on **Touchscreen Native Support** in its controller layout (as above).
-
-In Gaming Mode, launch it, sign in to Google, then install and play games from
-the Play Store:
-- Use **Steam + D-pad Left** (Esc, Android's Back) to return to Android's home
-  screen, then open another game.
-- Steam's **Stop** ends Android.
-- Next time, your games, sign-in and saves are still there.
-
-If you skipped it, add it later with **Leptron: Add Google Play to Steam**, and
-artwork with **Leptron: Google Play Artwork**.
-
-Games installed this way share the Google Play shortcut's Android data. Games
-added with **Leptron: Install Game** have their own. Not every Play Store
-game runs: ARM-only games need an NDK bundle, and games that need Play Integrity
-don't work. See [GAPPS.md](GAPPS.md#google-play-in-steam).
+Release Runtimes have no Google services. With a GApps Runtime you built
+yourself ([GAPPS.md](GAPPS.md)), add the Play Store APK to your Library in
+Leptron and run it with that Runtime, then install and play games from the
+Play Store. See [GAPPS.md](GAPPS.md#the-play-store-as-a-library-app). The
+**Google Play (Lepton)** shortcut earlier versions added no longer starts; it
+explains what to do and deletes nothing.
 
 ## Choosing the runtime for a game
 

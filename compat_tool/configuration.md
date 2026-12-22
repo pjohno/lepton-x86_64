@@ -229,8 +229,8 @@ the profile are not changed.
 
 The setting belongs to the shortcut that starts Android, and applies to
 everything installed in that profile: all apps in one Android share its
-mounts. For the **Google Play (Lepton)** shortcut, every game installed
-through Play sees the same folders. Launching the same profile with a
+mounts. For the Play Store as a Library app, every game installed through it
+sees the same folders. Launching the same profile with a
 different setting changes the folders for every app in it.
 
 ## Media apps, file pickers and indexing

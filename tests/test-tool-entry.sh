@@ -97,15 +97,9 @@ fi
 grep -q 'needs Google services' "$work/google.err"
 grep -q -- '--error --ok-label=Exit --no-markup --title=Lepton --text=' "$work/dialog.log" && grep -q 'needs Google services' "$work/dialog.log"
 [[ ! -e "$work/log" ]]
-# The Google Play launcher (a .lepton-launch target) is refused the same way,
-# whatever its compatdata holds.
-mkdir -p "$work/compat/2"; : > "$work/dialog.log"
-if run env STEAM_COMPAT_DATA_PATH="$work/compat/2" LEPTON_NO_BRIDGE=true WAYLAND_DISPLAY=test-display \
-        "$entry" waitforexitandrun -- "$work/google-play.lepton-launch" 2> "$work/play.err"; then
-    echo 'FAIL: Google Play started without Google services'; exit 1
-fi
-grep -q 'Google Play needs Google services' "$work/play.err" && grep -q 'Google Play needs Google services' "$work/dialog.log"
-[[ ! -e "$work/log" ]]
+# The old Google Play launcher (a .lepton-launch target) is no longer checked
+# here: it reaches the launcher, which refuses it with directions.
+mkdir -p "$work/compat/2"
 gms="$root/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore"
 mkdir -p "$gms" && touch "$gms/PrebuiltGmsCore.apk"
 run env STEAM_COMPAT_DATA_PATH="$work/compat/1" LEPTON_NO_BRIDGE=true "$entry" waitforexitandrun -- a.apk

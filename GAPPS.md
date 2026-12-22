@@ -138,109 +138,76 @@ in again the same way at any time. `leptron steam add APP` then adds a normal
 Steam shortcut that uses the same App Profile, so the game is signed in from
 Steam too.
 
-## Google Play in Steam
+## The Play Store as a Library app
 
-A GApps Runtime can also run the Play Store itself from one Steam shortcut,
-**Google Play (Lepton)**. Install games from the Play Store, play them, return
-to Android's home screen and start another, all in one Android session. There
-is no game manager or launcher app, only Android's own Play Store and home
-screen.
+A GApps Runtime can run the Play Store itself as a Library app. Install games
+from the Play Store, play them, return to Android's home screen and start
+another, all in one Android session. There is no game manager or launcher app,
+only Android's own Play Store and home screen.
 
 ### Adding it
 
-With Steam fully closed (Steam menu > Exit):
+1. Get the Play Store APK (package `com.android.vending`) yourself, as an APK,
+   APKM, XAPK or ZIP file.
+2. Add it to the Library: in the Launcher press **Import application**, or run
+   `leptron install FILE`. Leptron reads its name and icon from the APK.
+   Android installs it over the copy built into the GApps Runtime.
+3. Select a Runtime marked **Google apps** and press **▶ Play**, or run
+   `leptron run com.android.vending --runtime R`. Sign in to Google in the Play
+   Store.
+4. Optional: add it to Steam with **Add to Steam** in the Launcher, or with
+   Steam closed, `leptron steam add com.android.vending`.
 
-```bash
-leptron steam add --google-play --runtime TOOL_ID
-```
-
-Add `--dry-run` to check first. With several Steam accounts, add
-`--steam-account ACCOUNT` (an account ID or name); without it Leptron asks, or
-lists the accounts and stops. Leptron refuses to change Steam while it runs and
-never closes or starts Steam itself.
-
-The shortcut has a fixed identity. Its target is
-`~/.local/share/lepton-google-play/google-play.lepton-launch`, outside every
-Lepton install, so its Steam AppID, and its Android data in
-`steamapps/compatdata/<AppID>`, stay the same across Lepton updates. If Google
-Play is already in Steam, nothing is added or changed: not its name, launch
-options or compatibility tool. Deleting the launch file only breaks launching;
-adding Google Play again recreates it without touching the shortcut.
-
-The shortcut uses the GApps Runtime you add it with. To use another GApps
-Runtime, choose it in the shortcut's **Properties > Compatibility**. A Runtime
-without Google services refuses to start it and says so.
+Like any Library app, it has its own App Profile, made with a GApps Runtime,
+and it stays with GApps Runtimes ([Choosing the Runtime](#choosing-the-runtime)).
+If Google says the device is not certified, use **Sign in to Google** and the
+device ID as described [above](#signing-in).
 
 ### Playing
 
-1. Launch **Google Play (Lepton)** in Gaming Mode or Desktop Mode. The first
-   launch creates its Android data; sign in to Google there.
+1. Launch the Play Store from the Launcher or from Steam, in Gaming Mode or
+   Desktop Mode.
 2. Install games from the Play Store and open them. Update them the same way
    (**Manage apps & device**).
 3. **Back/Home:** on a Steam Deck, **Steam + D-pad Left** sends **Esc**, which
    Android treats as Back. Press it until Android's home screen shows, then
    open another game. Leaving a game or the Play Store never ends the session.
-4. **Stop:** Steam's **Stop** ends the Android session, as for any Lepton
-   game. It gives the open game a few seconds to save first; save inside the
-   game before stopping.
+4. **Stop:** Steam's **Stop** (or **Stop** in the Launcher) ends the Android
+   session, as for any Lepton game. It gives the open game a few seconds to
+   save first; save inside the game before stopping.
 5. Launch it again later: the games, the sign-in and their saves are still
    there.
 
 Touch: turn on **Touchscreen Native Support** in the shortcut's controller
 layout, as for every Lepton game. Lepton adds no controller mappings of its
 own: a game that uses Back/Esc itself (for example, for its pause menu) can be
-hard to leave. Use the game's own menu to exit, or Steam's Stop.
+hard to leave. Use the game's own menu to exit, or Stop.
 
-If Google says the device is not certified, read this profile's device ID with
-the Runtime it uses (the AppID is in `leptron steam list --google-play
---json`), then register it as above:
+### Saved data
 
-```bash
-TOOL_DIR/lepton-runtime google-device-id --profile ~/.steam/root/steamapps/compatdata/APPID
-```
+Every game installed through the Play Store app shares **its** App Profile.
+Other Library apps run in their own App Profiles, so they don't see games
+installed through the Play Store, and each has its own sign-in. Removing,
+resetting or backing up the Play Store app's App Profile in Leptron does so
+for every game installed through it, their saves and the sign-in.
 
-### Saved data and separate profiles
+Artwork for the Steam shortcut works as for any Library app
+(`leptron steam artwork com.android.vending --artwork KIND=FILE`).
 
-Every game installed through Google Play shares **one** Android profile: the
-Google Play shortcut's `compatdata/<AppID>`. A Library app runs in its own
-App Profile, so it doesn't see games installed through Google Play, Google Play
-doesn't see it, and it has its own sign-in. A Steam shortcut for a single
-game installed from the Play Store, sharing the Google Play profile, is not
-available.
+### The old Google Play (Lepton) shortcut
 
-The profile works with Runtimes that use the same Android image. A Runtime with
-a different image refuses to start Google Play, keeps the data and names the
-Runtime that made it: select that Runtime in **Properties > Compatibility** to
-continue. Lepton never resets, migrates or repairs this profile by itself. The
-only way to change image is an explicit reset with the
-[launch option](USING.md#launch-options) `LEPTON_RESET_APP_DATA=true`, which
-**deletes every game installed through Google Play, their saves and the
-sign-in**.
+Earlier versions added a **Google Play (Lepton)** Steam shortcut that started
+the Play Store from a launch file. Lepton 0.5 no longer starts it: launching it
+shows how to add the Play Store as a Library app instead, and deletes nothing.
 
-### Artwork (optional)
-
-Lepton and Leptron download no artwork. Download images yourself, for example
-from <https://www.steamgriddb.com/game/5451976> (respect each image's
-licence), then, with Steam closed:
-
-```bash
-leptron steam artwork --google-play \
-  --artwork portrait=~/Downloads/cover.png --artwork hero=~/Downloads/hero.png
-```
-
-| Kind | Steam file (in `userdata/<id>/config/grid/`) | Formats |
-| --- | --- | --- |
-| `portrait` (600 x 900) | `<AppID>p.png` / `.jpg` | PNG, JPEG |
-| `horizontal` (920 x 430) | `<AppID>.png` / `.jpg` | PNG, JPEG |
-| `hero` (1920 x 620) | `<AppID>_hero.png` / `.jpg` | PNG, JPEG |
-| `logo` (transparent) | `<AppID>_logo.png` | PNG |
-| `icon` (also the shortcut's icon) | `<AppID>_icon.png` / `.ico` | PNG, ICO |
-
-`<AppID>` is the Google Play shortcut's own Steam AppID, not SteamGridDB's
-game number. Each file's contents and size are checked, not just its
-extension. Existing artwork, including an icon you set in Steam, is replaced
-only after you confirm, and Lepton updates never touch artwork. Add
-`--dry-run` to see what would change.
+- Remove the shortcut with Steam closed: `leptron steam remove --google-play`.
+- Its Android data (games installed through it, their saves and the sign-in)
+  stays in `steamapps/compatdata/<AppID>`; `leptron steam list --google-play
+  --json` shows the AppID while the shortcut exists. It does not move into the
+  Play Store app's App Profile. To delete it, with Steam closed and no Lepton
+  session running: `podman unshare rm -rf ~/.steam/steam/steamapps/compatdata/<AppID>`.
+  Android's files there belong to Podman's subordinate IDs, which is why
+  `podman unshare` is needed.
 
 ## Limitations
 
@@ -250,10 +217,9 @@ only after you confirm, and Lepton updates never touch artwork. Add
 - Lepton is a debuggable build and cannot pass Google Play Integrity. Games or
   services that require it refuse to run or to sign in. Lepton does not work
   around this.
-- Games installed through Google Play have no Steam shortcuts or Steam
+- Games installed through the Play Store app have no Steam shortcuts or Steam
   playtime of their own: the game list is Android's home screen.
-- There is no migration between a GApps Runtime and one without Google apps,
-  or between different Android images for the Google Play profile.
+- There is no migration between a GApps Runtime and one without Google apps.
 
 ## Steam Deck acceptance test
 
@@ -261,38 +227,39 @@ Run for each GApps candidate. Record the bundle ID, the AppIDs and the
 results. Automated tests can't cover these steps: don't report them as passed
 unless they were done on a Deck.
 
-Google Play shortcut:
+The Play Store as a Library app:
 
-1. Install the GApps Runtime (`leptron runtime install FILE --steam
-   --accept-unsigned`, or its installer). Restart Steam.
-2. Exit Steam, run `leptron steam add --google-play --runtime TOOL_ID`, and
-   import some downloaded artwork with `leptron steam artwork --google-play`.
-3. Start Steam. **Google Play (Lepton)** is under Non-Steam games, with the
-   artwork and the GApps Runtime selected.
-4. In Gaming Mode, launch it. The Android window gets focus and the Play Store
+1. Install the GApps Runtime (in the Launcher's Runtimes page, or
+   `leptron runtime install FILE --steam --accept-unsigned`). Restart Steam.
+2. Add the Play Store APK to the Library. The Launcher shows its name and icon.
+3. Run it with the GApps Runtime and sign in to Google.
+4. Exit Steam, add it to Steam from the Launcher, and start Steam. It is under
+   Non-Steam games with the GApps Runtime selected.
+5. In Gaming Mode, launch it. The Android window gets focus and the Play Store
    opens.
-5. Sign in to Google.
 6. Install and launch Crossy Road.
 7. Return to Android's home screen with Steam + D-pad Left (Esc). Steam still
    shows the game running.
 8. Install and launch another game, then switch between the two.
 9. Press Stop in Steam. Steam notices that the session has ended, and
    `podman ps` shows no `lepton-steamlaunch-<AppID>` container.
-10. Launch Google Play again. Both games, the sign-in and saved progress are
-    still there.
+10. Launch it again. Both games, the sign-in and saved progress are still
+    there.
 11. Install the Runtime again (update or repair). The shortcut, its settings and
     artwork are unchanged.
+12. An old **Google Play (Lepton)** shortcut, if present, refuses to start with
+    directions and keeps its data.
 
 Library app sign-in:
 
-12. Install a game that needs Google into the Library. In the Launcher, select
+13. Install a game that needs Google into the Library. In the Launcher, select
     the GApps Runtime and press **Sign in to Google**. The Play Store opens;
     sign in, then press Stop.
-13. Press **▶ Play**. The game starts signed in.
-14. A Runtime without Google apps is shown as **other Google apps** and can't
+14. Press **▶ Play**. The game starts signed in.
+15. A Runtime without Google apps is shown as **other Google apps** and can't
     be selected for that game.
-15. Add the game to Steam and launch it in Gaming Mode. It is still signed in.
-16. An existing Lepton game shortcut still launches and plays.
+16. Add the game to Steam and launch it in Gaming Mode. It is still signed in.
+17. An existing Lepton game shortcut still launches and plays.
 
 ## Diagnostics: the saved-profile runner
 

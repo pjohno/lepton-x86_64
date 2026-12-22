@@ -681,12 +681,11 @@ another installed Lepton tool, the message names that tool. It also explains
 how to reset ([below](#resetting-a-games-data)), and that resetting deletes
 the game's Android data.
 
-The **Google Play (Lepton)** shortcut (GApps installs) works the same way.
-Its profile holds every game installed through the Play Store, their saves and
-the Google sign-in. Its AppID stays the same across Lepton updates, so the
-profile is reused whenever the runtime fingerprint matches. Otherwise the
-profile is refused and preserved, never migrated or reset automatically
-([details](GAPPS.md#saved-data-and-separate-profiles)).
+The Play Store as a Library app (GApps Runtimes) works the same way. Its App
+Profile holds every game installed through it, their saves and the Google
+sign-in ([details](GAPPS.md#saved-data)). The **Google Play (Lepton)** shortcut
+earlier versions added no longer starts, and its data is kept
+([details](GAPPS.md#the-old-google-play-lepton-shortcut)).
 
 ### Resetting a game's data
 

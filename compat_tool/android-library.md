@@ -378,7 +378,7 @@ Games only explains it and opens it in the file manager.
 | Type | Recognised by | Notes |
 | --- | --- | --- |
 | `library` | `baked/lepton-managed.json` | The library is its recorded identity (`library` in the receipt, written by `android-library-runtime` since this change), else the library whose receipt names the profile |
-| `google-play` | The Google Play shortcut's target, or its fixed AppID (`crc32('"<target>"Google Play (Lepton)') \| 0x80000000`) when the shortcut is gone | Shared: every Play Store game and the sign-in. Never orphaned; reset or remove needs `--shared` |
+| `google-play` | The Google Play shortcut's target, or its fixed AppID (`crc32('"<target>"Google Play (Lepton)') \| 0x80000000`) when the shortcut is gone | Made by earlier versions; Lepton no longer starts it (Phase 3g.2). Still recognised, so a removal check names its data. Shared: every game installed through it and the sign-in |
 | `steam-game` | `compatdata/<AppID>` with a store AppID (below 2³¹) | Steam manages these: never orphaned |
 | `legacy` | `internal/<package>` or `baked/app_mount_dir` | Shortcuts made before the library, straight to an APK |
 | `google-game` | Add Google Game's record file `lepton-google-game` beside Lepton's folders (GApps installs) | A game with its own Google sign-in, outside the library. `reset` keeps the record (Google Sign-in lists the game by it); `remove` deletes it too |

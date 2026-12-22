@@ -18,7 +18,6 @@ calls="$work/calls"
 podman_attach() { printf '%s\n' "$*" >> "$calls"; }
 get_app_id() { echo com.example.game; }
 mode=managed
-google_play_mode() { [[ "$mode" == play ]]; }
 lepton_managed_app() { [[ "$mode" == managed ]]; }
 
 # Images without the app: nothing is started.
@@ -42,12 +41,9 @@ expected=$'8\n--no-term\nam\nstart\n-n\nlepton.status/.StatusActivity\n--es\nmes
 printf '{"name": "Bad\\nName\\u0007"}\n' > "$LEPTON_LIBRARY_ROOT/com.example.game/config.json"
 [[ "$(lepton_game_title)" == 'Bad' ]] || fail "control characters kept: $(lepton_game_title | od -c)"
 
-# No library name: "the game"; Google Play launches name the store.
+# No library name: "the game".
 rm "$LEPTON_LIBRARY_ROOT/com.example.game/config.json"
 [[ "$(lepton_game_title)" == 'the game' ]] || fail "fallback title: $(lepton_game_title)"
-mode=play
-[[ "$(lepton_game_title)" == 'Google Play' ]] || fail "Google Play title: $(lepton_game_title)"
-mode=managed
 
 # LEPTON_STATUS_SCREEN=false turns it off.
 rm -f "$calls"
@@ -79,4 +75,4 @@ grep -q 'android:name=".StatusActivity"' "$repo/image-14/android_device_valve_le
 grep -q 'android:noHistory="true"' "$repo/image-14/android_device_valve_lepton/LeptonStatus/AndroidManifest.xml" || fail 'page stays behind the game'
 grep -q 'LeptonStatus' "$repo/image-14/android_device_valve_lepton/device.mk" || fail 'not in the image'
 
-echo 'PASS: status screen: image app detected, game name (library, fallback, Google Play) as one argument, control characters dropped, off switch, failures never end the launch, launcher steps and image module in step'
+echo 'PASS: status screen: image app detected, game name (library, fallback) as one argument, control characters dropped, off switch, failures never end the launch, launcher steps and image module in step'

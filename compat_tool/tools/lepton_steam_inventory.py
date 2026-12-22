@@ -71,7 +71,9 @@ TOOLS = Path(__file__).resolve().parent
 
 
 
-# Non-Steam shortcut AppIDs have the top bit set; store games never do.
+# The Google Play launcher shortcut earlier versions made. Lepton no longer
+# launches it (3g.2), but its Android data is still recognised, so a removal
+# check names it instead of calling it unknown.
 GOOGLE_PLAY_NAME = "Google Play (Lepton)"
 
 
@@ -210,7 +212,7 @@ def shortcut_appid(target, name):
 
 
 def google_play_target():
-    """The Google Play shortcut's target (lepton-add-game --google-play)."""
+    """The old Google Play shortcut's target (lepton-add-game --google-play)."""
     return Path.home() / ".local/share/lepton-google-play/google-play.lepton-launch"
 
 

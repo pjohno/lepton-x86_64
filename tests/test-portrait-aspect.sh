@@ -37,7 +37,7 @@ done
     '    exec -- /system/bin/cmd window set-letterbox-style --aspectRatio 1.7778' ]] ||
     fail "rc line: $(LEPTON_PORTRAIT_ASPECT=16:9 lepton_portrait_aspect_rc)"
 rc_function="$(sed -n '/^function generate_app_launch_rc()/,/^}/p' "$repo/compat_tool/liblepton/mounting.sh")"
-[[ "$(grep -c 'lepton_portrait_aspect_rc >>' <<<"$rc_function")" == 2 ]] || fail 'rc line not in both launch paths'
+[[ "$(grep -c 'lepton_portrait_aspect_rc >>' <<<"$rc_function")" == 1 ]] || fail 'rc line not in the launch path'
 awk '/lepton_portrait_aspect_rc >>/ { seen = 1 } /lepton_launch_commands/ && !seen { exit 1 }' <<<"$rc_function" ||
     fail 'rc line after the launch'
 sed -n '/^function setup_props()/,/^}/p' "$repo/compat_tool/liblepton/properties.sh" |
