@@ -79,6 +79,14 @@ Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
   google.com/android/uncertified when it says the device is not certified.
   The profile's database is only read.
 
+Interface 1.10 adds `runtime-remove-switches`: the `runtime-dependencies
+--remove` plan names the Steam apps that start with the Runtime
+(`steam_selections`, leaving out Steam's selections of deleted shortcuts)
+instead of refusing, so a manager can switch them and the Library apps in
+`assignments` before removal. A profile left without its image is a
+warning, not a blocker; a base never preserved is copied into place
+(`preserve_bases`) before the Runtime is removed.
+
 Interface 1.9 adds `google-play-data-remove`: `google-play-data list` reports
 the shared Android data of the old **Google Play (Lepton)** shortcut (games
 installed through it, their saves and the sign-in), which has no Library
@@ -269,7 +277,13 @@ separately protects its own new-app selection.
 The Runtime checks installation records, launcher and Library state,
 app assignments, preserved data, dependencies, sessions and mounts. It
 requires Steam to be closed when present and checks compatibility mappings
-and registration ownership. An external registration must exactly match
+and registration ownership. Library apps that prefer the Runtime
+(`plan.assignments`) and Steam apps it starts (`plan.steam_selections`;
+Steam's leftover selections of deleted shortcuts are ignored) are blockers
+with fixed texts, so a manager can switch exactly those items first.
+Removal never removes app data: a profile left without its image is a
+warning (`plan.warnings`), and a profile whose base was never preserved
+(`plan.preserve_bases`) gets its own copy from the Runtime before removal. An external registration must exactly match
 the installer's generated file. Ambiguous or modified installations are
 retained. Missing inventory modules cause refusal. Successful application
 returns `state=removed`, path and confirmed digest.
@@ -277,3 +291,5 @@ returns `state=removed`, path and confirmed digest.
 The matching registration is retired before tree deletion. An interruption
 can leave an unregistered partial installation. Inspect it before retrying.
 There is no automatic repair, reassignment or profile deletion.
+Since interface 1.10 (`runtime-remove-switches`) the plan carries
+`steam_selections`, `warnings` and `preserve_bases`.

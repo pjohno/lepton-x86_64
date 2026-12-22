@@ -200,6 +200,52 @@ class Interface(unittest.TestCase):
         self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
         self.assertTrue(root.exists())
 
+    def test_removal_only_warns_about_a_profile_left_without_its_image(self):
+        # Removing a Runtime never touches app data: a profile whose image no
+        # other Runtime has keeps its data and base, and is named as a warning.
+        root, _ = self.managed("offline")
+        library = self.library()
+        profile = self.profile(PACKAGE, library / "compatdata", managed=True, library=library)
+        args = ("--library-ref", str(library), "library-1")
+        preview = self.removal(*args)
+        self.assertEqual(preview["plan"]["blockers"], [])
+        self.assertIn("no other installed tool has its Android image", preview["plan"]["warnings"][0])
+        self.removal(*args, "--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists())
+        self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
+        self.assertTrue((library / ".lepton/bases" / self.ident["base_id"] / "sysbake").is_dir())
+
+    def test_removal_first_preserves_a_base_that_was_never_preserved(self):
+        # A profile pinned without a preserved base (an early v0.5.0 build, or
+        # the v0.4.4 bridge) gets its own copy from the Runtime being removed.
+        root, _ = self.managed("offline")
+        profile = self.profile(PACKAGE, self.work / "data/lepton-compat-data")
+        data = runtime.read_profile(profile)
+        data.pop("base")
+        runtime.write_profile(profile, data)
+        shutil.rmtree(profile / runtime.PROFILE_BASES)
+        preview = self.removal()
+        self.assertEqual(preview["plan"]["preserve_bases"], [str(profile)])
+        self.assertEqual(preview["plan"]["blockers"], [])
+        self.removal("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists())
+        self.assertTrue((self.own_base(profile) / "sysbake").is_dir())
+        self.assertEqual(runtime.read_profile(profile)["base"]["store"], "profile")
+        self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
+
+    def test_removal_reports_steam_selections_and_ignores_deleted_shortcuts(self):
+        root, steam = self.managed("steam")
+        config = steam / "config/config.vdf"
+        # Steam keeps the selection of a deleted non-Steam shortcut; it starts nothing.
+        config.write_text('"CompatToolMapping" { "3000000000" { "name" "' + root.name + '" } }')
+        self.assertEqual(self.removal()["plan"]["blockers"], [])
+        config.write_text('"CompatToolMapping" { "42" { "name" "' + root.name + '" } }')
+        preview = self.removal()
+        self.assertEqual(preview["plan"]["blockers"], ["Steam still starts some shortcuts with this Runtime."])
+        self.assertEqual(preview["plan"]["steam_selections"], [{"appid": 42, "name": "Steam app 42"}])
+        self.removal("--yes", "--expect", preview["digest"], code=3)
+        self.assertTrue(root.exists())
+
     def test_checked_removal_active_session(self):
         root, _ = self.managed("offline")
         args = ("--yes", "--expect", self.removal()["digest"])
@@ -1103,7 +1149,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 9})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 10})
         self.assertIs(data["gapps"], False)
         for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])

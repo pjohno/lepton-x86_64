@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 9}
+INTERFACE = {"major": 1, "minor": 10}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -49,6 +49,10 @@ INTERFACE = {"major": 1, "minor": 9}
 # 1.9 added google-play-data-remove: list and, after a checked plan, delete
 # the shared Android data of the old Google Play (Lepton) shortcut, which has
 # no Library receipt (decision 230).
+# 1.10 runtime-remove-switches: the removal plan names the Steam apps that
+# use the Runtime (steam_selections), warns instead of refusing for profiles
+# left without its image, and preserves never-preserved bases first, so a
+# manager can switch apps and shortcuts and then remove (decision 232).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -59,7 +63,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "runtime-remove-registered", "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
                 "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
-                "runtime-remove-other", "google-play-data-remove")
+                "runtime-remove-other", "google-play-data-remove", "runtime-remove-switches")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -1144,6 +1148,28 @@ def retention(args):
     return dict(status="ok", state="applied", plan=plan)
 
 
+STEAM_SELECTIONS = "Steam still starts some shortcuts with this Runtime."
+APP_PREFERENCES = "Some Library applications still prefer this Runtime."
+
+
+def steam_selections(steam, tool):
+    """[{appid, name}] that Steam starts with TOOL. Steam keeps the selection
+    of a deleted non-Steam shortcut (IDs from 2^31): it can no longer start
+    anything, so it is left out."""
+    root = steam.steam_root(required=False)
+    if not root:
+        return []
+    assignments, _ = steam.compatibility_assignments(root)
+    try:
+        shortcuts, complete = steam.all_shortcuts(root)
+    except (OSError, ValueError, UnicodeError):
+        shortcuts, complete = [], False
+    names = {row["appid"] & 0xFFFFFFFF: row["name"] for row in shortcuts}
+    return [dict(appid=row["appid"], name=names.get(row["appid"]) or f"Steam app {row['appid']}")
+            for row in assignments if row["tool"] == tool
+            and not (complete and row["appid"] >= 1 << 31 and row["appid"] not in names)]
+
+
 def removal_registration(target, entry, manager, steam):
     """Only retire the exact registration produced by this Runtime's installer."""
     import runpy
@@ -1183,8 +1209,8 @@ def removal_registration(target, entry, manager, steam):
             assignments, _ = steam.compatibility_assignments(root)
         except (OSError, ValueError):
             refuse("Steam compatibility selections could not be read. Keep this Runtime installed.")
-        if any(not isinstance(row["tool"], str) or row["tool"] == tool for row in assignments):
-            refuse("Check Steam compatibility selections and change any using this Runtime first.")
+        if any(not isinstance(row["tool"], str) for row in assignments):
+            refuse("Steam compatibility selections could not be read. Keep this Runtime installed.")
         expected = target / manager.REGISTRATION if target.parent == tools else tools / (tool + ".vdf")
         for path in (*tools.glob("*.vdf"), *tools.glob("*/" + manager.REGISTRATION)):
             if path.is_symlink() or not path.is_file() or path.parent.is_symlink():
@@ -1277,6 +1303,25 @@ def running_text(live, inventory, root=None):
     if len(names) == 1:
         return names[0] + " is"
     return ", ".join(names[:-1]) + " and " + names[-1] + " are"
+
+
+def preserve_base_before_removal(row, log):
+    """Keep the profile's own copy of its pinned base (from an installed
+    Runtime with exactly that base, such as the one being removed)."""
+    profile = Path(row["path"])
+    library = row.get("library_root")
+    managed = bool(library and row.get("package") and profile == Path(library) / core.PROFILES / row["package"])
+    try:
+        with runtime.profile_lock(profile):
+            data = runtime.read_profile(profile)
+            if not data or data.get("base"):
+                return
+            runtime.recover_base(profile, data, library, managed, log=log)
+            store_kind = runtime.base_store_of(profile, data, library, managed)[1]
+            runtime._record_base(profile, data, store_kind, "base preserved")
+    except (runtime.RuntimeError_, runtime.BaseError, OSError) as exc:
+        raise Refusal("base-preserve", f"The Android base of {profile} could not be preserved before removal: "
+                      f"{exc} Nothing was removed.") from None
 
 
 def runtime_dependencies(args):
@@ -1377,13 +1422,28 @@ def runtime_dependencies(args):
         if not any(item["path"] == str(target) for item in installed):
             blockers.append("The selected Runtime image and Base could not be identified.")
         dependencies = runtime.dependents([target], list(inventory.values()), installed)
-        if any(row["status"] != "kept" for row in dependencies):
-            blockers.append("Some App Profiles still need this Runtime.")
+        # Removing a Runtime never touches app data. A profile whose image no
+        # other Runtime has keeps its data and base (it needs that image again,
+        # or a migration); one whose base was never preserved gets its copy
+        # from this Runtime before removal.
+        warnings = [runtime.describe_dependent(row) for row in dependencies if row["status"] in ("stranded", "damaged")]
+        # "stranded" wins over "unpreserved" in dependents(), so check every
+        # affected profile: a base never preserved may exist only here.
+        preserve = [row for row in dependencies if row["status"] in ("stranded", "unpreserved")
+                    and not runtime.base_preserved(row["path"], row["pin"], row.get("library_root"))]
         if assignments:
-            blockers.append("Some Library applications still prefer this Runtime.")
+            blockers.append(APP_PREFERENCES)
         if entry:
             blockers.extend(profile_inventory.removal_warnings([entry], valid, include_profiles=False))
         registration = None
+        selections = []
+        if not previous and entry:
+            try:
+                selections = steam_selections(steam_inventory, entry["id"])
+            except (OSError, ValueError, UnicodeError):
+                blockers.append("Steam compatibility selections could not be read.")
+            if selections:
+                blockers.append(STEAM_SELECTIONS)
         if not previous and args.remove:
             registration = removal_registration(target, entry, manager, steam_inventory)
             if runtime.verify_tool(target / "compat_tool", log=log):
@@ -1397,8 +1457,10 @@ def runtime_dependencies(args):
             problems = runtime.verify_tool(target / "compat_tool", log=log)
             if problems:
                 blockers.append("The previous copy is incomplete or changed. Preserve it pending review.")
-        if entry and (entry["default"] or entry["shortcuts"] or entry["profiles"] or entry["env"]):
-            blockers.append("This Runtime has a bundled default, Steam shortcuts, local profiles or legacy registration.")
+        # Steam shortcuts are checked exactly (removal_registration), without
+        # the selections Steam keeps for deleted shortcuts.
+        if entry and (entry["default"] or entry["profiles"] or entry["env"]):
+            blockers.append("This Runtime has a bundled default, local profiles or legacy registration.")
         if not host.podman_available():
             blockers.append("Podman is unavailable. Runtime usage could not be verified.")
         if manager.in_use(target):
@@ -1409,6 +1471,7 @@ def runtime_dependencies(args):
             manager.removal_guard(target)
         allocated, complete = host.disk_usage(target)
         plan = {"runtime": str(target), "dependencies": dependencies, "assignments": assignments, "blockers": blockers,
+                "warnings": warnings, "preserve_bases": [row["path"] for row in preserve], "steam_selections": selections,
                 "live_sessions": live, "allocated_bytes": allocated, "size_complete": complete,
                 "installation": manager.removal_snapshot([entry])[str(target)] if entry else None}
         if not args.remove:
@@ -1430,6 +1493,8 @@ def runtime_dependencies(args):
             if (current != entry or removal_registration(target, current, manager, steam_inventory) != registration
                     or manager.removal_snapshot([entry])[str(target)] != plan["installation"]):
                 raise Refusal("changed", "The installation changed. Review removal again.")
+            for row in preserve:
+                preserve_base_before_removal(row, log)
             # Unregister first. Never leave Steam pointing at a partially removed tree.
             if registration:
                 Path(registration).unlink()
