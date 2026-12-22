@@ -180,6 +180,10 @@ function lepton_log_file()
 function log_to_file()
 {
     LEPTON_LOG_FILE="$(lepton_log_file)"
+    # The launch popup names this log (tools/lepton-display-common.sh).
+    if [[ -n "${LEPTON_MESSAGE_FILE:-}" && -f "$LEPTON_MESSAGE_FILE" && ! -L "$LEPTON_MESSAGE_FILE" ]]; then
+        printf '%s\n' "${LEPTON_LOG_FILE}" > "${LEPTON_MESSAGE_FILE}.log" 2>/dev/null || true
+    fi
 
     mv "${LEPTON_LOG_FILE}" "${LEPTON_LOG_FILE%.log}.prev.log" 2>/dev/null || true
 

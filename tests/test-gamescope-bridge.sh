@@ -20,6 +20,7 @@ echo "gamescope ${args[*]}" >> "$LOG"
 echo "env SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-} ENABLE_GAMESCOPE_WSI=${ENABLE_GAMESCOPE_WSI:-}" >> "$LOG"
 # Like Lepton refusing a profile: leave a message for the bridge to show.
 [[ -z "${FAKE_MESSAGE:-}" ]] || printf "%s\n" "$FAKE_MESSAGE" > "$LEPTON_MESSAGE_FILE"
+[[ -z "${FAKE_LOG:-}" ]] || printf "%s\n" "$FAKE_LOG" > "$LEPTON_MESSAGE_FILE.log"
 if [[ "${SDL_VIDEODRIVER:-}" == x11 ]]; then
     # Gaming Mode: run the wrapper on the nested X display, then optionally
     # dock (or undock) while the game runs.
@@ -263,6 +264,14 @@ run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start
 "$real_grep" -qx 'kdialog QT=wayland SCALE= DISPLAY= --title Lepton: game could not start --error com.example.game cannot start. Nothing has been deleted.' "$work/log" || fail 'desktop popup missing'
 "$real_grep" -qx 'Details: ~/.steam/steam/logs/lepton-steamlaunch-123.log' "$work/log" || fail 'popup lacks the log location'
 [[ -z "$(find "$work" -maxdepth 1 -name 'lepton-message.*')" ]] || fail 'message file left behind'
+# A Library app logs under its App Profile's context: Lepton names that log.
+run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start.' \
+    FAKE_LOG="/$work/.steam/steam/logs/lepton-steamlaunch-profile-abc123.log"
+"$real_grep" -qx 'Details: ~/.steam/steam/logs/lepton-steamlaunch-profile-abc123.log' "$work/log" || fail 'popup names the wrong log'
+[[ -z "$(find "$work" -maxdepth 1 -name 'lepton-message.*')" ]] || fail 'log record left behind'
+# A recorded log elsewhere is not believed.
+run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start.' FAKE_LOG="/etc/passwd"
+"$real_grep" -qx 'Details: ~/.steam/steam/logs/lepton-steamlaunch-123.log' "$work/log" || fail 'popup trusted a foreign log path'
 # Without Steam the launcher logs to the state folder, and the popup says so.
 rmdir "$work/.steam/steam" "$work/.steam"
 run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start.'

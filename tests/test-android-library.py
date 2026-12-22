@@ -562,6 +562,43 @@ class FakeAndroid:
         return self.versions[digest]
 
 
+class BuiltInAppTests(unittest.TestCase):
+    """An app in the Android image (the Play Store in a GApps Runtime) is
+    not the Library's installation; the Library APK updates over it."""
+
+    def android(self, replies):
+        android = runtime.Android("ctx")
+        calls = iter(replies)
+
+        def run(*args, timeout=30):
+            code, out = next(calls)
+            return subprocess.CompletedProcess(args, code, out, "")
+
+        android.run = run
+        return android
+
+    def test_only_a_built_in_copy_counts_as_not_installed(self):
+        for path in ("/product/priv-app/Phonesky/Phonesky.apk", "/system/app/Foo/Foo.apk",
+                     "/system_ext/priv-app/Bar/Bar.apk"):
+            self.assertIsNone(self.android([(0, f"package:{path}\n")]).installed("com.android.vending"))
+
+    def test_an_update_over_a_built_in_copy_is_the_library_installation(self):
+        digest = "a" * 64
+        android = self.android([
+            (0, "package:/data/app/~~x==/com.android.vending-y==/base.apk\n"
+                "package:/product/priv-app/Phonesky/Phonesky.apk\n"),
+            (0, f"{digest}  /data/app/~~x==/com.android.vending-y==/base.apk\n"),
+            (0, "Packages:\n    versionCode=85292100 minSdk=24\n")])
+        live = android.installed("com.android.vending")
+        self.assertEqual(live["code"], {"version_code": 85292100, "base": digest, "splits": []})
+        self.assertEqual(live["dir"], "/data/app/~~x==/com.android.vending-y==")
+
+    def test_other_code_paths_are_still_refused(self):
+        for out in ("package:/mnt/expand/x/base.apk\n", "package:/system/../data/app/x/base.apk\n"):
+            with self.assertRaisesRegex(ValueError, "Cannot establish"):
+                self.android([(0, out)]).installed("com.example")
+
+
 class ProfileTests(LibraryCase):
     def setUp(self):
         super().setUp()

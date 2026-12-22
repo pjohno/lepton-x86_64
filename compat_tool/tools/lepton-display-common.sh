@@ -43,11 +43,22 @@ show_launch_message() {
     # the user's state folder.
     local logs="$HOME/.steam/steam/logs"
     [[ -d "$HOME/.steam/steam" ]] || logs="${XDG_STATE_HOME:-$HOME/.local/state}/lepton/logs"
+    # Lepton names the log it wrote beside the message (liblepton/utils.sh
+    # log_to_file): a Library app logs under its App Profile's context, not
+    # Steam's app ID. Only a lepton-*.log in that folder is believed.
+    local name="lepton-steamlaunch-$app_id.log" recorded=""
+    if [[ -f "$message_file.log" && ! -L "$message_file.log" ]]; then
+        IFS= read -r recorded < "$message_file.log" || true
+        while [[ "$recorded" == //* ]]; do recorded="${recorded#/}"; done
+        if [[ "${recorded%/*}" == "$logs" && "${recorded##*/}" =~ ^lepton-[A-Za-z0-9_.-]+\.log$ ]]; then
+            name="${recorded##*/}"
+        fi
+    fi
     [[ "$logs" != "$HOME"/* ]] || logs="~/${logs#"$HOME"/}"
     lepton_dialog "$title" "$text
-Details: $logs/lepton-steamlaunch-$app_id.log" 180s
+Details: $logs/$name" 180s
 }
-cleanup_message_file() { [[ -z "$message_file" ]] || rm -f -- "$message_file"; }
+cleanup_message_file() { [[ -z "$message_file" ]] || rm -f -- "$message_file" "$message_file.log"; }
 
 app_id="$(lepton_app_id)" || {
     echo "ERROR: A real SteamAppId is required" >&2

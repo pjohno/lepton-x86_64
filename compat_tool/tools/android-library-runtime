@@ -39,6 +39,9 @@ class Rejected(ValueError):
     cannot succeed, unlike an interrupted or timed-out installation."""
 
 
+BUILT_IN = re.compile(r"package:/(?!.*\.\.)(?:system|system_ext|product|vendor)/[A-Za-z0-9_./=~-]+\.apk")
+
+
 class Android:
     def __init__(self, context):
         self.context = "lepton-" + context
@@ -82,6 +85,15 @@ class Android:
         lines = result.stdout.splitlines()
         if result.returncode == 1 and not lines and not result.stderr.strip():
             return None
+        # An app built into the Android image (the Google Play Store in a GApps
+        # Runtime) is not the Library's installation: the Library APK installs
+        # as an update over it, into /data/app, if Android accepts it (newer
+        # version, same signer). Until then, nothing of the Library's is there.
+        if result.returncode == 0 and lines:
+            updates = [line for line in lines if not BUILT_IN.fullmatch(line)]
+            if not updates:
+                return None
+            lines = updates
         if result.returncode or not lines or any(not line.startswith("package:/data/app/") for line in lines):
             raise ValueError(f"Cannot establish the Android code paths for {package}")
         paths = [line.removeprefix("package:") for line in lines]
