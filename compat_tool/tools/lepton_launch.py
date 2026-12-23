@@ -470,11 +470,23 @@ def offer_two_profiles(request):
 
 
 def offer_migration(request, compat_tool):
-    """Ask outside locks, then let the migration CLI revalidate and keep a backup."""
+    """Ask outside locks, then let the migration CLI revalidate and keep a
+    backup. The player sees a short question; the full plan (images, base,
+    backup, classification, commands) goes to the log. Says everything
+    itself: False means the game does not start and nothing more is shown."""
     import lepton_migrate as migrate
-    question = str(request) + "\n\nMigrate this application's existing data now?"
+    name = app_name(request.root, request.package) if request.root else request.package
+    question = (f"Moving {name} to this version of Lepton requires an Android update. Existing data will be "
+                "backed up first, as it could become corrupted.\n\n"
+                "Migrate this application's existing data now? Backups can be deleted from the Leptron Launcher.")
     try:
-        if player_dialog('question', 'Lepton migration', question, 'Migrate', 'Cancel') != SHOWN:
+        answer = player_dialog('question', 'Lepton: Android update', question, 'Migrate', 'Cancel')
+        if answer == NO_DIALOG:
+            print(f"ERROR: {request}", file=sys.stderr)
+            return False
+        print(f"Lepton: {request}", file=sys.stderr)
+        if answer != SHOWN:
+            print(f"Lepton: {request.package} was not migrated; its data is unchanged.", file=sys.stderr)
             return False
         # This tool's own interface: the migration needs no Leptron.
         command = [sys.executable, '-E', str(compat_tool / 'tools/lepton_interface.py'), 'migrate', 'apply',
@@ -488,7 +500,12 @@ def offer_migration(request, compat_tool):
             command.append('--accept-unverified')
         result = subprocess.run(command, check=False, capture_output=True, text=True)
         if result.returncode:
-            tell_player(result.stdout + '\n' + result.stderr)
+            details = (result.stdout or '') + '\n' + (result.stderr or '')
+            print(f"ERROR: the migration of {request.package} failed:\n{details}", file=sys.stderr)
+            lines = [line.strip() for line in details.splitlines() if line.strip()]
+            tell_player(f"{name}'s data was not migrated, and the game did not start.\n\n"
+                        + (lines[-1] + "\n\n" if lines else "") + "The details are in the game's Lepton log.",
+                        "Lepton: Android update did not finish")
             return False
         return True
     except OSError as exc:
@@ -594,7 +611,6 @@ def entry(argv):
         return 1
     except MigrationRequired as exc:
         if not offer_migration(exc, compat_tool):
-            tell_player(str(exc))
             return 1
         try:
             environment = prepare(argv[1:], compat_tool, os.environ)

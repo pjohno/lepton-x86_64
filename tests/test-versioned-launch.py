@@ -484,6 +484,43 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         # The Gaming Mode dialog route (lepton-launch-dialog), not a bare zenity.
         self.assertEqual(run.call_args[0][0][:2], [str(dispatch.DIALOG), 'question'])
 
+    def test_migration_question_is_short_and_the_plan_goes_to_the_log(self):
+        import io
+        import lepton_migrate
+        plan_text = 'Migrate pkg from image aaaa to image bbbb\nTo review and confirm the migration: leptron ...'
+        request = dispatch.MigrationRequired(plan_text, self.package, 'lepton_b',
+                                               dict(classification=lepton_migrate.VERIFIED), self.root)
+        log = io.StringIO()
+        with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), mock.patch.object(sys, 'stderr', log), \
+             mock.patch.object(dispatch.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as run:
+            self.assertFalse(dispatch.offer_migration(request, self.b))
+        self.assertEqual(run.call_count, 1, 'a cancelled migration shows nothing more')
+        question = run.call_args[0][0][3]
+        self.assertIn('requires an Android update', question)
+        self.assertIn('Backups can be deleted from the Leptron Launcher', question)
+        self.assertNotIn('image', question)
+        self.assertNotIn('leptron profile migrate', question)
+        self.assertIn(plan_text, log.getvalue())
+        self.assertIn('was not migrated; its data is unchanged', log.getvalue())
+
+    def test_failed_migration_shows_a_short_message(self):
+        import io
+        import lepton_migrate
+        request = dispatch.MigrationRequired('plan', self.package, 'lepton_b',
+                                               dict(classification=lepton_migrate.VERIFIED), self.root)
+        failure = subprocess.CompletedProcess([], 3, stdout='step 1\nstep 2\n',
+                                              stderr='Android did not finish starting. The profile was put back.\n')
+        log = io.StringIO()
+        with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), mock.patch.object(sys, 'stderr', log), \
+             mock.patch.object(dispatch.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 0), failure,
+                                                                        subprocess.CompletedProcess([], 0)]) as run:
+            self.assertFalse(dispatch.offer_migration(request, self.b))
+        message = run.call_args_list[-1][0][0][3]
+        self.assertIn('was not migrated, and the game did not start', message)
+        self.assertIn('The profile was put back.', message)
+        self.assertNotIn('step 1', message)
+        self.assertIn('step 1', log.getvalue())
+
     def test_unverified_migration_requires_second_risk_confirmation(self):
         import lepton_migrate
         request = dispatch.MigrationRequired('warnings', self.package, 'lepton_b',
