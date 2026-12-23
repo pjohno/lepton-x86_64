@@ -161,4 +161,33 @@ if [[ -n "${LEPTON_REAL_ADB_ZIP:-}" ]]; then
     [[ -s "$dest/tools/licenses/google-platform-tools-NOTICE.txt" ]]
     echo 'PASS: real Google Platform-Tools ZIP installed against the shipped pin'
 fi
-echo 'PASS: installer ADB download, SHA256/version checks, failure without partial installs, replace rollback, local ZIP and older bundles'
+# --runtime-only (Leptron, Lepton v0.5.0's manager): the Runtime alone, with a
+# status file; no settings file, default links, menu entries or Tool Update.
+home="$work/home-runtime"; mkdir -p "$home/.local/share/Steam"; data="$home/.local/share"
+deck "$pinned" --runtime-only --check --dest standalone --status-file "$work/check.json" > "$work/rt-check.log"
+python3 - "$work/check.json" "$data" <<'PYCHECK'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["status"] == "ok" and d["checked_only"] is True and d["layout"] == "standalone", d
+assert d["root"] == sys.argv[2] + "/lepton_x86_64_base" and d["tool_id"] == "lepton_x86_64_base", d
+assert d["bundle_id"] == "base" and d["interface"] is None, d
+PYCHECK
+[[ ! -e "$data/lepton_x86_64_base" ]] || fail 'runtime-only --check installed something'
+deck "$pinned" --runtime-only --dest standalone --status-file "$work/apply.json" > "$work/rt-apply.log"
+python3 - "$work/apply.json" "$data" <<'PYAPPLY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["status"] == "ok" and d["checked_only"] is False and d["layout"] == "standalone", d
+assert d["registration"] == sys.argv[2] + "/Steam/compatibilitytools.d/lepton_x86_64_base.vdf", d
+PYAPPLY
+[[ -x "$data/lepton_x86_64_base/compat_tool/lepton" && -f "$data/Steam/compatibilitytools.d/lepton_x86_64_base.vdf" ]]
+[[ ! -e "$home/.config/lepton-x86_64" && ! -e "$data/applications" && ! -e "$data/lepton-commands" &&
+   ! -e "$data/lepton-release-manager" && ! -e "$home/.local/bin" ]] || fail 'runtime-only wrote more than the Runtime'
+deck "$pinned" --runtime-only --check --dest standalone --status-file "$work/again.json" > /dev/null 2>&1 &&
+    fail 'runtime-only installed the same Runtime twice'
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"] == "failed" and d["reason"] == "exists", d' \
+    "$work/again.json"
+deck "$pinned" --runtime-only --into lepton_x86_64_base > "$work/rt-into.log" 2>&1 && fail 'runtime-only accepted --into'
+grep -q -- '--runtime-only cannot be combined' "$work/rt-into.log"
+
+echo 'PASS: installer ADB download, SHA256/version checks, failure without partial installs, replace rollback, local ZIP, older bundles and --runtime-only'

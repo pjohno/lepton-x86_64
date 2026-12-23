@@ -8,6 +8,8 @@
 #   bash lepton-x86_64-ID.install.sh --into OLD_TOOL_ID   # overwrite another
 #   bash lepton-x86_64-ID.install.sh --remove OLD_TOOL_ID # remove after install
 #   bash lepton-x86_64-ID.install.sh --steam-compat # into Steam's tool folder
+#   bash lepton-x86_64-ID.install.sh --runtime-only --dest steam|standalone
+#        # the Runtime alone, for Leptron (Lepton v0.5.0's manager)
 #
 # Steps: verify checksum, extract, download Google's ADB (needs internet),
 # move into ~/.local/share/<install_directory> (or, with --steam-compat, into
@@ -40,8 +42,13 @@ KEEP_PREVIOUS=false
 ALLOW_NON_AMD=false
 STEAM_COMPAT=false
 ARCHIVE=''
+RUNTIME_ONLY=false
+PROMPTS=true
+STATUS_FILE=''
+LAST_FAILURE=''
+FAILURE_REASON=failed
 
-fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
+fail() { LAST_FAILURE="$*"; printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 info() { printf '[INFO] %s\n' "$*"; }
 pass() { printf '[PASS] %s\n' "$*"; }
 usage() {
@@ -69,6 +76,19 @@ Options:
                    the move has succeeded)
   --remove TOOL_ID Remove another install after a successful install (repeatable;
                    see lepton-manage-installs --list)
+  --runtime-only   Install the Runtime alone, asking nothing: no settings file,
+                   default links, menu entries or Tool Update (as Lepton v0.5.0
+                   installers do for Leptron). Not with --into or --remove
+  --non-interactive  Ask nothing, even in a terminal
+  --dest standalone|steam
+                   Where a new Runtime goes: Lepton's folder (~/.local/share/<dir>,
+                   registered with Steam) or Steam's compatibility tools folder
+                   (the same as --steam-compat)
+  --steam-root DIR Use this Steam folder (as LEPTON_STEAM_ROOT does)
+  --status-file FILE
+                   Also write the result as JSON to FILE (as Lepton v0.5.0
+                   installers do): status, tool_id, root, layout, registration,
+                   bundle_id, image_id, base_id, reason, message
   --allow-non-amd  Allow unsupported GPU/bundle combinations for software testing
   --pause          End with "Press Enter to close" (used by desktop icons)
   --adb-zip FILE   Use an already downloaded copy of Google's official
@@ -101,10 +121,42 @@ pause_window() {
     printf 'Press Enter to close this window (it closes by itself in %s seconds).\n' "$seconds"
     read -r -t "$seconds" _ || true
 }
+# The result for a caller such as Leptron (--status-file): one JSON object in
+# the format of Lepton v0.5.0's installer, replaced atomically; a failure to
+# write it never changes the outcome.
+write_status() {
+    [[ -n "$STATUS_FILE" ]] || return 0
+    STATUS_CODE="$1" STATUS_TOOL_ID="${TOOL_ID:-}" STATUS_ROOT="${STATUS_ROOT:-}" \
+    STATUS_LAYOUT="${STATUS_LAYOUT:-}" STATUS_REGISTRATION="${STATUS_REGISTRATION:-}" \
+    STATUS_REASON="$FAILURE_REASON" STATUS_MESSAGE="$LAST_FAILURE" STATUS_MODE="$MODE" \
+    STATUS_BUNDLE_ID="${BUNDLE_ID:-}" STATUS_IMAGE_ID="${IMAGE_ID:-}" STATUS_BASE_ID="${BASE_ID:-}" \
+    STATUS_TARGET="${TARGET_DIR:-}" STATUS_ROLLED_BACK="${ROLLED_BACK:-false}" \
+    python3 -I - "$STATUS_FILE" <<'PYSTATUS' 2>/dev/null || true
+import json, os, sys, tempfile
+e = os.environ
+ok = e["STATUS_CODE"] == "0"
+result = {"status": "ok" if ok else "failed", "tool_id": e["STATUS_TOOL_ID"] or None,
+          "root": e["STATUS_ROOT"] or None, "layout": e["STATUS_LAYOUT"] or None,
+          "registration": e["STATUS_REGISTRATION"] or None, "checked_only": e["STATUS_MODE"] == "check",
+          "reason": None if ok else e["STATUS_REASON"], "message": None if ok else e["STATUS_MESSAGE"],
+          "rolled_back": e["STATUS_ROLLED_BACK"] == "true",
+          "bundle_id": e["STATUS_BUNDLE_ID"] or None, "image_id": e["STATUS_IMAGE_ID"] or None,
+          "base_id": e["STATUS_BASE_ID"] or None, "replaces": e["STATUS_TARGET"] or None,
+          # No management interface: Leptron lists it as an older Runtime.
+          "interface": None}
+path = sys.argv[1]
+fd, temporary = tempfile.mkstemp(prefix=".status-", dir=os.path.dirname(path))
+with os.fdopen(fd, "w") as out:
+    json.dump(result, out, indent=1, sort_keys=True)
+    out.write("\n")
+os.replace(temporary, path)
+PYSTATUS
+}
 finish() {
     local status=$?
     trap - EXIT
     cleanup
+    write_status "$status"
     [[ "$PAUSE" == false ]] || pause_window "$status"
     exit "$status"
 }
@@ -124,6 +176,17 @@ while (($#)); do
         --remove) REMOVE_IDS+=("${2:?--remove needs a tool ID}"); shift 2 ;;
         --keep-previous) KEEP_PREVIOUS=true; shift ;;
         --steam-compat) STEAM_COMPAT=true; shift ;;
+        --runtime-only) RUNTIME_ONLY=true; PROMPTS=false; shift ;;
+        --non-interactive) PROMPTS=false; shift ;;
+        --dest)
+            case "${2:-}" in standalone|steam) DEST_CHOICE="$2" ;; *) fail '--dest needs standalone or steam' ;; esac
+            shift 2 ;;
+        --steam-root)
+            [[ "${2:-}" == /* ]] || fail '--steam-root needs an absolute folder'
+            export LEPTON_STEAM_ROOT="$2"; shift 2 ;;
+        --status-file)
+            [[ "${2:-}" == /* && -d "$(dirname -- "${2:-/}")" ]] || fail '--status-file needs an absolute path in an existing folder'
+            STATUS_FILE="$2"; shift 2 ;;
         --allow-non-amd) ALLOW_NON_AMD=true; shift ;;
         --adb-zip) ADB_ZIP="${2:?--adb-zip needs a ZIP file}"; shift 2 ;;
         --pause) PAUSE=true; shift ;;
@@ -133,6 +196,13 @@ while (($#)); do
     esac
 done
 [[ "$NEW" == false || ( "$REPLACE" == false && -z "$INTO" ) ]] || fail '--new cannot be combined with --replace or --into'
+case "${DEST_CHOICE:-}" in
+    steam) STEAM_COMPAT=true ;;
+    standalone) [[ "$STEAM_COMPAT" == false ]] || fail '--dest standalone cannot be combined with --steam-compat' ;;
+esac
+if [[ "$RUNTIME_ONLY" == true ]]; then
+    [[ ${#REMOVE_IDS[@]} == 0 && -z "$INTO" ]] || fail '--runtime-only cannot be combined with --remove or --into'
+fi
 
 # Keep detection inside the installer: transferred .install.sh files need no
 # source checkout. Other host tools use --detect-profile for the same policy.
@@ -177,7 +247,7 @@ else
 fi
 
 # Double-clicked in a file manager: reopen in a terminal so progress is visible.
-if [[ ! -t 0 && ! -t 1 && -z "${LEPTON_INSTALL_IN_TERMINAL:-}" &&
+if [[ "$PROMPTS" == true && ! -t 0 && ! -t 1 && -z "${LEPTON_INSTALL_IN_TERMINAL:-}" &&
       ( -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ) ]] && command -v konsole >/dev/null 2>&1; then
     export LEPTON_INSTALL_IN_TERMINAL=1
     exec konsole -e bash "$(realpath -e -- "${BASH_SOURCE[0]}")" --pause "${ORIG_ARGS[@]}"
@@ -346,7 +416,7 @@ if [[ -f "$HOST_CHECK" && "${LEPTON_SKIP_HOST_CHECK:-}" != 1 ]]; then
 fi
 # Started from a desktop icon: offer "new or replace" (tap-only).
 INTERACTIVE=false
-if [[ "$PAUSE" == true && "$MODE" == execute && -z "${LEPTON_NO_DIALOGS:-}" &&
+if [[ "$PROMPTS" == true && "$PAUSE" == true && "$MODE" == execute && -z "${LEPTON_NO_DIALOGS:-}" &&
       ( -n "${WAYLAND_DISPLAY:-}" || -n "${DISPLAY:-}" ) ]] &&
    { command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1; }; then
     INTERACTIVE=true
@@ -414,9 +484,11 @@ PYINTO
 else
     if [[ "$DEST_LAYOUT" == steam-compat ]]; then DEST="$STEAM_TOOLS/$INSTALL_NAME"; else DEST="$DATA_HOME/$INSTALL_NAME"; fi
     if [[ -e "$DEST" || -L "$DEST" ]]; then
+        FAILURE_REASON=exists
         fail "Already installed at $DEST. Use --replace to overwrite it (or install a bundle with a new ID)."
     fi
     if lookup_install "$TOOL_ID"; then
+        FAILURE_REASON=exists
         fail "Steam tool ID $TOOL_ID is already installed at $FOUND_DIR. Use --replace to update it (it keeps its layout; add --steam-compat to move it into Steam's folder)."
     fi
 fi
@@ -458,6 +530,27 @@ if [[ "$INSTALL_PROFILE" == local-desktop ]]; then
         fail 'Bundle lacks local-desktop launcher support; repackage with updated launcher scripts (no Android rebuild required)'
     fi
     printf '%s\n' local-desktop > "$TEMP/compat_tool/install-profile"
+fi
+
+# The Android image and base identity, as Lepton v0.5.0 computes it (the
+# bundled profile-pin copy of its code), for a caller's status file.
+if [[ -n "$STATUS_FILE" ]]; then
+    identity="$(python3 -I - "$TEMP/compat_tool" 2>/dev/null <<'PYIDENTITY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "tools", "profile-pin"))
+import lepton_runtime
+ident = lepton_runtime.identity(sys.argv[1], write_cache=False)
+print(ident["image_id"], ident["base_id"])
+PYIDENTITY
+)" || identity=''
+    read -r IMAGE_ID BASE_ID <<< "$identity" || true
+fi
+STATUS_ROOT="$DEST"
+STATUS_LAYOUT=standalone
+STATUS_REGISTRATION="$registration"
+if [[ "$DEST_LAYOUT" == steam-compat ]]; then
+    STATUS_LAYOUT=steam
+    STATUS_REGISTRATION="$DEST/compatibilitytool.vdf"
 fi
 
 if [[ "$MODE" == check ]]; then
@@ -590,7 +683,8 @@ rollback() {
     if [[ "$STASHED_VDF" == true ]]; then
         mv -f -- "$TARGET_DIR/.lepton-legacy-registration.vdf" "$registration" || true
     fi
-    fail 'The previous installation and its Steam registration were restored; nothing else was changed.'
+    ROLLED_BACK=true
+    fail "$reason. The previous installation and its Steam registration were restored; nothing else was changed."
 }
 if [[ -n "$BACKUP" ]]; then
     if [[ "$TARGET_LAYOUT" == steam-compat && -f "$TARGET_DIR/compatibilitytool.vdf" ]]; then
@@ -617,6 +711,61 @@ register_args=(--execute)
 [[ -z "$INTO" ]] || register_args+=(--replace)
 python3 "$DEST/compat_tool/tools/lepton-register-tool" "${register_args[@]}" ||
     rollback 'Steam registration failed'
+
+installed_manage="$DEST/compat_tool/tools/lepton-manage-installs"
+# Move a saved app profile into the new copy. Within one filesystem this is a
+# rename. Across filesystems (a move into Steam's folder on another drive),
+# its Android data, owned by the user's subordinate IDs, is copied with
+# podman unshare; on failure the partial copy is removed and the original kept.
+move_profile() {
+    if [[ "$(stat -c %d -- "$1")" == "$(stat -c %d -- "$(dirname -- "$2")")" ]]; then
+        mv -T -- "$1" "$2"
+        return
+    fi
+    command -v podman >/dev/null 2>&1 || return 1
+    if podman unshare cp -a -- "$1" "$2"; then
+        podman unshare rm -rf -- "$1"
+    else
+        podman unshare rm -rf -- "$2" 2>/dev/null || true
+        return 1
+    fi
+}
+# Carry saved app profiles (Google sign-in + game data) into the new copy and
+# remove the previous copy unless it must stay.
+carry_previous() {
+    [[ -n "$BACKUP" ]] || return 0
+    local moved=0 profile
+    for profile in "$BACKUP"/.runtime-profile.*; do
+        [[ -d "$profile" && ! -e "$DEST/${profile##*/}" ]] || continue
+        if move_profile "$profile" "$DEST/${profile##*/}"; then
+            moved=$((moved + 1))
+        else
+            info "Could not move saved profile ${profile##*/}; it stays in $BACKUP"
+        fi
+    done
+    ((moved == 0)) || pass "Moved $moved saved app profile(s) into the new install"
+    if [[ "$KEEP_PREVIOUS" == true ]]; then
+        info "Previous copy kept at $BACKUP"
+    elif compgen -G "$BACKUP/.runtime-profile.*" > /dev/null; then
+        KEEP_PREVIOUS=true
+        info "Previous copy kept at $BACKUP: it contains saved app profiles (e.g. Google sign-in)."
+    elif python3 "$installed_manage" --remove "$(basename -- "$BACKUP")" --execute >/dev/null; then
+        pass 'Previous copy removed'
+    else
+        info "Could not remove the previous copy at $BACKUP"
+    fi
+}
+
+# For Leptron: the Runtime alone. No settings file, default links, menu
+# entries, Tool Update or Google entries; a Steam launch needs none of them.
+if [[ "$RUNTIME_ONLY" == true ]]; then
+    carry_previous
+    pass "Lepton Runtime $TOOL_NAME is installed in $DEST"
+    if pgrep -u "$(id -u)" -x 'steam|steam.sh|steamwebhelper' >/dev/null 2>&1; then
+        info 'Steam lists it after a restart (Steam menu > Exit, then start Steam again)'
+    fi
+    exit 0
+fi
 
 mkdir -p -- "$CONFIG_DIR"
 env_file="$CONFIG_DIR/$TOOL_ID.env"
@@ -777,50 +926,9 @@ fi
 python3 "$DEST/compat_tool/tools/lepton-manage-installs" --ensure-default --new-id "$TOOL_ID" ||
     rollback 'Could not refresh shared Google utilities'
 
-installed_manage="$DEST/compat_tool/tools/lepton-manage-installs"
-# Move a saved app profile into the new copy. Within one filesystem this is a
-# rename. Across filesystems (a move into Steam's folder on another drive),
-# its Android data, owned by the user's subordinate IDs, is copied with
-# podman unshare; on failure the partial copy is removed and the original kept.
-move_profile() {
-    if [[ "$(stat -c %d -- "$1")" == "$(stat -c %d -- "$(dirname -- "$2")")" ]]; then
-        mv -T -- "$1" "$2"
-        return
-    fi
-    command -v podman >/dev/null 2>&1 || return 1
-    if podman unshare cp -a -- "$1" "$2"; then
-        podman unshare rm -rf -- "$1"
-    else
-        podman unshare rm -rf -- "$2" 2>/dev/null || true
-        return 1
-    fi
-}
-if [[ -n "$BACKUP" ]]; then
-    # Carry saved app profiles (Google sign-in + game data) into the new copy.
-    # Same Android image: they work at once; a changed image makes run-apk ask
-    # for --accept-runtime-update before reusing them.
-    moved=0
-    for profile in "$BACKUP"/.runtime-profile.*; do
-        [[ -d "$profile" && ! -e "$DEST/${profile##*/}" ]] || continue
-        if move_profile "$profile" "$DEST/${profile##*/}"; then
-            moved=$((moved + 1))
-        else
-            info "Could not move saved profile ${profile##*/}; it stays in $BACKUP"
-        fi
-    done
-    ((moved == 0)) || pass "Moved $moved saved app profile(s) into the new install"
-    if [[ "$KEEP_PREVIOUS" == true ]]; then
-        info "Previous copy kept at $BACKUP"
-    elif compgen -G "$BACKUP/.runtime-profile.*" > /dev/null; then
-        # Saved app profiles (e.g. Google sign-in) live inside the install.
-        KEEP_PREVIOUS=true
-        info "Previous copy kept at $BACKUP: it contains saved app profiles (e.g. Google sign-in)."
-        info 'Remove it with "Leptron: Manage Installs" once they are no longer needed.'
-    elif python3 "$installed_manage" --remove "$(basename -- "$BACKUP")" --execute >/dev/null; then
-        pass 'Previous copy removed'
-    else
-        info "Could not remove the previous copy at $BACKUP; use \"Leptron: Manage Installs\""
-    fi
+carry_previous
+if [[ -n "$BACKUP" && "$KEEP_PREVIOUS" == true ]] && compgen -G "$BACKUP/.runtime-profile.*" > /dev/null; then
+    info 'Remove it with "Leptron: Manage Installs" once they are no longer needed.'
 fi
 if ((${#REMOVE_IDS[@]})); then
     python3 "$installed_manage" --remove "${REMOVE_IDS[@]}" --execute | sed 's/^/[PASS] /' ||
