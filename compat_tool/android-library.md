@@ -320,8 +320,11 @@ Discovery looks in the following places:
   (`~/.config/lepton-x86_64/android-libraries.json`, kept by `forget`) and
   one named with `library … --path`.
 
-Lepton creates only `baked`, `internal`, `external`, `lepton-apkm` and
-`media0` in a profile. A folder holding none of these names is not listed,
+Lepton creates only `baked`, `internal`, `external`, `lepton-apkm`,
+`media0` and `lepton-base` in a profile. `lepton-base/` is the profile's
+own copy of its Android base, kept from v0.4.4 on for Lepton v0.5.0 with
+`baked/profile.json`; a reset keeps it, a removal deletes it. A folder
+holding none of these names is not listed,
 which covers every Proton prefix. A listed folder falls into one of three
 groups.
 

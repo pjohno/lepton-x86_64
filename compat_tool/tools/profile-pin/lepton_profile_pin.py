@@ -9,9 +9,12 @@ base exactly as Lepton v0.5.0 does, so v0.5.0 can take the profile over
 instead of refusing it as made before v0.5.0. v0.4.x launchers ignore the
 file.
 
-It writes nothing else: no base is copied and no Android data is touched.
-Lepton v0.5.0 preserves the base itself, once, from an installed tool with
-the identical base (this one), the first time it uses the profile.
+First it keeps the profile's own verified copy of this tool's Android base
+(sysbake, 15 MB) in lepton-base/ beside baked/, as Lepton v0.5.0 does for a
+profile outside the Android Library, and profile.json records it. The
+profile then needs no installed tool's base: v0.4.4 can be removed before
+v0.5.0 takes it over, and v0.5.0's import copies the Library's base from
+it. No Android data is touched.
 
 The other modules in this folder are unmodified copies of Lepton v0.5.0's
 (release/v0.5.0 88c2651), so both versions compute the same identity.
@@ -42,9 +45,12 @@ def pin(profile, rootfs, sysbake, log):
     if stored != ident["legacy_fingerprint"]:
         raise runtime.RuntimeError_("the profile's runtime fingerprint does not match this tool; nothing written")
     tool = runtime.tool_metadata(paths["compat_tool"])
+    runtime.preserve_base(runtime.profile_base_store(profile), paths["sysbake"], paths["xattrs"], ident["base_id"],
+                          log=log, source=tool)
     data = runtime.new_profile(ident, tool)
+    data["base"] = dict(store="profile", preserved=runtime.now())
     runtime.write_profile(profile, data, EVENT, tool=tool.get("tool_id"))
-    return f"recorded (image {ident['image_id'][:12]}, base {ident['base_id'][:12]})"
+    return f"recorded (image {ident['image_id'][:12]}, base {ident['base_id'][:12]} kept in the profile)"
 
 
 def main(argv=None):

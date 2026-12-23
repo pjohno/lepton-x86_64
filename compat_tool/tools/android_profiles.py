@@ -41,7 +41,9 @@ FINGERPRINT = "lepton-runtime-fingerprint"
 RECEIPT = "lepton-managed.json"
 # What the launcher creates in a profile folder. Nothing else there is ours,
 # except Add Google Game's record of the game (GApps installs), a small file.
-OWNED = ("baked", "internal", "external", "lepton-apkm", "media0")
+# lepton-base: the profile's own copy of its Android base, kept by the
+# v0.4.4 bridge for Lepton v0.5.0 (tools/profile-pin). A reset keeps it.
+OWNED = ("baked", "internal", "external", "lepton-apkm", "media0", "lepton-base")
 GOOGLE_GAME = "lepton-google-game"
 TRASH = ".lepton-removing"
 # Files Proton keeps in compatdata. A folder holding them is not only ours.

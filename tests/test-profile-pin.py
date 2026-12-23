@@ -62,12 +62,81 @@ class ProfilePin(unittest.TestCase):
         self.assertEqual(data['tool_hint']['tool_id'], 'lepton_test_tool')
         self.assertEqual([row['event'] for row in data['history']], ['pinned by v0.4.4'])
         self.assertEqual(data['app'], {'package': None, 'library_id': None})
-        self.assertFalse((self.profile / 'lepton-base').exists(), 'the bridge copies no base')
+        self.assertEqual(data['base']['store'], 'profile')
+        base = self.profile / 'lepton-base' / data['runtime']['base_id']
+        self.assertEqual((base / 'sysbake/system/packages.xml').read_text(), '<packages/>\n')
+        record = json.loads((base / 'base.json').read_text())
+        self.assertEqual(record['base_id'], data['runtime']['base_id'])
+        self.assertEqual(record['source']['tool_id'], 'lepton_test_tool')
         before = (self.profile / 'baked/profile.json').read_bytes()
         again = self.run_pin()
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn('already recorded', again.stdout)
         self.assertEqual((self.profile / 'baked/profile.json').read_bytes(), before)
+
+    def runtime_module(self):
+        sys.path.insert(0, str(PIN_DIR))
+        try:
+            import lepton_runtime
+        finally:
+            sys.path.remove(str(PIN_DIR))
+        return lepton_runtime
+
+    def test_kept_base_is_the_profiles_own_for_lepton_v050(self):
+        (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
+        self.assertEqual(self.run_pin().returncode, 0)
+        runtime = self.runtime_module()
+        data = runtime.read_profile(self.profile)
+        pin = runtime.profile_pin(self.profile)
+        self.assertTrue(runtime.base_preserved(self.profile, pin))
+        store, kind = runtime.base_store_of(self.profile, data)
+        self.assertEqual((store, kind), (self.profile / 'lepton-base', 'profile'))
+        self.assertEqual(runtime.check_base(store, pin['base_id'], full=True)['status'], 'ok')
+        # The tool's base can go: the profile no longer depends on it.
+        import shutil
+        shutil.rmtree(self.sysbake)
+        self.assertEqual(runtime.check_base(store, pin['base_id'], full=True)['status'], 'ok')
+
+    def test_reset_profile_reuses_its_kept_base(self):
+        (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
+        self.assertEqual(self.run_pin().returncode, 0)
+        base = next((self.profile / 'lepton-base').glob('[0-9a-f]*'))
+        stored = json.loads((base / 'base.json').read_text())['stored']
+        (self.profile / 'baked/profile.json').unlink()  # what a v0.4.x reset leaves: the fingerprint only
+        result = self.run_pin()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((base / 'base.json').read_text())['stored'], stored)
+        self.assertEqual(sorted(p.name for p in (self.profile / 'lepton-base').iterdir() if p.name != '.locks'),
+                         [base.name])
+
+    def test_damaged_kept_base_writes_no_profile_json(self):
+        (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
+        self.assertEqual(self.run_pin().returncode, 0)
+        base = next((self.profile / 'lepton-base').glob('[0-9a-f]*'))
+        (base / 'sysbake/system/packages.xml').write_text('changed')
+        (self.profile / 'baked/profile.json').unlink()
+        result = self.run_pin()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('not recorded:', result.stderr)
+        self.assertFalse((self.profile / 'baked/profile.json').exists())
+
+    def test_profile_manager_owns_the_kept_base(self):
+        sys.path.insert(0, str(ROOT / 'compat_tool/tools'))
+        try:
+            import android_profiles
+        finally:
+            sys.path.remove(str(ROOT / 'compat_tool/tools'))
+        self.assertIn('lepton-base', android_profiles.OWNED)
+        (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
+        self.assertEqual(self.run_pin().returncode, 0)
+        found = android_profiles.identify(self.profile)
+        self.assertIn('lepton-base', found['owned'])
+        self.assertNotIn('lepton-base', found['others'])
+        self.assertTrue(found['identified'], found['problems'])
+        text = (ROOT / 'compat_tool/tools/android_profiles.py').read_text()
+        reset = text[text.index('def reset_actions('):]
+        reset = reset[:reset.index('\ndef ', 1)]
+        self.assertNotIn('lepton-base', reset, 'a reset keeps the kept base')
 
     def test_mismatched_or_missing_fingerprint_writes_nothing(self):
         for stored in ('0' * 64 + '\n', None):
