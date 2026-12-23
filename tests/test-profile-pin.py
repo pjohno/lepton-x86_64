@@ -46,10 +46,36 @@ class ProfilePin(unittest.TestCase):
             digest.update(path.read_bytes())
         return digest.hexdigest()
 
-    def run_pin(self):
+    def run_pin(self, *extra):
         return subprocess.run([sys.executable, '-I', str(PIN), str(self.profile), '--rootfs', str(self.rootfs),
-                               '--sysbake', str(self.sysbake)], env=self.env, capture_output=True, text=True,
+                               '--sysbake', str(self.sysbake), *extra], env=self.env, capture_output=True, text=True,
                               timeout=120)
+
+    def test_library_profile_keeps_its_base_in_the_library_store(self):
+        root = self.work / 'Android_Library'
+        self.profile = root / 'compatdata/com.example.game'
+        (self.profile / 'baked').mkdir(parents=True)
+        (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
+        result = self.run_pin('--library-root', str(root))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('kept in the library', result.stdout)
+        data = json.loads((self.profile / 'baked/profile.json').read_text())
+        self.assertEqual(data['base']['store'], 'library')
+        self.assertFalse((self.profile / 'lepton-base').exists())
+        runtime = self.runtime_module()
+        found = runtime.check_base(runtime.library_base_store(root), data['runtime']['base_id'], full=True)
+        self.assertEqual(found['status'], 'ok')
+        # What Lepton v0.5.0's migration looks for (lepton_migrate.plan).
+        self.assertIsNotNone(runtime.stored_base(data['runtime']['base_id'], root))
+        self.assertEqual(runtime.base_store_of(self.profile, data, str(root), managed=True),
+                         (root / '.lepton/bases', 'library'))
+
+    def test_profile_outside_the_library_folder_keeps_its_own_base(self):
+        (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
+        result = self.run_pin('--library-root', str(self.work / 'Android_Library'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.profile / 'baked/profile.json').read_text())['base']['store'], 'profile')
+        self.assertTrue((self.profile / 'lepton-base').is_dir())
 
     def test_matching_profile_is_recorded_once(self):
         (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
@@ -184,6 +210,7 @@ set -euo pipefail
 eval "$(sed -n '/^function lepton_pin_profile()/,/^}}/p' "{LIBLEPTON}")"
 function println() {{ printf '%s\\n' "$*"; }}
 function get_baked_app_data_dir() {{ printf '%s\\n' "{self.profile}/baked"; }}
+function lepton_managed_app() {{ return 1; }}
 LEPTON_DIR="{self.compat}/liblepton"
 mkdir -p "$LEPTON_DIR" "{self.compat}/tools"
 ln -s "{PIN_DIR}" "{self.compat}/tools/profile-pin"
@@ -202,6 +229,30 @@ echo "status=$?"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Profile for Lepton v0.5.0: recorded', result.stdout)
         self.assertTrue((self.profile / 'baked/profile.json').is_file())
+
+    def test_launcher_hook_names_the_library_for_a_library_launch(self):
+        root = self.work / 'Android_Library'
+        self.profile = root / 'compatdata/com.example.game'
+        (self.profile / 'baked').mkdir(parents=True)
+        (self.profile / 'baked/lepton-runtime-fingerprint').write_text(self.legacy_fingerprint() + '\n')
+        script = f'''
+set -euo pipefail
+eval "$(sed -n '/^function lepton_pin_profile()/,/^}}/p' "{LIBLEPTON}")"
+function println() {{ printf '%s\\n' "$*"; }}
+function get_baked_app_data_dir() {{ printf '%s\\n' "{self.profile}/baked"; }}
+function lepton_managed_app() {{ return 0; }}
+LEPTON_LIBRARY_ROOT="{root}"
+LEPTON_DIR="{self.compat}/liblepton"
+mkdir -p "$LEPTON_DIR" "{self.compat}/tools"
+ln -sfn "{PIN_DIR}" "{self.compat}/tools/profile-pin"
+BAKED_SYSTEM_DATA_DIR="{self.sysbake}"
+lepton_pin_profile
+'''
+        result = subprocess.run(['bash', '-c', script], env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('kept in the library', result.stdout)
+        self.assertEqual(json.loads((self.profile / 'baked/profile.json').read_text())['base']['store'], 'library')
+        self.assertTrue((root / '.lepton/bases').is_dir())
 
 
 if __name__ == '__main__':

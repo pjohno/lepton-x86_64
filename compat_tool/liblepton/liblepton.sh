@@ -211,13 +211,18 @@ function existing_app_profile()
 function lepton_pin_profile()
 {
     local DIR OUTPUT
+    local -a LIBRARY=()
     DIR="$(get_baked_app_data_dir)"
     [[ -d "$DIR" && ! -L "$DIR" ]] || return 0
     [[ ! -e "$DIR/profile.json" && ! -L "$DIR/profile.json" ]] || return 0
+    # A library launch: the profile's base goes to the library's store
+    if lepton_managed_app && [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]]; then
+        LIBRARY=(--library-root "$LEPTON_LIBRARY_ROOT")
+    fi
     if OUTPUT="$(timeout --foreground --kill-after=5s 600s python3 -I \
             "${LEPTON_DIR}/../tools/profile-pin/lepton_profile_pin.py" "$(dirname -- "$DIR")" \
             --rootfs "$(realpath -e -- "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}")" \
-            --sysbake "$BAKED_SYSTEM_DATA_DIR" 2>&1 </dev/null)"; then
+            --sysbake "$BAKED_SYSTEM_DATA_DIR" "${LIBRARY[@]}" 2>&1 </dev/null)"; then
         println "Profile for Lepton v0.5.0: ${OUTPUT##*$'\n'}"
     else
         println "WARNING: profile not recorded for Lepton v0.5.0 (the game still starts; the next launch tries again): ${OUTPUT##*$'\n'}" >&2
