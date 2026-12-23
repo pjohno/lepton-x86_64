@@ -35,7 +35,7 @@ function lepton_notice_player()
     printf '%s\n' "$LEPTON_NOTICE_LINE" "$@" > "$LEPTON_MESSAGE_FILE" 2>/dev/null || true
 }
 
-# Status screen (v0.5.0 images): one line over the Leptron wallpaper while a
+# Status screen (v0.5.0 images): one line over the Lepton wallpaper while a
 # game is installed, updated or started. Images without the app, a stopped
 # container or a failed start leave the launch unchanged.
 LEPTON_STATUS_APK='system/system_ext/app/LeptonStatus/LeptonStatus.apk'
