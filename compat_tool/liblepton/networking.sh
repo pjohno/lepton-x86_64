@@ -49,6 +49,51 @@ function lepton_port_offset()
 # old network-wide ports 5555, 1337 and 2337.
 LEPTON_PASTA_AUTO_MAX_PORT=32767
 
+# Plain "auto" kept to 1-32767 only up to passt 2026_10. From passt 2026_12 it
+# covers every port, so it would forward the debug ports to every interface
+# and pasta refuses the loopback rules that overlap it ("Forwarding
+# configuration conflict"), which stops every launch. "1-32767,auto" (and the
+# same for UDP) keeps the range on every pasta version, but Podman splits the
+# options of --network=pasta: at each comma, so these two options come from a
+# Podman configuration file instead (CONTAINERS_CONF_OVERRIDE). Podman puts
+# them before the options of --network.
+function pasta_auto_config()
+{
+    print "${XDG_RUNTIME_DIR:-${HOME}/.cache}/lepton/pasta-auto-${LEPTON_PASTA_AUTO_MAX_PORT}.conf"
+}
+
+# Whether this launch forwards the ports Android listens on (pasta "auto").
+# Not when LEPTON_NO_PORT_FORWARDING is set, nor when the user's own
+# CONTAINERS_CONF_OVERRIDE leaves no room for Lepton's.
+function pasta_auto_forwarding()
+{
+    [[ "${LEPTON_NO_PORT_FORWARDING:-false}" == "false" ]] || return 1
+    [[ -z "${CONTAINERS_CONF_OVERRIDE:-}" || "${CONTAINERS_CONF_OVERRIDE}" == "$(pasta_auto_config)" ]]
+}
+
+# Runs in the launcher's own shell, so the podman run that starts pasta gets
+# the variable.
+function setup_pasta_auto_config()
+{
+    if ! pasta_auto_forwarding; then
+        if [[ "${LEPTON_NO_PORT_FORWARDING:-false}" == "false" ]]; then
+            println "WARNING: CONTAINERS_CONF_OVERRIDE is set, so ports opened by Android are not forwarded" \
+                "(debug ports still are). Unset it to forward them." >&2
+        fi
+        return 0
+    fi
+    local CONFIG TEMPORARY
+    CONFIG="$(pasta_auto_config)"
+    mkdir -p -m 700 -- "$(dirname -- "${CONFIG}")"
+    TEMPORARY="$(mktemp -- "${CONFIG}.XXXXXX")"
+    printf '%s\n' "# Written by Lepton for each launch: pasta forwards the ports Android" \
+        "# listens on in 1-${LEPTON_PASTA_AUTO_MAX_PORT} only (networking.sh)." "[network]" \
+        "pasta_options = [\"-t\", \"1-${LEPTON_PASTA_AUTO_MAX_PORT},auto\", \"-u\", \"1-${LEPTON_PASTA_AUTO_MAX_PORT},auto\"]" \
+        > "${TEMPORARY}"
+    mv -f -- "${TEMPORARY}" "${CONFIG}"
+    export CONTAINERS_CONF_OVERRIDE="${CONFIG}"
+}
+
 function debug_ports_exposure()
 {
     case "${LEPTON_DEBUG_PORTS_EXPOSURE:-loopback}" in
@@ -210,7 +255,7 @@ function podman_network_options()
     PODMAN_NETWORK_OPTIONS+=" --map-gw"
 
     local AUTO_FORWARDING=true
-    if [[ "${LEPTON_NO_PORT_FORWARDING:-false}" != "false" ]]; then
+    if ! pasta_auto_forwarding; then
         AUTO_FORWARDING=false
     fi
 
@@ -223,15 +268,14 @@ function podman_network_options()
                 # validate_debug_ports has kept these above the auto range
                 DEBUG_FORWARDS+=" -t 127.0.0.1/${PORT}"
             elif [[ "${AUTO_FORWARDING}" != true ]]; then
-                # lan exposure: "-t auto" already covers the debug ports
+                # lan exposure: the auto range already covers the debug ports
                 DEBUG_FORWARDS+=" -t ${PORT}"
             fi
         done
     fi
 
     if [[ "${AUTO_FORWARDING}" == true ]]; then
-        PODMAN_NETWORK_OPTIONS+=" -t auto"
-        PODMAN_NETWORK_OPTIONS+=" -u auto"
+        # "-t 1-32767,auto -u 1-32767,auto" come from setup_pasta_auto_config
         PODMAN_NETWORK_OPTIONS+="${DEBUG_FORWARDS}"
     elif [[ -n "${DEBUG_FORWARDS}" ]]; then
         PODMAN_NETWORK_OPTIONS+="${DEBUG_FORWARDS}"
@@ -259,6 +303,7 @@ function setup_podman_network()
         export LEPTON_GDB_PORT="${LEPTON_GDB_PORT:-$(($(debug_port_base gdb) + $(lepton_port_offset)))}"
         export LEPTON_LLDB_PORT="${LEPTON_LLDB_PORT:-$(($(debug_port_base lldb) + $(lepton_port_offset)))}"
         validate_debug_ports
+        setup_pasta_auto_config
         podman_cmdline "$(podman_network_options)"
         if [[ "${LEPTON_NETWORK_SYSCTLS:-false}" == true ]]; then
             # Android netd configures IPv6 sysctls even on IPv4-only networks.
