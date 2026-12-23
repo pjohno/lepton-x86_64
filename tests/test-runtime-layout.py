@@ -67,6 +67,8 @@ class RuntimeLayoutTests(unittest.TestCase):
         self.assertEqual(seals[0], seals[1])
         for record in (a, b):
             record.pop('compat_tool/.lepton-runtime-seal.json')
+            # The identity kept in the tool names where it is installed.
+            record.pop('compat_tool/.lepton-runtime-identity.json')
         self.assertEqual(set(a), set(b), 'location must not add/remove tool files')
         self.assertEqual(a, b, 'contents, modes and symlink targets must match too')
         for root in (local_root, steam_root):

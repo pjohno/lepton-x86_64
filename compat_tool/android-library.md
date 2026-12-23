@@ -488,7 +488,11 @@ base its overlay sits on). `lepton_runtime.py` identifies both by content:
 Both are cached in `~/.cache/lepton/runtime-identity/`, keyed by the tool's
 folders and validated by a stat stamp of every file (size, mtime, inode,
 mode), so a routine launch reads metadata only; a changed file is hashed
-again. The old four-file fingerprint (`lepton-runtime-fingerprint`) is still
+again. An installed tool also keeps the same record in
+`compat_tool/.lepton-runtime-identity.json` (written when it is installed,
+or the first time an older install computes its identity), checked the same
+way, so a caller with another `XDG_CACHE_HOME`, such as Leptron's window,
+does not hash the image again. The old four-file fingerprint (`lepton-runtime-fingerprint`) is still
 written and checked, so earlier releases recognise their profiles.
 
 Each profile records its pin in `baked/profile.json`: schema, profile ID,
@@ -540,7 +544,7 @@ launcher infrastructure; they are not additional Steam compatibility tools.
   inherited ACLs or filesystem. Any difference from the archive stops the
   installation before anything is replaced. The tool's IDs are recorded in
   `compat_tool/.lepton-runtime-seal.json`, and reading the whole image once
-  also fills the identity cache. `compat_tool/tools/lepton_runtime.py verify
+  also fills the identity cache and the tool's own identity record. `compat_tool/tools/lepton_runtime.py verify
   TOOL/compat_tool` reports whether an installed tool still matches that
   record, and what differs; it never changes anything. `leptron runtime list` and `runtime info` show each
   tool's image, base and Android build, whether it still matches what was

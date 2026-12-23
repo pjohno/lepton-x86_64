@@ -387,6 +387,30 @@ def identity_cache(paths):
     return cache_home() / "lepton/runtime-identity" / f"{key}.json"
 
 
+# The identity is also kept inside an installed tool, so that a caller with
+# its own XDG_CACHE_HOME (Leptron, a fresh account) does not hash the whole
+# image again. Only for a tool that lepton-install-bundle sealed, and only
+# for its own image and base; it is checked exactly like the cache record.
+IDENTITY_RECORD = ".lepton-runtime-identity.json"
+
+
+def identity_record(paths):
+    compat_tool = Path(os.path.abspath(paths["compat_tool"]))
+    own = tool_paths(compat_tool)
+    if any(os.path.realpath(paths[key]) != os.path.realpath(own[key]) for key in ("rootfs", "sysbake", "xattrs")):
+        return None
+    if not (compat_tool / SEAL).is_file():
+        return None
+    return compat_tool / IDENTITY_RECORD
+
+
+def keep_identity_record(paths, result):
+    record = identity_record(paths)
+    if record is not None:
+        with contextlib.suppress(OSError):
+            atomic_json(record, result)
+
+
 def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=None, xattrs=None, *, write_cache=True):
     """Identity of a tool's runtime: {image_id, base_id, legacy_fingerprint,
     manifest, stamps, ...}.
@@ -401,15 +425,20 @@ def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=Non
                   xattrs=file_digest(paths["xattrs"]))
     cache = identity_cache(paths)
     where = dict(rootfs=os.path.realpath(paths["rootfs"]), sysbake=os.path.realpath(paths["sysbake"]))
+    record = identity_record(paths)
     if not refresh:
-        with contextlib.suppress(OSError, ValueError):
-            cached = json.loads(cache.read_text())
-            if (isinstance(cached, dict) and cached.get("schema") == IDENTITY_SCHEMA and
-                    cached.get("paths") == where and cached.get("stamps") == stamps and
-                    HEX64.fullmatch(str(cached.get("image_id"))) and HEX64.fullmatch(str(cached.get("base_id"))) and
-                    isinstance(cached.get("manifest"), dict) and
-                    all(key in cached["manifest"] for key in MANIFEST_KEYS)):
-                return cached
+        for source in ([record] if record else []) + [cache]:
+            with contextlib.suppress(OSError, ValueError):
+                cached = json.loads(source.read_text())
+                if (isinstance(cached, dict) and cached.get("schema") == IDENTITY_SCHEMA and
+                        cached.get("paths") == where and cached.get("stamps") == stamps and
+                        HEX64.fullmatch(str(cached.get("image_id"))) and
+                        HEX64.fullmatch(str(cached.get("base_id"))) and
+                        isinstance(cached.get("manifest"), dict) and
+                        all(key in cached["manifest"] for key in MANIFEST_KEYS)):
+                    if record and source != record and write_cache:
+                        keep_identity_record(paths, cached)
+                    return cached
     if log:
         log("Computing the Android image and base identity of this tool (first use or files changed)")
     result = dict(schema=IDENTITY_SCHEMA, paths=where, computed=now(), stamps=stamps,
@@ -425,6 +454,7 @@ def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=Non
         with contextlib.suppress(OSError):
             cache.parent.mkdir(parents=True, exist_ok=True)
             atomic_json(cache, result)
+        keep_identity_record(paths, result)
     return result
 
 
@@ -568,6 +598,7 @@ def seal(compat_tool, log=None, expect_image=None, expect_base=None):
                   legacy_fingerprint=ident["legacy_fingerprint"], permissions=bundle.INSTALLED_PERMISSIONS,
                   verified=bool(expect_image and expect_base), sealed=now())
     atomic_json(compat_tool / SEAL, record)
+    keep_identity_record(tool_paths(compat_tool), ident)
     return record
 
 

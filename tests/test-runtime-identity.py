@@ -96,6 +96,55 @@ class IdentityTests(RuntimeCase):
         self.assertNotEqual(ia["base_id"], ic["base_id"])
         self.assertNotEqual(ia["image_id"], idd["image_id"])
 
+    def test_sealed_tool_keeps_its_identity_for_other_cache_homes(self):
+        tool = make_tool(self.work)
+        record = tool / runtime.IDENTITY_RECORD
+        runtime.identity(tool, log=self.log)
+        self.assertFalse(record.exists(), "only an installed (sealed) tool keeps a record")
+        sealed = runtime.seal(tool, log=self.log)
+        self.assertTrue(record.is_file())
+        self.assertEqual(json.loads(record.read_text())["image_id"], sealed["image_id"])
+        # Another XDG_CACHE_HOME (Leptron's window, a new account) needs no hashing.
+        self.logs.clear()
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.work / "other-cache")}):
+            self.assertEqual(runtime.identity(tool, log=self.log)["image_id"], sealed["image_id"])
+        self.assertEqual(self.logs, [])
+        # Changed files are hashed again, and the record follows.
+        (tool / "images/rootfs/system/framework/services.jar").write_text("image-2")
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.work / "other-cache")}):
+            changed = runtime.identity(tool, log=self.log)
+        self.assertEqual(len(self.logs), 1)
+        self.assertNotEqual(changed["image_id"], sealed["image_id"])
+        self.assertEqual(json.loads(record.read_text())["image_id"], changed["image_id"])
+        # A damaged record is ignored, never trusted.
+        record.write_text('{"schema": 1, "image_id": "0"}')
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.work / "third-cache")}):
+            self.assertEqual(runtime.identity(tool)["image_id"], changed["image_id"])
+
+    def test_installed_tool_without_a_record_gains_one_from_the_cache(self):
+        tool = make_tool(self.work)
+        runtime.seal(tool)
+        record = tool / runtime.IDENTITY_RECORD
+        record.unlink()   # as installed by a Runtime from before the record
+        self.logs.clear()
+        runtime.identity(tool, log=self.log)
+        self.assertEqual(self.logs, [], "the cache answered")
+        self.assertTrue(record.is_file())
+
+    def test_record_is_only_for_the_tools_own_image_and_base(self):
+        tool = make_tool(self.work)
+        runtime.seal(tool)
+        (tool / runtime.IDENTITY_RECORD).unlink()
+        other = make_tool(self.work, image="image-9", name="other")
+        runtime.identity(tool, rootfs=other / "images/rootfs")
+        self.assertFalse((tool / runtime.IDENTITY_RECORD).exists())
+        moved = self.work / "moved"
+        shutil.copytree(tool.parent, moved, symlinks=True)
+        self.logs.clear()
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.work / "other-cache")}):
+            runtime.identity(moved / "compat_tool", log=self.log)
+        self.assertEqual(len(self.logs), 1, "a record for another folder is not used")
+
     def test_cache_is_used_only_while_the_files_are_unchanged(self):
         tool = make_tool(self.work)
         first = runtime.identity(tool, log=self.log)

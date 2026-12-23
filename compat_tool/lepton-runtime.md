@@ -239,7 +239,8 @@ lepton-x86_64-*.install.sh --runtime-only [--dest steam|standalone]
   Steam is available.
 - It writes only the Runtime's folder (with its `settings.json`), its Steam
   registration and the status file, plus Lepton's own identity cache in
-  `$XDG_CACHE_HOME/lepton`. It writes no commands, menu entries, release
+  `$XDG_CACHE_HOME/lepton` (also kept in the installed Runtime as
+  `compat_tool/.lepton-runtime-identity.json`). It writes no commands, menu entries, release
   manager, `~/.config/lepton-x86_64` file or default tool, and never asks a
   question or opens a window.
 - An existing installation is never replaced without `--replace`. A replaced
