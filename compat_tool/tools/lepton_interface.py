@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 11}
+INTERFACE = {"major": 1, "minor": 12}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -56,6 +56,10 @@ INTERFACE = {"major": 1, "minor": 11}
 # 1.11 runtime-remove-leaves-references: Library apps that prefer the Runtime
 # and Steam shortcuts that use it are warnings, not blockers. The person may
 # remove a Runtime and choose another for them later (decision 233).
+# 1.12 runtime-remove-never-blocked-by-checks: the person can always remove a
+# Runtime. Only something running from it stops removal (its files are in
+# use); every other finding is a warning that says what will happen
+# (decision 193).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -67,7 +71,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
                 "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
                 "runtime-remove-other", "google-play-data-remove", "runtime-remove-switches",
-                "runtime-remove-leaves-references")
+                "runtime-remove-leaves-references", "runtime-remove-never-blocked-by-checks")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -1196,8 +1200,8 @@ def removal_registration(target, entry, manager, steam):
             or meta.get("install_directory") != target.name
             or not meta.get("bundle_id") or not meta.get("display_name")):
         refuse("This installation does not have a complete, identifiable Runtime layout.")
-    if not (runtime.read_seal(target / "compat_tool") or {}).get("verified") or manager.validation(entry):
-        refuse("The Runtime or its Steam registration is incomplete or conflicting.")
+    # An unverified, damaged or incomplete Runtime can be removed too
+    # (decision 193); the plan warns when it does not match its record.
     registered = None
     if root:
         if steam.steam_running():
@@ -1326,6 +1330,11 @@ def preserve_base_before_removal(row, log):
                       f"{exc} Nothing was removed.") from None
 
 
+UNCHECKED_PROFILES = ("Profiles there were not checked: any that need this Runtime's Android base get no copy "
+                      "of it, and will need this Runtime installed again (or a migration) to start. Their data "
+                      "is kept.")
+
+
 def runtime_dependencies(args):
     try:
         import lepton_installs as manager
@@ -1355,7 +1364,11 @@ def runtime_dependencies(args):
         environment = profile_inventory.Environment(sizes=False, tools=False)
         profiles, stale = profile_inventory.discover(environment)
         inventory = {item["path"]: item for item in profiles}
-        blockers = list(environment.warnings)
+        # The person can always remove a Runtime (decision 193). Only
+        # something running from it blocks: its files are in use. Every
+        # other finding is a warning that says what will happen.
+        blockers = []
+        warnings = list(environment.warnings)
         roots = {Path(path): set() for path in args.library}
         for path, identity in args.library_ref:
             roots.setdefault(Path(path), set()).add(identity)
@@ -1363,9 +1376,11 @@ def runtime_dependencies(args):
             if known.get("available"):
                 roots.setdefault(Path(known["path"]), set()).add(known["id"])
             else:
-                blockers.append(f"A known bundled Library is unavailable: {known.get('path') or known.get('id')}")
+                warnings.append(f"A known Android Library is unavailable: {known.get('path') or known.get('id')}. "
+                                + UNCHECKED_PROFILES)
         if not environment.mounts_ok:
-            blockers.append("Host or Podman mount state is unknown.")
+            warnings.append("Lepton could not see which apps are running. If one runs from this Runtime, "
+                            "removal stops partway and the Runtime may need removing again.")
         assignments = []
         live = [row for row in environment.containers if row["running"]]
         for root in sorted(roots):
@@ -1373,10 +1388,10 @@ def runtime_dependencies(args):
             try:
                 identity = core.check_marker(root)
             except (ValueError, OSError) as exc:
-                blockers.append(f"A known Library cannot be checked: {root} ({exc})")
+                warnings.append(f"A known Android Library cannot be checked: {root} ({exc}). " + UNCHECKED_PROFILES)
                 continue
             if expected and expected != {identity}:
-                blockers.append(f"A different Library is present at {root}.")
+                warnings.append(f"A different Android Library is present at {root}. " + UNCHECKED_PROFILES)
                 continue
             try:
                 locks.enter_context(core.lock(root, True))
@@ -1395,7 +1410,8 @@ def runtime_dependencies(args):
                     if (not isinstance(value, dict) or not (value.get("tool_id") or value.get("path"))
                             or not isinstance(value.get("path", ""), str)
                             or not isinstance(value.get("tool_id", ""), str)):
-                        blockers.append(f"Cannot identify the preferred Runtime for {app.name}.")
+                        warnings.append(f"Cannot tell which Runtime {app.name} prefers. If it is this one, "
+                                        f"{app.name} will ask for another when it next starts.")
                     elif ((entry and value.get("tool_id") == entry["id"])
                           or value.get("path") and os.path.realpath(value["path"]) == str(target)):
                         assignments.append({"library": str(root), "package": app.name})
@@ -1407,14 +1423,18 @@ def runtime_dependencies(args):
                 inventory.setdefault(str(item), {"path": str(item), "library_root": str(root), "kind": "backup"})
         for profile in inventory.values():
             directory = Path(profile["path"])
-            if host.inside(directory, target) or directory.is_symlink():
-                blockers.append(f"Unresolved profile location: {directory}")
-            if runtime.unpinned_data(directory):
-                blockers.append(f"Android data without a checked Runtime pin: {directory}")
+            if host.inside(directory, target):
+                warnings.append(f"App data inside this Runtime's folder is DELETED with it: {directory}")
+            elif directory.is_symlink():
+                warnings.append(f"A profile is a link, so it was not checked; it is not touched: {directory}")
+            elif runtime.unpinned_data(directory):
+                warnings.append(f"Data from before Lepton v0.5.0 is kept and not touched: {directory}. It has no "
+                                "Runtime record, so Lepton cannot tell which Runtime made it.")
         if stale:
-            blockers.append("Some App Profile receipts refer to unavailable data.")
+            warnings.append("Some App Profile receipts refer to unavailable data (a disconnected drive?). "
+                            + UNCHECKED_PROFILES)
         if any(not mounted for _, mounted in environment.libraries):
-            blockers.append("Some Steam Libraries are unavailable.")
+            warnings.append("Some Steam Libraries are unavailable (a disconnected drive?). " + UNCHECKED_PROFILES)
         valid = manager.valid_installs(read_only=True)
         # Previous snapshots are recoverable copies. They cannot satisfy the
         # compatibility check for the remaining selectable Runtimes.
@@ -1422,13 +1442,15 @@ def runtime_dependencies(args):
         roots_to_check = (*selectable, str(target)) if previous else selectable
         installed = runtime.installed_runtimes(roots_to_check)
         if not any(item["path"] == str(target) for item in installed):
-            blockers.append("The selected Runtime image and Base could not be identified.")
+            warnings.append("This Runtime's Android image and base could not be identified, so no profile gets a "
+                            "copy of its base. Profiles made with it will need it installed again (or a migration) "
+                            "to start. Their data is kept.")
         dependencies = runtime.dependents([target], list(inventory.values()), installed)
         # Removing a Runtime never touches app data. A profile whose image no
         # other Runtime has keeps its data and base (it needs that image again,
         # or a migration); one whose base was never preserved gets its copy
         # from this Runtime before removal.
-        warnings = [runtime.describe_dependent(row) for row in dependencies if row["status"] in ("stranded", "damaged")]
+        warnings += [runtime.describe_dependent(row) for row in dependencies if row["status"] in ("stranded", "damaged")]
         # "stranded" wins over "unpreserved" in dependents(), so check every
         # affected profile: a base never preserved may exist only here.
         preserve = [row for row in dependencies if row["status"] in ("stranded", "unpreserved")
@@ -1437,7 +1459,7 @@ def runtime_dependencies(args):
             warnings.append("Library apps that use this Runtime will ask for another when they next start: "
                             + ", ".join(sorted({row["package"] for row in assignments})) + ".")
         if entry:
-            blockers.extend(profile_inventory.removal_warnings([entry], valid, include_profiles=False))
+            warnings.extend(profile_inventory.removal_warnings([entry], valid, include_profiles=False))
         registration = None
         selections = []
         if not previous and entry:
@@ -1452,32 +1474,38 @@ def runtime_dependencies(args):
         if not previous and args.remove:
             registration = removal_registration(target, entry, manager, steam_inventory)
             if runtime.verify_tool(target / "compat_tool", log=log):
-                raise Refusal("modified", "The Runtime does not match its installation record. Keep it installed.")
+                # A changed or damaged Runtime can be removed too. A base is
+                # copied only when its content matches the profile's pin.
+                warnings.append("This Runtime does not match its installation record (changed or damaged).")
         elif not entry or not previous and (location_of(target) not in ("standalone", "steam")
                                             or entry.get("conflict")):
-            blockers.append("Only an unambiguous managed Runtime can be removed here.")
+            # Not a check: Lepton cannot tell which installation to delete.
+            blockers.append("Lepton cannot tell which installation this is, so it cannot remove it. Remove the "
+                            "folder yourself: " + str(target))
         if previous:
             if not entry or entry["kind"] != "backup":
-                blockers.append("The bundled inventory does not recognise this previous copy.")
-            problems = runtime.verify_tool(target / "compat_tool", log=log)
-            if problems:
-                blockers.append("The previous copy is incomplete or changed. Preserve it pending review.")
+                warnings.append("The bundled inventory does not recognise this previous copy.")
+            if runtime.verify_tool(target / "compat_tool", log=log):
+                warnings.append("The previous copy is incomplete or changed.")
         # Steam shortcuts are checked exactly (removal_registration), without
         # the selections Steam keeps for deleted shortcuts.
         # A legacy settings file (~/.config/lepton-x86_64/TOOL.env) that names
         # this Runtime is removed with it; nothing reads it any more.
         if entry and entry["default"]:
-            blockers.append("This Runtime is the old default Runtime (default.env). Choose another default first.")
+            warnings.append("This Runtime is the old default Runtime (default.env). Old v0.4 tools have no "
+                            "default until another is chosen.")
         if entry and entry["profiles"]:
-            blockers.append("This Runtime folder holds local profiles. Move or remove them first.")
+            warnings.append("This Runtime's folder holds local profiles. They are DELETED with it.")
         if not host.podman_available():
-            blockers.append("Podman is unavailable. Runtime usage could not be verified.")
+            warnings.append("Podman is unavailable, so Lepton could not see which apps are running. If one runs "
+                            "from this Runtime, removal stops partway and the Runtime may need removing again.")
+        # The only blocker: files in use cannot be deleted under a running app.
         if manager.in_use(target):
-            blockers.append("This Runtime is in use by a process.")
+            blockers.append("Something is running from this Runtime. Close it (or restart the computer), then "
+                            "remove the Runtime.")
         if live:
-            blockers.append(f"{running_text(live, inventory)} running. Stop it before removing a Runtime.")
-        if args.remove:
-            manager.removal_guard(target)
+            blockers.append(f"{running_text(live, inventory)} running. Stop it, then remove the Runtime.")
+        warnings.extend(manager.removal_notes(target))
         allocated, complete = host.disk_usage(target)
         plan = {"runtime": str(target), "dependencies": dependencies, "assignments": assignments, "blockers": blockers,
                 "warnings": warnings, "preserve_bases": [row["path"] for row in preserve], "steam_selections": selections,
@@ -1495,15 +1523,23 @@ def runtime_dependencies(args):
             raise Refusal("runtime-dependencies", "Resolve the reported Runtime dependencies before removing it.", plan=plan)
         if manager.in_use(target):
             raise Refusal("busy", "The Runtime started while removal was being confirmed.", BUSY)
-        manager.removal_guard(target)
+        manager.removal_guard(target, keep_data=False)
         import lepton_import
+        not_preserved = []
         if not previous:
             current = next((item for item in manager.discover(read_only=True) if item["dir"] == str(target)), None)
             if (current != entry or removal_registration(target, current, manager, steam_inventory) != registration
                     or manager.removal_snapshot([entry])[str(target)] != plan["installation"]):
                 raise Refusal("changed", "The installation changed. Review removal again.")
             for row in preserve:
-                preserve_base_before_removal(row, log)
+                try:
+                    preserve_base_before_removal(row, log)
+                except Refusal as exc:
+                    # Removal goes ahead (decision 193): the plan said what
+                    # happens to a profile without its base.
+                    not_preserved.append(str(exc).replace(" Nothing was removed.", "")
+                                         + " It needs this Runtime installed again (or a migration) to start. "
+                                         "Its data is kept.")
             # Unregister first. Never leave Steam pointing at a partially removed tree.
             if registration:
                 Path(registration).unlink()
@@ -1513,7 +1549,7 @@ def runtime_dependencies(args):
         lepton_import.remove_in_namespace(target)
         if os.path.lexists(target) or (registration and os.path.lexists(registration)):
             raise OSError("Could not confirm Runtime removal. Inspect the installation before retrying.")
-    return dict(status="ok", state="removed", path=str(target), digest=args.expect)
+    return dict(status="ok", state="removed", path=str(target), digest=args.expect, warnings=not_preserved)
 
 
 # ---------------------------------------------------------------- migration

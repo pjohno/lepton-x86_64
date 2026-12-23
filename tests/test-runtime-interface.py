@@ -253,6 +253,30 @@ class Interface(unittest.TestCase):
         self.assertEqual(runtime.read_profile(profile)["base"]["store"], "profile")
         self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
 
+    def test_old_unpinned_data_never_stops_removal(self):
+        # Decision 193: a profile from before v0.5.0 (no profile.json) once
+        # blocked removing every Runtime. It is now a warning; its data stays.
+        root, _ = self.managed("offline")
+        old = self.work / "data/lepton-compat-data/com.example.old"
+        (old / "baked/data_overlay").mkdir(parents=True)
+        (old / "baked/app_hash").write_text("old")
+        (old / "baked/data_overlay/save").write_text("level 3")
+        preview = self.removal()
+        self.assertEqual(preview["plan"]["blockers"], [])
+        self.assertIn("Data from before Lepton v0.5.0 is kept", " ".join(preview["plan"]["warnings"]))
+        self.removal("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists())
+        self.assertEqual((old / "baked/data_overlay/save").read_text(), "level 3")
+
+    def test_a_changed_runtime_can_be_removed(self):
+        root, _ = self.managed("offline")
+        (self.tool / runtime.SEAL).unlink()
+        preview = self.removal()
+        self.assertEqual(preview["plan"]["blockers"], [])
+        self.assertIn("does not match its installation record", " ".join(preview["plan"]["warnings"]))
+        self.removal("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists())
+
     def test_removal_reports_steam_selections_and_ignores_deleted_shortcuts(self):
         root, steam = self.managed("steam")
         config = steam / "config/config.vdf"
@@ -1173,7 +1197,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 11})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 12})
         self.assertIs(data["gapps"], False)
         for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])

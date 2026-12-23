@@ -79,6 +79,18 @@ Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
   google.com/android/uncertified when it says the device is not certified.
   The profile's database is only read.
 
+Interface 1.12 adds `runtime-remove-never-blocked-by-checks`: the person
+can always remove a Runtime (decision 193). Only something running from it
+is a blocker (its files are in use: stop it, then remove). Everything else
+is a warning that says what happens: data from before v0.5.0 (no
+`profile.json`), unavailable Libraries or Steam Libraries, unreadable
+records, an unverified, changed or damaged Runtime, the old default, and
+data inside the Runtime's folder (deleted with it). A base that cannot be
+copied before removal no longer stops it: the result's `warnings` name the
+profile, which needs the Runtime again (or a migration) to start. Lepton
+still refuses only when it cannot tell which installation to delete, and
+when the plan changed after the preview (preview again).
+
 Interface 1.11 adds `runtime-remove-leaves-references`: Library apps that
 prefer the Runtime and Steam shortcuts that use it no longer block removal.
 They are named in `warnings` (and still listed in `assignments` and
@@ -288,13 +300,13 @@ app assignments, preserved data, dependencies, sessions and mounts. It
 requires Steam to be closed when present and checks compatibility mappings
 and registration ownership. Library apps that prefer the Runtime
 (`plan.assignments`) and Steam apps it starts (`plan.steam_selections`;
-Steam's leftover selections of deleted shortcuts are ignored) are blockers
-with fixed texts, so a manager can switch exactly those items first.
+Steam's leftover selections of deleted shortcuts are ignored) are warnings
+since 1.11; a manager can switch exactly those items first.
 Removal never removes app data: a profile left without its image is a
 warning (`plan.warnings`), and a profile whose base was never preserved
 (`plan.preserve_bases`) gets its own copy from the Runtime before removal. An external registration must exactly match
-the installer's generated file. Ambiguous or modified installations are
-retained. Missing inventory modules cause refusal. Successful application
+the installer's generated file. Ambiguous installations are retained;
+modified ones are removed with a warning (1.12). Missing inventory modules cause refusal. Successful application
 returns `state=removed`, path and confirmed digest.
 
 The matching registration is retired before tree deletion. An interruption

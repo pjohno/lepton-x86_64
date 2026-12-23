@@ -547,8 +547,39 @@ def retained_installation_guard(path):
         fail('Cannot inspect retained app data; installation removal/replacement is refused')
 
 
-def removal_guard(path):
-    retained_installation_guard(path)
+def removal_notes(path):
+    """Data a removal of PATH deletes with it, as warnings (decision 193:
+    the person may remove it anyway). [] when there is none."""
+    notes = []
+    for record in _retained_records():
+        for candidate in (record.get('path'), record.get('pending_target')):
+            if candidate and _inside(candidate, path):
+                notes.append('Retained app data inside this Runtime is DELETED with it: ' + str(candidate))
+    for parent, dirs, files in os.walk(path, followlinks=False):
+        if '.lepton-library.json' in files or '.lepton-library.json' in dirs:
+            notes.append('An Android Library inside this Runtime is DELETED with it: ' + parent)
+            break
+    return notes
+
+
+def _inside(candidate, path):
+    candidate, path = os.path.realpath(candidate), os.path.realpath(path)
+    return candidate == path or candidate.startswith(path + os.sep)
+
+
+def _retained_records():
+    try:
+        return list(retained_guard.read_all())
+    except Exception:  # an unreadable registry names nothing; removal stays allowed
+        return []
+
+
+def removal_guard(path, keep_data=True):
+    """Refuse removing PATH while something is mounted in it (an app running
+    from it). keep_data=False: data inside it was shown as a warning and the
+    person chose to delete it with the Runtime."""
+    if keep_data:
+        retained_installation_guard(path)
     if path.is_symlink() or path.parent.resolve() != path.parent:
         fail('Refusing linked installation path: ' + str(path))
     try:
@@ -564,7 +595,9 @@ def removal_guard(path):
     except (OSError, IndexError):
         fail('Cannot read mount table; nothing was removed')
     if any(point == str(path) or point.startswith(str(path) + '/') for point in points):
-        fail('Installation contains a mount; stop Lepton first: ' + str(path))
+        fail('Something is running from this installation; stop it, then remove it: ' + str(path))
+    if not keep_data:
+        return
     for parent, dirs, files in os.walk(path, followlinks=False):
         if '.lepton-library.json' in files or '.lepton-library.json' in dirs:
             fail('Android Library inside installation; retained: ' + str(path))
