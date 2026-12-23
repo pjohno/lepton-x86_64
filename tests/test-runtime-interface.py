@@ -141,6 +141,23 @@ class Interface(unittest.TestCase):
         self.removal("--yes", "--expect", preview["digest"])
         self.assertFalse(root.exists() or vdf.exists())
 
+    def test_removal_deletes_the_old_installers_settings_file(self):
+        root, steam = self.managed("standalone")
+        config = self.work / "config/lepton-x86_64"
+        config.mkdir(parents=True)
+        settings = config / (root.name + ".env")
+        settings.write_text(f"LEPTON_X86_TOOL_ID={root.name}\nLEPTON_X86_INSTALL_DIR={root}\n")
+        other = config / "lepton_other.env"
+        other.write_text(f"LEPTON_X86_TOOL_ID=lepton_other\nLEPTON_X86_INSTALL_DIR={self.work}/missing\n")
+        preview = self.removal()
+        self.assertEqual(preview["plan"]["blockers"], [])
+        settings.write_text(settings.read_text() + "LEPTON_X86_GAPPS=false\n")
+        self.removal("--yes", "--expect", preview["digest"], code=3)
+        self.assertTrue(root.exists() and settings.exists())
+        self.removal("--yes", "--expect", self.removal()["digest"])
+        self.assertFalse(root.exists() or settings.exists())
+        self.assertTrue(other.exists(), "only the removed Runtime's settings go")
+
     def test_checked_removal_steam(self):
         root, steam = self.managed("steam")
         config = steam / "config/config.vdf"

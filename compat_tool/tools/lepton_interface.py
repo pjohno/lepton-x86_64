@@ -1459,8 +1459,12 @@ def runtime_dependencies(args):
                 blockers.append("The previous copy is incomplete or changed. Preserve it pending review.")
         # Steam shortcuts are checked exactly (removal_registration), without
         # the selections Steam keeps for deleted shortcuts.
-        if entry and (entry["default"] or entry["profiles"] or entry["env"]):
-            blockers.append("This Runtime has a bundled default, local profiles or legacy registration.")
+        # A legacy settings file (~/.config/lepton-x86_64/TOOL.env) that names
+        # this Runtime is removed with it; nothing reads it any more.
+        if entry and entry["default"]:
+            blockers.append("This Runtime is the old default Runtime (default.env). Choose another default first.")
+        if entry and entry["profiles"]:
+            blockers.append("This Runtime folder holds local profiles. Move or remove them first.")
         if not host.podman_available():
             blockers.append("Podman is unavailable. Runtime usage could not be verified.")
         if manager.in_use(target):
@@ -1498,6 +1502,9 @@ def runtime_dependencies(args):
             # Unregister first. Never leave Steam pointing at a partially removed tree.
             if registration:
                 Path(registration).unlink()
+            legacy_settings = entry and entry.get("env")
+            if legacy_settings and os.path.lexists(legacy_settings) and not os.path.islink(legacy_settings):
+                Path(legacy_settings).unlink()
         lepton_import.remove_in_namespace(target)
         if os.path.lexists(target) or (registration and os.path.lexists(registration)):
             raise OSError("Could not confirm Runtime removal. Inspect the installation before retrying.")

@@ -85,7 +85,9 @@ Interface 1.10 adds `runtime-remove-switches`: the `runtime-dependencies
 instead of refusing, so a manager can switch them and the Library apps in
 `assignments` before removal. A profile left without its image is a
 warning, not a blocker; a base never preserved is copied into place
-(`preserve_bases`) before the Runtime is removed.
+(`preserve_bases`) before the Runtime is removed. An old installer's
+settings file for the Runtime (`~/.config/lepton-x86_64/TOOL_ID.env`) is
+removed with it instead of blocking removal.
 
 Interface 1.9 adds `google-play-data-remove`: `google-play-data list` reports
 the shared Android data of the old **Google Play (Lepton)** shortcut (games
