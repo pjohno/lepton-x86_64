@@ -687,6 +687,15 @@ def installation_lock():
             _installation_lock_depth -= 1
 
 
+def foreign_command(link, relative):
+    """A public command that another program owns: Leptron (Lepton v0.5.0's
+    manager) links ~/.local/bin/leptron to its own program. A link that does
+    not lead to an install's compat_tool/tools/ entry is never replaced or
+    removed (v0.4.4)."""
+    return (link.parent == BIN and link.is_symlink()
+            and not os.readlink(link).rstrip('/').endswith('/' + relative))
+
+
 def default_links():
     """(link, path inside an install) for every link that follows the default install."""
     return ([(PRIVATE_BIN / name, relative) for name, relative in LINKS.items()] +
@@ -811,6 +820,8 @@ def set_default(entry):
         updates = {CONFIG / 'default.env': Path(entry['env']).name if entry else None,
                    CONFIG / '.default-pin': None}
         for link, relative in default_links():
+            if foreign_command(link, relative):
+                continue  # Leptron's leptron command stays Leptron's
             target = Path(entry['dir']) / relative if entry else None
             updates[link] = str(target) if target and target.exists() else None
         original = {}

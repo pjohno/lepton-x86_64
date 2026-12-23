@@ -122,4 +122,17 @@ manage --remove lepton_a --execute > "$work/last.log"
 grep -q 'Default install: none' "$work/last.log"
 [[ ! -e "$home/.config/lepton-x86_64/default.env" && ! -L "$home/.local/share/lepton-commands/lepton-add-game" && ! -L "$home/.local/bin/leptron" ]]
 [[ ! -e "$home/.local/share/applications/lepton-x86_64-add-game.desktop" ]]
-echo 'PASS: manage-installs windows: choose target, cancel/confirm, exclude, running-install guard, default handling, kdialog'
+# Leptron owns ~/.local/bin/leptron (a link to its own program): installing,
+# selecting and removing v0.4.x installs never replaces or removes it.
+mkdir -p "$home/.local/share/leptron/current/bin"
+printf '#!/bin/sh\n' > "$home/.local/share/leptron/current/bin/leptron"
+ln -s ../share/leptron/current/bin/leptron "$home/.local/bin/leptron"
+make_install lepton_c 'Lepton C'
+make_install lepton_d 'Lepton D'
+manage --ensure-default --new-id lepton_d > /dev/null
+[[ "$(readlink "$home/.local/bin/leptron")" == ../share/leptron/current/bin/leptron ]] || { echo 'FAIL: Leptron command replaced'; exit 1; }
+[[ -L "$home/.local/share/lepton-commands/lepton-add-game" ]] || { echo 'FAIL: private links not set'; exit 1; }
+manage --remove lepton_c --execute > /dev/null
+manage --remove lepton_d --execute > /dev/null
+[[ "$(readlink "$home/.local/bin/leptron")" == ../share/leptron/current/bin/leptron ]] || { echo 'FAIL: Leptron command removed'; exit 1; }
+echo 'PASS: manage-installs windows: choose target, cancel/confirm, exclude, running-install guard, default handling, kdialog, Leptron command kept'
