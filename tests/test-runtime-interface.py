@@ -201,7 +201,7 @@ class Interface(unittest.TestCase):
         self.removal(*args, code=3)
         self.assertTrue((root / "compatibilitytool.vdf").is_file())
 
-    def test_checked_removal_blocks_app_and_last_image(self):
+    def test_checked_removal_keeps_app_choice_and_last_image(self):
         root, _ = self.managed("offline")
         library = self.library()
         app = library / PACKAGE
@@ -213,9 +213,12 @@ class Interface(unittest.TestCase):
         preview = self.removal(*args)
         self.assertEqual(preview["plan"]["assignments"][0]["package"], PACKAGE)
         self.assertEqual(preview["plan"]["dependencies"][0]["status"], "stranded")
-        self.removal(*args, "--yes", "--expect", preview["digest"], code=3)
+        self.assertEqual(preview["plan"]["blockers"], [])
+        self.assertIn(f"will ask for another when they next start: {PACKAGE}.", " ".join(preview["plan"]["warnings"]))
+        self.removal(*args, "--yes", "--expect", preview["digest"])
         self.assertEqual((profile / "baked/data_overlay/save").read_text(), "level 7")
-        self.assertTrue(root.exists())
+        self.assertFalse(root.exists())
+        self.assertEqual(json.loads(config.read_text())["preferred_runtime"], dict(tool_id=root.name))
 
     def test_removal_only_warns_about_a_profile_left_without_its_image(self):
         # Removing a Runtime never touches app data: a profile whose image no
@@ -258,10 +261,14 @@ class Interface(unittest.TestCase):
         self.assertEqual(self.removal()["plan"]["blockers"], [])
         config.write_text('"CompatToolMapping" { "42" { "name" "' + root.name + '" } }')
         preview = self.removal()
-        self.assertEqual(preview["plan"]["blockers"], ["Steam still starts some shortcuts with this Runtime."])
+        # A shortcut that uses it is named, and left for the person to change.
+        self.assertEqual(preview["plan"]["blockers"], [])
         self.assertEqual(preview["plan"]["steam_selections"], [{"appid": 42, "name": "Steam app 42"}])
-        self.removal("--yes", "--expect", preview["digest"], code=3)
-        self.assertTrue(root.exists())
+        self.assertIn("will not start until another is chosen for them: Steam app 42.",
+                      " ".join(preview["plan"]["warnings"]))
+        self.removal("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists())
+        self.assertIn('"42"', config.read_text(), "Steam's own settings are not edited")
 
     def test_checked_removal_active_session(self):
         root, _ = self.managed("offline")
@@ -1166,7 +1173,7 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 10})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 11})
         self.assertIs(data["gapps"], False)
         for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])

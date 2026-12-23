@@ -79,6 +79,12 @@ Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
   google.com/android/uncertified when it says the device is not certified.
   The profile's database is only read.
 
+Interface 1.11 adds `runtime-remove-leaves-references`: Library apps that
+prefer the Runtime and Steam shortcuts that use it no longer block removal.
+They are named in `warnings` (and still listed in `assignments` and
+`steam_selections`); the person chooses another Runtime for them later.
+Removal never edits Steam's settings.
+
 Interface 1.10 adds `runtime-remove-switches`: the `runtime-dependencies
 --remove` plan names the Steam apps that start with the Runtime
 (`steam_selections`, leaving out Steam's selections of deleted shortcuts)

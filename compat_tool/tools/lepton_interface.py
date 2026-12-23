@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 10}
+INTERFACE = {"major": 1, "minor": 11}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -53,6 +53,9 @@ INTERFACE = {"major": 1, "minor": 10}
 # use the Runtime (steam_selections), warns instead of refusing for profiles
 # left without its image, and preserves never-preserved bases first, so a
 # manager can switch apps and shortcuts and then remove (decision 232).
+# 1.11 runtime-remove-leaves-references: Library apps that prefer the Runtime
+# and Steam shortcuts that use it are warnings, not blockers. The person may
+# remove a Runtime and choose another for them later (decision 233).
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -63,7 +66,8 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "runtime-remove-registered", "profile-copy-checked", "base-remove-checked", "runtime-previous-removal", "profile-other",
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
                 "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
-                "runtime-remove-other", "google-play-data-remove", "runtime-remove-switches")
+                "runtime-remove-other", "google-play-data-remove", "runtime-remove-switches",
+                "runtime-remove-leaves-references")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -1148,8 +1152,6 @@ def retention(args):
     return dict(status="ok", state="applied", plan=plan)
 
 
-STEAM_SELECTIONS = "Steam still starts some shortcuts with this Runtime."
-APP_PREFERENCES = "Some Library applications still prefer this Runtime."
 
 
 def steam_selections(steam, tool):
@@ -1432,7 +1434,8 @@ def runtime_dependencies(args):
         preserve = [row for row in dependencies if row["status"] in ("stranded", "unpreserved")
                     and not runtime.base_preserved(row["path"], row["pin"], row.get("library_root"))]
         if assignments:
-            blockers.append(APP_PREFERENCES)
+            warnings.append("Library apps that use this Runtime will ask for another when they next start: "
+                            + ", ".join(sorted({row["package"] for row in assignments})) + ".")
         if entry:
             blockers.extend(profile_inventory.removal_warnings([entry], valid, include_profiles=False))
         registration = None
@@ -1441,9 +1444,11 @@ def runtime_dependencies(args):
             try:
                 selections = steam_selections(steam_inventory, entry["id"])
             except (OSError, ValueError, UnicodeError):
-                blockers.append("Steam compatibility selections could not be read.")
+                warnings.append("Steam compatibility selections could not be read. Steam shortcuts that use this "
+                                "Runtime will need another one.")
             if selections:
-                blockers.append(STEAM_SELECTIONS)
+                warnings.append("Steam shortcuts that use this Runtime will not start until another is chosen for "
+                                "them: " + ", ".join(row["name"] for row in selections) + ".")
         if not previous and args.remove:
             registration = removal_registration(target, entry, manager, steam_inventory)
             if runtime.verify_tool(target / "compat_tool", log=log):
