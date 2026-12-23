@@ -189,17 +189,19 @@ class Interface(unittest.TestCase):
         self.removal("--yes", "--expect", preview["digest"])
         self.assertFalse(root.exists())
 
-    def test_checked_removal_requires_idle_host_and_complete_steam_state(self):
+    def test_removal_works_with_steam_running_and_unreadable_steam_settings(self):
+        # Decision 193: removal never edits Steam's settings, so neither a
+        # running Steam nor a broken config.vdf stops it.
         root, steam = self.managed("steam")
-        args = ("--yes", "--expect", self.removal()["digest"])
         proc = self.work / "proc/345"
         proc.mkdir()
         (proc / "comm").write_text("steam")
-        self.removal(*args, code=4)
-        shutil.rmtree(proc)
         (steam / "config/config.vdf").write_text('"CompatToolMapping" {')
-        self.removal(*args, code=3)
-        self.assertTrue((root / "compatibilitytool.vdf").is_file())
+        preview = self.removal()
+        self.assertEqual(preview["plan"]["blockers"], [])
+        self.assertIn("could not be read", " ".join(preview["plan"]["warnings"]))
+        self.removal("--yes", "--expect", preview["digest"])
+        self.assertFalse(root.exists())
 
     def test_checked_removal_keeps_app_choice_and_last_image(self):
         root, _ = self.managed("offline")

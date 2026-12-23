@@ -1204,43 +1204,26 @@ def removal_registration(target, entry, manager, steam):
     # (decision 193); the plan warns when it does not match its record.
     registered = None
     if root:
-        if steam.steam_running():
-            raise Refusal("busy", "Exit Steam before removing a Runtime.", BUSY)
-        config = root / "config/config.vdf"
-        if not config.is_file() or config.is_symlink():
-            refuse("Cannot check Steam compatibility selections. Keep this Runtime installed.")
-        try:
-            if not config.stat().st_size:
-                refuse("Steam configuration is empty. Check Steam before removing a Runtime.")
-            assignments, _ = steam.compatibility_assignments(root)
-        except (OSError, ValueError):
-            refuse("Steam compatibility selections could not be read. Keep this Runtime installed.")
-        if any(not isinstance(row["tool"], str) for row in assignments):
-            refuse("Steam compatibility selections could not be read. Keep this Runtime installed.")
+        # Removal never edits Steam's settings (1.11), so Steam may be running
+        # and its config.vdf is not needed here (decision 193): Steam drops
+        # the Runtime from its list when it next starts. Another registration
+        # that points into this Runtime is left behind, pointing at nothing.
         expected = target / manager.REGISTRATION if target.parent == tools else tools / (tool + ".vdf")
-        for path in (*tools.glob("*.vdf"), *tools.glob("*/" + manager.REGISTRATION)):
-            if path.is_symlink() or not path.is_file() or path.parent.is_symlink():
-                refuse(f"Cannot check Steam registration {path}.")
-            text = path.read_text(encoding="utf-8")
-            if path == expected:
-                registered = path
-            else:
-                other = manager.registration_root(text, path)
-                if (not manager.vdf_tool_id(text) or other is None or manager.vdf_tool_id(text) == tool
-                        or host.inside(other.resolve(), target)):
-                    refuse(f"Another Steam registration may reference this Runtime: {path}.")
-    if registered is None:
-        if target.parent == tools or entry["vdf"] != str(target / manager.REGISTRATION):
-            refuse("Cannot establish which Steam registration belongs to this Runtime.")
-        return None
+        if expected.is_file() and not expected.is_symlink() and not expected.parent.is_symlink():
+            registered = expected
+    # Only Lepton's own, unedited registration is retired separately; any
+    # other file is left alone (one inside the Runtime goes with it). Steam
+    # ignores a registration whose Runtime is gone.
+    if registered is None or target.parent == tools:
+        return None if registered is None or registered.parent != target else str(registered)
     info = registered.lstat()
     if (info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_nlink != 1
             or not stat.S_ISREG(info.st_mode) or str(registered) != entry["vdf"]):
-        refuse("Steam registration ownership is uncertain.")
+        return None
     generate = runpy.run_path(str(HERE / "lepton-register-tool"))["vdf"]
     expected_text = generate(tool, "." if target.parent == tools else target, meta["display_name"])
     if registered.read_bytes() != expected_text.encode("utf-8"):
-        refuse("The Steam registration has been edited. Keep the Runtime and review the registration.")
+        return None
     return str(registered)
 
 
