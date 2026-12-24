@@ -210,16 +210,25 @@ class Releases(Base):
                                 "https://api.github.com/page2": (page2, None)}
         releases, _ = M.fetch_releases(self.transport)
         self.assertEqual([r.tag for r in releases], ["v0.4.0-beta.1", "v0.3.0-alpha", "v0.1.0"])
-        ui = FakeUI(answers=[None])
-        with mock.patch.object(M, "installed_tools", return_value=[]):
-            with self.assertRaises(M.Cancelled):
-                M.main_menu(ui, self.transport)
-        # Until the first stable release the newest prerelease is preselected.
-        self.assertEqual(ui.last_rows[0][0], "prerelease")
-        self.assertIn("v0.4.0-beta.1", ui.last_rows[0][1])
-        self.assertIn("(prerelease,", ui.last_rows[0][1])
-        self.assertNotIn("alpha", ui.last_rows[0][1].replace("v0.3.0-alpha", ""))
-        self.assertIn("v0.1.0", ui.last_rows[1][1])
+        def rows(period):
+            ui = FakeUI(answers=[None])
+            with mock.patch.object(M, "installed_tools", return_value=[]), \
+                    mock.patch.object(M, "PRERELEASE_PERIOD", period):
+                with self.assertRaises(M.Cancelled):
+                    M.main_menu(ui, self.transport)
+            return ui.last_rows
+        # Since the first stable release (v0.5.0) the newest stable release is preselected.
+        self.assertFalse(M.PRERELEASE_PERIOD)
+        stable_first = rows(False)
+        self.assertEqual([r[0] for r in stable_first[:2]], ["stable", "prerelease"])
+        self.assertIn("v0.1.0", stable_first[0][1])
+        # In the prerelease period the newest prerelease was preselected.
+        last_rows = rows(True)
+        self.assertEqual(last_rows[0][0], "prerelease")
+        self.assertIn("v0.4.0-beta.1", last_rows[0][1])
+        self.assertIn("(prerelease,", last_rows[0][1])
+        self.assertNotIn("alpha", last_rows[0][1].replace("v0.3.0-alpha", ""))
+        self.assertIn("v0.1.0", last_rows[1][1])
 
     def test_beta_follows_alpha(self):
         """An alpha install is offered the beta: SemVer orders v0.4.0-beta.1

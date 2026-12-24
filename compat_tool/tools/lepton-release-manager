@@ -36,7 +36,7 @@ import urllib.request
 
 # Raise when this file changes, so installers only ever replace the installed
 # copy (~/.local/share/lepton-release-manager) with the same or a newer one.
-MANAGER_VERSION = 9
+MANAGER_VERSION = 10
 
 REPO = "pjohno/lepton-x86_64"
 API = "https://api.github.com/repos/%s/releases?per_page=100" % REPO
@@ -48,9 +48,9 @@ PREFIX = "lepton-x86_64-"
 LEGACY_PREFIX = "lepton-x86_64-steamdeck-"
 SIGNATURE_NAMESPACE = "lepton-release"
 SIGNER = "lepton-release"
-# Until the first stable release the newest prerelease (alpha, beta, rc) is
-# the preselected choice.
-PRERELEASE_PERIOD = True
+# From the first stable release (v0.5.0) the newest stable release is the
+# preselected choice; True preselected the newest prerelease (alpha, beta, rc).
+PRERELEASE_PERIOD = False
 TITLE = "Leptron: Tool Update"
 HOME = Path.home()
 DOWNLOADS = HOME / "Downloads/lepton-deck-bundles"
