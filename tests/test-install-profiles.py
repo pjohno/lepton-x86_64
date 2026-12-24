@@ -14,6 +14,7 @@ import socket
 import subprocess
 import tarfile
 import tempfile
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,9 @@ class InstallProfiles(unittest.TestCase):
         for tool in ('podman', 'setfattr', 'zenity'):
             write(self.bin / tool, '#!/bin/sh\nexit 0\n', True)
         write(self.bin / 'pgrep', '#!/bin/sh\nexit 1\n', True)
+        # The installer's own python3 is the interpreter running the tests (the
+        # Python compatibility matrix), not whichever one /usr/bin holds.
+        (self.bin / 'python3').symlink_to(sys.executable)
         write(self.work / 'os-release', 'ID=fedora\nPRETTY_NAME="Fedora Linux"\n')
         write(self.work / 'filesystems', 'nodev\tbinder\n')
         write(self.work / 'drm/renderD128/device/vendor', '0x1002\n')
