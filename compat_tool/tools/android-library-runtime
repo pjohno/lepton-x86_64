@@ -582,11 +582,12 @@ def main():
         core.check_marker(args.root)
         app = core.runtime_app(args.root, args.target)
         if app:
-            sharing, directory, obb, activity = app
+            sharing, directory, obb, activity, switches = app
             print(directory)
             print(obb)
             print(activity)
             print(sharing or "")
+            print(" ".join(switches))
     elif args.action == "profile":
         baked = args.baked.resolve()
         path = baked / "lepton-managed.json"

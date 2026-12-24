@@ -95,7 +95,8 @@ them; if you try one, use an account you can afford to lose
   mouse-motion issue.
 - **Controller hotplug** (`LEPTON_GAMEPAD_HOTPLUG=true`) gives Android read
   access to *all* the computer's input devices, not just controllers. Leave it
-  off unless you need it.
+  off unless you need it. A Library app can save it, and hardware video
+  decoding, from Leptron's Launcher; a launch option you set wins.
 - **Desktops other than GNOME and KDE Plasma on Wayland** are untested; X11
   is not supported. With several monitors or
   fractional scaling, Android may get the wrong screen size; set

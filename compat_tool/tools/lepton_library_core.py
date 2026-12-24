@@ -604,10 +604,26 @@ def check_launch_target(root, config, candidate, environment=None):
         raise ValueError("The selected Library or launch revision changed. Review the app again.")
 
 
+# Per-app launch switches the Library saves (Leptron's Launcher sets them),
+# each applied as its launch option. A launch option the person sets wins.
+LAUNCH_SETTINGS = {"video_hwaccel": "LEPTON_VIDEO_HWACCEL", "gamepad_hotplug": "LEPTON_GAMEPAD_HOTPLUG"}
+
+
+def launch_settings(config):
+    """The app's saved launch switches as "NAME=true|false" options, leaving
+    out any the launch sets itself. A value that is not true or false is
+    ignored: a damaged switch never stops a launch."""
+    saved = config.get("launch_settings")
+    saved = saved if isinstance(saved, dict) else {}
+    return [f"{name}={'true' if saved[key] else 'false'}" for key, name in LAUNCH_SETTINGS.items()
+            if type(saved.get(key)) is bool and name not in os.environ]
+
+
 def runtime_app(root, target):
     """For a launch of TARGET: None if it is not a library APK, else the saved
-    shared-folder option, the app directory, the OBB directory and the
-    launcher activity of the version this launch installs."""
+    shared-folder option, the app directory, the OBB directory, the
+    launcher activity of the version this launch installs and the saved
+    launch switches (launch_settings)."""
     raw = Path(os.path.abspath(target))
     path = raw.resolve()
     if raw.parent.parent == root and raw != path:
@@ -629,7 +645,8 @@ def runtime_app(root, target):
     candidate = load_candidate(directory, config)
     check_launch_target(root, config, candidate)
     target_config = candidate["config"] if candidate and not candidate["rejected"] else config
-    return value, str(directory), str(obb) if any(obb.iterdir()) else "", target_config.get("launchable_activity") or ""
+    return (value, str(directory), str(obb) if any(obb.iterdir()) else "",
+            target_config.get("launchable_activity") or "", launch_settings(config))
 
 
 def profile_key(baked):

@@ -79,6 +79,12 @@ Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
   google.com/android/uncertified when it says the device is not certified.
   The profile's database is only read.
 
+Interface 1.13 adds `library-launch-settings`: a Library app's saved
+`launch_settings` (`video_hwaccel`, `gamepad_hotplug`) apply at its launch,
+from Leptron or Steam, unless the launch sets `LEPTON_VIDEO_HWACCEL` or
+`LEPTON_GAMEPAD_HOTPLUG` itself. See
+[Saved launch switches](android-library.md#saved-launch-switches).
+
 Interface 1.12 adds `runtime-remove-never-blocked-by-checks`: the person
 can always remove a Runtime (decision 193). Only something running from it
 is a blocker (its files are in use: stop it, then remove). Everything else

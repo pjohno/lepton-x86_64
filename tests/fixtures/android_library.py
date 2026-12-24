@@ -50,7 +50,7 @@ from lepton_library_core import (  # noqa: F401  re-exported for tests
     is_app_entry, app_entries, PACKAGE, DIGEST, STORAGE, PROFILES, MARKER, CANDIDATE, JOURNAL, PREVIOUS, FORMATS, DEFAULTS,
     METADATA, OBB_NAME, Unavailable, Interrupted, read_json, sync_dir, atomic_json, exists,
     real_dir, regular, lock, marker_id, sha256, copy_file, obb_files, check_metadata, load_app,
-    load_candidate, default_share, custom_share, sharing, discard_dir, commit_update, journal,
+    load_candidate, default_share, custom_share, sharing, launch_settings, discard_dir, commit_update, journal,
     promote_candidate, reject_candidate, finish_interrupted, runtime_app, profile_key,
     profile_receipts, selected_apkm_names, LONG_MIN, LONG_MAX)
 

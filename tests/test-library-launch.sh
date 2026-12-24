@@ -49,9 +49,11 @@ resolve() {
     (
         source "$LEPTON_DIR/android_library.sh"
         unset LEPTON_SHARED_FOLDERS
+        [[ -n "${KEEP_SWITCHES:-}" ]] || unset LEPTON_VIDEO_HWACCEL LEPTON_GAMEPAD_HOTPLUG
         lepton_library_resolve "$1"
-        printf 'root=%s\nmanaged=%s\nactivity=%s\nsharing=%s\n' "$LEPTON_LIBRARY_ROOT" "$LEPTON_MANAGED_APP" \
-            "${APP_ACTIVITY:-}" "${LEPTON_SHARED_FOLDERS-unset}"
+        printf 'root=%s\nmanaged=%s\nactivity=%s\nsharing=%s\nvideo=%s\nhotplug=%s\n' "$LEPTON_LIBRARY_ROOT" \
+            "$LEPTON_MANAGED_APP" "${APP_ACTIVITY:-}" "${LEPTON_SHARED_FOLDERS-unset}" \
+            "${LEPTON_VIDEO_HWACCEL-unset}" "${LEPTON_GAMEPAD_HOTPLUG-unset}"
     )
 }
 
@@ -64,6 +66,18 @@ grep -qx "root=$library" <<< "$out" || fail "library launch not recognised witho
 grep -qx "managed=$library/org.example.game" <<< "$out" || fail "managed APK not recognised"
 grep -qx 'activity=.Play' <<< "$out" || fail "managed activity not used"
 grep -qx 'sharing=none' <<< "$out" || fail "saved shared folders not applied"
+grep -qx 'video=unset' <<< "$out" && grep -qx 'hotplug=unset' <<< "$out" || fail "switches set without a saved setting"
+# The app's saved switches apply; a launch option the person set wins.
+python3 - "$library/org.example.game/config.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+config["launch_settings"] = {"video_hwaccel": True, "gamepad_hotplug": True}
+json.dump(config, open(sys.argv[1], "w"))
+PY
+out="$(resolve "$managed")"
+grep -qx 'video=true' <<< "$out" && grep -qx 'hotplug=true' <<< "$out" || fail "saved switches not applied: $out"
+out="$(KEEP_SWITCHES=1 LEPTON_VIDEO_HWACCEL=false resolve "$managed")"
+grep -qx 'video=false' <<< "$out" && grep -qx 'hotplug=true' <<< "$out" || fail "launch option did not win: $out"
 # Damaged settings, or settings naming another library, change nothing.
 mkdir -p "$XDG_CONFIG_HOME/lepton-x86_64"
 echo '{' > "$XDG_CONFIG_HOME/lepton-x86_64/android-library.json"

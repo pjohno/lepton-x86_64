@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 12}
+INTERFACE = {"major": 1, "minor": 13}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -60,6 +60,9 @@ INTERFACE = {"major": 1, "minor": 12}
 # Runtime. Only something running from it stops removal (its files are in
 # use); every other finding is a warning that says what will happen
 # (decision 193).
+# 1.13 library-launch-settings: a Library app's saved launch_settings
+# (video_hwaccel, gamepad_hotplug) apply at its launch, from Leptron or
+# Steam, unless the launch sets LEPTON_VIDEO_HWACCEL or LEPTON_GAMEPAD_HOTPLUG.
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -71,7 +74,8 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "profile-remove-canonical", "launch-start-fresh", "uninstall-with-other-data", "describe-gapps",
                 "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
                 "runtime-remove-other", "google-play-data-remove", "runtime-remove-switches",
-                "runtime-remove-leaves-references", "runtime-remove-never-blocked-by-checks")
+                "runtime-remove-leaves-references", "runtime-remove-never-blocked-by-checks",
+                "library-launch-settings")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5

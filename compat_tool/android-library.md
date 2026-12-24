@@ -244,6 +244,16 @@ Nothing is created at a missing location, and an empty mount point is not
 taken for the library. Shared folders may not be, contain or lie inside any
 folder holding a library marker.
 
+## Saved launch switches
+
+`config.json` may hold `launch_settings`, which Leptron's Launcher writes:
+`video_hwaccel` and `gamepad_hotplug`, each `true` or `false`. At a library
+launch, from Leptron or Steam, each saved switch becomes its launch option
+(`LEPTON_VIDEO_HWACCEL`, `LEPTON_GAMEPAD_HOTPLUG`) unless the launch already
+sets that option: a Steam Launch Option always wins. Any other value is
+ignored and never stops a launch. Updates keep the switches, like the app's
+other settings (interface 1.13, `library-launch-settings`).
+
 ## Container Storage
 
 Earlier versions created `ROOT/Container Storage` and shared it with every

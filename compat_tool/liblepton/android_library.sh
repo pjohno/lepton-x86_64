@@ -81,13 +81,24 @@ function lepton_managed_resolve()
         IFS= read -r LEPTON_MANAGED_APP
         IFS= read -r LEPTON_MANAGED_OBB
         IFS= read -r LEPTON_MANAGED_ACTIVITY || true
-        if [[ ! -v LEPTON_SHARED_FOLDERS ]]; then
-            local OPTIONAL_SHARING
-            IFS= read -r OPTIONAL_SHARING || true
-            if [[ -n "$OPTIONAL_SHARING" ]]; then
-                LEPTON_SHARED_FOLDERS="$OPTIONAL_SHARING"
-            fi
+        local OPTIONAL_SHARING SWITCHES SWITCH
+        IFS= read -r OPTIONAL_SHARING || true
+        if [[ ! -v LEPTON_SHARED_FOLDERS && -n "$OPTIONAL_SHARING" ]]; then
+            LEPTON_SHARED_FOLDERS="$OPTIONAL_SHARING"
         fi
+        # The app's saved switches (hardware video, controller hotplug); a
+        # launch option the person set wins. An older helper prints none.
+        IFS= read -r SWITCHES || true
+        for SWITCH in $SWITCHES; do
+            case "$SWITCH" in
+                LEPTON_VIDEO_HWACCEL=true|LEPTON_VIDEO_HWACCEL=false|\
+                LEPTON_GAMEPAD_HOTPLUG=true|LEPTON_GAMEPAD_HOTPLUG=false)
+                    if [[ ! -v "${SWITCH%%=*}" ]]; then
+                        printf -v "${SWITCH%%=*}" '%s' "${SWITCH#*=}"
+                        println "Android Library: the app's saved setting ${SWITCH}"
+                    fi ;;
+            esac
+        done
     } <<< "${DETAILS}"$'\n'
     # Start the launcher activity of the version this launch installs; an
     # update can rename it.

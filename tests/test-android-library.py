@@ -435,6 +435,27 @@ class LibraryTests(LibraryCase):
         with self.assertRaisesRegex(ValueError, "Invalid custom"):
             lib.sharing(config)
 
+    def test_saved_launch_switches(self):
+        directory, config, apk, _ = self.install(self.apk("v1.apk"))
+        self.assertEqual(lib.runtime_app(self.root, str(apk))[4], [])
+        config["launch_settings"] = {"video_hwaccel": True, "gamepad_hotplug": False, "later": 1}
+        lib.atomic_json(directory / "config.json", config)
+        with patch.dict(os.environ):
+            os.environ.pop("LEPTON_VIDEO_HWACCEL", None)
+            os.environ.pop("LEPTON_GAMEPAD_HOTPLUG", None)
+            self.assertEqual(lib.runtime_app(self.root, str(apk))[4],
+                             ["LEPTON_VIDEO_HWACCEL=true", "LEPTON_GAMEPAD_HOTPLUG=false"])
+            # A launch option the person set wins.
+            os.environ["LEPTON_VIDEO_HWACCEL"] = "false"
+            self.assertEqual(lib.runtime_app(self.root, str(apk))[4], ["LEPTON_GAMEPAD_HOTPLUG=false"])
+        # A damaged switch is ignored; it never stops a launch.
+        for damaged in ({"video_hwaccel": "yes"}, ["video_hwaccel"], None):
+            self.assertEqual(lib.launch_settings({"launch_settings": damaged}), [])
+        # An update keeps the switches.
+        self.install(self.apk("v2.apk", 2), "update")
+        self.promote()
+        self.assertEqual(lib.load_app(self.root, package)[1]["launch_settings"], config["launch_settings"])
+
 @contextlib.contextmanager
 def without_file_digest():
     """Python 3.9 and 3.10, as on older SteamOS and distributions: no
