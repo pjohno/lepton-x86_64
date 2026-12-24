@@ -1,4 +1,4 @@
-# Releasing Leptron
+# Releasing the Lepton Runtime
 
 This guide publishes a tested base bundle as a GitHub Release at
 <https://github.com/pjohno/lepton-x86_64/releases>. Users install a release
