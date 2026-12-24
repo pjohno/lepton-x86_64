@@ -70,7 +70,7 @@ setup with Leptron Launcher, see
 | [USING.md](USING.md) | Requirements, playing games, the Android Library, launch options, what works, limitations |
 | [GAMES.md](GAMES.md) | Tested games |
 | [BUILDING.md](BUILDING.md) | **How it is built:** from the Android sources to an installable bundle |
-| [GAPPS.md](GAPPS.md) | Optional Google Play services, ARM64 translation and Widevine |
+| [GAPPS.md](GAPPS.md) | Optional Google Play services and Widevine; Google's ARM64 translation for development comparisons |
 | [CUSTOMIZING.md](CUSTOMIZING.md) | Repackaging a downloaded bundle without an Android build |
 | [DEVELOPING.md](DEVELOPING.md) | Tests, Python compatibility, Android patches, repository layout |
 | [RELEASING.md](RELEASING.md) | Maintainers: publishing a release |

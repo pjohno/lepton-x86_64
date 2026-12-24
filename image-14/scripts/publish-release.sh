@@ -352,8 +352,8 @@ fi
 if [[ "$STATE" == none ]]; then
     if [[ -z "$NOTES_FILE" ]]; then
         NOTES_FILE="$WORK/notes.md"
-        auth='Signed: the release manager checks the signature before installing.'
-        [[ "$SIGNED" == true ]] || auth='NOT signed: checksums only; the release manager asks for confirmation before installing.'
+        auth='Signed: Leptron checks the signature before installing.'
+        [[ "$SIGNED" == true ]] || auth='NOT signed: checksums only.'
         python3 - "$ROOT/.github/RELEASE_TEMPLATE.md" "$VERSION" "$COMMIT" "$auth" > "$NOTES_FILE" <<'PY'
 import sys, time
 text = open(sys.argv[1], encoding="utf-8").read()

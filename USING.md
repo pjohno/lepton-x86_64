@@ -71,9 +71,10 @@ Properties > Launch Options, followed by `%command%`:
   `LEPTON_VIDEO_HWACCEL=true` in an app's launch options decodes H.264, HEVC
   (including Main10), VP9 and, on AMD, AV1 on the GPU
   ([video-vaapi.md](image-14/docs/video-vaapi.md)). HDR video is shown as SDR.
-- Optional, in bundles you build yourself: Google Play services, ARM64
-  translation for ARM-only games, and Widevine L3 DRM support
-  ([GAPPS.md](GAPPS.md)).
+- ARM64-only games, through the included Leptronator translator, with
+  OpenGL ES and Vulkan graphics.
+- Optional, in bundles you build yourself: Google Play services and
+  Widevine L3 DRM support ([GAPPS.md](GAPPS.md)).
 
 Widevine provisioning and decryption support do not guarantee application playback
 compatibility; decoder, video output and service restrictions still apply.
@@ -87,9 +88,9 @@ them; if you try one, use an account you can afford to lose
 
 ## Known limitations
 
-- **Release bundles are base bundles:** no Google Play services and no ARM64
-  translation. Games that need either must be built with
-  [GApps and NDK](GAPPS.md) yourself.
+- **Release bundles have no Google Play services.** Games that need them
+  need a [GApps bundle](GAPPS.md) you build yourself. ARM64 translation
+  (Leptronator) is included; compatibility varies from game to game.
 - **Desktop input:** Desktop Mode defaults to touch mode 1 (mouse and
   single-touch emulation). Native multitouch needs mode 4, which has a known
   mouse-motion issue.
@@ -107,7 +108,7 @@ them; if you try one, use an account you can afford to lose
   the data; select the tool that created it, or reset the game's data
   ([details](INSTALL-STEAM-DECK.md#game-data-between-launches)).
 - **Hardware video decoding** (`LEPTON_VIDEO_HWACCEL=true`) is experimental
-  and tested with VLC; HDR is shown as SDR.
+  and tested with VLC and Fossify Gallery; HDR is shown as SDR.
 - **Clipboard** (v0.5.0 images): text only, and only on direct Wayland
   desktops, not through Gamescope (Steam Deck). Text copied before a game starts
   may need copying again. Text an app marks as sensitive stays in Android;

@@ -7,8 +7,9 @@ runs Android 14 games and apps on x86_64 Linux: Valve's Lepton, extended, on
 Waydroid. It is an independent community project, not affiliated with or
 endorsed by Valve. To add, play and remove games, and to install Runtimes
 without a terminal, use [Leptron](https://github.com/pjohno/leptron), released
-separately. The Steam Deck is the main target; desktop Linux and the features
-marked experimental below are still experimental.
+separately (Leptron 0.1.0 is its first release). The Steam Deck is the main
+target; desktop Linux and the features marked experimental below are still
+experimental.
 
 - Version: `{{VERSION}}`
 - Source commit: `{{COMMIT}}`
@@ -51,10 +52,10 @@ The installer needs an internet connection; it doesn't need root or a password.
 **With Leptron:** Leptron Launcher's Runtimes page > **Download official
 runtimes** installs this release; so does `leptron runtime install`.
 
-**From an earlier version:** install this release alongside it. Each game
-keeps its Runtime until you choose another, and its saves are kept (see
-"Game data" below). Remove older Runtimes with Leptron when no game needs
-them.
+**From v0.4.x:** install this release alongside it. Each game keeps its
+Runtime until you choose another, and its saves are kept (see "Game data"
+below). Remove older Runtimes with Leptron when no game needs them; it uses
+the older Runtime's own removal tool.
 
 Then add games with Leptron: see its
 [Steam Deck guide](https://github.com/pjohno/leptron/blob/main/docs/steam-deck.md).
@@ -63,58 +64,104 @@ covers the Runtime itself.
 
 ## What's included
 
-- **Included:** the Android 14 (x86_64) image, the Lepton compatibility tool
-  and its Steam registration, the Leptronator ARM64 translator, and the
-  Runtime's own interface (`lepton-runtime`), which Leptron uses. No
+- **Included:** the Android 14 (x86_64) image, the Leptronator ARM64
+  translator, the Lepton compatibility tool and its Steam registration, and
+  the Runtime's own interface (`lepton-runtime`), which Leptron uses. No
   commands, menu entries or desktop utilities are installed: those are
   Leptron's.
 - **Downloaded during installation:** Google's Android Debug Bridge (adb). The
   installer downloads the official Platform-Tools from Google and checks the
   pinned version and SHA256. adb is not redistributed here.
-- **Not included:** Google apps (GApps), ARM64 NDK translation and Widevine
-  DRM. They need Google files that each user prepares and adds locally
+- **Not included:** Google apps (GApps) and Widevine DRM. They need Google
+  files that each user prepares and adds locally
   ([GAPPS.md](https://github.com/pjohno/lepton-x86_64/blob/{{COMMIT}}/GAPPS.md),
   [CUSTOMIZING.md](https://github.com/pjohno/lepton-x86_64/blob/{{COMMIT}}/CUSTOMIZING.md)).
   Such locally customised bundles are not published or supported releases.
-  Notes below that mention ARM64 games, Google Play or Widevine apply only to
-  them.
+  Notes below that mention Google Play or Widevine apply only to them.
 
-## Changes in this release
+## Changes since v0.4.x
 
-<!-- Maintainer: list the changes since the previous release here. -->
+**ARM64 games in the standard release.** The Android image now includes
+Leptronator, an open-source ARM64 translator, so games built only for ARM64
+run without a custom bundle, with OpenGL ES and Vulkan graphics.
+Compatibility varies from game to game. Google's NDK translation is
+deprecated: it remains only in development bundles built with `--with-ndk`,
+and its launch options apply only to them.
 
 **Lepton is now the Runtime only.** The `leptron` command, Install Game,
 Manage Games, Tool Update, Check Graphics, Manage Installs, the Google
 utilities, completions and menu entries are no longer part of Lepton.
-[Leptron](https://github.com/pjohno/leptron) replaces them. The installer
-removes the ones an earlier version installed, and leaves your games, their
-data and Steam shortcuts alone. The **Google Play (Lepton)** shortcut no
-longer starts: with a Runtime that has Google apps, add the Play Store's APK
-to your Library as an app instead. Leptron can remove the old shortcut and
-its data.
+[Leptron](https://github.com/pjohno/leptron) replaces them. Installing this
+release alongside v0.4.x leaves that version's commands and menu entries
+working with it. Replacing a v0.4.x install with this release removes the
+ones that pointed into it. Games, their data and Steam shortcuts are never
+touched. The **Google Play (Lepton)** shortcut no longer starts: with a
+Runtime that has Google apps, add the Play Store's APK to your Library as an
+app instead. Leptron can remove the old shortcut and its data.
+
+**Android Library apps.** Apps installed with Leptron live in an Android
+Library and have one Android profile each. Steam shortcuts, the desktop
+menu and `leptron run` all use it, so saves are the same wherever the app is
+started. Steam need not be running to play a Library app from Leptron.
+
+**Each profile belongs to its Android image.** A profile records the image
+and base that created it, and is started only on that image: another
+Runtime stops and names the one that made it, instead of letting Android
+upgrade the data in place. Moving an app to a newer image is a migration
+you confirm. Lepton backs the profile up, starts Android once to upgrade it,
+checks the app, and restores the backup if anything fails.
+
+**Removing Runtimes.** Leptron can always remove a Runtime. It shows which
+apps and Steam shortcuts use it, and what is deleted and kept, then removes
+it. Steam may be running. App data outside the Runtime's folder is kept.
+
+**Per-app hardware video and controller hotplug.** Leptron Launcher's
+**Hardware video decoding** and **Controller hotplug** switches save the
+setting with a Library app; the Runtime applies it at the next start, from
+Leptron or Steam. A launch option for the same setting wins.
+
+**Displays and input.**
+- On a docked Steam Deck in Gaming Mode, touch input switches automatically
+  to left-click mode on the TV or monitor, so a mouse or the trackpads work;
+  the built-in screen keeps native multitouch. `LEPTON_GAMING_TOUCH_MODE`
+  overrides it.
+- Portrait-only apps are letterboxed at 3:4 instead of rotating Android's
+  display, so input lands where you touch or click.
+  `LEPTON_PORTRAIT_ASPECT` changes the shape per game.
+- Text clipboard sharing between Android and direct Wayland desktops (not
+  through Gamescope); `LEPTON_CLIPBOARD_SHARING=false` turns it off.
+- A status page shows while an app starts, and Android has a Lepton
+  wallpaper.
+
+**Fixes.**
+- A launch no longer hangs, holding up every later launch, when Podman
+  cannot create the container.
+- Installing a Library app over a built-in copy of the same app works.
+- Launch messages name the log that holds the details.
 
 ## Game data, earlier versions and limitations
 
+- **Moving v0.4.x games.** This release uses a new Android image, so data
+  made by v0.4.x is not started as it is.
+  - A Library app played once with v0.4.4 can be migrated: its first start
+    with this release asks whether to migrate its data, and backs it up
+    first. Backups can be deleted from Leptron Launcher.
+  - Data that exists only in a Steam shortcut's own profile, and data never
+    started with v0.4.4, cannot be migrated: keep the v0.4.x Runtime for
+    those games, or start them afresh.
+  - Moving data into or out of a Runtime with Google apps is not offered.
 - **Earlier shortcuts keep working.** Steam shortcuts that earlier versions
-  made straight to a downloaded APK still launch, with their saves. Lepton
-  never changes or deletes them, and Leptron doesn't create new ones. There is no
-  migration: installing such a game into the library gives it a new
-  shortcut and a new, separate Android profile, so its earlier saves stay
-  with the old shortcut.
-- **Runtime fingerprints.** Each profile records the Android runtime (image
-  and sysbake) that created it. A tool with a different runtime stops with a
-  message naming the tool that created the data, and never changes or resets
-  it. Select that tool in the game's Properties > Compatibility, or reset the
-  game's data. Profiles made by v0.3.0-alpha are refused by this release
-  unless both use the same Android runtime.
-  <!-- Maintainer: replace the last sentence with the result of comparing this bundle's fingerprint with v0.3.0-alpha's (they differ whenever the image was rebuilt). -->
+  made straight to a downloaded APK still launch with their saves on the
+  Runtime that made them. Lepton never changes or deletes them, and Leptron
+  doesn't create new ones. Installing such a game into the Library gives it
+  a new shortcut and a new, separate Android profile.
 - **Game compatibility varies:** many games work, some don't, and some need
-  Google services or ARM64 translation, which this release does not include.
+  Google services, which this release does not include.
 - **Video:** Android's software decoders are the default. Hardware decoding
-  is opt-in and experimental:
+  (VA-API) is opt-in and experimental:
   - HDR is shown as SDR;
   - 4K60 is not guaranteed on other hardware or while a game loads the GPU;
-  - it has been tested with VLC, not with other apps.
+  - it has been tested with VLC and Fossify Gallery.
   Playback in apps such as YouTube is not established, and Widevine (in
   customised bundles) does not guarantee playback.
 - **Steam's Stop button** gives the game a few seconds to save before Android
@@ -123,7 +170,11 @@ its data.
 - **Desktop PCs** are experimental: only Fedora GNOME and KDE Plasma on
   Wayland have been tested. X11 is not supported, and SELinux-enforcing
   systems need the policy module (see Supported hardware).
-- **Controller hotplug** (`LEPTON_GAMEPAD_HOTPLUG=true`) is experimental and
-  gives Android access to all input devices.
+- **Controller hotplug** is experimental and gives Android access to all
+  input devices, including the keyboard.
+- **Test keys.** As in earlier releases and in Waydroid, Android's system
+  components are signed with the public AOSP test keys. An app signed with
+  them could gain system privileges inside Android, so install APKs only from
+  sources you trust.
 
-<!-- Maintainer: check the image facts above against the bundle's tools/IMAGE-PROVENANCE.txt (patches 0014-0030 must be in the image for the video and audio notes), record the hardware results in the pull request, and empty "Changes since" after publishing. -->
+<!-- Maintainer: check the image facts above against the bundle's tools/IMAGE-PROVENANCE.txt and record the hardware results in the pull request before publishing. -->
