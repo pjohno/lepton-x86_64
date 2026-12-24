@@ -26,4 +26,11 @@
     <bool name="config_freeformWindowManagement">true</bool>
 
     <bool name="config_disableLockscreenByDefault">true</bool>
+
+    <!-- Portrait-only games are letterboxed on the landscape screen (see
+         display_settings.xml). Give them a 3:4 window, not one as narrow as a
+         16:9 or ultrawide screen would make it. LEPTON_PORTRAIT_ASPECT changes
+         it per game. Games that switch themselves to landscape are not
+         letterboxed and fill the screen. -->
+    <item name="config_fixedOrientationLetterboxAspectRatio" format="float" type="dimen">1.3333</item>
 </resources>

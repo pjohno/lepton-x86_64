@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+// Status screen: one line of text over the Leptron wallpaper while the
+// launcher installs, updates or starts a game.
+android_app {
+    name: "LeptonStatus",
+    srcs: ["src/**/*.java"],
+    sdk_version: "current",
+    system_ext_specific: true,
+    optimize: {
+        enabled: false,
+    },
+}

@@ -11,11 +11,14 @@
 #
 # The rest of the launcher asks lepton_managed_app and calls the
 # lepton_managed_* functions below instead of testing library variables.
-# Container Storage is independent of the route: every non-sysbake launch
-# shares it while the library is available, and launches without it when not.
+#
+# A launch is a managed launch when its target is a library app's APK,
+# ROOT/PACKAGE/PACKAGE.apk(m) with a valid ROOT/.lepton-library.json: the
+# shortcut itself says so. No settings are read, so library games start
+# without Leptron (or with Leptron's settings missing or naming another
+# library). Nothing is shared from the library automatically.
 
-LEPTON_LIBRARY_CONFIGURED=  # configured location, even while unavailable
-LEPTON_LIBRARY_ROOT=        # set only while the library is available
+LEPTON_LIBRARY_ROOT=        # the library of a managed launch
 LEPTON_MANAGED_APP=         # library directory of a managed launch
 LEPTON_MANAGED_OBB=
 LEPTON_MANAGED_ACTIVITY=
@@ -32,45 +35,26 @@ function lepton_managed_app()
     [[ -n "${LEPTON_MANAGED_APP:-}" ]]
 }
 
-# Is TARGET a library APK path (ROOT/PACKAGE/FILE), whether or not the
-# library's drive is connected?
-function lepton_library_path()
-{
-    local TARGET="$1" ROOT="$LEPTON_LIBRARY_CONFIGURED"
-    [[ -n "$ROOT" && -n "$TARGET" ]] || return 1
-    local LOCATION RESOLVED
-    LOCATION="$(realpath -sm -- "$TARGET")"
-    RESOLVED="$(realpath -m -- "$TARGET")"
-    [[ "${LOCATION%/*/*}" == "$ROOT" || "${RESOLVED%/*/*}" == "$ROOT" ]]
-}
-
-# Decide, once per launch, whether TARGET is managed and whether Container
-# Storage can be shared. Only a managed launch requires the library.
+# Decide, once per launch, whether TARGET is a library app. A damaged
+# library marker, or a missing game file, stops the launch: neither is
+# guessed past.
 function lepton_library_resolve()
 {
-    local TARGET="${1:-}" CONFIG DETAILS STATUS
+    local TARGET="${1:-}" DETAILS MESSAGE MESSAGE_FILE
     [[ -z "$LEPTON_LIBRARY_RESOLVED" ]] || return 0
     LEPTON_LIBRARY_RESOLVED=1
     is_sysbake && return 0
-    CONFIG="${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64/android-library.json"
-    [[ -e "$CONFIG" || -L "$CONFIG" ]] || return 0
-    if ! DETAILS="$(lepton_library_helper location)"; then
-        println "WARNING: cannot read the Android Library configuration ($CONFIG); launching without Container Storage" >&2
-        return 0
+    [[ -n "$TARGET" ]] || return 0
+    MESSAGE_FILE="$(mktemp)"
+    if ! DETAILS="$(lepton_library_helper recognise -- "$TARGET" 2>"$MESSAGE_FILE")"; then
+        MESSAGE="$(tail -n 1 -- "$MESSAGE_FILE")"
+        rm -f -- "$MESSAGE_FILE"
+        die "${MESSAGE#Android Library: }"
     fi
-    { IFS= read -r LEPTON_LIBRARY_CONFIGURED; IFS= read -r STATUS; } <<< "$DETAILS"
-    if lepton_library_path "$TARGET"; then
-        [[ "$STATUS" == available ]] ||
-            die "This game is in the Android Library, which is not available. Nothing was changed." \
-                "$STATUS"
-        LEPTON_LIBRARY_ROOT="$LEPTON_LIBRARY_CONFIGURED"
-        lepton_managed_resolve "$TARGET"
-    elif [[ "$STATUS" == available ]]; then
-        LEPTON_LIBRARY_ROOT="$LEPTON_LIBRARY_CONFIGURED"
-    else
-        # Container Storage is a convenience: never stop an unrelated launch.
-        println "Container Storage not shared this launch: $STATUS"
-    fi
+    rm -f -- "$MESSAGE_FILE"
+    [[ -n "$DETAILS" ]] || return 0
+    LEPTON_LIBRARY_ROOT="$DETAILS"
+    lepton_managed_resolve "$TARGET"
 }
 
 function lepton_managed_resolve()
@@ -78,13 +62,13 @@ function lepton_managed_resolve()
     local DETAILS
     exec {LEPTON_LIBRARY_LOCKFD}<"$LEPTON_LIBRARY_ROOT"
     flock -sn "$LEPTON_LIBRARY_LOCKFD" ||
-        die "The Android Library is busy (leptron is changing it). Try again when it has finished."
+        die "The Android Library is busy (another Lepton operation is changing it). Try again when it has finished."
     # Values come on stdout, one per line; messages on stderr are logged
     # (for example a finished interrupted update), and the last one explains
     # a failure.
     local MESSAGES MESSAGE_FILE
     MESSAGE_FILE="$(mktemp)"
-    if ! DETAILS="$(lepton_library_helper app "$1" 2>"$MESSAGE_FILE")"; then
+    if ! DETAILS="$(lepton_library_helper app -- "$LEPTON_LIBRARY_ROOT" "$1" 2>"$MESSAGE_FILE")"; then
         MESSAGES="$(cat -- "$MESSAGE_FILE")"
         rm -f -- "$MESSAGE_FILE"
         die "The Android Library could not check this game. Nothing was changed." "${MESSAGES##*$'\n'}"
@@ -96,14 +80,25 @@ function lepton_managed_resolve()
     {
         IFS= read -r LEPTON_MANAGED_APP
         IFS= read -r LEPTON_MANAGED_OBB
-        IFS= read -r LEPTON_MANAGED_ACTIVITY
-        if [[ ! -v LEPTON_SHARED_FOLDERS ]]; then
-            local OPTIONAL_SHARING
-            IFS= read -r OPTIONAL_SHARING
-            if [[ -n "$OPTIONAL_SHARING" ]]; then
-                LEPTON_SHARED_FOLDERS="$OPTIONAL_SHARING"
-            fi
+        IFS= read -r LEPTON_MANAGED_ACTIVITY || true
+        local OPTIONAL_SHARING SWITCHES SWITCH
+        IFS= read -r OPTIONAL_SHARING || true
+        if [[ ! -v LEPTON_SHARED_FOLDERS && -n "$OPTIONAL_SHARING" ]]; then
+            LEPTON_SHARED_FOLDERS="$OPTIONAL_SHARING"
         fi
+        # The app's saved switches (hardware video, controller hotplug); a
+        # launch option the person set wins. An older helper prints none.
+        IFS= read -r SWITCHES || true
+        for SWITCH in $SWITCHES; do
+            case "$SWITCH" in
+                LEPTON_VIDEO_HWACCEL=true|LEPTON_VIDEO_HWACCEL=false|\
+                LEPTON_GAMEPAD_HOTPLUG=true|LEPTON_GAMEPAD_HOTPLUG=false)
+                    if [[ ! -v "${SWITCH%%=*}" ]]; then
+                        printf -v "${SWITCH%%=*}" '%s' "${SWITCH#*=}"
+                        println "Android Library: the app's saved setting ${SWITCH}"
+                    fi ;;
+            esac
+        done
     } <<< "${DETAILS}"$'\n'
     # Start the launcher activity of the version this launch installs; an
     # update can rename it.
@@ -119,7 +114,7 @@ function lepton_managed_profile()
     if ! lepton_managed_app; then
         [[ ! -e "$DIR/lepton-managed.json" ]] && return 0
         die "This profile belongs to an Android Library app, but the launch is not a library launch. Nothing was changed." \
-            "Launch it from its library shortcut, or run leptron status to check the library location."
+            "Launch it from its library shortcut (its APK in the Android Library), or check that the library's drive is connected."
     fi
     lepton_library_helper profile "$DIR" "$(get_app_id)" "$MODE"
 }
@@ -134,8 +129,8 @@ function lepton_managed_check_reset()
 {
     lepton_managed_app || return 0
     [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]] ||
-        die "leptron apply does not reset game data, and LEPTON_RESET_APP_DATA=true is set. Nothing was changed." \
-            "Unset LEPTON_RESET_APP_DATA, or use leptron profiles reset."
+        die "Applying an update (leptron apply, lepton-runtime launch --apply-only) does not reset game data, and LEPTON_RESET_APP_DATA=true is set. Nothing was changed." \
+            "Unset LEPTON_RESET_APP_DATA, or reset the profile with: $(lepton_runtime_command) reset --profile PROFILE"
     [[ -n "${LEPTON_LIBRARY_LOCKFD:-}" ]] ||
         die "The Android Library is not locked for this launch, so its game data was not reset. Nothing was changed."
     println "Android Library: resetting the profile of $LEPTON_MANAGED_APP; the library files are kept"
@@ -152,14 +147,6 @@ function lepton_managed_mounts()
 function lepton_managed_launch_rc()
 {
     println "    exec -- /system/bin/cmd lepton mount_vulkan_layers"
-}
-
-# Container Storage, as a shared-folder entry, while the library is available.
-function lepton_library_storage_entry()
-{
-    [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]] || return 0
-    printf '%s\t%s\t%s\trw\tok\tlibrary\n' "Container Storage" "${LEPTON_LIBRARY_ROOT}/Container Storage" \
-        "${LEPTON_SHARED_GUEST_ROOT}/Container Storage"
 }
 
 # Will this launch install or replace the app's code? An install is followed
@@ -184,10 +171,12 @@ function lepton_managed_install()
     REASON="$(sed -n 's/^Android Library: //p' "$ERR" | tail -n 1)"
     rm -f -- "$OUT" "$ERR"
     if ((STATUS != 0 || ${#RESULT[@]} != 2)); then
-        println "ERROR: Android Library installation failed; profile preserved. See leptron info $(get_app_id)." >&2
+        println "ERROR: Android Library installation failed; profile preserved (the reason is above)." >&2
         lepton_tell_player "$(get_app_id) can't start: ${REASON:-its installation failed}" \
-            "Nothing has been deleted. Run leptron info $(get_app_id) for details."
+            "Nothing has been deleted. The game's launch log has the details."
         return 1
     fi
-    ndk_prepare_managed_app "${RESULT[0]}" "${RESULT[1]}"
+    if declare -F ndk_prepare_managed_app >/dev/null; then
+        ndk_prepare_managed_app "${RESULT[0]}" "${RESULT[1]}"
+    fi
 }

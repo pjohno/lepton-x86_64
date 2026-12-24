@@ -139,13 +139,15 @@ lepton_open_lock
 lepton_acquire_lock
 
 # Automatically set the context if we're part of a Steam launch
-if [[ -n "${SteamAppId:-}" ]] then
+if [[ -n "${LEPTON_MANAGED_CONTEXT:-}" ]]; then
+    LEPTON_CONTEXT="${LEPTON_MANAGED_CONTEXT}"
+elif [[ -n "${SteamAppId:-}" ]] then
     LEPTON_CONTEXT="steamlaunch-${SteamAppId}"
 fi
 
 
 # Special-case dev app
-if [[ "${SteamAppId:-}" == "3056000" ]] || ( is_start && [[ -z "${LEPTON_CONTEXT}" ]] ); then
+if [[ -z "${LEPTON_MANAGED_CONTEXT:-}" ]] && { [[ "${SteamAppId:-}" == "3056000" ]] || ( is_start && [[ -z "${LEPTON_CONTEXT}" ]] ); }; then
     LEPTON_CONTEXT="dev"
     unset SteamAppId
     unset STEAM_COMPAT_INSTALL_PATH
@@ -211,17 +213,16 @@ case "${COMMAND}" in
 
         lepton_library_resolve "${3:-}"
         if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]] && ! lepton_managed_app; then
-            die "leptron apply works only for an Android Library APK"
+            die "Applying an update (leptron apply, lepton-runtime launch --apply-only) works only for an Android Library APK"
         fi
         determine_app --start "${3:-}"
 
         log_to_file
 
-        # x86_64 port: the Google Play launcher's shortcut points at a
-        # .lepton-launch file instead of an APK (no game is installed).
+        # The Google Play launcher (a shortcut to a .lepton-launch file) was
+        # removed in Phase 3g.2: the Play Store is now a Library app.
         if [[ -z "${APP_PATH}" ]] && is_launch_file_path "${3:-}"; then
-            prepare_launch_file "$(realpath "${3:-}")"
-            println "Google Play launcher: opening ${LEPTON_LAUNCH_PACKAGE}; Android keeps running until Steam's Stop"
+            refuse_launch_file
         fi
 
         # If we haven't been able to determine the APP_PATH using the above
@@ -247,7 +248,7 @@ case "${COMMAND}" in
         # extract_app_id multiple times later.
         export APP_PACKAGE_ID="$(get_app_id)"
 
-        if { is_steamlaunch || [[ "${LEPTON_CONTEXT}" == *.apk ]]; } && ! google_play_mode; then
+        if is_steamlaunch || [[ "${LEPTON_CONTEXT}" == *.apk ]]; then
             if [[ -z "${APP_PACKAGE_ID}" ]]; then
                 die "This file doesn't look like an Android app (no package name found):" \
                     "${APP_PATH:-${3:-unknown}}" \
@@ -264,7 +265,11 @@ case "${COMMAND}" in
 
         # Sanity-check on .apk
         if is_app; then
-            if [[ -z "$(get_app_id)" ]] || [[ -z "$(get_app_activity)" ]]; then
+            if [[ -n "$(get_app_id)" && -z "$(get_app_activity)" &&
+                    "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]]; then
+                die "This application has no launchable activity. Use apply-only to install it."
+            fi
+            if [[ -z "$(get_app_id)" ]]; then
                 println "Early-exit due to malformed .apk metadata" >&2
                 die "Android can't start ${APP_PACKAGE_ID:-this game}: its APK names no app to launch (no launcher activity)."
             fi
@@ -379,7 +384,7 @@ case "${COMMAND}" in
             local TEARDOWN_LOCK_WAIT="${LEPTON_LOCK_TIMEOUT:-10}"
             [[ -z "${LEPTON_LIFECYCLE_RECORD:-}" ]] || TEARDOWN_LOCK_WAIT=1
             if ! lepton_try_acquire_lock "$TEARDOWN_LOCK_WAIT"; then
-                println "ERROR: shutdown lock unavailable; container/prefix retained. Use leptron containers stop after the current lifecycle operation finishes" >&2
+                println "ERROR: shutdown lock unavailable; container/prefix retained. Stop it with lepton-runtime stop lepton-${LEPTON_CONTEXT:-SESSION} (in this tool's folder) after the current lifecycle operation finishes" >&2
                 return 1
             fi
 
@@ -396,7 +401,9 @@ case "${COMMAND}" in
             local LOGCAT_CAPTURE_PID=''
             if [[ "${EARLY_SHUTDOWN}" == "1" ]]; then
                 println "Early shutdown detected (<30s); profile retained"
-                ndk_note_early_exit
+                if declare -F ndk_note_early_exit >/dev/null; then
+                    ndk_note_early_exit
+                fi
             fi
             if [[ -n "${LEPTON_DUMP_LOGCAT:-}" ]] || [[ "${EARLY_SHUTDOWN}" == "1" ]]; then
                 println "Collecting bounded logcat alongside shutdown: $(logcat_debug_dir)"
@@ -447,22 +454,37 @@ case "${COMMAND}" in
         app_start_time="$EPOCHSECONDS"
         # The container is running: teardown now owns the prefix.
         trap - EXIT
-        trap "handle_signal SIGINT" INT
-        trap "handle_signal SIGTERM" TERM
+        trap 'handle_signal SIGINT; exit 130' INT
+        trap 'handle_signal SIGTERM; exit 143' TERM
         trap "handle_signal ERR" ERR
         logcat_debug "post-start-container"
 
-        # The Google Play launcher, like a dev container, installs no game.
-        if google_play_mode || { ! is_steamlaunch && ! is_app; }; then
+        # A dev container installs no game.
+        if ! is_steamlaunch && ! is_app; then
             continue_boot_after_bake
         elif lepton_managed_app; then
             # Android Library: Android's package manager installs or updates
             # the app natively (lepton_managed_install tells the player why
             # if it cannot).
+            prepare_google_services=false
+            if rootfs_has_google_services && { google_services_wait_pending || lepton_managed_install_pending; }; then
+                prepare_google_services=true
+            fi
+            if lepton_managed_install_pending; then
+                if [[ -s "$(get_baked_app_data_dir)/lepton-managed.json" ]]; then
+                    lepton_show_status "Updating $(lepton_game_title)…"
+                else
+                    lepton_show_status "Installing $(lepton_game_title)…"
+                fi
+            fi
             if lepton_managed_install; then
                 if [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" == true ]]; then
                     teardown
                     exit 0
+                fi
+                if [[ "$prepare_google_services" == true ]]; then
+                    lepton_show_status "Preparing Google Play services…"
+                    prepare_google_services_for_game
                 fi
                 continue_boot_after_bake
             else
@@ -471,11 +493,15 @@ case "${COMMAND}" in
             fi
         elif app_install_needed; then
             clear_app_install_complete
+            lepton_show_status "Installing $(lepton_game_title)…"
             if install_app; then
                 # x86_64 port: patch ARM64 wait hints; pick the translator mode.
-                ndk_prepare_installed_app
+                if declare -F ndk_prepare_installed_app >/dev/null; then
+                    ndk_prepare_installed_app
+                fi
                 update_baked_app_metadata
                 mark_app_install_complete
+                prepare_google_services_for_game
                 # If the app is not baked yet, the container will wait for a
                 # property.
                 continue_boot_after_bake
@@ -489,6 +515,9 @@ case "${COMMAND}" in
                 teardown
                 exit 1
             fi
+        elif google_services_wait_pending; then
+            prepare_google_services_for_game
+            continue_boot_after_bake
         fi
 
         lepton_managed_app || auto_install_apps
@@ -785,7 +814,7 @@ EOF
         println "    ${_GREEN}$0 start dev2${_PLAIN}"
         echo
         println "Next, list the currently running containers, along with their container IP addresses, and the port forward for adb:"
-        println "You can use this port number (usually 5555) to connect via ${_GREEN}adb connect $(hostname):5555${_PLAIN}"
+        println "You can use this port number (usually 45555) to connect from this computer via ${_GREEN}adb connect 127.0.0.1:45555${_PLAIN}"
         echo
         println "    ${_GREEN}$0 ps${_PLAIN}"
         echo

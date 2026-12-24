@@ -1,0 +1,69 @@
+# Licence and notice texts for every file in a Leptronator payload.
+#
+# Format: NAME SOURCE PATTERN...
+#   NAME     file name of the text in the payload's licenses/ directory.
+#   SOURCE   "-" for a text that already comes with the translator or
+#            native_bridge_support sources (licenses/NAME), or a path in the
+#            prepared Android checkout, copied to licenses/aosp/NAME.
+#   PATTERN  shell patterns for the payload files the text applies to.
+# A NAME may repeat on several lines with the same SOURCE. The collector
+# fails if a text is missing, a line matches no payload file, or a payload
+# file has no text. It writes the per-file result to
+# licenses/PAYLOAD-NOTICES.txt. Texts come from the AOSP projects' own
+# license {} modules (license_text) in the android-14.0.0_r75 tree.
+# image-14/docs/leptronator-notices.md explains the choices.
+
+# Translator host libraries (Leptronator, derived from Digitalis and Berberis)
+LICENSE - system/lib64/libberberis_*.so system/etc/cpuinfo.arm64.txt system/etc/ld.config.arm64.txt
+NOTICE - system/lib64/libberberis_*.so system/etc/cpuinfo.arm64.txt system/etc/ld.config.arm64.txt
+TETO-NOTICE - system/lib64/libberberis_arm64.so
+# Statically linked into the host libraries: LLVM libc++/libc++abi 18
+# (clang-r510928), zlib and Apache-2.0 system/libbase and libziparchive.
+LLVM-Apache-2.0-WITH-LLVM-exception.txt - system/lib64/libberberis_*.so
+zlib.txt - system/lib64/libberberis_arm64.so
+
+# Guest side built from native_bridge_support: linker, app_process, vDSO and
+# the guest halves of the proxied libraries.
+NBS-LICENSE - system/bin/arm64/linker64 system/bin/arm64/app_process64 system/lib64/arm64/libnative_bridge_vdso.so
+NBS-NOTICE - system/bin/arm64/linker64 system/bin/arm64/app_process64 system/lib64/arm64/libnative_bridge_vdso.so
+NBS-LICENSE - system/lib64/arm64/libaaudio.so system/lib64/arm64/libamidi.so system/lib64/arm64/libandroid.so system/lib64/arm64/libandroid_runtime.so
+NBS-NOTICE - system/lib64/arm64/libaaudio.so system/lib64/arm64/libamidi.so system/lib64/arm64/libandroid.so system/lib64/arm64/libandroid_runtime.so
+NBS-LICENSE - system/lib64/arm64/libbinder_ndk.so system/lib64/arm64/libc.so system/lib64/arm64/libcamera2ndk.so system/lib64/arm64/libEGL.so
+NBS-NOTICE - system/lib64/arm64/libbinder_ndk.so system/lib64/arm64/libc.so system/lib64/arm64/libcamera2ndk.so system/lib64/arm64/libEGL.so
+NBS-LICENSE - system/lib64/arm64/libGLESv1_CM.so system/lib64/arm64/libGLESv2.so system/lib64/arm64/libGLESv3.so system/lib64/arm64/libjnigraphics.so
+NBS-NOTICE - system/lib64/arm64/libGLESv1_CM.so system/lib64/arm64/libGLESv2.so system/lib64/arm64/libGLESv3.so system/lib64/arm64/libjnigraphics.so
+NBS-LICENSE - system/lib64/arm64/libm.so system/lib64/arm64/libmediandk.so system/lib64/arm64/libnativehelper.so system/lib64/arm64/libnativewindow.so
+NBS-NOTICE - system/lib64/arm64/libm.so system/lib64/arm64/libmediandk.so system/lib64/arm64/libnativehelper.so system/lib64/arm64/libnativewindow.so
+NBS-LICENSE - system/lib64/arm64/libneuralnetworks.so system/lib64/arm64/libOpenMAXAL.so system/lib64/arm64/libOpenSLES.so system/lib64/arm64/libvulkan.so
+NBS-NOTICE - system/lib64/arm64/libneuralnetworks.so system/lib64/arm64/libOpenMAXAL.so system/lib64/arm64/libOpenSLES.so system/lib64/arm64/libvulkan.so
+NBS-LICENSE - system/lib64/arm64/libwebviewchromium_plat_support.so
+NBS-NOTICE - system/lib64/arm64/libwebviewchromium_plat_support.so
+
+# Guest bionic: libc (with the Scudo, GWP-ASan and jemalloc allocators and
+# Arm optimized-routines), libm, libdl and the dynamic linker.
+bionic-libc-NOTICE bionic/libc/NOTICE system/lib64/arm64/libc.so system/lib64/arm64/libstdc++.so system/bin/arm64/linker64 system/lib64/arm64/ld-android.so
+bionic-linker-NOTICE bionic/linker/NOTICE system/bin/arm64/linker64 system/lib64/arm64/ld-android.so
+bionic-libm-NOTICE bionic/libm/NOTICE system/lib64/arm64/libm.so
+bionic-libdl-NOTICE bionic/libdl/NOTICE system/lib64/arm64/libdl.so system/lib64/arm64/libdl_android.so
+scudo-LICENSE.TXT external/scudo/LICENSE.TXT system/lib64/arm64/libc.so
+gwp_asan-LICENSE.TXT external/gwp_asan/LICENSE.TXT system/lib64/arm64/libc.so
+jemalloc-COPYING external/jemalloc_new/COPYING system/lib64/arm64/libc.so
+Arm-optimized-routines-MIT-OR-Apache-2.0-WITH-LLVM-exception.txt - system/lib64/arm64/libc.so
+
+# Other unmodified AOSP guest libraries.
+compiler-rt-LICENSE.TXT external/compiler-rt/LICENSE.TXT system/lib64/arm64/libcompiler_rt.so
+compiler-rt-NOTICE external/compiler-rt/NOTICE system/lib64/arm64/libcompiler_rt.so
+libcxx-LICENSE.TXT external/libcxx/LICENSE.TXT system/lib64/arm64/libc++.so
+libcxxabi-LICENSE.TXT external/libcxxabi/LICENSE.TXT system/lib64/arm64/libc++.so
+libcxxabi-NOTICE external/libcxxabi/NOTICE system/lib64/arm64/libc++.so
+boringssl-NOTICE external/boringssl/NOTICE system/lib64/arm64/libcrypto.so system/lib64/arm64/libssl.so
+icu-NOTICE external/icu/NOTICE system/lib64/arm64/libandroidicu.so system/lib64/arm64/libicu.so
+icu4c-LICENSE external/icu/icu4c/LICENSE system/lib64/arm64/libandroidicu.so system/lib64/arm64/libicu.so system/lib64/arm64/libicuuc.so system/lib64/arm64/libicui18n.so
+sqlite-NOTICE external/sqlite/dist/NOTICE system/lib64/arm64/libsqlite.so
+zlib.txt - system/lib64/arm64/libz.so
+libbase-NOTICE system/libbase/NOTICE system/lib64/arm64/libbase.so
+libcutils-NOTICE system/core/libcutils/NOTICE system/lib64/arm64/libcutils.so
+libutils-NOTICE system/core/libutils/NOTICE system/lib64/arm64/libutils.so
+libsync-NOTICE system/core/libsync/NOTICE system/lib64/arm64/libsync.so
+liblog-NOTICE system/logging/liblog/NOTICE system/lib64/arm64/liblog.so
+Android-Apache-2.0-LICENSE build/soong/licenses/LICENSE system/lib64/arm64/libvndksupport.so

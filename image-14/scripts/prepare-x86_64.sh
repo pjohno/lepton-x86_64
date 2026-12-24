@@ -36,7 +36,7 @@ case "$ACTION" in --check|--sync-only|--resume-sync|--vendor-only|--patch-only|-
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 IMAGE="$ROOT/image-14"
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 [[ -f "$CONFIG" ]] || { echo "ERROR: Missing $CONFIG" >&2; exit 1; }
 # Trusted local developer-controlled shell configuration only.
 source "$CONFIG"
@@ -48,11 +48,16 @@ esac
 for variable in LEPTON_OUTPUT_DIR LEPTON_BUILD_TARGET LEPTON_BUILD_JOBS LEPTON_MIN_FREE_GIB; do
   [[ -n "${!variable:-}" ]] || { echo "ERROR: Missing config: $variable" >&2; exit 1; }
 done
+[[ "$LEPTON_BUILD_TARGET" == aosp_lepton_x86_64-ap2a-user ||
+   "$LEPTON_BUILD_TARGET" == aosp_lepton_x86_64-ap2a-userdebug ]] || {
+  echo "ERROR: Unsupported build target: $LEPTON_BUILD_TARGET" >&2; exit 1;
+}
 [[ $LEPTON_MIN_FREE_GIB =~ ^[0-9]+$ && $LEPTON_BUILD_JOBS =~ ^[1-9][0-9]*$ ]] || {
   echo 'ERROR: Invalid numeric configuration' >&2; exit 1;
 }
 source "$IMAGE/scripts/lib/workspace.sh"
 lepton_workspace
+lepton_source_cache_mount || { echo 'Invalid LEPTON_SOURCE_OBJECT_CACHE' >&2; exit 1; }
 TARGET="$LEPTON_AOSP_DIR"
 PARENT=$(dirname -- "$TARGET")
 LOG_DIR="$LEPTON_LOG_DIR"
@@ -138,7 +143,8 @@ for name in \
   "$IMAGE/patches/0027-frameworks-av-codec2-ffmpeg-size-limits.patch" \
   "$IMAGE/patches/0028-stagefright-plugins-copy-back-step-timing.patch" \
   "$IMAGE/patches/0029-stagefright-plugins-copy-back-download.patch" \
-  "$IMAGE/patches/0030-stagefright-plugins-va-direct-output.patch"; do
+  "$IMAGE/patches/0030-stagefright-plugins-va-direct-output.patch" \
+  "$IMAGE/patches/0031-hwc-clipboard-sharing-opt-out.patch"; do
   [[ -f "$name" ]] || err "Missing required file: $name"
 done
 podman image exists "$BUILDER" || err "Missing builder image: $BUILDER"
@@ -242,6 +248,12 @@ if [[ "$ACTION" == --execute || "$ACTION" == --sync-only ]]; then
   mkdir -- "$STATE"
 fi
 
+# This repo project is overwritten by the pinned hardware submodule during
+# vendoring. Supply its Git objects locally too: the historical GitLab branch
+# need not be reachable (or even contain the Android 14 sources we build).
+bash "$IMAGE/scripts/internal/seed-waydroid-mirror.sh" \
+  "$IMAGE/android_hardware_waydroid" "$STATE/waydroid-mirror.git"
+
 # Read-only source checkout inside Podman and writable output mount are
 # explicit; never invoke container.sh, which has optional SSH/root rewrites.
 run_in_builder() {
@@ -268,7 +280,11 @@ run_in_builder() {
     --group-add keep-groups \
     --security-opt=label=disable \
     --hostname=lepton-build \
-    -e TERM=xterm \
+    -e LEPTON_BUILD_TARGET="$LEPTON_BUILD_TARGET" \
+    -e GIT_CONFIG_COUNT=1 \
+    -e GIT_CONFIG_KEY_0=url.file:///workspace/output/.lepton-clean14-state/waydroid-mirror.git.insteadOf \
+    -e GIT_CONFIG_VALUE_0=https://gitlab.steamos.cloud/frame-public/android_hardware_waydroid \
+    -e TERM=xterm "${LEPTON_SOURCE_CACHE_MOUNT[@]}" \
     -v "$IMAGE:/workspace:ro" \
     -v "$TARGET:/workspace/output:rw" \
     -w /workspace/output \
@@ -457,6 +473,7 @@ apply_custom /workspace/output/frameworks/av /workspace/patches/0027-frameworks-
 apply_custom /workspace/output/external/stagefright-plugins /workspace/patches/0028-stagefright-plugins-copy-back-step-timing.patch StagefrightCopyBackTiming
 apply_custom /workspace/output/external/stagefright-plugins /workspace/patches/0029-stagefright-plugins-copy-back-download.patch StagefrightCopyBackDownload
 apply_custom /workspace/output/external/stagefright-plugins /workspace/patches/0030-stagefright-plugins-va-direct-output.patch StagefrightVaDirectOutput
+apply_custom /workspace/output/hardware/waydroid /workspace/patches/0031-hwc-clipboard-sharing-opt-out.patch HwcClipboardSharingOptOut
 INNER
   touch "$STATE/patches.done"
   rm -- "$STATE/patches.started"

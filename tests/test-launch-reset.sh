@@ -3,7 +3,7 @@
 # LEPTON_RESET_APP_DATA=true for an Android Library app (a Steam launch
 # option, Gaming Mode or Desktop Mode alike). Real launcher functions
 # (android_library.sh, check_kept_app_data, clear_baked_app_data) and the
-# real runtime helper, which shares Leptron's reset (android_profiles.py).
+# real runtime helper and its reset (lepton_reset.py).
 # A fake Podman, Steam folder and library; nothing real is touched.
 #
 # Before the fix the launch stopped with "Refusing LEPTON_RESET_APP_DATA for
@@ -16,6 +16,7 @@ work="$(realpath -e -- "$work")"
 trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf -- "$work"' EXIT
 export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" XDG_DATA_HOME="$work/home/.local/share"
 export XDG_RUNTIME_DIR="$work/run"
+export XDG_CACHE_HOME="$work/cache" LEPTON_RUNTIME_HELPER="$repo/compat_tool/tools/lepton_runtime.py"
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 LEPTON_DIR="$repo/compat_tool/liblepton"
@@ -24,11 +25,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 source "$LEPTON_DIR/utils.sh"
 source "$LEPTON_DIR/android_library.sh"
 for fn in profile_has_no_mounts clear_baked_app_data lepton_reset_notice lepton_runtime_fingerprint \
-          existing_app_profile check_kept_app_data lepton_tool_for_fingerprint lepton_profile_refused; do
+          existing_app_profile check_kept_app_data lepton_tool_for_profile lepton_profile_refused \
+          lepton_runtime_helper lepton_runtime_check lepton_use_pinned_base lepton_prepare_reset_base \
+          lepton_runtime_command; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/liblepton.sh")"
 done
 eval "$(sed -n "/^function get_baked_app_data_dir()/,/^}/p" "$LEPTON_DIR/baking.sh")"
-for fn in google_play_mode lepton_session_name; do
+for fn in lepton_session_name; do
     eval "$(sed -n "/^function $fn()/,/^}/p" "$LEPTON_DIR/google_games.sh")"
 done
 die() { printf 'DIE: %s\n' "$*"; lepton_tell_player "$@"; exit 3; }
@@ -68,7 +71,7 @@ echo "1 0 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw" > "$LEPTON_MOUNTINFO
 
 # The runtime fingerprint inputs.
 export LEPTON_TEST_ROOTFS="$work/rootfs"
-BAKED_SYSTEM_DATA_DIR="$work/sysbake"
+LEPTON_TOOL_SYSBAKE="$work/sysbake" BAKED_SYSTEM_DATA_DIR="$work/sysbake"
 mkdir -p "$LEPTON_TEST_ROOTFS/system/framework" "$LEPTON_TEST_ROOTFS/vendor" "$BAKED_SYSTEM_DATA_DIR/system"
 echo android > "$LEPTON_TEST_ROOTFS/system/build.prop"
 echo vendor > "$LEPTON_TEST_ROOTFS/vendor/build.prop"
@@ -90,6 +93,7 @@ python3 -B - "$repo/compat_tool/tools" "$library" "$profile" "$other" <<'PY'
 import sys, uuid
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, str(Path(sys.argv[1]).parents[1] / "tests/fixtures"))
 import android_library as lib
 root = lib.initialize(Path(sys.argv[2]))
 app = root / "org.example.game"
@@ -104,6 +108,7 @@ lib.atomic_json(app / "config.json", dict(
     schema_version=1, package="org.example.game", format=".apkm", name="Game", version_name="1",
     version_code=1, sha256=digest, revision="r1", signers=None, apks={"base.apk": digest},
     launchable_activity=".Play", shared_folders={"defaults": [], "custom": []}))
+(root / "Container Storage").mkdir()  # an earlier version's Container Storage
 (root / "Container Storage/mine.txt").write_text("container storage")
 library_id = lib.marker_id(root)
 for profile in map(Path, sys.argv[3:5]):
@@ -145,7 +150,10 @@ snapshot() {  # every file and link with its contents, except under SKIP
             else printf '%s %s\n' "$item" "$(sha256sum < "$item" | cut -d' ' -f1)"; fi
         done)
 }
-library_before="$(snapshot "$library" ./org.example.game/.profiles)"
+# The Library's shared base store gains the base a reset adopts; nothing else
+# in the library changes.
+library_files() { snapshot "$library" ./org.example.game/.profiles | grep -v '^\./\.lepton/bases/' || true; }
+library_before="$(library_files)"
 steam_before="$(snapshot "$steam/userdata")"
 other_before="$(snapshot "$other")"
 neighbour_before="$(snapshot "$neighbour")"
@@ -220,7 +228,7 @@ unchanged "link"
 # leptron apply never resets.
 LEPTON_LIBRARY_APPLY_ONLY=true LEPTON_RESET_APP_DATA=true assert_status 3 launch > "$work/refusal"
 out="$(cat "$work/refusal")"
-grep -q 'leptron apply does not reset game data' <<< "$out" || fail "unclear apply refusal: $out"
+grep -q 'leptron apply, lepton-runtime launch --apply-only) does not reset game data' <<< "$out" || fail "unclear apply refusal: $out"
 unchanged "apply"
 
 # Leptron is changing the library (exclusive lock): the launch stops first.
@@ -236,14 +244,21 @@ unchanged "busy"
 mv "$work/SD Card" "$work/away"
 LEPTON_RESET_APP_DATA=true assert_status 3 launch > "$work/refusal"
 out="$(cat "$work/refusal")"
-grep -q 'not available' <<< "$out" || fail "unclear unavailable refusal: $out"
+grep -q 'game file is missing.*reconnect' <<< "$out" || fail "unclear unavailable refusal: $out"
 mv "$work/away" "$work/SD Card"
 unchanged "unavailable"
 
 # The reset --------------------------------------------------------------
 
+# Without Leptron's settings: the runtime finds the library from the launch
+# and the profile's own receipt, never from Leptron's configuration (R3).
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/lepton-x86_64"
+[[ -d "$settings" ]] || fail "fixture without Leptron settings"
+mv "$settings" "$work/leptron-settings"
 : > "$work/message"
 out="$(LEPTON_MESSAGE_FILE="$work/message" LEPTON_RESET_APP_DATA=true launch 2>&1)" || fail "managed reset failed: $out"
+[[ ! -e "$settings" ]] || fail "the runtime wrote Leptron settings"
+mv "$work/leptron-settings" "$settings"
 ! grep -q 'Refusing LEPTON_RESET_APP_DATA' <<< "$out" || fail "managed reset still refused"
 grep -q "launched: managed=$library/org.example.game" <<< "$out" || fail "launch did not continue: $out"
 grep -q 'creating new profile' <<< "$out" || fail "no fresh profile: $out"
@@ -262,7 +277,11 @@ PY
 # version, metadata, Container Storage), Steam shortcut and artwork, the
 # other profiles of the game and other games.
 [[ "$(cat "$profile/external/Documents/note.txt")" == "my note" ]] || fail "shared storage lost"
-[[ "$(snapshot "$library" ./org.example.game/.profiles)" == "$library_before" ]] || fail "library files changed"
+[[ "$(library_files)" == "$library_before" ]] || fail "library files changed"
+# The reset adopted this tool's base, preserved in the Library's shared store
+# (a managed profile keeps no copy of its own).
+base_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["runtime"]["base_id"])' "$profile/baked/profile.json")"
+[[ -f "$library/.lepton/bases/$base_id/base.json" && ! -e "$profile/lepton-base" ]] || fail "reset base not in the Library store"
 [[ "$(snapshot "$steam/userdata")" == "$steam_before" ]] || fail "Steam shortcut or artwork changed"
 [[ "$(snapshot "$other")" == "$other_before" ]] || fail "the game's other profile changed"
 [[ "$(snapshot "$neighbour")" == "$neighbour_before" ]] || fail "another game's profile changed"
@@ -285,7 +304,7 @@ mkdir -p "$profile/external/Android/data/org.example.game"; echo again > "$profi
 out="$(LEPTON_RESET_APP_DATA=true launch 2>&1)" || fail "second reset failed: $out"
 [[ ! -e "$save" && ! -e "$profile/external/Android" ]] || fail "option left enabled did not reset again"
 grep -q 'Every launch with this option resets it again' <<< "$out" || fail "left option not logged"
-[[ "$(snapshot "$library" ./org.example.game/.profiles)" == "$library_before" ]] || fail "library changed on second reset"
+[[ "$(library_files)" == "$library_before" ]] || fail "library changed on second reset"
 # Without the option the data stays.
 mkdir -p "${save%/*}"; echo "level=9" > "$save"
 out="$(launch 2>&1)" || fail "normal launch failed: $out"

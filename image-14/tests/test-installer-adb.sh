@@ -29,18 +29,24 @@ make_bundle() {
     mkdir -p "$payload/compat_tool/tools" "$payload/compat_tool/liblepton" "$payload/compat_tool/sysbake/system" \
         "$payload/tools/bin" "$out"
     printf '#!/bin/sh\n' > "$payload/compat_tool/lepton"; chmod 755 "$payload/compat_tool/lepton"
+    cp "$repo/compat_tool/lepton-x86_64-entry" "$payload/compat_tool/lepton-x86_64-entry"
+    sed 's|/lepton %verb%|/lepton-x86_64-entry %verb%|' "$repo/compat_tool/toolmanifest.vdf" \
+        > "$payload/compat_tool/toolmanifest.vdf"
     printf '<packages/>\n' > "$payload/compat_tool/sysbake/system/packages.xml"
 # Complete platform metadata is required before selecting a default tool.
-for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
+for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar; do
     mkdir -p "$payload/compat_tool/$(dirname "$fixture_file")"
     [[ -f "$payload/compat_tool/$fixture_file" ]] || printf 'fixture\n' > "$payload/compat_tool/$fixture_file"
 done
 
     printf '#!/bin/sh\n' > "$payload/tools/bin/inotifywait"
-    cp "$repo/compat_tool/tools/lepton-desktop-launch" "$repo/compat_tool/tools/lepton_steam.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
+    cp "$repo/compat_tool/tools/lepton_legacy_tools.py" "$repo/compat_tool/tools/lepton-manage-installs" "$repo/compat_tool/tools/lepton-register-tool" \
         "$payload/compat_tool/tools/"
+    # Every Python module, as in a real bundle (the installer verifies with them).
+    cp "$repo"/compat_tool/tools/*.py "$payload/compat_tool/tools/"
     printf '{"format_version": 2, "bundle_id": "%s", "tool_id": "lepton_x86_64_%s", "display_name": "Lepton %s",
  "install_directory": "lepton_x86_64_%s", "gapps": false, "ndk": false}\n' "$id" "$id" "$id" "$id" > "$payload/BUNDLE.json"
+    python3 "$payload/compat_tool/tools/lepton-register-tool" --layout-only --execute
     if [[ -n "${2:-}" ]]; then install -D -m 755 "$2" "$payload/tools/platform-tools/adb"; fi
     (cd "$payload" && tar -czf "$out/${prefix}$id.tar.gz" .)
     sed "s|^DEFAULT_ARCHIVE=''\$|DEFAULT_ARCHIVE='${prefix}$id.tar.gz'|" "$template" \
@@ -61,13 +67,13 @@ printf '<html>Service unavailable</html>\n' > "$work/not-a-zip.zip"
 
 mkdir -p "$work/bin"; install_fake_curl "$work/bin"
 home="$work/home"; mkdir -p "$home/.local/share/Steam"   # native Steam
-data="$home/.local/share"; dest="$data/lepton_x86_64_base"
+data="$home/.local/share"; dest="$data/lepton/compatibilitytools.d/lepton_x86_64_base"
 vdf="$data/Steam/compatibilitytools.d/lepton_x86_64_base.vdf"
 export FAKE_CURL_LOG="$work/curl.log" FAKE_ADB_ZIP="$work/good/platform-tools.zip"
 deck() {
     local installer="$1"; shift
     env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u FAKE_CURL_FAIL LEPTON_INSTALL_IN_TERMINAL=1 LEPTON_NO_DIALOGS=1 \
-        HOME="$home" PATH="$work/bin:$PATH" ${FAKE_FAIL:+FAKE_CURL_FAIL=1} bash "$installer" --install-profile steamos --allow-non-amd "$@"
+        HOME="$home" PATH="$work/bin:$PATH" ${FAKE_FAIL:+FAKE_CURL_FAIL=1} bash "$installer" --local --install-profile steamos --allow-non-amd "$@"
 }
 # Fails, says why, and leaves no install, registration, settings or temp files.
 expect_clean_failure() {
@@ -143,14 +149,14 @@ rm -f "$work/curl.log"
 FAKE_FAIL=1 deck "$work/bundles/legacy-pinned.install.sh" > "$work/legacy.log"
 [[ ! -e "$work/curl.log" ]]
 grep -q 'ADB 37.0.1-15733141 from the bundle verified' "$work/legacy.log"
-[[ -x "$data/lepton_x86_64_legacy/tools/platform-tools/adb" ]]
+[[ -x "$data/lepton/compatibilitytools.d/lepton_x86_64_legacy/tools/platform-tools/adb" ]]
 # ...but a bundled adb that is not the pinned one is replaced by a download.
 make_bundle tampered "$work/other-version/src/platform-tools/adb"
 pin_installer "$work/bundles/lepton-x86_64-tampered.install.sh" "$work/bundles/tampered-pinned.install.sh" "$good_sha"
 rm -f "$work/curl.log"
 deck "$work/bundles/tampered-pinned.install.sh" > "$work/tampered.log"
 [[ $(wc -l < "$work/curl.log") == 1 ]]
-[[ "$(sha256sum "$data/lepton_x86_64_tampered/tools/platform-tools/adb" | awk '{print $1}')" == "$good_sha" ]]
+[[ "$(sha256sum "$data/lepton/compatibilitytools.d/lepton_x86_64_tampered/tools/platform-tools/adb" | awk '{print $1}')" == "$good_sha" ]]
 
 if [[ -n "${LEPTON_REAL_ADB_ZIP:-}" ]]; then
     # The real Google ZIP against the unmodified, shipped pin.

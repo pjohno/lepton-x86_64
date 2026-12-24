@@ -18,9 +18,9 @@ usage() {
     cat <<'HELP'
 Usage: bash image-14/scripts/install-local.sh --check|--execute --bundle-id ID [options]
 
-Installs the bundle ID on this computer: the same installer a Steam Deck uses,
-so it registers a Steam compatibility tool and adds the Leptron desktop and
-menu entries (Leptron: Install Game and the other utilities). SteamOS automatically uses Gamescope; other Linux hosts
+Installs the bundle ID on this computer with the same installer a Steam Deck
+uses. It registers the compatibility tool when Steam is available. Install
+Leptron separately for app management. SteamOS uses Gamescope. Other Linux hosts
 use direct Wayland with native fullscreen (GNOME or KDE Plasma Wayland).
 Make the bundle (or at least its stage) first with
 make-deck-bundle-x86_64.sh; a stage without a bundle is packaged here.

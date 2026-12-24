@@ -259,6 +259,28 @@ class InjectionTests(unittest.TestCase):
         for new in ('system/lib64/arm64', 'system/bin/arm64'):
             self.assertFalse((result / new).stat().st_mode & 0o6000, f'{new} kept a setuid/setgid bit')
 
+    def test_leptronator_keeps_arm64_when_adding_google_components(self):
+        self.base.leptronator_base()
+        self.base.stage = self.root / 'leptronator-stage'
+        self.base.write_bundle()
+        self.base.cli()
+        self.source = self.base.stage
+        self.before = tree(self.source)
+        manifest = M.bundle_lib.LEPTRONATOR_MANIFEST
+        for component in ('gapps', 'widevine'):
+            self.cli((component,), check=True)
+        result = self.cli(('ndk',), check=True, ok=False)
+        self.assertIn('already includes Leptronator', result.stderr)
+        self.cli(('gapps', 'widevine'))
+        state = json.loads((self.output / 'STAGE.json').read_text())
+        self.assertEqual(state['translator'], 'leptronator')
+        self.assertEqual(state['components'], dict(gapps=True, ndk=False, widevine=True))
+        self.assertEqual((self.output / manifest).read_bytes(), (self.source / manifest).read_bytes())
+        for name in M.bundle_lib.LEPTRONATOR_FILES:
+            rel = M.ROOTFS + name
+            self.assertEqual((self.output / rel).read_bytes(), (self.source / rel).read_bytes())
+        self.assert_source_unchanged()
+
     def test_gapps_only_standalone_no_aosp_or_compiler(self):
         self.cli()
         self.check_result(('gapps',))

@@ -4,17 +4,19 @@
 set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
-MODE=''; ID=''; OUTPUT=''; BUNDLE_ARGS=(); CAPABILITY_ARGS=(); SYSBAKE_RENDERING=software
+MODE=''; ID=''; OUTPUT=''; BUNDLE_ARGS=(); CAPABILITY_ARGS=(); SYSBAKE_RENDERING=software; BUILD_TRANSLATOR=true
 usage() {
     cat <<'HELP'
 Usage: bash image-14/scripts/build-incremental-bundle-x86_64.sh --check|--execute --bundle-id ID --output-dir NEW_DIR [bundle options]
 
 Reuses the prepared AOSP checkout and updates aosp/out/ incrementally.
-Creates NEW_DIR/{images,rootfs,stage,bundles}; refuses existing output paths.
+Creates NEW_DIR/{images,rootfs,leptronator-payload,stage,bundles}; refuses existing output paths.
 Never resets sources, runs installclean, replaces previous packaged artifacts,
 transfers files or installs a tool. --check changes nothing.
 
 Bundle options are forwarded unchanged to make-deck-bundle-x86_64.sh:
+  --leptronator-payload DIR   Reuse a verified ARM64 payload
+  --native-only               Build a native x86_64 comparison bundle
   --with-ndk [--ndk-payload DIR] --with-gapps [--google-images DIR]
   --with-widevine --services-jar FILE --tool-id ID --tool-name NAME
   --from-stage DIR | --adb-zip FILE
@@ -28,7 +30,10 @@ while (($#)); do
         --check|--execute) [[ -z "$MODE" ]] || fail 'Choose one mode'; MODE="$1"; shift ;;
         --bundle-id) ID="${2:?}"; shift 2 ;;
         --output-dir) OUTPUT="${2:?}"; shift 2 ;;
-        --with-ndk|--with-gapps|--with-widevine) BUNDLE_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
+        --native-only) BUILD_TRANSLATOR=false; BUNDLE_ARGS+=("$1"); shift ;;
+        --with-ndk) BUILD_TRANSLATOR=false; BUNDLE_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
+        --with-gapps|--with-widevine) BUNDLE_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
+        --leptronator-payload) BUILD_TRANSLATOR=false; BUNDLE_ARGS+=("$1" "${2:?}"); shift 2 ;;
         --ndk-payload|--google-images|--services-jar|--tool-id|--tool-name|--from-stage|--adb-zip|--sysbake-rendering|--sysbake-timeout)
             [[ "$1" != --sysbake-rendering ]] || SYSBAKE_RENDERING="${2:?}"
             BUNDLE_ARGS+=("$1" "${2:?}"); shift 2 ;;
@@ -37,7 +42,7 @@ while (($#)); do
     esac
 done
 [[ -n "$MODE" && -n "$OUTPUT" && "$ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && ${#ID} -le 64 ]] || { usage >&2; exit 2; }
-source "$ROOT/.build-env"
+source "${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 source "$SCRIPT_DIR/lib/workspace.sh"
 lepton_workspace
 OUTPUT="$(lepton_output_path "$OUTPUT")"
@@ -50,6 +55,9 @@ python3 "$SCRIPT_DIR/internal/check-host-capabilities.py" --workflow complete \
     --jobs "${LEPTON_BUILD_JOBS:-1}" --min-free-gib "${LEPTON_MIN_FREE_GIB:-0}" "${CAPABILITY_ARGS[@]}" || fail 'Complete bundle host capabilities failed; no compilation started'
 # Image preflight is read-only and checks the exact hwcomposer/source content.
 bash "$SCRIPT_DIR/build-images-x86_64.sh" --check --images-dir "$OUTPUT/images" --rootfs-dir "$OUTPUT/rootfs"
+if [[ "$BUILD_TRANSLATOR" == true ]]; then
+    bash "$SCRIPT_DIR/build-leptronator-x86_64.sh" --check --output "$OUTPUT/leptronator-payload"
+fi
 if [[ "$MODE" == --check ]]; then
     # The new rootfs does not exist yet. Validate the forwarded option syntax
     # and inputs during the ordinary bundle preflight after compilation.
@@ -57,5 +65,9 @@ if [[ "$MODE" == --check ]]; then
     exit 0
 fi
 bash "$SCRIPT_DIR/build-images-x86_64.sh" --execute --images-dir "$OUTPUT/images" --rootfs-dir "$OUTPUT/rootfs"
+if [[ "$BUILD_TRANSLATOR" == true ]]; then
+    bash "$SCRIPT_DIR/build-leptronator-x86_64.sh" --execute --output "$OUTPUT/leptronator-payload"
+    BUNDLE_ARGS+=(--leptronator-payload "$OUTPUT/leptronator-payload")
+fi
 bash "$SCRIPT_DIR/make-deck-bundle-x86_64.sh" --execute --bundle-id "$ID" \
     --rootfs-source "$OUTPUT/rootfs" --stage-dir "$OUTPUT/stage" --bundle-dir "$OUTPUT/bundles" "${BUNDLE_ARGS[@]}"

@@ -73,7 +73,7 @@ user in GNOME Wayland, stop their running Lepton games and commands. List the
 installed tools if needed:
 
 ```bash
-"$HOME/.local/share/lepton-commands/lepton-manage-installs" --list
+leptron runtime list
 ```
 
 The following example targets the `fullscreen-test-r2` bundle from the
@@ -662,18 +662,12 @@ resolved separately by VIEW routing.
 
 ## Steam shortcuts for a separate NDK installation
 
-The shortcut helper accepts a tool ID and matching installation directory.
-After fully exiting Steam, for example:
-
-```bash
-python3 /path/to/lepton-add-game /absolute/path/to/game.apk --unmanaged \
-  --tool-id lepton_ndk_x86_64_dev \
-  --install-dir "$HOME/.local/share/lepton-ndk-x86_64-dev" --dry-run
-```
-
-Remove `--dry-run` to create the shortcut. The selected compatibility tool must
-already be registered; the helper checks that its VDF install path matches.
-Default tool selection remains `lepton_x86_64_dev`.
+The old shortcut helper (`lepton-add-game`, removed in v0.5.0) took a tool
+ID and matching installation directory. v0.5.0 uses versioned tools selected
+per application, with no default app runtime. Install the app into the Android
+Library and use `leptron steam add APP --runtime TOOL_ID`, or select the
+versioned tool in Steam. Obsolete unversioned checkout registrations are retired
+by the updated installer; genuine versioned tools and app data are preserved.
 
 ## Validation on 2 November 2026
 

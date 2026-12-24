@@ -106,8 +106,8 @@ LOGCAT_PID="$!"
 
 wait_for_boot dev
 
-/usr/lib/android-sdk/platform-tools/adb connect localhost:5555
-if /usr/lib/android-sdk/platform-tools/adb -s localhost:5555 install tests/test-apk3.apk; then
+/usr/lib/android-sdk/platform-tools/adb connect 127.0.0.1:45555
+if /usr/lib/android-sdk/platform-tools/adb -s 127.0.0.1:45555 install tests/test-apk3.apk; then
     test_log "adb install with too high sdk version failed since adb install succeeded."
     test_failure
 fi

@@ -1,7 +1,9 @@
 #!/bin/bash
 
 LEPTON_IMAGE_DIR=$(realpath "${LEPTON_DIR}/../images")
-source "${LEPTON_DIR}/ndk_auxv/runtime.sh"
+if [[ -f "${LEPTON_DIR}/ndk_auxv/runtime.sh" ]]; then
+    source "${LEPTON_DIR}/ndk_auxv/runtime.sh"
+fi
 
 PODMAN_CMDLINE=()
 function podman_cmdline()
@@ -39,41 +41,29 @@ function android_sdk_version()
     cat "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}/system/build.prop" | grep ro.build.version.sdk= | sed "s/.*=//g"
 }
 
-# Replace only a recognised symlink. A real directory/file is user data.
-function safe_storage_link()
-{
-    local TARGET="$1" LINK="$2"
-    if [[ -L "$LINK" ]]; then
-        [[ "$(readlink -- "$LINK")" == "$TARGET" ]] && return 0
-        println "ERROR: unexpected storage link retained: $LINK; inspect it before changing storage mapping" >&2
-        lepton_tell_player_shared "a link in its Android shared storage was not made by this Lepton tool" \
-            "Remove the link (only the link, not the folder it points to) and launch again." \
-            "$LINK links to $(readlink -- "$LINK"), not $TARGET"
-        return 1
-    elif [[ -e "$LINK" ]]; then
-        println "ERROR: real storage path retained: $LINK; back it up and resolve the mapping manually" >&2
-        lepton_tell_player_shared "a file or folder is in the way in its Android shared storage" \
-            "Back it up and move it out of the way, then launch again." "$LINK"
-        return 1
-    fi
-    ln -s -- "$TARGET" "$LINK"
-}
-
 # Default shared folders, as "<name in /storage/emulated/0>:<XDG user-dir
 # key>:<folder in HOME when user-dirs.dirs doesn't say>".
 LEPTON_SHARED_FOLDER_DEFAULTS=(Documents:DOCUMENTS:Documents Download:DOWNLOAD:Downloads
                                Movies:VIDEOS:Videos Music:MUSIC:Music Pictures:PICTURES:Pictures)
 
-# Every shared folder is mounted at <this>/<Name> and linked as <Name> in
-# shared storage. A path under the container's own /lepton is never hidden by
-# Android's /mnt, so folders on /mnt drives work. A link pointing at exactly
-# <this>/<its own name> is Lepton's: that is how a folder no longer shared is
-# recognised.
+# Android's shared storage (/data/media/0, seen by apps as /storage/emulated/0)
+# is a real folder: the profile's external/ folder, bind-mounted. Shared host
+# folders are bind-mounted inside it, so Android's media index (MediaProvider)
+# sees them as ordinary shared storage (issue #64). The five standard folders
+# above stay Android's own, private and writable: MediaProvider keeps its
+# thumbnail cache in them, and apps save there. A host folder shared under one
+# of their names is mounted inside it, as <Name>/<this>; any other name is
+# mounted as that folder directly.
+LEPTON_SHARED_SUBFOLDER=Shared
+
+# Earlier tools mounted every shared folder at <this>/<Name> and linked <Name>
+# in shared storage to it. A link pointing at exactly <this>/<its own name> is
+# Lepton's: it is removed, and the folder mounted in its place if it is still
+# shared.
 LEPTON_SHARED_GUEST_ROOT=/lepton/shared
 
 # Before that, Lepton linked these names to these HOME folders, mounted at
-# their host path. Such a link is also Lepton's, and is replaced by the
-# current kind when the folder is shared.
+# their host path. Such a link is also Lepton's.
 LEPTON_SHARED_LEGACY_LINKS=(Documents:Documents Download:Downloads Movies:Videos)
 
 # Shared-storage names that can't be used, lower case: Android's own folder
@@ -108,40 +98,38 @@ function lepton_xdg_user_dir()
 
 # Parse LEPTON_SHARED_FOLDERS into SHARED_FOLDER_ENTRIES, one per folder to
 # share: "NAME<TAB>HOST<TAB>GUEST<TAB>MODE<TAB>STATE<TAB>KIND". HOST is mounted
-# at GUEST (MODE rw or ro) and NAME in shared storage links to GUEST. KIND is
-# default or custom. STATE is ok; missing for a folder that is not there now
-# (a drive not plugged in), which is reported and left alone; or absent, the
-# same without a report, for a default folder that wasn't asked for by name.
+# at GUEST (MODE rw or ro), the folder's place in Android's shared storage
+# (lepton_shared_guest_path). KIND is default or custom. STATE is ok, or
+# missing for a folder that is not there now (a drive not plugged in), which
+# is reported and left alone.
 #
-# The option is a comma-separated list. Each item is one of:
+# Sharing is opt-in: unset, empty or none shares nothing. The option is a
+# comma-separated list. Each item is one of:
 #   Documents | Downloads | Videos | Music | Pictures
-#                                    the default folders, from the XDG user
+#                                    the standard folders, from the XDG user
 #                                    directories (Android names Download and
 #                                    Movies too; any case)
 #   /abs/path  or  ~/path            any host folder, shown under its final
 #                                    name; may contain spaces
 #   Name=/abs/path                   the same, shown as Name
-#   none                             nothing (also an empty value)
-# and may end in :ro (read-only) or :rw. Default folders may also be separated
-# by spaces (the original syntax); paths must be separated by commas. A path
-# may use a default folder's name (Music=/mnt/Media/Music), in place of it.
-# Unset shares the five default folders, read-write.
+#   none                             nothing (also an empty or unset value)
+# and may end in :rw (read-write) or :ro. Every folder is read-only unless it
+# ends in :rw. Default folders may also be separated by spaces (the original
+# syntax); paths must be separated by commas. A path may use a default
+# folder's name (Music=/mnt/Media/Music), in place of it.
 #
 # Everything is checked before anything is changed: returns 1 with every
-# problem reported, and SHARED_FOLDER_ENTRIES empty. A default folder that
-# wasn't asked for by name and can't be shared is reported and skipped.
+# problem reported, and SHARED_FOLDER_ENTRIES empty.
 function lepton_shared_folder_entries()
 {
     SHARED_FOLDER_ENTRIES=()
     local DEFAULTS=() ERRORS=() NAMES=() SOURCES=() CUSTOM_ITEMS=() CUSTOM_BARE=()
-    local PROTECTED=() HOME_REAL SELECTED=false
+    local PROTECTED=() HOME_REAL
     HOME_REAL="$(realpath -m -- "${HOME}")"
     lepton_shared_protected_paths
     if [[ "${LEPTON_SHARED_FOLDERS:-}" == *[[:cntrl:]]* ]]; then
         ERRORS+=("it contains a control character (such as a line break)")
     elif [[ -v LEPTON_SHARED_FOLDERS ]]; then
-        # An empty value is the same as none.
-        [[ -n "$(lepton_trim "${LEPTON_SHARED_FOLDERS}")" ]] || SELECTED=true
         local PART PARTS=() WORD WORDS=() MODE KNOWN
         IFS=',' read -ra PARTS <<< "${LEPTON_SHARED_FOLDERS}"
         for PART in "${PARTS[@]}"; do
@@ -171,12 +159,11 @@ function lepton_shared_folder_entries()
             fi
             for WORD in "${WORDS[@]}"; do
                 if [[ "${WORD,,}" == none ]]; then
-                    SELECTED=true
+                    :
                 elif [[ "${WORD,,}" == none:r[ow] ]]; then
                     ERRORS+=("'${WORD}': none can't be read-only or read-write")
                 elif KNOWN="$(lepton_shared_default_word "${WORD}")"; then
-                    SELECTED=true
-                    DEFAULTS+=("${KNOWN}:named")
+                    DEFAULTS+=("${KNOWN}")
                 else
                     # A folder in your home, by its name alone.
                     CUSTOM_ITEMS+=("${WORD}"); CUSTOM_BARE+=(true)
@@ -184,17 +171,6 @@ function lepton_shared_folder_entries()
             done
         done
     fi
-    # Naming no default folder (and not none) keeps all five; the folders
-    # given are shared as well. A folder given under a default folder's name
-    # (Music=/mnt/Music, ~/Music), or the same host folder, replaces it.
-    if [[ "${SELECTED}" == false ]]; then
-        local PAIR
-        for PAIR in "${LEPTON_SHARED_FOLDER_DEFAULTS[@]}"; do
-            DEFAULTS+=("${PAIR%%:*}:rw:implicit")
-        done
-    fi
-    local CUSTOM_NAMES=() CUSTOM_REALS=()
-    lepton_shared_custom_names
     lepton_shared_check_defaults
     lepton_shared_check_custom
 
@@ -212,13 +188,13 @@ function lepton_shared_folder_entries()
 }
 
 # Print "Name:mode" for a default folder name (any case, Android names too,
-# optional :ro or :rw), or return 1.
+# optional :ro or :rw; read-only unless :rw), or return 1.
 function lepton_shared_default_word()
 {
-    local WORD="$1" MODE=rw
+    local WORD="$1" MODE=ro
     case "${WORD,,}" in
         *:ro) MODE=ro; WORD="${WORD:0:${#WORD}-3}" ;;
-        *:rw) WORD="${WORD:0:${#WORD}-3}" ;;
+        *:rw) MODE=rw; WORD="${WORD:0:${#WORD}-3}" ;;
     esac
     case "${WORD,,}" in
         documents) print "Documents:${MODE}" ;;
@@ -245,31 +221,6 @@ function lepton_tell_player_shared()
 ${ADVICE}"
 }
 
-# lepton_shared_folder_entries helper: the shared-storage names (lower case)
-# and real host folders of the folder items, so that a default folder they
-# replace is left out rather than reported as a clash. Errors in the items
-# are left to lepton_shared_check_custom.
-function lepton_shared_custom_names()
-{
-    local I ITEM PATH_GIVEN NAME
-    for I in "${!CUSTOM_ITEMS[@]}"; do
-        ITEM="${CUSTOM_ITEMS[I]}"
-        case "${ITEM,,}" in *:ro|*:rw) ITEM="${ITEM:0:${#ITEM}-3}" ;; esac
-        NAME="" PATH_GIVEN="${ITEM}"
-        if [[ "${CUSTOM_BARE[I]}" == true ]]; then
-            NAME="${ITEM}" PATH_GIVEN="${HOME}/${ITEM}"
-        elif [[ "${ITEM}" != [/~]* ]]; then
-            NAME="$(lepton_trim "${ITEM%%=*}")"
-            PATH_GIVEN="$(lepton_trim "${ITEM#*=}")"
-        fi
-        [[ "${PATH_GIVEN}" != "~/"* ]] || PATH_GIVEN="${HOME}${PATH_GIVEN:1}"
-        while [[ "${PATH_GIVEN}" == ?*/ ]]; do PATH_GIVEN="${PATH_GIVEN%/}"; done
-        [[ -n "${NAME}" ]] || NAME="${PATH_GIVEN##*/}"
-        CUSTOM_NAMES+=("${NAME,,}")
-        [[ ! -e "${PATH_GIVEN}" ]] || CUSTOM_REALS+=("$(realpath -e -- "${PATH_GIVEN}" 2>/dev/null)")
-    done
-}
-
 function lepton_trim()
 {
     local S="$1"
@@ -290,7 +241,8 @@ function lepton_array_has()
 function lepton_shared_protected_paths()
 {
     local P
-    for P in "${LEPTON_LIBRARY_CONFIGURED:-}" "${LEPTON_LIBRARY_ROOT:-}" "${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64" "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
+    # Android Libraries are found by their marker (lepton_shared_library_at).
+    for P in "${XDG_CONFIG_HOME:-${HOME}/.config}/lepton-x86_64" "${STEAM_COMPAT_DATA_PATH:-}" "$(get_baked_app_data_dir 2>/dev/null)" \
              "${LEPTON_DIR:+${LEPTON_DIR}/..}" "${LEPTON_DATA_DIR:-}" \
              "${XDG_DATA_HOME:-${HOME}/.local/share}/lepton-compat-data"; do
         [[ -n "${P}" ]] && PROTECTED+=("$(realpath -m -- "${P}")")
@@ -298,14 +250,13 @@ function lepton_shared_protected_paths()
 }
 
 # lepton_shared_folder_entries helper: resolve the default folders in
-# DEFAULTS ("Name:mode:named|implicit") through the XDG user directories, and
-# add them to SHARED_FOLDER_ENTRIES. A problem with a folder asked for by name
-# is an error; with one that wasn't, a warning, and the folder is not shared.
+# DEFAULTS ("Name:mode") through the XDG user directories, and add them to
+# SHARED_FOLDER_ENTRIES, or a problem to ERRORS.
 function lepton_shared_check_defaults()
 {
-    local DEFAULT NAME MODE HOW PAIR KEY FALLBACK HOST REAL FIRST_ERROR
+    local DEFAULT NAME MODE PAIR KEY FALLBACK HOST REAL
     for DEFAULT in "${DEFAULTS[@]}"; do
-        IFS=: read -r NAME MODE HOW <<< "${DEFAULT}"
+        IFS=: read -r NAME MODE <<< "${DEFAULT}"
         for PAIR in "${LEPTON_SHARED_FOLDER_DEFAULTS[@]}"; do
             [[ "${PAIR%%:*}" == "${NAME}" ]] && IFS=: read -r _ KEY FALLBACK <<< "${PAIR}"
         done
@@ -314,22 +265,13 @@ function lepton_shared_check_defaults()
             continue
         fi
         HOST="$(lepton_xdg_user_dir "${KEY}" "${FALLBACK}")"
-        if [[ "${HOW}" == implicit ]]; then
-            # Replaced by a folder given under its name, or by the same folder
-            # given under another (~/Downloads is shown as Downloads).
-            lepton_array_has "${NAME,,}" "${CUSTOM_NAMES[@]}" && continue
-            [[ -e "${HOST}" ]] && lepton_array_has "$(realpath -m -- "${HOST}")" "${CUSTOM_REALS[@]}" && continue
-        fi
         NAMES+=("${NAME,,}")
         if [[ ! -e "${HOST}" ]]; then
             # Never created on the host; a relocated one may be on a drive
-            # that isn't plugged in. Its link is kept.
-            local STATE=absent
-            [[ "${HOW}" == implicit ]] || STATE=missing
-            SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${HOST}"$'\t'"${LEPTON_SHARED_GUEST_ROOT}/${NAME}"$'\t'"${MODE}"$'\t'"${STATE}"$'\t'default)
+            # that isn't plugged in.
+            SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${HOST}"$'\t'"$(lepton_shared_guest_path "${NAME}")"$'\t'"${MODE}"$'\t'missing$'\t'default)
             continue
         fi
-        FIRST_ERROR=${#ERRORS[@]}
         REAL="$(realpath -m -- "${HOST}")"
         if [[ "${REAL}" == "${HOME_REAL}" ]]; then
             # XDG's way of saying a folder is turned off.
@@ -339,15 +281,8 @@ function lepton_shared_check_defaults()
                 ERRORS+=("${NAME}: ${REAL} is already shared by another item")
             else
                 SOURCES+=("${REAL}")
-                SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${REAL}"$'\t'"${LEPTON_SHARED_GUEST_ROOT}/${NAME}"$'\t'"${MODE}"$'\t'ok$'\t'default)
+                SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${REAL}"$'\t'"$(lepton_shared_guest_path "${NAME}")"$'\t'"${MODE}"$'\t'ok$'\t'default)
             fi
-        fi
-        if [[ "${HOW}" == implicit ]] && ((${#ERRORS[@]} > FIRST_ERROR)); then
-            local ERROR
-            for ERROR in "${ERRORS[@]:FIRST_ERROR}"; do
-                println "WARNING: shared folder ${ERROR}; not shared" >&2
-            done
-            ERRORS=("${ERRORS[@]:0:FIRST_ERROR}")
         fi
     done
 }
@@ -361,10 +296,10 @@ function lepton_shared_check_custom()
     local I ITEM PATH_GIVEN NAME MODE REAL
     for I in "${!CUSTOM_ITEMS[@]}"; do
         ITEM="${CUSTOM_ITEMS[I]}"
-        NAME="" MODE=rw PATH_GIVEN="${ITEM}"
+        NAME="" MODE=ro PATH_GIVEN="${ITEM}"
         case "${PATH_GIVEN,,}" in
             *:ro) MODE=ro; PATH_GIVEN="${PATH_GIVEN:0:${#PATH_GIVEN}-3}" ;;
-            *:rw) PATH_GIVEN="${PATH_GIVEN:0:${#PATH_GIVEN}-3}" ;;
+            *:rw) MODE=rw; PATH_GIVEN="${PATH_GIVEN:0:${#PATH_GIVEN}-3}" ;;
         esac
         if [[ "${CUSTOM_BARE[I]}" == true ]]; then
             # A name alone is a folder in your home, which must be there:
@@ -419,7 +354,7 @@ function lepton_shared_check_custom()
         if [[ ! -e "${PATH_GIVEN}" ]]; then
             # Not there now (or a link to a drive that is not): not an error,
             # so a game still starts without its drive. Nothing is changed.
-            SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${PATH_GIVEN}"$'\t'"${LEPTON_SHARED_GUEST_ROOT}/${NAME}"$'\t'"${MODE}"$'\t'missing$'\t'custom)
+            SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${PATH_GIVEN}"$'\t'"$(lepton_shared_guest_path "${NAME}")"$'\t'"${MODE}"$'\t'missing$'\t'custom)
             continue
         fi
         lepton_shared_folder_ok "${PATH_GIVEN}" "'${ITEM}'" || continue
@@ -429,7 +364,7 @@ function lepton_shared_check_custom()
             continue
         fi
         SOURCES+=("${REAL}")
-        SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${REAL}"$'\t'"${LEPTON_SHARED_GUEST_ROOT}/${NAME}"$'\t'"${MODE}"$'\t'ok$'\t'custom)
+        SHARED_FOLDER_ENTRIES+=("${NAME}"$'\t'"${REAL}"$'\t'"$(lepton_shared_guest_path "${NAME}")"$'\t'"${MODE}"$'\t'ok$'\t'custom)
     done
 }
 
@@ -441,10 +376,6 @@ function lepton_shared_name_ok()
     if [[ -z "${NAME}" || "${NAME}" == [.\ -]* || "${NAME}" == *' ' ||
           "${NAME}" == *[[:cntrl:]/\\:*?\"\<\>\|,]* || ${#NAME} -gt 64 ]]; then
         ERRORS+=("'${ITEM}': '${NAME}' can't be a shared-storage folder name. Give a plain name, as Name=/path (no / \\ : * ? \" < > |, not starting with . or -, at most 64 characters)")
-        return 1
-    fi
-    if [[ -n "${LEPTON_LIBRARY_CONFIGURED:-}${LEPTON_LIBRARY_ROOT:-}" && "${NAME,,}" == "container storage" ]]; then
-        ERRORS+=("'${ITEM}': Container Storage is reserved by the Android Library")
         return 1
     fi
     if lepton_array_has "${NAME,,}" "${LEPTON_SHARED_RESERVED_NAMES[@]}"; then
@@ -514,37 +445,130 @@ function lepton_shared_host_ok()
             return 1
         fi
     done
+    # Any Android Library, known by its marker, whether or not this launch
+    # uses it: the folder itself, a folder inside one, or one holding one.
+    P="$(lepton_shared_library_at "${REAL}")" || {
+        ERRORS+=("${LABEL}: ${REAL} holds an Android Library (${P}); share a folder that doesn't")
+        return 1
+    }
 }
 
-# Remove DIR if it is an empty folder Android made. MediaProvider's own marker
-# (.thumbnails/.database_uuid and nothing else) counts as empty; any other
-# content, including real thumbnails, keeps the folder.
+# lepton_shared_host_ok helper: print the Android Library at REAL, above it
+# or directly inside it, and fail; succeed silently when there is none. A
+# library's Container Storage, which earlier versions shared automatically,
+# may still be shared explicitly: it holds only the user's files.
+function lepton_shared_library_at()
+{
+    local REAL="$1" P="$1" FOUND
+    while :; do
+        if [[ -e "${P}/.lepton-library.json" || -L "${P}/.lepton-library.json" ]]; then
+            [[ "${REAL}" == "${P}/Container Storage" || "${REAL}" == "${P}/Container Storage/"* ]] && return 0
+            print "${P}"
+            return 1
+        fi
+        [[ "${P}" == / || -z "${P}" ]] && break
+        P="${P%/*}"
+        P="${P:-/}"
+    done
+    FOUND="$(find "${REAL}" -mindepth 2 -maxdepth 2 -name .lepton-library.json -print -quit 2>/dev/null)"
+    if [[ -n "${FOUND}" ]]; then
+        print "${FOUND%/*}"
+        return 1
+    fi
+}
+
+# Remove DIR if it is an empty folder Android made. MediaProvider's own
+# markers (.thumbnails holding .database_uuid and, once it manages the volume,
+# an empty .nomedia, and nothing else) count as empty; any other content,
+# including real thumbnails, keeps the folder.
 function remove_empty_android_folder()
 {
-    local DIR="$1"
+    local DIR="$1" MARKS
     [[ -d "${DIR}" && ! -L "${DIR}" ]] || return 1
     if [[ -d "${DIR}/.thumbnails" && ! -L "${DIR}/.thumbnails" &&
           -f "${DIR}/.thumbnails/.database_uuid" && ! -L "${DIR}/.thumbnails/.database_uuid" &&
-          "$(ls -A -- "${DIR}")" == .thumbnails && "$(ls -A -- "${DIR}/.thumbnails")" == .database_uuid ]]; then
-        rm -f -- "${DIR}/.thumbnails/.database_uuid" && rmdir -- "${DIR}/.thumbnails" || return 1
+          "$(ls -A -- "${DIR}")" == .thumbnails ]]; then
+        MARKS="$(ls -A -- "${DIR}/.thumbnails" | tr '\n' ' ')"
+        if [[ "${MARKS}" == ".database_uuid .nomedia " ]]; then
+            [[ -f "${DIR}/.thumbnails/.nomedia" && ! -L "${DIR}/.thumbnails/.nomedia" &&
+               ! -s "${DIR}/.thumbnails/.nomedia" ]] || return 1
+        elif [[ "${MARKS}" != ".database_uuid " ]]; then
+            return 1
+        fi
+        rm -f -- "${DIR}/.thumbnails/.database_uuid" "${DIR}/.thumbnails/.nomedia" &&
+            rmdir -- "${DIR}/.thumbnails" || return 1
     fi
     rmdir -- "${DIR}" 2>/dev/null
 }
 
-# Share HOST as shared-storage folder LINK: mount it at GUEST with MODE and
-# point LINK at GUEST. Never moves or deletes user data: only an empty real
-# folder, such as one Android created while sharing was off, is replaced by
-# the link. A folder with files in it stays private to Android and the launch
-# continues.
+# Print where shared folder NAME goes in shared storage, as a relative path:
+# <Standard>/Shared for a standard folder's name (any case), else NAME.
+function lepton_shared_place()
+{
+    local NAME="$1" PAIR STANDARD
+    for PAIR in "${LEPTON_SHARED_FOLDER_DEFAULTS[@]}"; do
+        STANDARD="${PAIR%%:*}"
+        if [[ "${NAME,,}" == "${STANDARD,,}" ]]; then
+            print "${STANDARD}/${LEPTON_SHARED_SUBFOLDER}"
+            return
+        fi
+    done
+    print "${NAME}"
+}
+
+# The container path where shared folder NAME is mounted.
+function lepton_shared_guest_path()
+{
+    print "/data/media/0/$(lepton_shared_place "$1")"
+}
+
+# The mount points Lepton made in shared storage TARGET are listed, one place
+# per line, in a file beside TARGET, outside Android's view. Only a listed
+# mount point is removed when its folder is no longer shared, and only while
+# it is empty: an empty folder of the same name is otherwise Android's.
+function lepton_shared_mounts_file()
+{
+    print "${1%/*}/.lepton-shared-mounts"
+}
+
+function lepton_shared_mount_list()
+{
+    local FILE
+    FILE="$(lepton_shared_mounts_file "$1")"
+    [[ -f "${FILE}" && ! -L "${FILE}" ]] || return 0
+    grep -E "^[^./][^/]*(/${LEPTON_SHARED_SUBFOLDER})?\$" -- "${FILE}" || true
+}
+
+# lepton_shared_mount_list_write TARGET [PLACE...]: replace the list.
+function lepton_shared_mount_list_write()
+{
+    local FILE
+    FILE="$(lepton_shared_mounts_file "$1")"
+    shift
+    if (($#)); then
+        printf '%s\n' "$@" | sort -u > "${FILE}.tmp" && mv -f -- "${FILE}.tmp" "${FILE}"
+    else
+        rm -f -- "${FILE}"
+    fi
+}
+
+# Share HOST at PLACE in shared storage TARGET: mount it there with MODE, over
+# an empty folder Lepton makes and lists. Never moves or deletes user data:
+# only an empty folder, such as one Android made while sharing was off, is
+# used as the mount point. A folder with files in it stays Android's own, is
+# not shared, and the launch continues.
 function share_host_folder()
 {
-    local HOST="$1" LINK="$2" GUEST="$3" MODE="$4"
-    if [[ -d "${LINK}" && ! -L "${LINK}" ]] && ! remove_empty_android_folder "${LINK}"; then
-        println "Shared folder ${LINK##*/} not linked to ${HOST}: Android's own ${LINK##*/} folder has files, so it is kept. Move them out to share ${HOST}." >&2
+    local HOST="$1" TARGET="$2" PLACE="$3" MODE="$4" POINT="$2/$3" KNOWN=()
+    if [[ -d "${POINT}" && ! -L "${POINT}" && -n "$(ls -A -- "${POINT}")" ]] &&
+        ! remove_empty_android_folder "${POINT}"; then
+        println "Shared folder ${PLACE} not shared from ${HOST}: Android's own ${PLACE} folder has files, so it is kept. Move them out to share ${HOST}." >&2
         return 0
     fi
-    safe_storage_link "${GUEST}" "${LINK}" || die "Shared storage preserved; launch stopped"
-    podman_mount_entry "${HOST}" "${GUEST}" "${MODE}"
+    [[ -d "${POINT}" && ! -L "${POINT}" ]] || mkdir -m 0700 -- "${POINT}" || die "Could not make the shared folder ${PLACE}"
+    mapfile -t KNOWN < <(lepton_shared_mount_list "${TARGET}")
+    lepton_array_has "${PLACE}" "${KNOWN[@]}" || lepton_shared_mount_list_write "${TARGET}" "${KNOWN[@]}" "${PLACE}"
+    podman_mount_entry "${HOST}" "/data/media/0/${PLACE}" "${MODE}"
 }
 
 # Is LINK (in shared storage) a link Lepton made for a shared folder?
@@ -560,44 +584,35 @@ function lepton_shared_link_is_ours()
     return 1
 }
 
-# Android's init mounts tmpfs over these, hiding host paths mounted there.
-LEPTON_SHARED_HIDDEN_ROOTS=(/mnt /tmp)
-
-function lepton_android_hides()
-{
-    local ROOT
-    for ROOT in "${LEPTON_SHARED_HIDDEN_ROOTS[@]}"; do
-        [[ "$1" != "$ROOT"/* ]] || return 0
-    done
-    return 1
-}
-
-# Bring shared storage folder TARGET (the profile's /data/media/0) in line
-# with LEPTON_SHARED_FOLDERS. Checks the whole option, and every link it would
-# change, before changing anything.
+# Bring shared storage folder TARGET (the host folder mounted as
+# /data/media/0) in line with LEPTON_SHARED_FOLDERS. Checks the whole option,
+# and everything in the way of a shared folder, before changing anything.
 function setup_shared_folders()
 {
-    local TARGET="$1" ENTRY NAME HOST GUEST MODE STATE KIND LINK
-    local SHARED_FOLDER_ENTRIES=() ACTIVE=() PROBLEMS=() DEFAULT_NAMES=() PAIR
+    local TARGET="$1" ENTRY NAME HOST GUEST MODE STATE KIND LINK PLACE TOP
+    local SHARED_FOLDER_ENTRIES=() ACTIVE=() PLACES=() PROBLEMS=() IN_THE_WAY=() DEFAULT_NAMES=() PAIR
+    local KNOWN=() KEEP=() PROBLEM
     lepton_shared_folder_entries || die "Launch stopped: fix the LEPTON_SHARED_FOLDERS launch option. Shared folders unchanged."
-    # Container Storage, independent of the optional folders above.
-    local LIBRARY_ENTRY
-    LIBRARY_ENTRY="$(lepton_library_storage_entry)"
-    [[ -z "${LIBRARY_ENTRY}" ]] || SHARED_FOLDER_ENTRIES+=("${LIBRARY_ENTRY}")
     for PAIR in "${LEPTON_SHARED_FOLDER_DEFAULTS[@]}"; do DEFAULT_NAMES+=("${PAIR%%:*}"); done
 
-    # A link that is not Lepton's, where a folder is to be shared, would stop
-    # the launch halfway; find all of them first.
+    # A link that is not Lepton's, or a file, where a folder is to be shared
+    # would stop the launch halfway; find all of them first.
     for ENTRY in "${SHARED_FOLDER_ENTRIES[@]}"; do
         IFS=$'\t' read -r NAME HOST GUEST MODE STATE KIND <<< "${ENTRY}"
-        ACTIVE+=("${NAME}")
-        LINK="${TARGET}/${NAME}"
-        if [[ "${STATE}" == ok && -L "${LINK}" ]] && ! lepton_shared_link_is_ours "${LINK}"; then
-            PROBLEMS+=("${LINK} links to $(readlink -- "${LINK}"), not ${GUEST}")
+        PLACE="${GUEST#/data/media/0/}" TOP="${GUEST#/data/media/0/}"
+        TOP="${TOP%%/*}"
+        ACTIVE+=("${NAME}"); PLACES+=("${PLACE}")
+        [[ "${STATE}" == ok ]] || continue
+        if [[ -L "${TARGET}/${TOP}" ]]; then
+            lepton_shared_link_is_ours "${TARGET}/${TOP}" ||
+                PROBLEMS+=("${TARGET}/${TOP} links to $(readlink -- "${TARGET}/${TOP}"), which Lepton did not make")
+        elif [[ -e "${TARGET}/${TOP}" && ! -d "${TARGET}/${TOP}" ]]; then
+            IN_THE_WAY+=("${TARGET}/${TOP}")
+        elif [[ "${PLACE}" != "${TOP}" && ( -L "${TARGET}/${PLACE}" || ( -e "${TARGET}/${PLACE}" && ! -d "${TARGET}/${PLACE}" ) ) ]]; then
+            IN_THE_WAY+=("${TARGET}/${PLACE}")
         fi
     done
     if ((${#PROBLEMS[@]})); then
-        local PROBLEM
         for PROBLEM in "${PROBLEMS[@]}"; do
             println "ERROR: unexpected storage link retained: ${PROBLEM}; inspect it before changing storage mapping" >&2
         done
@@ -606,46 +621,56 @@ function setup_shared_folders()
             "${PROBLEMS[@]}"
         die "Shared storage preserved; launch stopped"
     fi
+    if ((${#IN_THE_WAY[@]})); then
+        for PROBLEM in "${IN_THE_WAY[@]}"; do
+            println "ERROR: real storage path retained: ${PROBLEM}; back it up and resolve the mapping manually" >&2
+        done
+        lepton_tell_player_shared "a file is in the way of a shared folder in its Android shared storage" \
+            "Back it up and move it out of the way, then launch again." "${IN_THE_WAY[@]}"
+        die "Shared storage preserved; launch stopped"
+    fi
 
-    # Lepton's links for folders no longer shared.
+    # Links earlier tools made: a folder still shared is mounted in its place.
     for LINK in "${TARGET}"/*; do
         [[ -L "${LINK}" ]] || continue
         NAME="${LINK##*/}"
-        lepton_array_has "${NAME}" "${ACTIVE[@]}" && continue
         if lepton_shared_link_is_ours "${LINK}"; then
             rm -f -- "${LINK}"
-            println "Shared folder off: ${NAME} is no longer shared"
-        elif lepton_array_has "${NAME}" "${DEFAULT_NAMES[@]}"; then
+            lepton_array_has "${NAME}" "${ACTIVE[@]}" || println "Shared folder off: ${NAME} is no longer shared"
+        elif ! lepton_array_has "${NAME}" "${ACTIVE[@]}" && lepton_array_has "${NAME}" "${DEFAULT_NAMES[@]}"; then
             println "WARNING: shared folder ${NAME} left unchanged: it links to $(readlink -- "${LINK}"), which Lepton did not make" >&2
         fi
     done
 
+    # Lepton's mount points of folders no longer shared: removed while empty.
+    mapfile -t KNOWN < <(lepton_shared_mount_list "${TARGET}")
+    for PLACE in "${KNOWN[@]}"; do
+        if lepton_array_has "${PLACE}" "${PLACES[@]}"; then
+            KEEP+=("${PLACE}")
+        elif remove_empty_android_folder "${TARGET}/${PLACE}"; then
+            println "Shared folder off: ${PLACE} is no longer shared"
+        fi
+    done
+    ((${#KNOWN[@]} == ${#KEEP[@]})) || lepton_shared_mount_list_write "${TARGET}" "${KEEP[@]}"
+
     for ENTRY in "${SHARED_FOLDER_ENTRIES[@]}"; do
         IFS=$'\t' read -r NAME HOST GUEST MODE STATE KIND <<< "${ENTRY}"
-        LINK="${TARGET}/${NAME}"
-        case "${STATE}" in
-            absent) continue ;;
-            missing)
-                println "WARNING: shared folder ${NAME}: ${HOST} is not there (a drive not connected?), so it is not shared this launch. Nothing was changed." >&2
-                continue ;;
-        esac
-        # Default folders shared read-write stay quiet, as they always were.
-        if [[ "${KIND}" == custom || "${MODE}" == ro ]]; then
-            println "Shared folder ${NAME}: ${HOST} ($([[ "${MODE}" == ro ]] && print read-only || print read-write))"
+        PLACE="${GUEST#/data/media/0/}"
+        if [[ "${STATE}" == missing ]]; then
+            println "WARNING: shared folder ${NAME}: ${HOST} is not there (a drive not connected?), so it is not shared this launch. Nothing was changed." >&2
+            continue
         fi
-        if [[ -L "${LINK}" && "$(readlink -- "${LINK}")" != "${GUEST}" ]]; then
-            # Lepton's link from before /lepton/shared (checked above).
-            rm -f -- "${LINK}"
-            println "Shared folder ${NAME}: link updated to ${GUEST}"
+        println "Shared folder ${NAME}: ${HOST} ($([[ "${MODE}" == ro ]] && print read-only || print read-write)), in Android at ${PLACE}"
+        if [[ "${PLACE}" == */* && ! -d "${TARGET}/${PLACE%%/*}" ]]; then
+            mkdir -m 0700 -- "${TARGET}/${PLACE%%/*}" || die "Could not make Android's ${PLACE%%/*} folder"
         fi
-        share_host_folder "${HOST}" "${LINK}" "${GUEST}" "${MODE}"
+        share_host_folder "${HOST}" "${TARGET}" "${PLACE}" "${MODE}"
     done
 
     # Android makes its standard folders only when shared storage is first
     # set up, and remakes just the ones its media index writes to (Movies,
-    # Music, Pictures). A default folder that is not shared, or no longer is,
-    # gets an empty folder of Android's own, as on a phone; share_host_folder
-    # replaces it with the link if the folder is shared again.
+    # Music, Pictures). Each is kept as a folder of Android's own, as on a
+    # phone.
     for NAME in "${DEFAULT_NAMES[@]}"; do
         LINK="${TARGET}/${NAME}"
         [[ -e "${LINK}" || -L "${LINK}" ]] && continue
@@ -653,8 +678,20 @@ function setup_shared_folders()
     done
 }
 
+# LEPTON_STEAM_MOUNTS=rw restores the old writable Steam client and library
+# mounts, for diagnosing a game that needs them. Default ro.
+function lepton_steam_mount_mode()
+{
+    case "${LEPTON_STEAM_MOUNTS:-ro}" in
+        ro|rw) print "${LEPTON_STEAM_MOUNTS:-ro}" ;;
+        *) return 1 ;;
+    esac
+}
+
 function setup_mounts()
 {
+    lepton_steam_mount_mode >/dev/null ||
+        die "LEPTON_STEAM_MOUNTS must be ro or rw, not '${LEPTON_STEAM_MOUNTS:-}'"
     mkdir -p "$(data_mount_path)"
     mkdir -p "$(data_mount_path)/steam_app"
 
@@ -729,9 +766,11 @@ function setup_mounts()
         mkdir -p "${DATA_WORKDIR}"
         podman_cmdline -v "${BAKED_SYSTEM_DATA_DIR}:/data:O,upperdir=${DATA_OVERLAY_UPPERDIR},workdir=${DATA_WORKDIR}"
 
-        # We need to mount this dir for dev contexts/*.apk contexts
-        mkdir -p "${LEPTON_DATA_DIR}"
-        podman_mount_entry "${LEPTON_DATA_DIR}" "${LEPTON_DATA_DIR}" rw
+        # Dev and *.apk contexts keep their compatdata and shader cache under
+        # their own context folder. Mount only that one: the others hold other
+        # games' Android data.
+        mkdir -p "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}"
+        podman_mount_entry "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}" "${LEPTON_DATA_DIR}/${LEPTON_CONTEXT}" rw
 
         if [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]]; then
             local ROOT HOST_LIBRARY_PATHS=()
@@ -755,17 +794,34 @@ function setup_mounts()
         fi
 
         # Also mount the whole STEAM_COMPAT_CLIENT_INSTALL_PATH into the container to avoid having to do path translations
+        # The Steam client and library folders hold programs the host runs
+        # (Steam itself, other games, Proton prefixes), so Android, where every
+        # process is root, only reads them: it installs APKs from them. The
+        # game's own external storage below stays writable.
+        local STEAM_MOUNT_MODE
+        STEAM_MOUNT_MODE="$(lepton_steam_mount_mode)"
+        # Steam folders are mounted only where they exist: a standalone launch
+        # on a host without Steam has none, and Podman refuses missing sources.
         if [[ -n "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" ]]; then
-            podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" rw
+            if [[ -d "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" ]]; then
+                podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" "${STEAM_MOUNT_MODE}"
+            else
+                println "Steam client folder not found, not mounted: ${STEAM_COMPAT_CLIENT_INSTALL_PATH}"
+            fi
         fi
 
         # Now mount the apps library paths
         IFS=: read -ra library_paths <<< "${STEAM_COMPAT_LIBRARY_PATHS:-}"
         for library_path in "${library_paths[@]}"; do
-            podman_mount_entry "${library_path}" "${library_path}" rw
+            [[ -n "${library_path}" ]] || continue
+            if [[ ! -d "${library_path}" ]]; then
+                println "Steam library folder not found, not mounted: ${library_path}"
+                continue
+            fi
+            podman_mount_entry "${library_path}" "${library_path}" "${STEAM_MOUNT_MODE}"
         done
 
-        # Symlink the /data/media/0 external storage location and mount relevant xdg dirs
+        # The profile's external storage (Android's shared storage) and shared folders.
         if [[ -d "${STEAM_COMPAT_DATA_PATH:-}" ]]; then
             if [[ -d "${STEAM_COMPAT_DATA_PATH}/media0" ]]; then
                 if [[ ! -d "${STEAM_COMPAT_DATA_PATH}/external" ]]; then
@@ -775,51 +831,28 @@ function setup_mounts()
             mkdir -p "${STEAM_COMPAT_DATA_PATH}/external"
         fi
         # x86_64 port: with kept app data, Android leaves this host-owned upper
-        # directory at 0550 after shutdown; make it writable to replace the link.
+        # directory at 0550 after shutdown; keep it writable for its obb/.
         if [[ -d "$(data_mount_path)/media" ]]; then
             chmod u+rwx -- "$(data_mount_path)/media"
         fi
         mkdir -p "$(data_mount_path)/media"
         local TARGET_PATH="$(data_mount_path)/media/0"
         if [[ -d "${STEAM_COMPAT_DATA_PATH:-}" ]]; then
+            # Shared storage is the profile's external/ folder, mounted as
+            # /data/media/0 on a fresh /data/media (with the profile's obb/).
+            # Earlier tools linked media/0 to it instead; that link stays in
+            # the data layer, untouched and hidden, for them. notmpcopyup:
+            # Podman would otherwise copy the link into the tmpfs, where it
+            # leads nowhere and stops the mount.
             TARGET_PATH="${STEAM_COMPAT_DATA_PATH}/external"
+            mkdir -p "$(data_mount_path)/media/obb"
+            podman_mount_entry_type tmpfs /data/media "tmpfs-mode=0770,notmpcopyup"
+            podman_mount_entry "$(data_mount_path)/media/obb" /data/media/obb rw
+            podman_mount_entry "${TARGET_PATH}" /data/media/0 rw
         else
             mkdir -p "${TARGET_PATH}"
         fi
         setup_shared_folders "${TARGET_PATH}"
-        if [[ -d "${STEAM_COMPAT_DATA_PATH:-}" ]]; then
-            local GUEST_EXTERNAL_PATH="${STEAM_COMPAT_DATA_PATH}/external"
-            local EXTERNAL_ALIAS="${LEPTON_PROFILE_EXTERNAL_STORAGE:-}"
-            local MEDIA_PATH="$(data_mount_path)/media/0"
-            if [[ -z "$EXTERNAL_ALIAS" ]] && {
-                [[ -L "$MEDIA_PATH" && "$(readlink -- "$MEDIA_PATH")" == /lepton/profile-external ]] ||
-                lepton_android_hides "$GUEST_EXTERNAL_PATH";
-            }; then
-                # The alias mounts the same directory elsewhere, so existing
-                # external files stay in place.
-                EXTERNAL_ALIAS=/lepton/profile-external
-                if [[ -L "$MEDIA_PATH" && "$(readlink -- "$MEDIA_PATH")" == "$GUEST_EXTERNAL_PATH" ]]; then
-                    ln -sfnT -- "$EXTERNAL_ALIAS" "$MEDIA_PATH" || die "Could not update Lepton's external-storage link"
-                fi
-            fi
-            if [[ -n "$EXTERNAL_ALIAS" ]]; then
-                [[ "$EXTERNAL_ALIAS" == /lepton/* && "$EXTERNAL_ALIAS" != *'/../'* && "$EXTERNAL_ALIAS" != */.. ]] || die 'Invalid profile external-storage path'
-                # Shared folders and library OBBs use their own /lepton paths.
-                EXTERNAL_ALIAS="$(realpath -sm -- "$EXTERNAL_ALIAS")"
-                [[ "$EXTERNAL_ALIAS" != /lepton && "$EXTERNAL_ALIAS" != /lepton/shared &&
-                   "$EXTERNAL_ALIAS" != /lepton/shared/* && "$EXTERNAL_ALIAS" != /lepton/managed-obb &&
-                   "$EXTERNAL_ALIAS" != /lepton/managed-obb/* ]] || die "External-storage alias overlaps Lepton's shared-folder mounts"
-                GUEST_EXTERNAL_PATH="$EXTERNAL_ALIAS"
-                podman_mount_entry "${STEAM_COMPAT_DATA_PATH}/external" "$GUEST_EXTERNAL_PATH" rw
-            elif ! host_path_in_container "${GUEST_EXTERNAL_PATH}"; then
-                # x86_64 port: profiles outside Steam's folders (lepton-play)
-                # are not otherwise mounted, which left /data/media/0 dangling:
-                # no shared storage and no OBB link. Mount it at its own path
-                # so the existing link stays valid.
-                podman_mount_entry "${GUEST_EXTERNAL_PATH}" "${GUEST_EXTERNAL_PATH}" rw
-            fi
-            safe_storage_link "$GUEST_EXTERNAL_PATH" "$(data_mount_path)/media/0" || die "Shared storage preserved; launch stopped"
-        fi
     fi
 
     if steamos_devmode_enabled; then
@@ -850,7 +883,8 @@ function setup_mounts()
         podman_mount_entry "${LEPTON_MOUNT_OBB_DIR}" "/${APP_MOUNT_TARGET}/obb" ro
     fi
 
-    podman_mount_entry "${HOME}/.steam/steam.pipe" "/lepton/steam.pipe" rw
+    # Steam's pipe exists only while Steam runs; standalone launches have none.
+    podman_mount_entry_optional "${HOME}/.steam/steam.pipe" "/lepton/steam.pipe" rw
 }
 
 # Give podman some of its boilerplate information
@@ -966,6 +1000,9 @@ function generate_app_launch_rc()
             println "    exec -- /system/bin/sh -c \"$(debugger_wait_commands)\"" >>"${APP_LAUNCH_RC}"
         fi
 
+        # A per-game shape for a portrait-only game's window, before it opens.
+        lepton_portrait_aspect_rc >>"${APP_LAUNCH_RC}"
+
         # Run the actual app
         println "    exec -- /system/bin/sh -c \"$(lepton_launch_commands)\"" >>"${APP_LAUNCH_RC}"
 
@@ -976,14 +1013,6 @@ function generate_app_launch_rc()
                 println "    exec -- /system/bin/sh -c \"$(strace_zygote_commands)\"" >>"${APP_LAUNCH_RC}"
             fi
     fi
-        chmod 0644 "${APP_LAUNCH_RC}"
-    elif google_play_mode; then
-        # x86_64 port: Google Play launcher: no game to install or watch; open
-        # the store once Android and its storage are ready. Leaving it (Home,
-        # another game) does not end the session; Steam's Stop does.
-        println "on property:sys.boot_completed=1 && property:ro.lepton.app_baked=1" >>"${APP_LAUNCH_RC}"
-        println "    exec -- /system/bin/timeout 10 /system/bin/logcat -e \"End Intent.*android.intent.action.MEDIA_MOUNTED\" -m 1" >>"${APP_LAUNCH_RC}"
-        println "    exec -- /system/bin/sh -c \"$(lepton_launch_commands)\"" >>"${APP_LAUNCH_RC}"
         chmod 0644 "${APP_LAUNCH_RC}"
     fi
     podman_mount_entry "${APP_LAUNCH_RC}" "/vendor/etc/init/$(lepton_basename "${APP_LAUNCH_RC}")" ro,U
@@ -1062,7 +1091,12 @@ function generate_zygote_launch_rc()
         fi
     done
 
-    configure_ndk_compat "${ZYGOTE_LAUNCH_RC}"
+    if declare -F configure_ndk_compat >/dev/null; then
+        configure_ndk_compat "${ZYGOTE_LAUNCH_RC}"
+    elif [[ "${LEPTON_NDK_COMPAT:-auto}" == true ]]; then
+        echo 'ERROR: This bundle does not ship NDK compatibility' >&2
+        return 1
+    fi
 
     # provide a vr config file
     println "    setenv VR_PATHREG_OVERRIDE /vendor/etc/openvrpaths.vrpath" >> "${ZYGOTE_LAUNCH_RC}"
@@ -1344,9 +1378,14 @@ function setup_podman_mounts()
     # devpts mount
     podman_mount_entry_type "devpts" /dev/pts "mode=644,ptmxmode=666"
 
-    # debugfs mount
-    podman_mount_entry "/sys/kernel/debug" "/sys/kernel/debug" rw
-    podman_mount_entry "/sys/kernel/tracing" "/sys/kernel/tracing" rw
+    # debugfs and tracefs: kernel tracing (perfetto's traced_probes) only.
+    # They expose host kernel state, so mount them only where tracing is
+    # wanted: SteamOS devkit mode (which starts traced_probes) or
+    # LEPTON_KERNEL_TRACING=true.
+    if steamos_devmode_enabled || [[ "${LEPTON_KERNEL_TRACING:-false}" == true ]]; then
+        podman_mount_entry "/sys/kernel/debug" "/sys/kernel/debug" rw
+        podman_mount_entry "/sys/kernel/tracing" "/sys/kernel/tracing" rw
+    fi
     podman_cmdline --tmpfs /sys/fs/bpf:rw,mode=700
 
     podman_mount_entry_optional "${APK_AUTO_INSTALL_DIR}" "/data/auto_install" rw,U
@@ -1422,6 +1461,12 @@ function setup_podman_mounts()
 
     # Mount in our prop file
     podman_mount_entry "$(props_file)" "/vendor/waydroid.prop" ro,U
+
+    # Keys adbd accepts (see write_adb_keys_file)
+    if ! is_sysbake; then
+        write_adb_keys_file
+        podman_mount_entry "$(adb_keys_file)" "/adb_keys" ro
+    fi
 
     # Next, mounts for things like pulse, wayland, etc...
     podman_mount_entry "${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY}" "/waydroid/xdg/wayland-0" rw,U
@@ -1517,6 +1562,9 @@ function ensure_permissions_ok()
 
 function continue_boot_after_bake()
 {
+    if is_app; then
+        lepton_show_status "Starting $(lepton_game_title)…"
+    fi
     # Android's package manager owns app-private data. Never replace it with
     # a fresh legacy host directory after installation or repair.
     podman_attach sh -c "setprop ro.lepton.app_baked 1"

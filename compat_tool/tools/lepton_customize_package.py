@@ -545,9 +545,13 @@ def check_components(root, state, core):
     for name in L.COMPONENTS:
         core.require(actual[name] == expected[name],
                      f'Rootfs {name} presence ({actual[name]}) does not match the stage record ({expected[name]})')
-    bridge = core.properties((rootfs / 'system/build.prop').read_bytes()).get('ro.dalvik.vm.native.bridge')
-    core.require(bridge == ('libndk_translation.so' if actual['ndk'] else '0'),
-                 f'Native bridge property {bridge!r} does not match NDK presence')
+    translator = checked(core, L.stage_translator, rootfs)
+    core.require(state.get('translator', translator) == translator,
+                 'Stage translator does not match the rootfs')
+    if translator == 'leptronator':
+        manifest = regular(root, L.LEPTRONATOR_MANIFEST, core)
+        checked(core, L.leptronator_manifest, manifest.read_bytes())
+        verify_manifest(rootfs, manifest, core)
     for name, folder in (('ndk', 'compat_tool/ndk-provenance'), ('gapps', 'compat_tool/provenance/gapps'),
                          ('widevine', 'compat_tool/provenance/widevine')):
         manifest = root / folder / 'SHA256SUMS'
@@ -593,7 +597,7 @@ def source_identity(root, core):
     return metadata, source, files
 
 
-def provenance_text(args, state, metadata, source, components, digests, original):
+def provenance_text(args, state, metadata, source, components, digests, original, identities):
     customized = state['state'] == 'baked' and state.get('baked_from') == 'customized'
     lines = [
         'Packaging: lepton-customize package (local customised bundle; NOT an official Lepton release)',
@@ -619,6 +623,7 @@ def provenance_text(args, state, metadata, source, components, digests, original
         lines.append('Sysbake: retained unchanged from the source bundle')
     lines += [f'Rootfs tree SHA256: {digests[0]}', f'Sysbake tree SHA256: {digests[1]}',
               f'sysbake.xattrs SHA256: {digests[2]}', f'Runtime fingerprint: {digests[3]}',
+              *L.identity_provenance_lines(identities),
               f'Source provenance: compat_tool/provenance/sources/{metadata.get("bundle_id")}/',
               'Payload provenance: compat_tool/provenance and compat_tool/ndk-provenance when present',
               'Google Android Platform-Tools adb: NOT included in this archive']
@@ -664,14 +669,19 @@ def package_main(args, core):
     sources = f'compat_tool/provenance/sources/{metadata.get("bundle_id")}'
     core.require(not (root / sources).exists(), f'Stage already carries provenance for {metadata.get("bundle_id")}')
     original = (source_files.get('BUNDLE-PROVENANCE.txt') or b'').decode('utf-8', 'replace')
+    # The archive holds exactly these records (checked after writing), so
+    # its archived and installed identities are known now.
+    identities = L.runtime_identities(rootfs_records, sysbake_records, xattrs_sha)
     generated = {
         'BUNDLE.json': L.bundle_metadata(args.bundle_id, args.tool_id, args.tool_name, args.tool_id, components,
-                                         origin='lepton-customize', source_bundle_id=metadata.get('bundle_id')).encode(),
+                                         origin='lepton-customize', source_bundle_id=metadata.get('bundle_id'),
+                                         translator=checked(core, L.stage_translator, root / L.ROOTFS),
+                                         runtime_identity=L.runtime_identity_metadata(identities)).encode(),
         'STEAM-DECK-INSTALL.txt': L.install_text(args.tool_name, args.bundle_id, name + '.install.sh',
                                                  args.tool_id, args.tool_id).encode(),
         'tools/BUNDLE-PROVENANCE.txt': provenance_text(args, state, metadata, source, components,
                                                        (L.tree_digest(rootfs_records), L.tree_digest(sysbake_records),
-                                                        xattrs_sha, fingerprint), original).encode(),
+                                                        xattrs_sha, fingerprint), original, identities).encode(),
     }
     for file, data in source_files.items():
         generated[f'{sources}/{file}'] = data
@@ -842,8 +852,11 @@ def validate_complete(bundle, core):
             continue
         core.require(actual[name] == flags[name], f'BUNDLE.json {name}={str(flags[name]).lower()} does not match '
                      f'the rootfs ({"present" if actual[name] else "absent"})')
-    core.require(props.get('ro.dalvik.vm.native.bridge') == ('libndk_translation.so' if flags['ndk'] else '0'),
-                 'Native bridge property does not match the bundle NDK flag')
+    translator = checked(core, L.translator_for_rootfs, props, flags['ndk'],
+                         kinds.get(L.LEPTRONATOR_MARKER) == 'f')
+    checked(core, L.metadata_translator, metadata, translator)
+    if translator == 'leptronator':
+        core.validate_leptronator_bundle(bundle)
     for name, member in bundle.members.items():
         if name.startswith(tuple(L.ROOTFS + part + '/' for part in ('data', 'cache', 'metadata'))):
             core.require(not member.isreg(), f'User state found in rootfs: {name}')

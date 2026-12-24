@@ -154,7 +154,7 @@ apk=Path(sys.argv[3]);receipt=Path(sys.argv[4]);digest=hashlib.sha256(apk.read_b
 state=dict(installed=None,pending=None)
 target=dict(code=dict(version_code=1,base=digest,splits=[]),label='test')
 runtime.finish_install(android,state,target,[('base.apk',apk.stat().st_size,digest,lambda:apk.open('rb'))],
- 'org.example.game',lambda:runtime.lib.atomic_json(receipt,state))
+ 'org.example.game',lambda:runtime.core.atomic_json(receipt,state))
 """
         worker=subprocess.Popen([sys.executable,'-B','-c',driver,str(Path(__file__).resolve()),
                                  str(self.file),str(self.root/'1-base.apk'),str(receipt)],

@@ -20,7 +20,15 @@ echo "gamescope ${args[*]}" >> "$LOG"
 echo "env SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-} ENABLE_GAMESCOPE_WSI=${ENABLE_GAMESCOPE_WSI:-}" >> "$LOG"
 # Like Lepton refusing a profile: leave a message for the bridge to show.
 [[ -z "${FAKE_MESSAGE:-}" ]] || printf "%s\n" "$FAKE_MESSAGE" > "$LEPTON_MESSAGE_FILE"
-[[ "${SDL_VIDEODRIVER:-}" != x11 ]] || sleep 0.6'
+[[ -z "${FAKE_LOG:-}" ]] || printf "%s\n" "$FAKE_LOG" > "$LEPTON_MESSAGE_FILE.log"
+if [[ "${SDL_VIDEODRIVER:-}" == x11 ]]; then
+    # Gaming Mode: run the wrapper on the nested X display, then optionally
+    # dock (or undock) while the game runs.
+    shift ${#args[@]}; shift
+    DISPLAY=:9 WAYLAND_DISPLAY=gamescope-9 "$@"
+    if [[ -n "${FAKE_DOCK_TO:-}" ]]; then sleep 0.3; echo "$FAKE_DOCK_TO" > "$WORK/external"; sleep 0.6; fi
+    sleep 0.6
+fi'
 fake kscreen-doctor '[[ -n "${KSCREEN_JSON:-}" ]] || exit 1; printf "%s\n" "$KSCREEN_JSON"'
 fake busctl '[[ -n "${GNOME_JSON:-}" && "$*" == *GetCurrentState* ]] || exit 1; printf "%s\n" "$GNOME_JSON"'
 fake xdpyinfo 'echo "  dimensions:    1280x800 pixels (338x211 millimeters)"'
@@ -29,6 +37,26 @@ echo "     0x500002 \"Lepton: game could not start\": (\"kdialog\")  600x300+0+0
 echo "     0x500003 \"Lepton Binder Unavailable\": (\"kdialog\")  600x300+0+0  +0+0"'
 fake xprop 'if [[ "$*" == *_NET_WM_PID* ]]; then echo "_NET_WM_PID(CARDINAL) = $(cat "$WORK/gamescope.pid" 2>/dev/null)"
 elif [[ "$*" == *" STEAM_GAME" && "$*" != *-set* ]]; then echo "STEAM_GAME(CARDINAL) = ${SteamAppId:-}"
+elif [[ "$*" == "-root GAMESCOPE_"* ]]; then
+    # As on a Deck: Steam'"'"'s Gamescope (pid 500) has Xwayland servers 0 (:0 or
+    # :5, Steam itself) and 1 (:1, games); only server 0 says whether the
+    # display is external. :2 is another Gamescope that says the opposite.
+    external="$(cat "$WORK/external" 2>/dev/null || true)"
+    case "${DISPLAY:-}" in
+        :0|:5) pid=500 server=0 ;;
+        :1) pid=500 server=1 external="" ;;
+        :2) pid=600 server=0; [[ -z "$external" ]] || external=$((1 - external)) ;;
+        *) pid="" server="" external="" ;;
+    esac
+    case "${!#}" in
+        GAMESCOPE_PID) value="$pid" ;;
+        GAMESCOPE_XWAYLAND_SERVER_ID) value="$server" ;;
+        GAMESCOPE_DISPLAY_IS_EXTERNAL) value="$external" ;;
+        *) value="" ;;
+    esac
+    if [[ -n "$value" ]]; then echo "${!#}(CARDINAL) = $value"; else echo "${!#}:  not found."; fi
+    echo "xprop DISPLAY=${DISPLAY:-} $*" >> "$WORK/root-queries"
+elif [[ "$*" == *STEAM_TOUCH_CLICK_MODE* ]]; then echo "xprop DISPLAY=${DISPLAY:-} $*" >> "$LOG"
 else echo "xprop $*" >> "$LOG"; fi'
 fake kdialog 'echo "kdialog QT=${QT_QPA_PLATFORM:-} SCALE=${QT_SCALE_FACTOR:-} DISPLAY=${DISPLAY:-} $*" >> "$LOG"; [[ "${QT_QPA_PLATFORM:-}" != xcb ]] || sleep 0.5'
 # Binder present: the bridge's preflight reads /proc/filesystems with grep.
@@ -45,7 +73,7 @@ import socket, sys
 s = socket.socket(socket.AF_UNIX)
 s.bind(sys.argv[1])
 PY
-run() { rm -f "$work/log" "$work/gamescope.pid"; "${base[@]}" "$@" "$bridge" direct-game > "$work/out" 2> "$work/err" || fail "bridge failed: $* ($(cat "$work/err"))"; }
+run() { rm -f "$work/log" "$work/gamescope.pid" "$work/external"; [[ -z "${EXTERNAL:-}" ]] || echo "$EXTERNAL" > "$work/external"; "${base[@]}" "$@" "$bridge" direct-game > "$work/out" 2> "$work/err" || fail "bridge failed: $* ($(cat "$work/err"))"; }
 expect() { local got; got="$("$real_grep" '^gamescope ' "$work/log")"; [[ "$got" == "gamescope $1" ]] || fail "expected 'gamescope $1', got '$got'"; }
 desktop_cmd() { echo "--backend wayland --expose-wayland ${2:+-f }-W ${1%x*} -H ${1#*x} -w ${1%x*} -h ${1#*x} --default-touch-mode ${3:-1}"; }
 gaming_cmd() { echo "--backend sdl --expose-wayland -f -W ${1%x*} -H ${1#*x} -w ${1%x*} -h ${1#*x} --default-touch-mode ${2:-4}"; }
@@ -128,7 +156,7 @@ run "${kde[@]}" KSCREEN_JSON="$deck" LEPTON_RESOLUTION=huge; expect "$(desktop_c
 for extra in "" LEPTON_DESKTOP_FULLSCREEN=1 LEPTON_DESKTOP_WINDOWED=1; do
     run "${gaming[@]}" ${extra:+"$extra"}
     expect "$(gaming_cmd 1280x800)"
-    "$real_grep" -qx 'Lepton Gaming Mode touch mode: 4' "$work/out"
+    "$real_grep" -qx 'Lepton Gaming Mode touch mode: 4 (automatic: display type unknown)' "$work/out"
     "$real_grep" -qx 'env SDL_VIDEODRIVER=x11 ENABLE_GAMESCOPE_WSI=0' "$work/log"
     "$real_grep" -qx 'xprop -id 0x400001 -f STEAM_GAME 32c -set STEAM_GAME 123' "$work/log" || fail 'Gaming Mode window not tagged'
     "$real_grep" -q 'mode: gaming; resolution: 1280x800; fullscreen' "$work/out"
@@ -139,7 +167,7 @@ run "${gaming[@]}" LEPTON_RESOLUTION=huge; expect "$(gaming_cmd 1280x800)"
 for touch_mode in 0 1 4; do
     run "${gaming[@]}" LEPTON_GAMING_TOUCH_MODE="$touch_mode" LEPTON_DESKTOP_TOUCH_MODE=invalid LEPTON_RESOLUTION=1920x1080
     expect "$(gaming_cmd 1920x1080 "$touch_mode")"
-    "$real_grep" -qx "Lepton Gaming Mode touch mode: $touch_mode" "$work/out"
+    "$real_grep" -qx "Lepton Gaming Mode touch mode: $touch_mode (LEPTON_GAMING_TOUCH_MODE)" "$work/out"
     "$real_grep" -qx 'env SDL_VIDEODRIVER=x11 ENABLE_GAMESCOPE_WSI=0' "$work/log"
     "$real_grep" -qx 'xprop -id 0x400001 -f STEAM_GAME 32c -set STEAM_GAME 123' "$work/log"
 done
@@ -154,6 +182,46 @@ for touch_mode in '' -1 2 3 5 6 7 99 hover 04 1.0 '0 4' '--help' $'0\n4'; do
     "$real_grep" -q 'Invalid LEPTON_GAMING_TOUCH_MODE:.*expected 0 (hover), 1 (left-click), or 4' "$work/err" || fail 'Gaming Mode touch diagnostic missing'
     [[ ! -e "$work/log" && ! -e "$work/gamescope.pid" ]] || fail 'invalid Gaming Mode touch mode launched a command'
 done
+# Automatic Gaming Mode touch: passthrough (4) on the built-in touchscreen,
+# left-click (1) on an external display, where mode 4 would drop all mouse input.
+gaming_fast=("${gaming[@]}" LEPTON_TOUCH_WATCH_INTERVAL=0.1)
+EXTERNAL=0 run "${gaming_fast[@]}"; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 4 (automatic: built-in display)' "$work/out" || fail 'built-in display not reported'
+! "$real_grep" -q STEAM_TOUCH_CLICK_MODE "$work/log" || fail 'touch mode changed without docking'
+EXTERNAL=1 run "${gaming_fast[@]}"; expect "$(gaming_cmd 1280x800 1)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 1 (automatic: external display)' "$work/out" || fail 'external display not reported'
+"$real_grep" -qx 'direct GAMESCOPE_WAYLAND_DISPLAY=gamescope-9' "$work/log" || fail 'Gaming Mode wrapper did not run the game'
+# Docking and undocking while the game runs switch the nested display's mode.
+EXTERNAL=0 run "${gaming_fast[@]}" FAKE_DOCK_TO=1; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'xprop DISPLAY=:9 -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 1' "$work/log" || fail 'docking did not switch to mode 1'
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 1 (automatic: now on the external display)' "$work/out" || fail 'docking not reported'
+EXTERNAL=1 run "${gaming_fast[@]}" FAKE_DOCK_TO=0; expect "$(gaming_cmd 1280x800 1)"
+"$real_grep" -qx 'xprop DISPLAY=:9 -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 4' "$work/log" || fail 'undocking did not restore mode 4'
+# Steam's display stays untouched, and no helper file is left behind.
+! "$real_grep" -q 'DISPLAY=:0 .*STEAM_TOUCH_CLICK_MODE' "$work/log" || fail "changed Steam's own touch mode"
+[[ -z "$(find "$work" -maxdepth 1 -name 'lepton-display.*')" ]] || fail 'display file left behind'
+# Games get Gamescope's second Xwayland (:1), which does not say whether the
+# display is external: the bridge asks Steam's own (server 0, here :5) of the
+# same Gamescope, and ignores another Gamescope (:2) that says the opposite.
+mkdir -p "$work/x11-sockets"; touch "$work/x11-sockets/"{X1,X2,X5,Xbogus}
+game_display=(DISPLAY=:1 GAMESCOPE_WAYLAND_DISPLAY=gamescope-0 LEPTON_TOUCH_WATCH_INTERVAL=0.1 LEPTON_X11_SOCKET_DIR="$work/x11-sockets")
+EXTERNAL=1 run "${game_display[@]}"; expect "$(gaming_cmd 1280x800 1)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 1 (automatic: external display)' "$work/out" || fail 'external display not found from the game display'
+EXTERNAL=0 run "${game_display[@]}"; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 4 (automatic: built-in display)' "$work/out" || fail 'built-in display not found from the game display'
+rm -f "$work/root-queries"
+EXTERNAL=0 run "${game_display[@]}" FAKE_DOCK_TO=1; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'xprop DISPLAY=:9 -root -f STEAM_TOUCH_CLICK_MODE 32c -set STEAM_TOUCH_CLICK_MODE 1' "$work/log" || fail 'docking not followed from the game display'
+# The display found is kept: the watcher asks it directly, not every socket.
+[[ "$("$real_grep" -c 'DISPLAY=:2 ' "$work/root-queries")" -le 2 ]] || fail 'status display searched again on every check'
+# Without Steam's Gamescope (no server 0 of the same pid): mode 4, unknown.
+rm -f "$work/x11-sockets/X5"
+EXTERNAL=1 run "${game_display[@]}"; expect "$(gaming_cmd 1280x800 4)"
+"$real_grep" -qx 'Lepton Gaming Mode touch mode: 4 (automatic: display type unknown)' "$work/out" || fail 'unknown display not reported'
+# An explicit mode is kept: no detection change, no live switching.
+EXTERNAL=1 run "${gaming_fast[@]}" LEPTON_GAMING_TOUCH_MODE=4 FAKE_DOCK_TO=0; expect "$(gaming_cmd 1280x800 4)"
+! "$real_grep" -q STEAM_TOUCH_CLICK_MODE "$work/log" || fail 'explicit touch mode was switched'
+
 # Gaming overrides, including invalid values, never affect nested Desktop Mode.
 for touch_mode in 0 1 4 '' invalid; do
     run "${kde[@]}" LEPTON_GAMING_TOUCH_MODE="$touch_mode"
@@ -191,10 +259,23 @@ run "${kde[@]}" KSCREEN_JSON="$deck"
 ! "$real_grep" -q '^kdialog' "$work/log" || fail 'popup without a message'
 # A launch Lepton refused: its message as a popup once Gamescope exits.
 # Desktop: a regular Wayland dialog.
+mkdir -p "$work/.steam/steam"
 run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start. Nothing has been deleted.'
 "$real_grep" -qx 'kdialog QT=wayland SCALE= DISPLAY= --title Lepton: game could not start --error com.example.game cannot start. Nothing has been deleted.' "$work/log" || fail 'desktop popup missing'
 "$real_grep" -qx 'Details: ~/.steam/steam/logs/lepton-steamlaunch-123.log' "$work/log" || fail 'popup lacks the log location'
 [[ -z "$(find "$work" -maxdepth 1 -name 'lepton-message.*')" ]] || fail 'message file left behind'
+# A Library app logs under its App Profile's context: Lepton names that log.
+run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start.' \
+    FAKE_LOG="/$work/.steam/steam/logs/lepton-steamlaunch-profile-abc123.log"
+"$real_grep" -qx 'Details: ~/.steam/steam/logs/lepton-steamlaunch-profile-abc123.log' "$work/log" || fail 'popup names the wrong log'
+[[ -z "$(find "$work" -maxdepth 1 -name 'lepton-message.*')" ]] || fail 'log record left behind'
+# A recorded log elsewhere is not believed.
+run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start.' FAKE_LOG="/etc/passwd"
+"$real_grep" -qx 'Details: ~/.steam/steam/logs/lepton-steamlaunch-123.log' "$work/log" || fail 'popup trusted a foreign log path'
+# Without Steam the launcher logs to the state folder, and the popup says so.
+rmdir "$work/.steam/steam" "$work/.steam"
+run "${kde[@]}" KSCREEN_JSON="$deck" FAKE_MESSAGE='com.example.game cannot start.'
+"$real_grep" -qx 'Details: ~/.local/state/lepton/logs/lepton-steamlaunch-123.log' "$work/log" || fail 'popup names the Steam log folder without Steam'
 # Gaming Mode: scaled X11 dialog on Steam's display, tagged so Steam shows it.
 run "${gaming[@]}" FAKE_MESSAGE='com.example.game cannot start.'
 "$real_grep" -qx 'kdialog QT=xcb SCALE=2 DISPLAY=:0 --title Lepton: game could not start --error com.example.game cannot start.' "$work/log" || fail 'Gaming Mode popup missing'
@@ -320,4 +401,4 @@ rm -f "$work/x11/"*
 
 # The bridge never asks Gamescope for a borderless window.
 ! "$real_grep" -qE -- '(^|[[:space:]])(-b|--borderless)([[:space:]]|$)' "$bridge" || fail 'bridge passes --borderless'
-echo 'PASS: gamescope bridge: desktop default 1, Gaming Mode default 4 and experimental overrides 0/1/4, scoped validation and logging, window/fullscreen sizing and Steam tagging, direct Wayland unchanged, refused launches and missing Binder shown as popups; SteamRT64 Gaming Mode X11 failures degrade with messages (size fallback, confirmed STEAM_GAME readback, tagging retries, no silent stop, nested Gamescope never orphaned and given time for graceful Stop)'
+echo 'PASS: gamescope bridge: desktop default 1, Gaming Mode automatic touch (4 built-in, 1 external, live on docking) and overrides 0/1/4, scoped validation and logging, window/fullscreen sizing and Steam tagging, direct Wayland unchanged, refused launches and missing Binder shown as popups; SteamRT64 Gaming Mode X11 failures degrade with messages (size fallback, confirmed STEAM_GAME readback, tagging retries, no silent stop, nested Gamescope never orphaned and given time for graceful Stop)'

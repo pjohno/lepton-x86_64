@@ -35,6 +35,40 @@ function lepton_notice_player()
     printf '%s\n' "$LEPTON_NOTICE_LINE" "$@" > "$LEPTON_MESSAGE_FILE" 2>/dev/null || true
 }
 
+# Status screen (v0.5.0 images): one line over the Lepton wallpaper while a
+# game is installed, updated or started. Images without the app, a stopped
+# container or a failed start leave the launch unchanged.
+LEPTON_STATUS_APK='system/system_ext/app/LeptonStatus/LeptonStatus.apk'
+function lepton_status_screen_available()
+{
+    [[ "${LEPTON_STATUS_SCREEN:-true}" != false ]] || return 1
+    local FILE
+    for FILE in "${LEPTON_DIR}/../images/rootfs_overlay/${LEPTON_STATUS_APK}" \
+                "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}/${LEPTON_STATUS_APK}"; do
+        [[ -f "${FILE}" ]] && return 0
+    done
+    return 1
+}
+
+# The name the player knows: the library's name for the app, else "the game".
+function lepton_game_title()
+{
+    local NAME=""
+    if declare -F lepton_managed_app >/dev/null && lepton_managed_app && [[ -n "${LEPTON_LIBRARY_ROOT:-}" ]]; then
+        NAME="$(python3 -E -c 'import json, sys; print(json.load(open(sys.argv[1])).get("name") or "")' \
+            "${LEPTON_LIBRARY_ROOT}/$(get_app_id)/config.json" 2>/dev/null | head -n 1 | tr -d '\000-\037')" || NAME=""
+    fi
+    printf '%s\n' "${NAME:-the game}"
+}
+
+function lepton_show_status()
+{
+    lepton_status_screen_available || return 0
+    # A subshell: podman_attach exits when the container has gone.
+    ( podman_attach --no-term am start -n lepton.status/.StatusActivity --es message "$1" ) \
+        </dev/null >/dev/null 2>&1 || true
+}
+
 function die()
 {
     printf '%s\n' "$@" >&2
@@ -108,8 +142,15 @@ function wait_for_container_file()
     fi
 }
 
-STEAM_LOG_PATH="$HOME/.steam/steam/logs"
-# x86_64: ensure the log directory exists on hosts without SteamVR.
+# Lepton's logs sit beside Steam's when Steam is installed. Without Steam
+# (or with a dangling ~/.steam/steam after Steam was removed) they go to a
+# Lepton folder: creating ~/.steam/steam/logs would put a fake Steam folder
+# where Steam installs itself.
+if [[ -d "$HOME/.steam/steam" ]]; then
+    STEAM_LOG_PATH="$HOME/.steam/steam/logs"
+else
+    STEAM_LOG_PATH="${XDG_STATE_HOME:-$HOME/.local/state}/lepton/logs"
+fi
 mkdir -p "${STEAM_LOG_PATH}"
 
 function lepton_version()
@@ -121,7 +162,7 @@ function lepton_version()
 
 function lepton_rootfs_version()
 {
-    cat $(dirname "${LEPTON_DIR}")/images/version.txt 2>/dev/null ||
+    cat "$(dirname "${LEPTON_DIR}")/images/version.txt" 2>/dev/null ||
     echo "<unknown version>"
 }
 
@@ -135,6 +176,10 @@ function lepton_log_file()
 function log_to_file()
 {
     LEPTON_LOG_FILE="$(lepton_log_file)"
+    # The launch popup names this log (tools/lepton-display-common.sh).
+    if [[ -n "${LEPTON_MESSAGE_FILE:-}" && -f "$LEPTON_MESSAGE_FILE" && ! -L "$LEPTON_MESSAGE_FILE" ]]; then
+        printf '%s\n' "${LEPTON_LOG_FILE}" > "${LEPTON_MESSAGE_FILE}.log" 2>/dev/null || true
+    fi
 
     mv "${LEPTON_LOG_FILE}" "${LEPTON_LOG_FILE%.log}.prev.log" 2>/dev/null || true
 
@@ -185,14 +230,21 @@ function colon_path_list()
 }
 
 # lock_lepton is defined by the launcher alongside its initial acquisition.
+# A background subshell that called uninherit_lepton_lock has no descriptor
+# left to unlock (helpers such as logcat_container unlock before long
+# commands): nothing to do there, rather than "flock: N: Bad file descriptor".
 function unlock_lepton()
 {
+    [[ -n "${LEPTON_LOCKFD:-}" ]] || return 0
     flock -u "${LEPTON_LOCKFD}"
 }
 
 function uninherit_lepton_lock()
 {
-    exec {LEPTON_LOCKFD}>&-
+    if [[ -n "${LEPTON_LOCKFD:-}" ]]; then
+        exec {LEPTON_LOCKFD}>&-
+        LEPTON_LOCKFD=
+    fi
     if [[ -n "${LEPTON_LIBRARY_LOCKFD:-}" ]]; then
         exec {LEPTON_LIBRARY_LOCKFD}>&-
         LEPTON_LIBRARY_LOCKFD=

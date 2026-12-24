@@ -24,7 +24,10 @@ DISPLAY_SET=false
 GPU_CHECK=false
 APK_PREFLIGHT_DIR=''
 APKM=false
+DEBUG_PROPS=()
+INPUT_SCRIPT=
 NETWORK_SYSCTLS=false
+DEFAULT_NETWORK=false
 CODEC2=false
 VIDEO_HWACCEL=false
 PROFILE=''
@@ -58,6 +61,12 @@ For a regular game APK, add --app. Optional game/debug settings:
   --codec2                  Force Codec2 with gralloc buffers (default on images with patch 0013)
   --video-hwaccel            Experimental VA-API video decoding (LEPTON_VIDEO_HWACCEL=true)
   --network-sysctls          Allow netd sysctl writes in the private network namespace
+  --default-network          Use the launcher's port forwarding (auto app ports, loopback debug ports)
+  --input-script FILE        Test: run input commands while observing the app, one per line:
+                             sleep SECONDS | tap X Y | swipe X1 Y1 X2 Y2 MS | key KEYCODE |
+                             text WORD | shot NAME (screenshot to shot-NAME.png); # comments
+  --setprop NAME=VALUE       Debug: set a non-ro system property after boot (repeatable;
+                             e.g. berberis.mode=interpret-only). The stage is not changed.
   --profile NAME             Reuse private Android data; install only changed APKs
   --setup-only               Boot a profile for registration/sign-in; no APK required
   --accept-runtime-update    Explicitly retain a profile across a framework update
@@ -88,6 +97,12 @@ while (($#)); do
         --until-exit) UNTIL_EXIT=true; shift ;;
         --media-smoke) APP_MODE=true; MEDIA_SMOKE=true; shift ;;
         --network-sysctls) NETWORK_SYSCTLS=true; shift ;;
+        --default-network) DEFAULT_NETWORK=true; shift ;;
+        --input-script) (($# >= 2)) || fail '--input-script requires FILE'
+            INPUT_SCRIPT="$(realpath -e -- "$2")" || fail "Input script missing: $2"; shift 2 ;;
+        --setprop) (($# >= 2)) || fail '--setprop requires NAME=VALUE'
+            [[ "$2" =~ ^[a-z][a-z0-9_.-]*=.*$ && "$2" != ro.* ]] || fail "--setprop needs NAME=VALUE with a non-ro name: $2"
+            DEBUG_PROPS+=("$2"); shift 2 ;;
         --codec2) CODEC2=true; shift ;;
         --video-hwaccel) VIDEO_HWACCEL=true; shift ;;
         --profile) PROFILE="${2:?}"; shift 2 ;;
@@ -230,7 +245,13 @@ fi
 if [[ "$EXPECT_ABI" == x86_64 && "$APP_MODE" == false && "$SETUP_ONLY" == false && "$GPU_CHECK" == false ]]; then
     [[ ! -e "$ROOTFS/system/lib64/libndk_translation.so" ]] || fail 'Baseline stage unexpectedly contains NDK translator'
 elif [[ "$EXPECT_ABI" == arm64-v8a ]]; then
-    [[ -f "$ROOTFS/system/lib64/libndk_translation.so" ]] || fail 'NDK stage missing translator'
+    # Any configured ARM64 native bridge: the Google NDK translator or an
+    # experimental one (e.g. Leptronator's libberberis_arm64.so).
+    bridge_lib="$(sed -n 's/^ro\.dalvik\.vm\.native\.bridge=//p' "$ROOTFS/system/build.prop" | tail -n 1)"
+    [[ -n "$bridge_lib" && "$bridge_lib" != 0 && "$bridge_lib" != */* ]] || fail 'ARM64 stage has no native bridge configured'
+    [[ -f "$ROOTFS/system/lib64/$bridge_lib" ]] || fail "ARM64 stage missing translator $bridge_lib"
+    grep -qx 'ro.dalvik.vm.isa.arm64=x86_64' "$ROOTFS/system/build.prop" || fail 'ARM64 stage lacks ro.dalvik.vm.isa.arm64'
+    info "Native bridge: $bridge_lib"
 fi
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 [[ "$RUNTIME" == "/run/user/$(id -u)" && -d "$RUNTIME" && -O "$RUNTIME" && -w "$RUNTIME" ]] || fail 'Safe per-user runtime directory unavailable'
@@ -442,8 +463,15 @@ export LEPTON_FORCE_SOFTWARE
 # Hardware modes test the requested driver even on a host with both GPUs.
 if [[ "$RENDERING" == software ]]; then unset LEPTON_VULKAN_DRIVER; else export LEPTON_VULKAN_DRIVER="$VULKAN_HAL"; fi
 export LEPTON_ALLOW_KMSG=false LEPTON_GAMEPAD_PASSTHROUGH=false
-export LEPTON_NO_PORT_FORWARDING=true TERM=dumb TMPDIR="$WORK/tmp"
-export LEPTON_NO_DEBUG_PORTS=true
+export TERM=dumb TMPDIR="$WORK/tmp"
+# As the installed tool's entry script does: the stage's own adb client.
+if [[ -x "$STAGE/tools/platform-tools/adb" ]]; then export LEPTON_ADB="$STAGE/tools/platform-tools/adb"; else unset LEPTON_ADB; fi
+if [[ "$DEFAULT_NETWORK" == true ]]; then
+    # The launcher's own forwarding: auto app ports plus loopback debug ports.
+    unset LEPTON_NO_PORT_FORWARDING LEPTON_NO_DEBUG_PORTS LEPTON_DEBUG_PORTS_EXPOSURE LEPTON_ADB_MDNS
+else
+    export LEPTON_NO_PORT_FORWARDING=true LEPTON_NO_DEBUG_PORTS=true
+fi
 export LEPTON_NETWORK_SYSCTLS="$NETWORK_SYSCTLS"
 # Default: Lepton decides (Codec2 for audio when the DMA heap is usable).
 if [[ "$CODEC2" == true ]]; then export LEPTON_CODEC2=true; else unset LEPTON_CODEC2; fi
@@ -454,10 +482,8 @@ if [[ -n "$PROFILE" ]]; then
     # Use the normal persistent external-storage layout as well as /data.
     export STEAM_COMPAT_DATA_PATH="$WORK/compatdata"
     export STEAM_COMPAT_LIBRARY_PATHS="$WORK/compatdata"
-    export LEPTON_PROFILE_EXTERNAL_STORAGE=/lepton/profile-external
     mkdir -p "$STEAM_COMPAT_DATA_PATH"
     # Android leaves this host-owned upper directory at 0550 after shutdown.
-    # The launcher must be able to replace its external-storage symlink again.
     if [[ -d "$WORK/compatdata/baked/data_overlay/media" ]]; then
         chmod u+rwx -- "$WORK/compatdata/baked/data_overlay/media"
     fi
@@ -614,6 +640,10 @@ if [[ "$SETUP_ONLY" == true ]]; then
     pass "Setup finished; Android identity and account data retained in $WORK"
     exit 0
 fi
+for prop in "${DEBUG_PROPS[@]}"; do
+    info "Debug property: $prop"
+    podman exec "$container" /system/bin/setprop "${prop%%=*}" "${prop#*=}" || fail "setprop failed: $prop"
+done
 APK_SIGNATURE="$(sha256sum "$APK" | cut -d' ' -f1):$EXPECT_ABI"
 if [[ "$APP_MODE" == true ]]; then
     # Match the normal installer: tell Lepton exactly which package its hook is
@@ -684,6 +714,28 @@ if [[ "$APP_MODE" == true ]]; then
         > "$WORK/app-maps.txt" 2> "$WORK/app-maps-error.log" || true
     app_alive=true
     app_crashed=false
+    input_pid=
+    if [[ -n "$INPUT_SCRIPT" ]]; then
+        cp -- "$INPUT_SCRIPT" "$WORK/input-script.txt"
+        (
+            while read -r cmd a b c d e; do
+                case "$cmd" in
+                    ''|'#'*) continue ;;
+                    sleep) sleep "$a" ;;
+                    tap) podman exec "$container" /system/bin/input tap "$a" "$b" ;;
+                    swipe) podman exec "$container" /system/bin/input swipe "$a" "$b" "$c" "$d" "$e" ;;
+                    key) podman exec "$container" /system/bin/input keyevent "$a" ;;
+                    text) podman exec "$container" /system/bin/input text "$a" ;;
+                    shot) [[ "$a" =~ ^[A-Za-z0-9_-]+$ ]] || continue
+                        podman exec "$container" /system/bin/screencap -p "/data/local/tmp/shot-$a.png" &&
+                            podman cp "$container:/data/local/tmp/shot-$a.png" "$WORK/shot-$a.png" ;;
+                    *) echo "unknown input command: $cmd" ;;
+                esac
+                echo "$(date -u +%T) $cmd $a $b $c $d $e"
+            done < "$WORK/input-script.txt"
+        ) > "$WORK/input.log" 2>&1 &
+        input_pid=$!
+    fi
     i=0
     while [[ "$UNTIL_EXIT" == true ]] || ((i<OBSERVE_SECONDS)); do
         if ! timeout --foreground 10s podman exec "$container" /system/bin/pidof "$PACKAGE" > "$WORK/app-pid.txt" 2>/dev/null; then app_alive=false; break; fi
@@ -694,6 +746,7 @@ if [[ "$APP_MODE" == true ]]; then
         sleep 1
         i=$((i+1))
     done
+    [[ -z "$input_pid" ]] || { kill "$input_pid" 2>/dev/null || true; wait "$input_pid" 2>/dev/null || true; }
     if grep -Fq ">>> $PACKAGE <<<" "$WORK/app-logcat.log" || grep -Fq "Process: $PACKAGE, PID:" "$WORK/app-logcat.log"; then
         app_crashed=true
     fi

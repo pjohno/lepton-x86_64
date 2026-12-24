@@ -71,6 +71,7 @@ class CustomizeTests(unittest.TestCase):
         self.bootstrap.mkdir(parents=True)
         self.tool = self.bootstrap / 'lepton-customize'
         shutil.copyfile(SCRIPT, self.tool)
+        shutil.copyfile(SCRIPT.with_name("lepton_bundle_lib.py"), self.tool.with_name("lepton_bundle_lib.py"))
         self.stage = self.root / 'stage'
         self.archive = self.root / 'lepton-x86_64-v0.2.0-alpha.tar.gz'
         self.checksum = Path(str(self.archive) + '.sha256')
@@ -93,6 +94,7 @@ class CustomizeTests(unittest.TestCase):
                  b'ro.system.product.cpu.abilist64=x86_64\nro.system.product.cpu.abilist32=\n', 0o644)
         self.put(M.ROOTFS + 'vendor/build.prop', b'ro.vendor.product.cpu.abilist=x86_64\n', 0o644)
         self.put(M.ROOTFS + 'system/etc/unchanged.conf', b'preserved rootfs bytes', 0o640)
+        # Icons of the desktop entries an earlier Lepton wrote.
         for icon in ('leptron-icon', 'leptron-add', 'leptron-google-add', 'leptron-google-play'):
             self.put(f'compat_tool/artwork/{icon}.svg', f'<svg>{icon}</svg>'.encode(), 0o644)
         self.put('compat_tool/sysbake/system/packages.xml', b'old final sysbake', 0o000)
@@ -157,6 +159,39 @@ class CustomizeTests(unittest.TestCase):
                                   trusted_signers=None, allow_unsigned=False,
                                   stage_dir=str(self.stage), check=False, execute=True)
 
+    def leptronator_base(self):
+        self.metadata['translator'] = 'leptronator'
+        self.put('BUNDLE.json', json.dumps(self.metadata).encode(), 0o644)
+        for name in M.NDK_REQUIRED:
+            self.nodes.pop(name)
+        system = M.ROOTFS + 'system/build.prop'
+        self.put(system, self.nodes[system][0].replace(b'bridge=0', b'bridge=libberberis_arm64.so')
+                 .replace(b'abilist=x86_64', b'abilist=x86_64,arm64-v8a')
+                 .replace(b'abilist64=x86_64', b'abilist64=x86_64,arm64-v8a'), 0o644)
+        vendor = M.ROOTFS + 'vendor/build.prop'
+        self.put(vendor, self.nodes[vendor][0].replace(b'abilist=x86_64', b'abilist=x86_64,arm64-v8a')
+                 .replace(b'abilist64=x86_64', b'abilist64=x86_64,arm64-v8a'), 0o644)
+        hashes = []
+        for name in sorted(M.bundle_lib.LEPTRONATOR_FILES):
+            content = ('payload for ' + name).encode()
+            self.put(M.ROOTFS + name, content)
+            hashes.append(f'{digest(content)}  {name}\n')
+        manifest = M.bundle_lib.LEPTRONATOR_MANIFEST
+        self.put(manifest, ''.join(hashes).encode(), 0o644)
+
+    def test_leptronator_base_keeps_verified_arm64_payload_without_ndk_shim(self):
+        self.leptronator_base()
+        manifest = M.bundle_lib.LEPTRONATOR_MANIFEST
+        self.write_bundle()
+        self.cli()
+        self.assertEqual((self.stage / manifest).read_bytes(), self.nodes[manifest][0])
+        self.assertFalse((self.stage / M.SHIM).exists())
+        self.put(M.ROOTFS + M.bundle_lib.LEPTRONATOR_MARKER, b'modified')
+        self.write_bundle()
+        self.stage = self.root / 'tampered-stage'
+        result = self.cli('--check', ok=False)
+        self.assertIn('Invalid Leptronator payload checksum', result.stderr)
+
     def test_valid_standalone_stage_no_compiler_adb_aosp_or_source_needed(self):
         original = self.archive.read_bytes()
         result = self.cli()
@@ -168,15 +203,13 @@ class CustomizeTests(unittest.TestCase):
         self.assertFalse(identity['authenticated'])
         self.assertTrue(json.loads((self.stage / 'STAGE.json').read_text())['sysbake_required'])
         self.assertFalse((self.stage / 'BUNDLE.json').exists())
-        # The desktop entries' icons are kept, so a customised (GApps) bundle
-        # installs the Leptron and Google icons, not generic ones.
         for name in (M.SHIM, M.EXTRACTOR, M.INOTIFY, M.INOTIFY_LIB, 'tools/bin/inotifywait',
-                     M.ROOTFS + 'system/build.prop', M.ROOTFS + 'system/etc/unchanged.conf',
-                     'compat_tool/artwork/leptron-icon.svg', 'compat_tool/artwork/leptron-google-add.svg'):
+                     M.ROOTFS + 'system/build.prop', M.ROOTFS + 'system/etc/unchanged.conf'):
             self.assertEqual((self.stage / name).read_bytes(), self.nodes[name][0])
         self.assertEqual((self.stage / (M.ROOTFS + 'system/etc/unchanged.conf')).stat().st_mode & 0o777, 0o640)
         self.assertEqual(os.readlink(self.stage / (M.ROOTFS + 'system/bin/sh')), 'mksh')
-        for name in ('compat_tool/sysbake', 'compat_tool/sysbake.xattrs', '.runtime-profile.google',
+        # Lepton writes no desktop entries any more, so their icons are dropped.
+        for name in ('compat_tool/artwork', 'compat_tool/sysbake', 'compat_tool/sysbake.xattrs', '.runtime-profile.google',
                      'compat_tool/.runtime-profile.google', 'compatdata', 'tools/.ssh',
                      'compat_tool/install-profile', 'tools/platform-tools/adb'):
             self.assertFalse((self.stage / name).exists(), name)

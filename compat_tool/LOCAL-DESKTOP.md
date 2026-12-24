@@ -36,12 +36,16 @@ support or profile-aware host checks must be repackaged with current host
 scripts; no Android rebuild or sysbake regeneration is needed. Compatibility
 IDs, game data, rootfs and container ownership are unchanged.
 
-Host checks keep Podman, BinderFS, graphics, native Steam, Python, attr and
-dialog requirements. Only the `steamos` profile requires Gamescope. Both GNOME
-and KDE Plasma Wayland use the same direct route. An X11 session is rejected
-for `local-desktop`. Headless/SSH installs without a usable Wayland socket get
-a warning: games still require Steam to run in a Wayland desktop session,
-and the existing direct launcher validates the socket at launch.
+Host checks keep Podman, BinderFS, graphics, Python, attr and dialog
+requirements. Steam is optional (v0.5.0): without a usable native Steam the
+check warns, and the installer installs into Lepton's folder without a Steam
+registration. Install Leptron separately for app management. Running the installer again with `--replace` once Steam is installed
+registers the same tool. Only `--steam-compat` (Steam's own folder) needs
+Steam. Only the `steamos` profile requires Gamescope. Both GNOME and KDE
+Plasma Wayland use the same direct route. An X11 session is rejected for
+`local-desktop`. Headless/SSH installs without a usable Wayland socket get a
+warning: games still need a Wayland desktop session to run, and the existing
+direct launcher validates the socket at launch.
 
 AMD RADV is the established graphics path. Intel Gen9+ ANV/Iris requires an
 Intel-enabled image with `vendor/lib64/hw/vulkan.intel.so` and remains experimental.
@@ -166,8 +170,8 @@ remain available. The main screen's size comes from `kscreen-doctor` on KDE
 Plasma, or from Mutter's DisplayConfig D-Bus API (via `busctl`) on GNOME, so
 `LEPTON_DESKTOP_FULLSCREEN=1` renders at the screen's real resolution on both;
 without either answer the window is 1024x640. Gamescope is a separate package
-on desktop Linux (Steam does not provide it). Gaming Mode's SDL/X11 fullscreen path and touch mode 4 are
-unchanged for normal Deck installs. Unmarked tools still support the existing
+on desktop Linux (Steam does not provide it). Gaming Mode's SDL/X11 fullscreen path and its automatic touch mode (4 on the
+built-in screen, 1 on an external display) are unchanged for normal Deck installs. Unmarked tools still support the existing
 experimental `LEPTON_DESKTOP_DIRECT=1` opt-in; it uses the same direct helper.
 The explicit local Gamescope fallback takes precedence over that older option.
 
@@ -290,6 +294,66 @@ Each close logs `Lepton: xdg_toplevel.close task=... app=... action=...` in
 fix, closing the full-UI window logs `ActivityManager: Killing <pid>:<game>...:
 remove task` and `LeptonProcessObserver: Process died`, then the launcher's
 normal teardown runs.
+
+## Clipboard
+
+From v0.5.0 images, plain text copied on the desktop can be pasted into the
+Android app, and text copied in the Android app can be pasted on the desktop.
+This uses Valve Lepton's clipboard change (3610e7f): the hwcomposer passes the
+Wayland selection to Android's clipboard service (framework patches 0029 to
+0031, hardware submodule `cee3709` and hwcomposer patch 0031). Only text is synchronised; images, files
+and other content stay on their own side.
+
+Known limitations:
+
+- **Direct Wayland only.** Synchronisation works when the game window goes
+  straight to the desktop (the local-desktop route on GNOME or KDE Plasma).
+  It does not work through Gamescope: copy and paste work inside Android and
+  inside the desktop, but not between them. This includes Steam Deck Desktop
+  Mode, which runs games through Gamescope, and is expected in Gaming Mode.
+- **Text copied before the game starts may not paste the first time.** Android
+  reliably receives desktop text that is copied while the game is running. Copy
+  it again once the game window is open.
+- **Text an app marks as sensitive stays in Android.** Password managers and
+  similar apps mark copied secrets with Android's sensitive flag; such text can
+  be pasted inside Android but is never sent to the desktop (images with
+  framework patch 0031). Apps that do not set the flag are not covered: their
+  text reaches the desktop clipboard, where clipboard managers such as Klipper
+  may keep it in their history.
+- **Synchronisation can be turned off** with `LEPTON_CLIPBOARD_SHARING=false`
+  (for example `LEPTON_CLIPBOARD_SHARING=false %command%` in a game's Steam
+  launch options). Android then keeps its own clipboard and never reads the
+  desktop clipboard (hwcomposer patch 0031). Images without these patches
+  ignore the setting.
+- **The desktop clipboard is shared.** Desktop text is offered only to the
+  Android app that has focus (or the keyboard), after Android's own clipboard
+  checks. All running Lepton games share the same desktop clipboard, so text
+  copied in one game can be pasted into another. When a game closes, text it
+  copied stays on the desktop only if a clipboard manager kept it.
+- **Paste with the keyboard or the app's own menu.** Valve's change that always
+  shows the touch copy/paste toolbar is not included. With a mouse, use
+  Ctrl+C/Ctrl+V or the app's context menu.
+
+### Clipboard validation record
+
+On 2026-12-07 the `v0.5.0-clipboard-1` bundle (images from `c1028af`, built
+incrementally from the v0.5.0 checkout) was checked against the v0.5.0
+baseline bundle that the user had validated on the Steam Deck that day:
+
+- **Translator payload:** byte-identical to the v0.5.0 baseline (`SHA256SUMS`
+  `4a356f43…`, 65 files).
+- **AMD (RX 6700 XT), Intel (UHD 630) and Steam Deck:** the seven Leptronator
+  fixtures (ARM64 and x86_64 smoke, CPU checks, Go probe, GLES ARM64 and x86_64,
+  Vulkan ARM64) passed on each, with host binfmt unchanged and no NDK
+  translation loaded.
+- **Clipboard probe** (`tests/runtime/clipboard-probe`, nested KWin): Android to
+  desktop and desktop to Android passed on AMD and Intel; the baseline images
+  failed both. Text copied before the container started was not seen.
+- **Intel Fedora KDE, real app:** the user confirmed copy and paste in both
+  directions.
+- **Steam Deck Desktop Mode (through Gamescope), Bluetooth keyboard and
+  mouse:** Android to Android and desktop to desktop worked; neither direction
+  between them did, as described above.
 
 ## Launcher-only Fedora deployment
 

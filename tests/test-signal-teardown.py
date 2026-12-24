@@ -18,7 +18,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'compat_tool/tools'))
 import lepton_lifecycle as lifecycle
-import android_profiles as profiles
+import lepton_host as host
 
 
 def function(text,name):
@@ -88,7 +88,7 @@ while true; do sleep .1; done
             self.assertIsNone(lifecycle.lookup(record))
 
     def test_diagnostic_write_failure_does_not_abort_shutdown(self):
-        with patch.object(lifecycle,'read_record',return_value={'token':'fixture'}), patch.object(lifecycle.lib,'atomic_json',side_effect=OSError('disk full')), patch('builtins.print',side_effect=OSError('closed output')):
+        with patch.object(lifecycle,'read_record',return_value={'token':'fixture'}), patch.object(lifecycle.core,'atomic_json',side_effect=OSError('disk full')), patch('builtins.print',side_effect=OSError('closed output')):
             lifecycle.status(Path('/unused'),'stopping','shutdown must continue')
 
     def test_process_identity_uses_start_time_and_detects_exit(self):
@@ -120,7 +120,7 @@ class GuardianTests(unittest.TestCase):
 
     def arm(self,owner,data,name):
         helper=ROOT/'compat_tool/tools/lepton_lifecycle.py'
-        result=profiles.run_bounded([sys.executable,'-E',str(helper),'arm','--owner',str(owner.pid),'--context',name[len('lepton-'):],'--data',str(data)],10)
+        result=host.run_bounded([sys.executable,'-E',str(helper),'arm','--owner',str(owner.pid),'--context',name[len('lepton-'):],'--data',str(data)],10)
         self.assertEqual(result.returncode,0,result.stderr)
         path=Path(result.stdout.strip())
         self.addCleanup(self.stop_service,path)
@@ -128,7 +128,7 @@ class GuardianTests(unittest.TestCase):
 
     def stop_service(self,path):
         # Only this test's exact transient service; never touch unrelated games.
-        profiles.run_bounded(['systemctl','--user','stop','lepton-lifecycle-'+path.stem],5,env=self.service_environment)
+        host.run_bounded(['systemctl','--user','stop','lepton-lifecycle-'+path.stem],5,env=self.service_environment)
 
     def wait_done(self,path):
         deadline=time.monotonic()+25
@@ -184,7 +184,7 @@ class GuardianTests(unittest.TestCase):
         lifecycle.request(path,0);lifecycle.request(path,0)
         with contextlib.redirect_stdout(__import__('io').StringIO()):
             try:fixture.containers.stop(row['id'],yes=True)
-            except profiles.Refused as exc:self.assertIn('already in progress',str(exc))
+            except host.Refused as exc:self.assertIn('already in progress',str(exc))
         self.wait_done(path)
         self.assertEqual(self.world.call('container','exists',row['id'],check=False).returncode,1)
         self.assertEqual(self.world.identity(data),before)
@@ -198,7 +198,7 @@ class GuardianTests(unittest.TestCase):
                 row,data=self.create(owner,path,data,name);before=self.world.identity(data)
                 self.world.call('stop','-t','0',row['id'])
                 if remove_first:self.world.call('rm',row['id'])
-                result=profiles.run_bounded(['systemctl','--user','kill','--kill-whom=main','--signal=TERM','lepton-lifecycle-'+path.stem],5,env=self.service_environment)
+                result=host.run_bounded(['systemctl','--user','kill','--kill-whom=main','--signal=TERM','lepton-lifecycle-'+path.stem],5,env=self.service_environment)
                 self.assertEqual(result.returncode,0,result.stderr)
                 self.wait_done(path)
                 self.assertEqual(self.world.call('container','exists',row['id'],check=False).returncode,1)

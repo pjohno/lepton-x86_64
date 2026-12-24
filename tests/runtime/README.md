@@ -33,6 +33,19 @@ retains the full selected APK set beneath the test workspace. APKs must be at
 the archive root with safe, unique filenames. `.xapk` and `.apks` formats are not
 supported by this path.
 
+## Choosing test games
+
+`classify-apk.py FILE...` describes APKs and `.apkm`/`.xapk`/`.apks` envelopes
+without installing them: how Lepton runs each app (natively on x86_64, through
+the ARM64 translator, or not at all, including apps whose x86_64 copy lacks some
+ARM64 libraries), the engine recognised from its native libraries, the graphics,
+audio and media libraries the native code links or mentions, and notable SDKs
+such as Steamworks, crash reporters and anti-tamper. Use it to pick ARM64-only
+games that cover different engines and system paths. `--json` prints machine-
+readable reports. Package names and versions need the bundled
+`apk-info-extractor` (built by `make -C compat_tool/liblepton/apk_extractor
+install-native`, or set `LEPTON_APK_EXTRACTOR`).
+
 ## Locale-service framework experiment
 
 `build-locale-services.sh --aosp DIR --output-dir NEW_DIR --execute` incrementally
@@ -177,6 +190,35 @@ and TrichromeLibrary from the downloaded Google image, with x86_64 native
 libraries. Browser support is separate from WebView. This is useful for external
 OAuth/Custom Tabs; Google binaries remain outside Git.
 
+## Host clipboard
+
+`clipboard-probe/` checks host <-> Android text clipboard sync (framework
+patches 0029/0030 with the hwcomposer clipboard HAL) inside a private nested
+KWin (`kwin_wayland --virtual`, own D-Bus session), so the desktop clipboard is
+not touched. It needs `kwin_wayland` and `wl-clipboard` on the host and a
+prepared Android checkout to build the probe APK from its prebuilts:
+
+```bash
+bash tests/runtime/clipboard-probe/build.sh "$LEPTON_AOSP_DIR" /tmp/clipboard-probe.apk
+bash tests/runtime/clipboard-probe/run.sh STAGE_DIR /tmp/clipboard-probe.apk OUT_DIR --rendering amd
+```
+
+It prints `CLIPBOARD android_to_host=… host_to_android=… prelaunch=…` and
+fails unless both directions pass; images without the clipboard patches fail
+both. The nested compositor gets no input, so the selection serial is never
+refreshed and only orderings a user also produces are asserted. `prelaunch`
+(host text copied before the container started, seen on first focus) is
+informational: it is `missed` on current images; copying again, or moving the
+focus away and back, makes the text available.
+
+`run.sh STAGE APK OUT --sensitive-first [run-apk options]` makes the app's only
+copy a clip marked `EXTRA_IS_SENSITIVE` (Android's first copy is the one the
+nested compositor accepts, so a leak shows). It prints `sensitive=kept` when
+the host kept its own text and Android pastes the secret (images with
+framework patch 0031), `leaked` when the host received it. With
+`LEPTON_CLIPBOARD_SHARING=false EXPECT_SHARING=false`, success means nothing
+crossed in either direction.
+
 ## Offline media diagnostics
 
 ```bash
@@ -196,7 +238,7 @@ mask by default; `--codec2` (`LEPTON_CODEC2=true`) forces that mode on older
 images too, where it crashes the AMD allocator at boot. Video output (AVC) is a
 separate, still open graphics-buffer problem. This runner's own audio output
 does not reach PipeWire for any app, so judge decoding here and listen in a
-normal `lepton-play` or Steam launch.
+normal `leptron run` or Steam launch.
 
 The probe shows where silent media audio stops (logcat tag `LeptonMediaSmoke`;
 the launcher log also says when media decoders are off):
@@ -289,3 +331,28 @@ Codec2 service. With hardware decoding off, every media process shows 0 ns
 during the probe. `sample-video-engine.sh` samples the counters and CPU of the
 media processes during a run and totals them (`--summary`); see
 `image-14/docs/video-vaapi.md` for the full validation procedure.
+
+## Security probe and audit
+
+`security-probe/` is an ordinary app (only the INTERNET permission) that
+reports, one logcat line each, what an app can reach in the container: its
+kernel uid and capabilities, other apps' data, `/data/system`, system
+partitions, system properties, `su`, host-mounted directories (writable or
+not), device nodes, kernel debug filesystems, other processes, and whether
+adbd answers without authentication. `build.sh AOSP_DIR OUT_APK` builds it
+from a prepared checkout's prebuilts; `run.sh STAGE PROBE_APK OUT [run-apk
+options]` runs it through `run-apk.sh` and writes `OUT/secprobe.txt` (EXPOSED,
+BLOCKED or INFO per check; OK/FAIL for the external-storage check that must
+keep working). It writes and removes one file in each host directory it can
+write, so run it only through `run-apk.sh`'s isolated test homes. On hosts
+where the stage lies under `/mnt` or `/var/tmp`, Android's own mounts hide
+the test home from apps; use a stage under `/home` to see host mounts.
+
+`security-audit/audit-host.sh STAGE APK OUT [run-apk options]` records the
+container configuration from the host and, as container root, the build
+properties, identity, mounts, listeners and device nodes
+(`audit-inside.sh`), which bind-mounted host directories root can write, the
+debug ports' reachability on loopback and the LAN address, and adb with and
+without the launcher's key. Add `--default-network` to keep the launcher's
+port forwarding and `--network-sysctls` where Android needs it for an IPv4
+address.

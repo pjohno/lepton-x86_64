@@ -1,16 +1,24 @@
 # Debugging
 
-Lepton publishes itself via mdns. This means if the adb server is started with mdns auto connect enabled you can find the lepton instance on your host via:
+Each instance's adb port is reachable from this computer only, at 127.0.0.1. The first instance uses 45555, the next 45556 and so on; `lepton ps` lists them:
 
 ```
-adb devices
+adb connect 127.0.0.1:45555
 ```
 
-without doing anything special. But in order for this to work you need to ensure that your adb server on your host was started with mdns auto connect enabled:
+adbd accepts only two keys, which each launch mounts read-only at `/adb_keys` (images with `ro.adb.secure=1`):
+
+* Lepton's own key, `~/.local/share/lepton/adb/adbkey`, created on first launch for the launcher's own adb sessions. To use it yourself: `ADB_VENDOR_KEYS=~/.local/share/lepton/adb/adbkey adb connect 127.0.0.1:45555`.
+* Your own adb key, `~/.android/adbkey.pub`, if it exists when the game starts. adb creates it the first time it runs, so after `adb start-server` the next launch accepts your plain `adb connect`.
+
+Lepton cannot show Android's "Allow USB debugging?" prompt, so other keys show as `unauthorized`. adbd in the container has root access, so the port is not exposed to the network by default. To reach it from another device on a trusted network, start the instance with `LEPTON_DEBUG_PORTS_EXPOSURE=lan`: the ports then return to 5555, 1337 and 2337 on every network interface.
+
+With `LEPTON_DEBUG_PORTS_EXPOSURE=lan`, `LEPTON_ADB_MDNS=true` also advertises the instance via mDNS. An adb server started with mDNS auto connect then finds it without `adb connect`:
 
 ```
 adb kill-server
 ADB_MDNS_AUTO_CONNECT=adb adb start-server
+adb devices
 ```
 
 Or on windows:
@@ -56,10 +64,10 @@ lepton gdb_attach instance_or_application_name
 
 Then set breakpoints etc.
 
-If the default gdb port (1337 or higher, depending on the instance) conflicts with something, you can specify an arbitrary port via the ```LEPTON_GDB_PORT``` environment variable, e.g.:
+If the default gdb port (41337 or higher, depending on the instance) conflicts with something, you can specify an arbitrary port via the ```LEPTON_GDB_PORT``` environment variable, e.g.:
 
 ```
-LEPTON_GDB_PORT=12345 lepton start application_name
+LEPTON_GDB_PORT=50000 lepton start application_name
 ```
 
 And attaching:

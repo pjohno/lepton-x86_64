@@ -14,7 +14,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 
 [[ $# == 1 && ( "$1" == "--check" || "$1" == "--execute" ) ]] || {
   echo "Usage: $0 --check | --execute" >&2
@@ -28,6 +28,7 @@ source "$CONFIG"
 : "${LEPTON_OUTPUT_DIR:?}"
 source "$ROOT/image-14/scripts/lib/workspace.sh"
 lepton_workspace
+lepton_source_cache_mount || { echo 'Invalid LEPTON_SOURCE_OBJECT_CACHE' >&2; exit 1; }
 TARGET="$LEPTON_AOSP_DIR"
 LOG_DIR="$LEPTON_LOG_DIR"
 BUILDER="lepton-builder-ubuntu26:latest"
@@ -92,7 +93,7 @@ info "[START] Building mesa_clc and vtn_bindgen2"
 rm -rf -- "$OUT"
 mkdir -p -- "$OUT"
 
-podman run --rm -i \
+podman run --rm -i "${LEPTON_SOURCE_CACHE_MOUNT[@]}" \
   --network=none \
   --userns=keep-id \
   --group-add keep-groups \

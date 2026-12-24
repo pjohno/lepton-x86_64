@@ -187,10 +187,59 @@ function lepton_video_hwaccel_props()
     fi
 }
 
+# LEPTON_CLIPBOARD_SHARING: true (default) or false. Anything else stops the
+# launch rather than guessing which way a privacy setting was meant.
+function lepton_clipboard_sharing()
+{
+    case "${LEPTON_CLIPBOARD_SHARING:-true}" in
+        true|1|yes|on) print true ;;
+        false|0|no|off) print false ;;
+        *) return 1 ;;
+    esac
+}
+
+# LEPTON_PORTRAIT_ASPECT: the shape of the letterboxed window of a
+# portrait-only game, as long side to short side. Unset keeps the image's
+# default (4:3); "W:H" in either order or a number above 1 sets another;
+# "screen" makes the window as tall as the screen and as narrow as its shape
+# gives. Prints the ratio for Android ("0" for screen), nothing when unset;
+# fails on anything else.
+function lepton_portrait_aspect()
+{
+    local value="${LEPTON_PORTRAIT_ASPECT:-}"
+    local number='([0-9]+([.][0-9]+)?)'
+    [[ -n "$value" ]] || return 0
+    if [[ "$value" == screen ]]; then
+        print 0
+    elif [[ "$value" =~ ^${number}:${number}$ ]]; then
+        awk -v a="${BASH_REMATCH[1]}" -v b="${BASH_REMATCH[3]}" \
+            'BEGIN { if (a < b) { t = a; a = b; b = t }
+                     if (b <= 0 || a / b <= 1) exit 1
+                     printf "%.4f\n", a / b }'
+    elif [[ "$value" =~ ^${number}$ ]]; then
+        awk -v a="$value" 'BEGIN { if (a <= 1) exit 1; printf "%.4f\n", a }'
+    else
+        return 1
+    fi
+}
+
+# The launch rc line that sets LEPTON_PORTRAIT_ASPECT; Android keeps it until
+# the container stops. Nothing when unset (setup_props has refused bad values).
+function lepton_portrait_aspect_rc()
+{
+    local ratio
+    ratio="$(lepton_portrait_aspect)" || return 0
+    [[ -z "$ratio" ]] || println "    exec -- /system/bin/cmd window set-letterbox-style --aspectRatio ${ratio}"
+}
+
 function setup_props()
 {
     local CONTEXT="${1:-${LEPTON_CONTEXT}}"
     PROPS_FILE="$(props_file)"
+    lepton_clipboard_sharing >/dev/null ||
+        die "LEPTON_CLIPBOARD_SHARING must be true or false, not '${LEPTON_CLIPBOARD_SHARING}'"
+    lepton_portrait_aspect >/dev/null ||
+        die "LEPTON_PORTRAIT_ASPECT must be a shape such as 4:3 or 16:9, a number above 1, or screen, not '${LEPTON_PORTRAIT_ASPECT}'"
     PROPERTIES=""
     SOREPLACEMENTS_FILE="${LEPTON_DIR}/soreplacements.txt"
     function props_echo()
@@ -236,6 +285,10 @@ function setup_props()
     # Android handles browser/app-link flows by default. Steam forwarding is
     # an explicit option and never captures targeted or non-web VIEW intents.
     props_echo "persist.lepton.forward_web_intents=${LEPTON_FORWARD_WEB_INTENTS:-false}"
+
+    # Host desktop clipboard sharing, both directions (default on). Off keeps
+    # Android's own clipboard and never reads the host clipboard into Android.
+    props_echo "ro.lepton.clipboard_sharing=$(lepton_clipboard_sharing)"
 
     # Video/Rendering props
     # Android 14 x86_64 exposes the Codec2 software store without an OMX HAL.
@@ -404,7 +457,7 @@ function setup_props()
         props_echo "lepton.active_app_id=$(get_app_id)"
     fi
 
-    if is_app_baked; then
+    if is_app_baked && ! google_services_wait_pending; then
         props_echo "ro.lepton.app_baked=1"
     fi
 

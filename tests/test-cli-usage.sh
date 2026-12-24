@@ -486,7 +486,7 @@ test_log "Testing adb port"
 
 wait_for_boot dev
 
-if [[ "$(./lepton ps | grep -o "adb on 5555,")" != "adb on 5555," ]]; then
+if [[ "$(./lepton ps | grep -o "adb on 45555,")" != "adb on 45555," ]]; then
     test_log "Adb port not as expected!"
     test_failure
 fi
@@ -497,7 +497,7 @@ fi
 
 wait_for_boot dev
 
-if [[ "$(./lepton ps | grep -o "adb on 5555,")" != "adb on 5555," ]]; then
+if [[ "$(./lepton ps | grep -o "adb on 45555,")" != "adb on 45555," ]]; then
     test_log "Adb port not as expected after restart!"
     test_failure
 fi

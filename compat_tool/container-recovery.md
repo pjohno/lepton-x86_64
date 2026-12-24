@@ -54,10 +54,11 @@ timeout --foreground --kill-after=2s 8s podman inspect CONTAINER_ID
 ```
 
 An absent container is a successful shutdown. If it is stopped, let its original
-launcher finish cleanup. After installing the corrected host tools, use
-`leptron containers clean --dry-run` to review any remaining stopped containers,
-then confirm cleanup normally. Persistent app data is retained. If it is still
-running, use the corrected `leptron containers stop CONTAINER_ID`.
+launcher finish cleanup. A stopped container that remains can be removed
+with `podman rm CONTAINER_ID` (never `--force`): persistent app data lives in
+the profile, not in the container, and is retained. If it is still running,
+stop it with `TOOL_ROOT/lepton-runtime stop CONTAINER_ID` (the
+`lepton-runtime sessions` list names it), or with Leptron's `leptron stop APP`.
 
 If a client shows `D` (uninterruptible kernel I/O), signals cannot guarantee its
 immediate exit. Keep the profile and mounts intact; capture `ps`, kernel/storage
@@ -187,7 +188,7 @@ Where the existing Zenity/KDialog interface is available, choose **View diagnost
 details**, **Stop previous session and relaunch**, or **Cancel**. Stopping requires
 a separate explicit confirmation for that exact session, including genuinely
 active applications. Recovery releases the launch lock before prompting and
-uses `leptron containers stop`'s central implementation. It waits for the verified
+uses the same stop as `lepton-runtime stop`. It waits for the verified
 old launcher to finish, removes only its positively identified stopped container,
 then rechecks availability before normal fingerprint/ownership validation.
 Cancellation leaves the session running. Unknown ownership/state, a replacement
@@ -202,8 +203,8 @@ Inspection commands continue to use the existing container's prefix.
 Inside the existing Gaming Mode bridge, the dialog uses the nested game display,
 so recovery can be offered without switching desktops. This presentation still
 requires actual Steam Deck acceptance. Without a usable dialog, the error names
-the application/container and prints the exact `leptron containers stop NAME`
-command and **Leptron: Manage Games → Running games and containers → Stop** route.
+the application/container and prints the exact `lepton-runtime stop NAME`
+command, and Leptron's `leptron session list` and `leptron stop`.
 Exited containers follow existing verified lifecycle cleanup; no profile reset
 or deletion is used for recovery.
 

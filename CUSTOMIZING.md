@@ -8,6 +8,12 @@ Two AOSP-free workflows start from a downloaded bundle:
   stage (its sysbake kept) → new installable bundle, with no Android rebuild
   and no new sysbake.
 
+**Bundles with the built-in translator** (`BUNDLE.json` `translator:
+"leptronator"`, from v0.5.0) already run ARM64 apps. Add `--with-gapps` and/or
+`--with-widevine` to them; injection keeps the translator, its payload checks
+and its licence and provenance records. `--with-ndk` is refused for these
+bundles. The NDK sections below apply to bundles without a translator.
+
 The downloaded bundle supplies the Android rootfs, launcher and precompiled
 runtime tools. No AOSP checkout, Cargo, C compiler, Android compilation or large
 source download is needed. `lepton-compare-bundles` verifies what changed.
@@ -205,6 +211,9 @@ guest library dependency is missing. The payload manifest cannot reveal the
 problem by itself, because it was written by the same extraction.
 
 ### NDK only
+
+Only for base bundles without the built-in translator (v0.4.x); a v0.5.0
+bundle refuses this step.
 
 ```bash
 ~/lepton-work/base-stage/compat_tool/tools/lepton-customize inject --check \

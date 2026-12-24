@@ -1,4 +1,4 @@
-# Releasing Leptron
+# Releasing the Lepton Runtime
 
 This guide publishes a tested base bundle as a GitHub Release at
 <https://github.com/pjohno/lepton-x86_64/releases>. Users install a release
@@ -38,9 +38,9 @@ Renaming a signed release would invalidate its checksum manifest or signature.
   packaging is kept), and the installer applies the same rule to bundles named
   the older way (`Lepton x86_64 (community) - VERSION`). Replacing an install
   keeps its tool ID but shows the new version's name.
-- The same archive installs into Lepton's folder or, with `--steam-compat`,
-  into Steam's `compatibilitytools.d` as a self-contained tool (see
-  [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md#installing-into-steams-compatibility-tool-folder-optional)).
+- New tools go into Steam's `compatibilitytools.d` by default. Without
+  supported Steam or with `--local`, they go into Lepton's standalone folder (see
+  [INSTALL-STEAM-DECK.md](INSTALL-STEAM-DECK.md#installation-folders)).
 - A version with a `-` part (alpha, beta, rc) is published as a GitHub
   **prerelease**.
 
@@ -172,9 +172,10 @@ bash image-14/tests/run-workflow-tests.sh
 
 Install it the way users will: copy the three files to the Deck's `Downloads`
 and run `bash lepton-x86_64-v0.1.0-alpha.install.sh`. Then check:
-- "Leptron: Check Graphics" (RADV);
-- a few APK and APKM games;
-- **Leptron: Tool Update** opens.
+- the graphics check (`tests/runtime/run-apk.sh --gpu-check --execute` in the
+  install's folder) reports RADV;
+- a few APK and APKM games, added with Leptron;
+- Leptron's Runtimes page lists the new Runtime.
 
 For a GApps candidate bundle (built yourself, never published as an official
 release), also run the
@@ -258,10 +259,8 @@ while `PRERELEASE_PERIOD = True` in `compat_tool/tools/lepton-release-manager`.
 Set it to `False` (and raise `MANAGER_VERSION`) in the commit for the first
 stable release, so stable releases become the default choice.
 
-Raise `MANAGER_VERSION` whenever the release manager changes. Every bundle's
-installer replaces the shared copy in `~/.local/share/lepton-release-manager`
-unless the installed copy's version is higher, so an unchanged number lets an
-older bundle installed later put its older copy back. Version 4 is the first
+Raise `MANAGER_VERSION` whenever the release manager changes. Current Lepton
+installers leave any existing shared manager unchanged. Version 4 is the first
 after v0.3.0-alpha (version 3). Released managers find later releases by
 their tags and asset names (`lepton-x86_64-TAG.tar.gz`, `.sha256`,
 `.install.sh`, `.sha256.sig`), so keep both unchanged.
@@ -275,7 +274,7 @@ their tags and asset names (`lepton-x86_64-TAG.tar.gz`, `.sha256`,
   and the installer, so it authenticates both.
 - The public keys the release manager trusts are in
   [compat_tool/release-keys/allowed_signers](compat_tool/release-keys/allowed_signers),
-  and every bundle installs them with the manager.
+  and remain in the bundle with the legacy manager.
 
 **Never commit a private key.** Keep it outside the repository (for example in
 `~/.config/lepton-release/`), with a passphrase, and keep a backup offline.
@@ -346,18 +345,11 @@ changes.**
 | 2 | Releases, updates, repair, signatures |
 | 3 | Installs in Steam's `compatibilitytools.d` (`--steam-compat`): asks where a new tool goes, keeps each install's layout on update and repair, refuses older installers for such installs, reports Steam-folder problems |
 
-**How installers update it:**
-- Every bundle installer copies the manager into
-  `~/.local/share/lepton-release-manager/`, together with `allowed_signers`,
-  but only if its copy is the same version or newer. An older release never
-  downgrades it.
-- Files are replaced by renaming, so a copy that's running is unaffected.
-- Users therefore get a new manager by installing (or repairing) any newer
-  release.
-- The manager doesn't download or update itself in any other way.
+The legacy manager remains in the bundle. The installer leaves any shared
+copy in `~/.local/share/lepton-release-manager/` and its trusted keys alone.
 
-**When it's removed:** `deck-clean-slate.sh` removes the manager with
-everything else. **Leptron: Manage Installs** never removes it.
+**When it's removed:** nothing removes it automatically. Removing Lepton
+Runtimes never removes it; delete the folder by hand when no Lepton needs it.
 
 ## Troubleshooting the publisher
 
@@ -407,7 +399,7 @@ bash image-14/tests/test-deploy-compat-rootfs-source.sh
 The tests inspect actual extracted host payloads, compare manifest bytes and
 modes, import every local Python module without checkout imports, and exercise
 recovery and lifecycle entrypoints. They also reject missing recovery,
-lifecycle, and clean-slate modules. The Python compatibility CI matrix includes
+and lifecycle modules. The Python compatibility CI matrix includes
 the maintenance packaging regression under Python 3.9 through 3.15. Set
 `PACKAGED_PYTHON=/path/to/python3.9` for the shell tests to execute their packaged
 runtime checks with Python 3.9 as well.

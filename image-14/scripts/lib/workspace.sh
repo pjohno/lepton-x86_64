@@ -67,3 +67,15 @@ lepton_output_outside() {
         fi
     done
 }
+
+# Optional Git object cache used by an independently populated checkout.
+# A checkout's alternates refer to the same path in the build container.
+lepton_source_cache_mount() {
+    LEPTON_SOURCE_CACHE_MOUNT=()
+    [[ -n "${LEPTON_SOURCE_OBJECT_CACHE:-}" ]] || return 0
+    local cache
+    cache="$(realpath -e -- "$LEPTON_SOURCE_OBJECT_CACHE")" || return 1
+    [[ -d "$cache" && "$cache" == "$LEPTON_SOURCE_OBJECT_CACHE" && "$cache" != *:* ]] || return 1
+    lepton_output_outside "$cache" "$LEPTON_AOSP_DIR" || return 1
+    LEPTON_SOURCE_CACHE_MOUNT=(-v "$cache:$cache:ro")
+}

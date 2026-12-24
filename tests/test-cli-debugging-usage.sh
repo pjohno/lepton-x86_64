@@ -484,8 +484,8 @@ wait_for_boot dev
 sleep 3
 
 /usr/lib/android-sdk/platform-tools/adb devices
-/usr/lib/android-sdk/platform-tools/adb connect localhost:5555
-/usr/lib/android-sdk/platform-tools/adb -s localhost:5555 install test-apk.apk
+/usr/lib/android-sdk/platform-tools/adb connect 127.0.0.1:45555
+/usr/lib/android-sdk/platform-tools/adb -s 127.0.0.1:45555 install test-apk.apk
 
 if [[ "$(./lepton ps | grep "dev" | grep com.example.neon42 | grep "${_GREEN}")" == "" ]]; then
     test_log "adb install failed!"

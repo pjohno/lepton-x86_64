@@ -55,7 +55,7 @@ ISOLATED=false
 }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 
 [[ -f "$CONFIG" ]] || {
   echo "Missing $CONFIG" >&2
@@ -69,6 +69,7 @@ source "$ROOT/image-14/scripts/lib/workspace.sh"
 RAW_IMAGES="${IMAGES_OVERRIDE:-${LEPTON_IMAGES_DIR:-$LEPTON_OUTPUT_DIR/images}}"
 RAW_ROOTFS="${ROOTFS_OVERRIDE:-${LEPTON_ROOTFS_DIR:-$LEPTON_OUTPUT_DIR/rootfs}}"
 lepton_workspace
+lepton_source_cache_mount || { echo 'Invalid LEPTON_SOURCE_OBJECT_CACHE' >&2; exit 1; }
 DEFAULT_IMAGES="$LEPTON_IMAGES_DIR"
 DEFAULT_ROOTFS="$LEPTON_ROOTFS_DIR"
 LEPTON_IMAGES_DIR="$(lepton_output_path "$RAW_IMAGES")"
@@ -87,7 +88,11 @@ LEPTON_ROOTFS_DIR="$(lepton_output_path "$RAW_ROOTFS")"
   exit 1
 }
 
-[[ "$LEPTON_BUILD_TARGET" == "aosp_lepton_x86_64-ap2a-userdebug" ]] || {
+# userdebug: development images (debuggable; su, strace, gdbserver).
+# user: production-style images (not debuggable, no debug packages, adbd off
+# unless the launcher starts it).
+[[ "$LEPTON_BUILD_TARGET" == "aosp_lepton_x86_64-ap2a-userdebug" ||
+   "$LEPTON_BUILD_TARGET" == "aosp_lepton_x86_64-ap2a-user" ]] || {
   echo "Unexpected Android build target" >&2
   exit 1
 }
@@ -190,16 +195,23 @@ if [[ "$ISOLATED" == true ]]; then
   # The source status checks each project's patches as a stack. Later
   # hwcomposer patches (0011, 0012) edit 0009's lines, so 0009 alone only
   # explains a failure; checked first, it rejected every correct checkout.
-  if ! image_source_status "$ROOT" "$TARGET"; then
+  source_ok=true
+  source_status="$(image_source_status "$ROOT" "$TARGET")" || source_ok=false
+  printf '%s\n' "$source_status"
+  if [[ "$source_ok" == false ]]; then
     patch="$ROOT/image-14/patches/0009-hwc-local-wayland-fullscreen.patch"
     project="$TARGET/hardware/waydroid"
-    if ! git -C "$project" apply --reverse --check "$patch" >/dev/null 2>&1; then
+    # Diagnose 0009 only when the stack check itself reports it. Otherwise a
+    # correct hwcomposer stack (0011/0012 edit 0009's lines, so 0009 never
+    # reverses alone) would hide the real cause listed above, such as other
+    # projects' missing patches.
+    if [[ "$source_status" == *"${patch##*/}"* ]]; then
       if git -C "$project" apply --check "$patch" >/dev/null 2>&1; then
         fail "Local hwcomposer patch is missing but can be applied safely. Run: git -C '$project' apply '$patch'; then rerun (no reset or clean)."
       fi
       fail 'Local hwcomposer source is inconsistent with patch 0009; inspect hardware/waydroid and restore the expected source changes without resetting the checkout'
     fi
-    fail 'Prepared source content differs from this branch; reconcile the listed files/patches without a reset or clean'
+    fail 'Prepared source content differs from this branch; reconcile the listed files/patches (prepare-x86_64.sh --reset re-prepares a checkout that is behind this branch)'
   fi
   [[ ! -e "$RUNNING" ]] || fail 'Previous build was interrupted; inspect/repair it separately before an isolated build (no cleanup performed)'
 fi
@@ -449,7 +461,7 @@ podman run --rm -i --cidfile "$CID_FILE" \
   -v "$ROOT/image-14:/workspace:ro" \
   -v "$TARGET:/workspace/output:rw" \
   "${GLSLANG_MOUNT[@]}" \
-  "${MESA_CLC_MOUNT[@]}" \
+  "${MESA_CLC_MOUNT[@]}" "${LEPTON_SOURCE_CACHE_MOUNT[@]}" \
   -w /workspace/output \
   "$BUILDER" /bin/bash -se <<'INNER' &
 set -Eeo pipefail
@@ -468,11 +480,33 @@ source build/envsetup.sh >/dev/null
 echo "[INFO] Selecting $LEPTON_BUILD_TARGET"
 lunch "$LEPTON_BUILD_TARGET"
 
+# Every image build stamps all partitions with its own build number.
+# Android processes an image update (permission grants, code caches, new
+# system packages) only when the partition fingerprints change, but the
+# partitions' build.prop rules do not depend on the build number: an
+# incremental build kept the previous fingerprints (dev.15-17 shared one;
+# notes/phase0-verification.md, finding A). Removing them makes ninja
+# regenerate each with this build's eng.lepton.<date.time>.
+PRODUCT_OUT_DIR="$(get_build_var PRODUCT_OUT)"
+for prop in system/build.prop vendor/build.prop odm/etc/build.prop product/etc/build.prop \
+            system_ext/etc/build.prop vendor_dlkm/etc/build.prop odm_dlkm/etc/build.prop \
+            system_dlkm/etc/build.prop; do
+  rm -f -- "$PRODUCT_OUT_DIR/$prop"
+done
+
 echo "[START] Compiling systemimage and vendorimage"
 if [[ "$LEPTON_VERIFY_LOCAL_HWC" == true ]]; then
   m -j"$LEPTON_BUILD_JOBS" hwcomposer.waydroid
 fi
 m -j"$LEPTON_BUILD_JOBS" systemimage vendorimage
+
+system_number="$(sed -n 's/^ro.system.build.version.incremental=//p' "$PRODUCT_OUT_DIR/system/build.prop")"
+vendor_number="$(sed -n 's/^ro.vendor.build.version.incremental=//p' "$PRODUCT_OUT_DIR/vendor/build.prop")"
+if [[ -z "$system_number" || "$system_number" != "$vendor_number" ]]; then
+  echo "[WARN] Partition build numbers differ (system=${system_number:-none}, vendor=${vendor_number:-none}); Android may not process this image as an update"
+else
+  echo "[INFO] Partition build number: $system_number"
+fi
 
 echo "[PASS] Android build command completed"
 INNER

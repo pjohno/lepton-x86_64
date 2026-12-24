@@ -3,13 +3,14 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
-CONFIG="$ROOT/.build-env"
+CONFIG="${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 EXTRACTOR="$ROOT/compat_tool/liblepton/apk_extractor"
 MODE='--check'
 STAGE_DIR=''
 ROOTFS_SOURCE=''
 WITH_NDK=false
 NDK_PAYLOAD=''
+LEPTRONATOR_PAYLOAD=''
 PACKAGE_ONLY=false
 BUNDLE_DIR=''
 BUNDLE_ID=''
@@ -27,7 +28,7 @@ fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 info() { printf '[INFO] %s\n' "$*"; }
 usage() {
     cat <<'HELP'
-Usage: bash image-14/scripts/internal/deploy-compat-x86_64.sh [--check|--execute] [--stage-dir DIR] [--rootfs-source DIR] [--with-ndk --ndk-payload DIR] [--with-gapps --google-images DIR] [--with-widevine] [--services-jar FILE]
+Usage: bash image-14/scripts/internal/deploy-compat-x86_64.sh [--check|--execute] [--stage-dir DIR] [--rootfs-source DIR] [--leptronator-payload DIR | --with-ndk --ndk-payload DIR] [--with-gapps --google-images DIR] [--with-widevine] [--services-jar FILE]
        bash image-14/scripts/internal/deploy-compat-x86_64.sh --package-only [--check|--execute] --stage-dir DIR --bundle-id ID [--bundle-dir DIR] [--tool-id ID] [--tool-name NAME] [--deck-ip IPv4]
        bash image-14/scripts/internal/deploy-compat-x86_64.sh --transfer-only [--check|--execute] --bundle-id ID --deck-ip IPv4 [--bundle-dir DIR]
 
@@ -37,6 +38,8 @@ Usage: bash image-14/scripts/internal/deploy-compat-x86_64.sh [--check|--execute
                  and must be outside this repository.
 --rootfs-source DIR: stage an alternative Android 14 x86_64 rootfs (requires
                     --stage-dir).
+--leptronator-payload DIR: stage a checksum-verified source-built ARM64 bridge.
+                          Compatible with optional GApps and Widevine.
 --with-ndk: inject a local ARM64 NDK payload into a NEW stage and build the
             compatibility shim. Requires --stage-dir and a native source rootfs.
 --ndk-payload DIR: extracted payload directory (or LEPTON_NDK_PAYLOAD in .build-env).
@@ -75,6 +78,7 @@ while (($#)); do
         --check|--execute) MODE="$1"; shift ;;
         --stage-dir) (($# >= 2)) || fail '--stage-dir requires a path'; STAGE_DIR="$2"; shift 2 ;;
         --rootfs-source) (($# >= 2)) || fail '--rootfs-source requires a path'; ROOTFS_SOURCE="$2"; shift 2 ;;
+        --leptronator-payload) LEPTRONATOR_PAYLOAD="${2:?--leptronator-payload requires a path}"; shift 2 ;;
         --with-ndk) WITH_NDK=true; shift ;;
         --with-gapps) WITH_GAPPS=true; shift ;;
         --with-widevine) WITH_WIDEVINE=true; shift ;;
@@ -101,7 +105,7 @@ if [[ -n "${LEPTON_OUTPUT_DIR:-}" ]]; then
     lepton_workspace
 fi
 if [[ "$PACKAGE_ONLY" == true ]]; then
-    [[ -z "$ROOTFS_SOURCE" && -z "$NDK_PAYLOAD" && "$WITH_NDK" == false && "$WITH_GAPPS" == false && "$WITH_WIDEVINE" == false && -z "$GOOGLE_IMAGES" && -z "$SERVICES_JAR" ]] || fail 'Packaging cannot be combined with rootfs/NDK staging options'
+    [[ -z "$ROOTFS_SOURCE" && -z "$NDK_PAYLOAD" && -z "$LEPTRONATOR_PAYLOAD" && "$WITH_NDK" == false && "$WITH_GAPPS" == false && "$WITH_WIDEVINE" == false && -z "$GOOGLE_IMAGES" && -z "$SERVICES_JAR" ]] || fail 'Packaging cannot be combined with rootfs staging options'
     [[ -n "$BUNDLE_ID" ]] || fail '--bundle-id is required for packaging/transfer'
     STAGE_DIR="${STAGE_DIR:-${LEPTON_DECK_STAGE_DIR:-}}"
     [[ -n "$BUNDLE_DIR" || -n "${LEPTON_DECK_BUNDLE_DIR:-}" ]] || fail 'Set LEPTON_OUTPUT_DIR in .build-env or pass --bundle-dir'
@@ -117,6 +121,10 @@ fi
 [[ -z "$BUNDLE_DIR" && -z "$BUNDLE_ID" && -z "$DECK_IP" && -z "$DECK_REPLACE" && -z "$TOOL_ID" && -z "$TOOL_NAME" ]] || fail 'Bundle options require --package-only or --transfer-only'
 [[ -n "$STAGE_DIR" ]] || fail '--stage-dir is required (make-deck-bundle-x86_64.sh sets it)'
 [[ "$WITH_NDK" == true || -z "$NDK_PAYLOAD" ]] || fail '--ndk-payload requires --with-ndk'
+[[ "$WITH_NDK" == false || -z "$LEPTRONATOR_PAYLOAD" ]] || fail 'Choose only one ARM64 translator'
+if [[ -n "$LEPTRONATOR_PAYLOAD" ]]; then
+    LEPTRONATOR_PAYLOAD="$(realpath -e -- "$LEPTRONATOR_PAYLOAD")" || fail 'Leptronator payload missing'
+fi
 if [[ "$WITH_NDK" == true ]]; then
     [[ -n "$STAGE_DIR" ]] || fail '--with-ndk requires --stage-dir'
     NDK_PAYLOAD="${NDK_PAYLOAD:-${LEPTON_NDK_PAYLOAD:-}}"
@@ -167,9 +175,20 @@ fi
 for tool in cargo cc make rsync realpath; do
     command -v "$tool" >/dev/null 2>&1 || fail "Missing dependency: $tool"
 done
-# Every stage carries our shim; translator installation/activation stays opt-in.
-[[ -x "${LEPTON_AOSP_DIR}/prebuilts/clang/host/linux-x86/clang-r510928/bin/clang" ]] || fail 'AOSP Clang required to build standard NDK compatibility shim'
-command -v readelf >/dev/null || fail 'Missing dependency: readelf'
+# Native-only stages retain the NDK customization path.
+if [[ -z "$LEPTRONATOR_PAYLOAD" ]]; then
+    [[ -x "${LEPTON_AOSP_DIR}/prebuilts/clang/host/linux-x86/clang-r510928/bin/clang" ]] || fail 'AOSP Clang required to build standard NDK compatibility shim'
+    command -v readelf >/dev/null || fail 'Missing dependency: readelf'
+fi
+# The payload dependency record uses llvm-readelf: the prepared checkout's
+# pinned toolchain when present, otherwise one on PATH.
+ELF_READELF=''
+if [[ -n "$LEPTRONATOR_PAYLOAD" ]]; then
+    ELF_READELF="${LEPTON_AOSP_DIR:-}/prebuilts/clang/host/linux-x86/clang-r510928/bin/llvm-readelf"
+    [[ -x "$ELF_READELF" ]] || ELF_READELF="$(command -v llvm-readelf || true)"
+    [[ -n "$ELF_READELF" ]] ||
+        fail 'Missing dependency: llvm-readelf (from the prepared AOSP checkout or the host llvm package)'
+fi
 
 STAGE_DIR="$(realpath -m -- "$STAGE_DIR")"
 [[ "$STAGE_DIR" != / && "$STAGE_DIR" != "$ROOT" ]] || fail 'Unsafe stage destination'
@@ -178,7 +197,11 @@ STAGE_DIR="$(realpath -m -- "$STAGE_DIR")"
 [[ -z "$GOOGLE_IMAGES" || "$GOOGLE_IMAGES" != "$STAGE_DIR/"* ]] || fail 'Google images cannot be inside stage'
 DEST="$STAGE_DIR/compat_tool/images/rootfs"
 
-if [[ "$WITH_NDK" == true ]]; then
+if [[ -n "$LEPTRONATOR_PAYLOAD" ]]; then
+    [[ "$LEPTRONATOR_PAYLOAD" != "$STAGE_DIR" && "$LEPTRONATOR_PAYLOAD" != "$STAGE_DIR/"* ]] || fail 'Leptronator payload cannot be inside the stage'
+    bash "$ROOT/image-14/scripts/internal/inject-leptronator.sh" --check \
+        --rootfs "$SRC" --payload "$LEPTRONATOR_PAYLOAD" --output "$STAGE_DIR/leptronator-injection"
+elif [[ "$WITH_NDK" == true ]]; then
     bash "$ROOT/image-14/scripts/internal/inject-ndk-translation.sh" --check \
         --rootfs "$SRC" --payload "$NDK_PAYLOAD" --output "$STAGE_DIR"
 fi
@@ -227,12 +250,22 @@ rsync -a --no-owner --no-group --exclude='/images/rootfs' \
     "$ROOT/compat_tool/" "$TEMP/compat_tool/"
 # Keep stage-only host payloads identical to both archive packaging paths.
 python3 "$ROOT/image-14/scripts/internal/package-host-tools.py" "$ROOT" "$TEMP"
-info 'Building standard Android x86_64 NDK compatibility shim'
-bash "$ROOT/compat_tool/liblepton/ndk_auxv/build.sh" --aosp "$LEPTON_AOSP_DIR" \
-    --output "$TEMP/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
-bash "$ROOT/compat_tool/liblepton/ndk_auxv/validate.sh" \
-    "$TEMP/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
-if [[ "$WITH_NDK" == true ]]; then
+if [[ -z "$LEPTRONATOR_PAYLOAD" ]]; then
+    info 'Building standard Android x86_64 NDK compatibility shim'
+    bash "$ROOT/compat_tool/liblepton/ndk_auxv/build.sh" --aosp "$LEPTON_AOSP_DIR" \
+        --output "$TEMP/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
+    bash "$ROOT/compat_tool/liblepton/ndk_auxv/validate.sh" \
+        "$TEMP/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
+fi
+if [[ -n "$LEPTRONATOR_PAYLOAD" ]]; then
+    bash "$ROOT/image-14/scripts/internal/inject-leptronator.sh" --execute \
+        --rootfs "$SRC" --payload "$LEPTRONATOR_PAYLOAD" --output "$TEMP/leptronator-injection"
+    mv -- "$TEMP/leptronator-injection/rootfs" "$TEMP/compat_tool/images/rootfs"
+    mv -- "$TEMP/leptronator-injection" "$TEMP/compat_tool/leptronator-provenance"
+    provenance="$TEMP/compat_tool/leptronator-provenance"
+    python3 "$ROOT/image-14/leptronator/elfdeps.py" --payload "$LEPTRONATOR_PAYLOAD/payload" \
+        --rootfs "$SRC" --readelf "$ELF_READELF" --json "$provenance/ELFDEPS.json" 2> "$provenance/ELFDEPS.txt"
+elif [[ "$WITH_NDK" == true ]]; then
     bash "$ROOT/image-14/scripts/internal/inject-ndk-translation.sh" --execute \
         --rootfs "$SRC" --payload "$NDK_PAYLOAD" --output "$TEMP/ndk-injection"
     mv -- "$TEMP/ndk-injection/rootfs" "$TEMP/compat_tool/images/rootfs"

@@ -428,11 +428,11 @@ class SysbakePackageTests(Harness, unittest.TestCase):
         # The archive is accepted by the existing installer and Steam registration.
         home = self.root / 'home'
         self.install(self.bundles, 'my-build', home)
-        dest = home / '.local/share/lepton_custom_my_build'
+        dest = home / '.local/share/Steam/compatibilitytools.d/lepton_custom_my_build'
         self.assertTrue((dest / 'compat_tool/sysbake/system/packages.xml').is_file())
-        self.assertTrue((home / '.local/share/Steam/compatibilitytools.d/lepton_custom_my_build.vdf').is_file())
+        self.assertTrue((dest / 'compatibilitytool.vdf').is_file())
         self.assertTrue((dest / 'tools/platform-tools/adb').is_file())
-        self.assertTrue((home / '.local/share/lepton-commands/lepton-run-apk').resolve().is_file(), 'lepton-run-apk must resolve')
+        self.assertFalse((home / ".local/share/lepton-commands").exists())
         for helper in ('run-apk.sh', 'unpack-apkm.py', 'read-gsf-id.py'):
             self.assertIn('./tests/runtime/' + helper, members)
         self.assertTrue((self.stage / 'compat_tool/sysbake/system/ndebugsocket').is_socket())
@@ -696,9 +696,10 @@ class RestoreTests(Harness, unittest.TestCase):
                         summary['sysbake_xattrs_identical'] and summary['fingerprint_inputs_identical'])
         self.assertTrue(summary['differences_confined_to_launcher_tooling_metadata'])
         self.assertIn('tools/platform-tools/adb', report['other_files']['removed'])
-        # Only ADB and private/local state may disappear in a repack.
+        # Only ADB, private/local state and the icons of the desktop entries
+        # Lepton no longer writes (decision 217) may disappear in a repack.
         allowed = re.compile(r'^(tools/platform-tools|\.runtime-profile|compat_tool/\.runtime-profile|compatdata|'
-                             r'compat_tool/install-profile|tools/\.ssh)')
+                             r'compat_tool/install-profile|tools/\.ssh|compat_tool/artwork)')
         unexpected = [n for n in report['other_files']['removed'] if not allowed.match(n)]
         self.assertEqual(unexpected, [], 'repackaging dropped distributable files')
         before, after = scan(self.base.archive), scan(repacked)
@@ -835,7 +836,7 @@ class CustomizedWorkflowTests(Harness, INJECT.InjectionTests):
         self.assertIn('./compat_tool/provenance/gapps/SHA256SUMS', self.members(archive))
         home = self.root / 'home'
         self.install(self.bundles, 'gapps-local', home)
-        self.assertTrue((home / '.local/share/lepton_custom_gapps_local/compat_tool/images/rootfs/'
+        self.assertTrue((home / '.local/share/Steam/compatibilitytools.d/lepton_custom_gapps_local/compat_tool/images/rootfs/'
                          'system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk').is_file())
         env = (home / '.config/lepton-x86_64/lepton_custom_gapps_local.env').read_text()
         self.assertIn('LEPTON_X86_GAPPS=true', env)

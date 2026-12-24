@@ -1,14 +1,17 @@
-# Install Leptron on a Steam Deck
+# Install the Lepton Runtime on a Steam Deck
 
-This guide gets Android games running from Steam on a Steam Deck with AMD
-hardware graphics. Leptron installs the **Lepton** compatibility tool, so
-Steam and this guide call the runtime Lepton; the `leptron` command and the
-five **Leptron:** desktop utilities manage your Android apps. Leptron is in
-beta: the Steam Deck is the main target, and desktop Linux is experimental.
-There are two ways to install:
+The Lepton Runtime is the Steam compatibility tool that runs Android games on
+a Steam Deck with AMD hardware graphics. **Most people don't need this guide:**
+[Leptron](https://github.com/pjohno/leptron) installs Runtimes for you, and
+adds, plays and removes games. Start with its
+[Steam Deck guide](https://github.com/pjohno/leptron/blob/main/docs/steam-deck.md).
 
-- **[From GitHub Releases](#install-from-github-releases)**: for most people. No
-  SSH, Git or developer tools are needed.
+This guide is about the Runtime itself: installing a bundle by hand, where it
+goes, how games are started, display and touch settings, game data, and
+troubleshooting. There are two ways to install a bundle by hand:
+
+- **[From GitHub Releases](#install-from-github-releases)**: no SSH, Git or
+  developer tools are needed.
 - **[Your own bundle](#developer-install-your-own-bundle)**: for developers who
   build bundles with **[BUILDING.md](BUILDING.md)** and copy them to the Deck
   over SSH or USB.
@@ -47,6 +50,11 @@ See [desktop installation and test commands](compat_tool/LOCAL-DESKTOP.md)
 for Fedora, host requirements and the Gamescope debugging override.
 
 ## Install from GitHub Releases
+
+The easiest way is Leptron's **Runtimes** page: **Download official runtimes**
+lists the releases, checks the files and installs the one you pick. To install
+by hand instead, follow the steps below.
+
 
 Releases are published at <https://github.com/pjohno/lepton-x86_64/releases>.
 Each release of version `VERSION` (for example `v0.4.0-beta.1`) has these files:
@@ -91,85 +99,24 @@ The installer:
 - installs into `~/.local/share` and registers the Steam compatibility tool.
 
 If anything fails, nothing is installed and existing installs are unchanged.
-Restart Steam afterwards. Then continue with
-[Check graphics](#4-check-graphics) and [Add a game](#5-add-a-game).
-
-The installer also adds these entries to the application menu and the desktop:
-
-| Entry | Use |
-| --- | --- |
-| **Leptron: Tool Update** | Later versions, updates and repair (below) |
-| **Leptron: Install Game** | Add an APK or APKM to Steam |
-| **Leptron: Manage Games** | Reset or remove games and their saves, clean up leftover game data, reset, remove or move the Android Library ([details](#removing-games-android-data-and-the-library)) |
-| **Leptron: Check Graphics** | Check the selected graphics driver |
-| **Leptron: Manage Installs** | Remove old installs |
+Restart Steam afterwards. Check the closing summary for the runtime location
+and registration. The installer leaves existing commands, completions,
+menu entries and release managers alone.
 
 ### Later versions, updates and repair
 
-Open **Leptron: Tool Update**. It lists the releases published on
-GitHub and offers:
+- **With Leptron:** the Runtimes page (or `leptron runtime available` and
+  `leptron runtime install`) installs newer versions alongside the ones you
+  have. Each game keeps its own Runtime until you change it.
+- **By hand:** run a newer version's installer to install it alongside, or
+  run an installer again with `--replace` to reinstall the same version over
+  itself (to undo local changes; its Steam shortcuts and game data are kept).
+  `--into TOOL_ID` replaces another install, keeping its tool ID.
 
-- **Update** an installed version when a newer release exists. An installed
-  prerelease (alpha or beta) is offered newer prereleases too.
-- **Install the latest prerelease** (preselected until the first stable
-  release; currently the beta), or **the latest stable release**. If none of
-  that kind has been published yet, it says so.
-- **Choose from all published versions.** Each version shows its date, whether
-  it's a prerelease, its size, and whether it is signed.
-- **Repair an existing installation:** reinstall the same version over it.
-- **Manage installs:** opens **Leptron: Manage Installs**.
-
-When you install a version, you choose to install it **alongside** the existing
-ones (a new Steam tool) or to **replace** one of them. Replacing keeps that
-tool's Steam ID, so games set to it keep using it. The manager warns before a
-**downgrade**. Nothing is installed or replaced until you confirm.
-
-A new tool also asks **where** to install it: Lepton's folder (as before) or
-Steam's compatibility-tool folder (see
-[Installing into Steam's compatibility-tool folder](#installing-into-steams-compatibility-tool-folder-optional)).
-Updates and repairs keep the folder an install already uses. Releases older
-than this choice can still be installed in Lepton's folder, but can't update an
-install that is in Steam's folder; the manager says so and changes nothing.
-
-How downloads work:
-- Files go to `~/Downloads/lepton-deck-bundles/`. They're downloaded under
-  temporary names and only take their real names once their checksums are
-  verified.
-- Files that are already there and verify are reused. Damaged or incomplete
-  files are downloaded again.
-- The release's own installer then does the installing, exactly as for a first
-  installation.
-- GApps, NDK and Widevine add-ons are never downloaded.
-
-After an install, you can remove older installs. You tick which ones in **Leptron:
-Manage Installs**, which shows how many Steam shortcuts use each. Nothing is
-removed without your confirmation, and game data in Steam's `compatdata` folder
-is never deleted.
-
-**Repair** reinstalls the version an install came from, with the same Steam tool
-ID, shortcuts and game data. It can't repair:
-- damaged Android app data inside a game;
-- installs of bundles that were never published (your own builds);
-- GApps or NDK installs, because releases only contain the base bundle.
-
-In those cases it explains why and changes nothing.
-
-**Leptron: Tool Update** lives in
-`~/.local/share/lepton-release-manager/`, outside the versioned installs, so it
-keeps working after every install is removed. Installing a newer release also
-updates it; an older release never replaces a newer copy of it.
-
-**Authenticity:**
-- **Signed releases:** when the release manager has a Lepton release key (it
-  comes with the manager), it checks the release's signature and refuses
-  unsigned or wrongly signed releases.
-- **Unsigned releases:** the checksums only show that the files were not
-  damaged. The manager says so and asks before running the downloaded
-  installer.
-- **First installation:** you trust the files because you downloaded them over
-  HTTPS from the project's GitHub page.
-
-See [RELEASING.md](RELEASING.md#trust-model).
+If you still have **Leptron: Tool Update** from an older Lepton, it keeps
+working, and current installers leave it unchanged. Leptron replaces it.
+Downloads are checked against the release's checksums, and against its
+signature when the release is signed. See [RELEASING.md](RELEASING.md#trust-model).
 
 ### Game data when you change versions
 
@@ -223,8 +170,7 @@ on the Deck's desktop.
 **Updating an existing install over SSH.** Add `--replace TOOL_ID` to install
 straight away, overwriting that install (its games keep working; no game from
 it may be running). The Deck needs internet access for this, because the
-installer downloads Google's `adb`. Tool IDs are shown by `~/.local/share/lepton-commands/lepton-manage-installs --list` on
-the Deck.
+installer downloads Google's `adb`. The installation summary shows the tool ID.
 
 **By USB drive.** Copy the three files into one folder on the Deck.
 
@@ -243,35 +189,17 @@ The installer:
 1. verifies the checksum and checks for AMD or supported Intel hardware and the
    bundle's matching driver (software testing requires explicit `--allow-non-amd`);
 2. downloads Google's `adb` and checks its SHA256 and version (see below);
-3. moves everything to `~/.local/share/<install directory>` (it refuses to
-   overwrite unless asked to replace), or with `--steam-compat` to
-   `~/.steam/root/compatibilitytools.d/<install directory>` (see
-   [below](#installing-into-steams-compatibility-tool-folder-optional));
-4. registers the Steam compatibility tool, for example **lepton v0.4.0-beta.1 x86_64 (community)**.
+3. installs in Steam's compatibility tools folder by default, or in
+   `~/.local/share/lepton/compatibilitytools.d/` without supported Steam.
+   [Destination options](#installation-folders) let you choose either folder.
+   The installer asks before replacing an existing tool.
+4. registers the tool when Steam is available, for example **lepton v0.4.0-beta.1 x86_64 (community)**.
    The version comes first so it shows in Steam's narrow menus; bundles with
    GApps, NDK or Widevine add them after it, for example
    **lepton v0.4.0-beta.1 x86_64 (community, GApps + NDK)**;
-5. writes `~/.config/lepton-x86_64/<tool id>.env` and makes it the default;
-6. links `leptron` into `~/.local/bin`, the only command it puts on your
-   `PATH`, and the tools the menu entries use (`lepton-add-game`,
-   `lepton-run-apk`, `lepton-manage-installs` and others) into
-   `~/.local/share/lepton-commands/`. It removes the `lepton-*` commands
-   earlier versions put in `~/.local/bin` (only links into Lepton installs);
-7. adds **Leptron: Install Game**, **Leptron: Manage Games**, **Leptron: Check
-   Graphics** and **Leptron: Manage Installs** to the desktop and the
-   application menu (Games), with the
-   Leptron icon (Install Game, Check Graphics and Manage Installs carry a +,
-   display or spanner badge; Leptron: Tool Update an up-and-down arrow); GApps
-   bundles also add **Leptron: Add Google Game**, **Leptron: Google Sign-in**,
-   **Leptron: Add Google Play to Steam** and **Leptron: Google Play Artwork**,
-   each named with the bundle (for example "Leptron: Add Google Game
-   (v0.4.0-beta.1-gapps)") and with the Leptron icon carrying a G and the
-   tool's badge (see [GAPPS.md](GAPPS.md));
-8. GApps bundles only: in a window opened for you, if Google Play is not yet in
-   Steam, asks **Would you like to add Google Play to your Steam library?**
-   ([Google Play in Steam](GAPPS.md#google-play-in-steam)). Declining changes
-   nothing else. Otherwise it prints the command to add it later
-   (`compat_tool/tools/lepton-add-game --google-play` in the install).
+5. records the runtime settings in `settings.json` under the tool directory
+   and writes `~/.config/lepton-x86_64/<tool id>.env` for compatibility.
+   It leaves management setup to the separate Leptron installer.
 
 When started from the desktop icon and other Lepton installs exist, the
 installer first asks whether to **install as a new tool** or **replace** one of
@@ -315,98 +243,72 @@ install; `--remove TOOL_ID` (repeatable) removes others after installing;
 
 ### 4. Check graphics
 
-Double-tap **Leptron: Check Graphics**, or run
-`~/.local/share/lepton-commands/lepton-run-apk --gpu-check --execute`. This boots Android once
-without any app (about a minute) and must end with
+From a terminal, run the check that comes with the install (its folder is in
+the installer's summary):
+
+```bash
+bash ~/.steam/root/compatibilitytools.d/<directory>/tests/runtime/run-apk.sh --gpu-check --execute
+```
+
+This boots Android once without any app (about a minute) and must end with
 `[PASS] Hardware acceleration: ANGLE on Vulkan/RADV`. On a Steam Deck the
 graphics line names `RADV VANGOGH`.
 
 ### 5. Add a game
 
-Every game you add goes into the **Android Library**, one folder that holds
-your sideloaded games (see [Android Library](#android-library-profiles-and-recovery)).
-**Leptron: Install Game** and the `leptron` command are two ways to use the
-same library: a game added either way is listed by `leptron list` and updated
-the same way.
-
-Steam must be closed while a shortcut is added, and its on-screen keyboard
-closes with it, so the add-game window needs only taps:
-
-1. Double-tap **Leptron: Install Game** and pick the `.apk` or split-APK
-   bundle (`.apkm`). On a base bundle an `.apkm` must include x86_64 code (no
-   ARM64 translation) and must not need Google services.
-2. **The first time only**, choose where the Android Library goes:
-   `~/Android_Library` (preselected), or another folder, for example on an
-   ext4 SD card. A folder that already holds other files is never used
-   silently: you can create a new `Android_Library` folder inside it, or,
-   after a warning, use the folder itself (its files are kept). If you pick
-   the top folder of an SD card or another drive, it offers to create an
-   `Android_Library` folder there instead; the card's top folder itself is
-   never used.
-3. The game is checked and copied into the library. Your downloaded file is
-   not changed, and once this succeeds the game no longer needs it.
-4. Confirm the name shown in Steam (the app's own name is suggested).
-5. **If this computer has more than one Steam account**, tap the account the
-   game is for. The list shows each account's profile name and account ID,
-   which tells apart accounts with the same name; an account whose name Steam
-   hasn't recorded is shown by its ID. With one account this step is skipped.
-6. When asked, **exit Steam yourself**: Steam menu (top left) > Exit, or
-   right-click the Steam taskbar icon > Exit. Wait until both have gone, then
-   tap **Steam is closed**.
-7. When it reports success, it is **safe to start Steam again**. The game appears
-   under Non-Steam games, for the chosen account, with the Lepton tool selected.
-
-Lepton never closes or starts Steam itself. If Steam is still running at step 6,
-Steam's shortcuts are not changed; close Steam and try again. If no Steam
-account is found, start Steam once and sign in, exit it, and try again.
-Cancelling at steps 4 to 6 leaves the game in the library without a Steam
-shortcut; use Leptron: Manage Games to add it later.
-
-**Choosing a file that is already in the library.** An identical file reports
-already installed; it never opens launcher creation. A **newer version** displays
-the existing/proposed versions and asks to update. After confirmation the workflow
-finishes, retaining all launchers, Steam AppIDs, tool selections, launch options,
-artwork and Steam/standalone app data. Removed launchers stay removed. Android
-applies the prepared update when the game next launches. An **older version**,
-unsupported format change, or same-version file with different contents is refused.
-Use Manage Games to add a Steam/application-menu launcher or another account
-explicitly. CLI automation must use `leptron update FILE` or
-`leptron install FILE --update`; `install --yes` does not approve an update.
-
-**Adding back a game whose shortcut you deleted.** Steam can take a while to
-save a deleted shortcut; until it does, Lepton still sees it and won't add
-another. If that happens, restart the Steam Deck (exiting Steam is not always
-enough) and add it again. A re-added game uses the current Lepton tool
-automatically, and, if you keep the same name, continues with its saved game
-data; choose a different name to start fresh.
-
-From a terminal (Konsole), the same steps are:
-
-```bash
-leptron install ~/Downloads/my-game.apk     # prints the package name
-leptron add-to-steam com.example.game       # with Steam exited
-```
-
-`add-to-steam` takes `--name "Title"`, `--dry-run` (works while Steam runs)
-and, with several Steam accounts, `--userdata ~/.steam/root/userdata/<account ID>`;
-without it the command lists the accounts and stops.
+Add games with [Leptron](https://github.com/pjohno/leptron): its Launcher's
+**Import application** and **Add to Steam**, or `leptron install FILE` and,
+with Steam exited, `leptron steam add APP`. Every game goes into the
+**Android Library**, one folder that holds your sideloaded games (see
+[Android Library](#android-library-profiles-and-recovery)). The Steam
+shortcut uses the Runtime you chose for the game. Lepton never closes or
+starts Steam itself.
 
 **Touch input**: in the game's controller layout enable
-Controller Settings > Edit Layout > Default Action Set > Always-On Command >
-System > **Touchscreen Native Support**. Without it, the Deck's touchscreen
-does not reach Android.
+Controller Settings > Edit Layout > Action Sets > Default >
+Add Always On Command > System > **Touchscreen Native Support**. Without it,
+the Deck's touchscreen does not reach Android.
 
 Controllers present at launch are passed to Android. Live controller hotplug is
-experimental (`--hotplug`) and exposes all host input devices to the container.
+experimental (`LEPTON_GAMEPAD_HOTPLUG=true %command%`) and exposes all host
+input devices to the container.
 
-## Installing into Steam's compatibility-tool folder (optional)
+## What the installer asks
 
-By default Lepton installs into `~/.local/share/<install directory>` and
-registers itself with a small file,
-`~/.steam/root/compatibilitytools.d/<tool id>.vdf`. With `--steam-compat` (or
-by choosing **Steam's compatibility-tool folder** in the installer window or
-the release manager), it installs instead as one self-contained compatibility
-tool, like a manually installed GE-Proton:
+For a new tool the terminal installer shows the folders it can use.
+When supported native Steam is available, press **Enter** to accept
+**2**, Steam's compatibility tools folder. Choose **1** for Lepton's
+standalone folder. The graphical installer preselects Steam too.
+
+Without supported Steam, including when only Flatpak Steam is installed,
+the installer uses Lepton's standalone folder automatically. If the tool
+is already installed, the installer offers to update it in place, keeping
+its Steam shortcuts and game data.
+
+There is no default tool. Each game is given its Lepton Runtime when you add
+it with Leptron: the only one installed, or the one you choose. A game keeps
+that Runtime, so installing another one never changes what your games run on.
+
+At the end the installer shows a summary:
+- the tool ID, version, directory and Android build (user or userdebug);
+- the ARM64 translator and the optional parts (Google Play services, Widevine);
+- its Steam registration, and whether Steam needs restarting to show it.
+
+## Installation folders
+
+| Option for a new install | Destination |
+|---|---|
+| `--steam-compat` or `--dest steam` | `~/.steam/root/compatibilitytools.d/<directory>`. Requires supported native Steam. |
+| `--local` or `--dest standalone` | `~/.local/share/lepton/compatibilitytools.d/<directory>`. Steam can also find it through a separate `<tool id>.vdf` registration. |
+
+Without a terminal, or with `--non-interactive`, a new installation uses
+the same default as `--runtime-only`. It goes into Steam's folder when
+available and into Lepton's standalone folder otherwise. Direct installs also write
+the per-tool settings file under `~/.config/lepton-x86_64/`. The
+`--runtime-only` option skips that file and runs without prompts.
+Neither mode sets up management integrations.
+
+Both destinations use the same self-contained tool layout. For example,
 
 ```text
 ~/.steam/root/compatibilitytools.d/
@@ -429,29 +331,38 @@ the Gamescope bridge (Steam Deck) or direct Wayland (desktop), and Android data
 stays in Steam's `compatdata`. Both can be installed side by side, but one tool
 ID is only ever in one of them.
 
+Outside Steam's folder, `compatibilitytool.vdf`, `toolmanifest.vdf` and
+`lepton-x86_64-entry` are present at the tool root too. If Steam is available,
+the external `<tool id>.vdf` points at that root. Without Steam the tool is
+still complete and discoverable; its intrinsic Steam files are unused.
+Older external registrations pointing at `compat_tool/` remain supported
+and an explicit reinstall updates them without changing the tool ID or data.
+The installer's historical `legacy` and `steam-compat` labels describe
+location/registration; discovery's `tool_layout` reports the internal layout.
+
 **Which Steam folder.** `~/.steam/root` is the path Valve documents; on native
 Steam it is a link that usually resolves to `~/.local/share/Steam`. Lepton
 follows it and uses the folder it points to; `~/.local/share/Steam` is used when
 `~/.steam/root` is missing. The same folder reached through both paths counts
-once. Lepton stops with an explanation, and changes nothing, when:
+once. Lepton refuses to guess the destination when:
 - `~/.steam/root` and `~/.local/share/Steam` are two **different** Steam
   folders: remove the unused one, or name the right one with
   `LEPTON_STEAM_ROOT=/path/to/Steam` for the installer and
   `lepton-manage-installs`;
 - the folder is owned by another user, writable by everyone, or a link to a
-  folder outside your home that does not look like Steam;
-- only Flatpak Steam is installed (it is not supported);
-- there is no Steam at all (Lepton never creates a Steam folder; start Steam
-  once first).
+  folder outside your home that does not look like Steam.
+
+Lepton never creates a Steam installation. If you want to install into
+Steam, start native Steam once first.
 
 **Updating and repairing** (release manager, `--replace` or `--into`) keep an
 install where it is: a self-contained install is updated inside Steam's folder,
-a `~/.local/share` install stays there. Its tool ID, Steam shortcuts and game
+a standalone install stays in its own folder. Its tool ID, Steam shortcuts and game
 data are kept, and Steam shows the new version's name after a restart. A kept
 backup (`--keep-previous`) of a self-contained install has its registration
 disabled, so Steam never sees the tool twice.
 
-**Moving** an install from `~/.local/share` into Steam's folder is explicit:
+**Moving** a standalone install into Steam's folder is explicit:
 
 ```bash
 bash lepton-x86_64-VERSION.install.sh --steam-compat --into TOOL_ID   # or --replace
@@ -459,15 +370,14 @@ bash lepton-x86_64-VERSION.install.sh --steam-compat --into TOOL_ID   # or --rep
 
 It keeps the tool ID (so game shortcuts keep working), moves saved app profiles
 (such as a Google sign-in) into the new copy, removes the old standalone
-registration and updates `~/.config/lepton-x86_64/<tool id>.env`, `leptron`
-and the menu entries' tools. The old copy stays as
-`~/.local/share/<directory>.previous-<date>` until the move has succeeded; if
+registration and updates `~/.config/lepton-x86_64/<tool id>.env`. The old copy stays as
+`<directory>.previous-<date>` beside the original until the move has succeeded; if
 anything fails, the old copy and its registration are put back.
 
-**Uninstalling** works the same for both: **Leptron: Manage Installs** or
-`~/.local/share/lepton-commands/lepton-manage-installs --remove TOOL_ID --execute`
-removes the folder with its
-registration (and, for `~/.local/share` installs, the standalone `.vdf`).
+**Uninstalling** works the same for both: Leptron's Runtimes page or
+`leptron runtime remove TOOL_ID` (see
+[below](#several-installs-side-by-side-replacing-and-removing)) removes the
+folder with its registration (and, for `~/.local/share` installs, the standalone `.vdf`).
 If two installs ever register the same tool ID, Lepton lists both as
 **DUPLICATE TOOL ID**, refuses to replace either, and removes one only when you
 name it by its folder. Restart Steam afterwards.
@@ -475,34 +385,34 @@ name it by its folder. Restart Steam afterwards.
 ## Several installs side by side, replacing and removing
 
 Each bundle ID installs as its own Steam tool (`lepton_x86_64_<bundle-id>`, or
-`lepton_gapps_<bundle-id>` with Google apps), so an older install such as
-`~/.local/share/lepton-x86_64-dev` is left alone unless you choose to replace it.
-New Steam shortcuts use the most recently installed one; pick another with
-`leptron add-to-steam PACKAGE --tool-id <tool id>`.
+`lepton_gapps_<bundle-id>` with Google apps), so an older install is left
+alone unless you choose to replace it. Each game uses the Runtime chosen for
+it in Leptron, or under **Properties > Compatibility** in Steam.
 
 **Replacing** an install keeps its tool ID and directory, so the games already
 added for it keep working; Steam shows the new bundle's name after a restart.
 Saved app profiles (for example a Google sign-in) are moved into the new copy,
-so nothing is lost; the removal list shows profile counts.
+so nothing is lost.
 
-**Removing**: double-tap **Leptron: Manage Installs** and tick what to delete.
-It lists every Lepton install in either folder (including older manual ones
-registered with Steam), leftover `.previous-*` backups and unregistered Lepton
-folders, with the number of Steam shortcuts using each. It never lists or
-removes other compatibility tools such as Proton or GE-Proton. In a terminal:
+**Removing**: use **Remove** on Leptron's Runtimes page, or
+`leptron runtime remove TOOL_ID`. It checks that no game, App Profile or
+running app still needs the Runtime, shows what it will delete and asks.
+A Runtime too old to remove itself is removed by a newer one. Without
+Leptron, each install has the same check in a terminal:
 
 ```bash
-~/.local/share/lepton-commands/lepton-manage-installs --list
-~/.local/share/lepton-commands/lepton-manage-installs --remove TOOL_ID            # shows what would happen
-~/.local/share/lepton-commands/lepton-manage-installs --remove TOOL_ID --execute
+TOOL=~/.steam/root/compatibilitytools.d/<directory>
+$TOOL/compat_tool/tools/lepton-manage-installs --list
+$TOOL/compat_tool/tools/lepton-manage-installs --remove TOOL_ID            # shows what would happen
+$TOOL/compat_tool/tools/lepton-manage-installs --remove TOOL_ID --execute
 ```
 
-An install that is running a game or test is never replaced or removed. If the
-default install is removed, the newest remaining one becomes the default. Steam
-shortcuts that used a removed tool stay in Steam; delete them there or select
-another compatibility tool for them. The downloaded archives in
-`~/Downloads/lepton-deck-bundles/` are not touched; delete them in Dolphin when
-no longer needed.
+It lists every Lepton install in either folder (including older manual ones
+registered with Steam), leftover `.previous-*` backups and unregistered Lepton
+folders. It never lists or removes other compatibility tools such as Proton
+or GE-Proton. An install that is running a game is never replaced or removed.
+Steam shortcuts that used a removed tool stay in Steam; delete them there or
+select another compatibility tool for them. Restart Steam afterwards.
 
 ## How games are started
 
@@ -535,10 +445,24 @@ Manual Fedora testing of the mode-1 desktop default confirmed mouse movement,
 clicking, keyboard input, window focus and 2048 interaction without failures.
 This validates physical mouse and keyboard input, not a physical Fedora touchscreen.
 
-Gaming Mode continues to default to **mode 4 (native touch passthrough)** to
-preserve native multitouch. This default applies to the existing Gaming Mode
-path generally; no Steam Deck hardware detection is introduced. Its SDL/X11
-backend and other launch behavior are unchanged.
+Gaming Mode picks its touch mode from the screen Steam is showing, which
+Steam's Gamescope publishes as `GAMESCOPE_DISPLAY_IS_EXTERNAL`:
+
+- **Built-in touchscreen: mode 4 (native touch passthrough)**, for native
+  multitouch. Mode 4 drops all mouse input, including the trackpads and
+  Steam Input's mouse emulation (see the table below).
+- **External display (TV, monitor, dock, Steam Machine): mode 1 (touch as
+  left-click)**, so a mouse, the trackpads or Steam Input's mouse emulation
+  can operate apps without gamepad support. The screen cannot be touched
+  there, so nothing is lost.
+- **Unknown** (Gamescope does not say): mode 4, as before.
+
+Docking or undocking while a game runs switches the mode within about a
+second; the launch log records each change (`Lepton Gaming Mode touch mode: 1
+(automatic: now on the external display)`). Steam's own touch setting is not
+changed. Setting `LEPTON_GAMING_TOUCH_MODE` turns this off: that mode is used
+for the whole launch. The SDL/X11 backend and other launch behavior are
+unchanged.
 
 Set either touch override per game through Steam Launch Options. Mode 0 remains
 available for pointer-only compatibility, mode 1 trades native multitouch for
@@ -569,10 +493,18 @@ and physical touch need further testing before making it the desktop default.
 See [testing a bridge change](FEDORA-DEBUGGING.md#testing-the-steam-gamescope-bridge)
 to try repository code with an existing installed Android runtime.
 
-ARM64-only games (with an NDK bundle) are prepared for the translator's faster
-mode from their second launch, which removes most stutter; if one misbehaves,
+ARM64-only games run through Leptronator, the open-source translator in the
+standard bundle from v0.5.0. Google's NDK translation is deprecated: it remains
+only in development comparison bundles built with `--with-ndk`, and will be
+removed once Leptronator has replaced it ([details](image-14/docs/leptronator.md#ndk-translation-is-deprecated)).
+In such a bundle, ARM64-only games are prepared for the translator's faster
+mode from their second launch; if one misbehaves,
 `LEPTON_NDK_TRANSLATION_MODE=light-translate-or-interpret %command%` forces the
 slower, most compatible mode (see `compat_tool/liblepton/ndk_auxv/README.md`).
+
+Closing a direct Wayland game window requests Android task removal and launcher
+teardown when the image contains patch 0012. It does not guarantee the game saved
+its progress. A launcher-only update cannot add that Android fix to an old image.
 
 #### Gaming Mode touch experiments
 
@@ -595,9 +527,9 @@ Steam Deck hardware testing produced these results:
 
 These are observed Deck results, not a guarantee for every Gamescope version
 or game. Fedora mode-1 mouse, keyboard and focus testing also passed.
-Gaming Mode keeps mode 4 for
-native multitouch; select mode 1 per game when mouse/single-touch compatibility
-is preferred.
+On an external display Gaming Mode already uses mode 1; on the built-in screen
+it keeps mode 4 for native multitouch. Select mode 1 per game when
+mouse/single-touch compatibility is preferred on the Deck's own screen too.
 
 In the game's Steam Properties → Launch Options, compare these settings:
 
@@ -619,7 +551,8 @@ LEPTON_GAMING_TOUCH_MODE=1 %command%
 LEPTON_GAMING_TOUCH_MODE=4 %command%
 ```
 
-Removing the override also restores Gaming Mode's mode 4. Mode 1 does not
+Removing the override restores the automatic choice (mode 4 on the built-in
+screen, mode 1 on an external display). Mode 1 does not
 provide native multitouch; mode 0 does not provide touchscreen taps/drags in
 the Deck tests. Keep the game, resolution, scaling and controller layout
 unchanged when comparing physical mouse, Steam Input mouse emulation,
@@ -648,25 +581,22 @@ another installed Lepton tool, the message names that tool. It also explains
 how to reset ([below](#resetting-a-games-data)), and that resetting deletes
 the game's Android data.
 
-The **Google Play (Lepton)** shortcut (GApps installs) works the same way.
-Its profile holds every game installed through the Play Store, their saves and
-the Google sign-in. Its AppID stays the same across Lepton updates, so the
-profile is reused whenever the runtime fingerprint matches. Otherwise the
-profile is refused and preserved, never migrated or reset automatically
-([details](GAPPS.md#saved-data-and-separate-profiles)).
+The Play Store as a Library app (GApps Runtimes) works the same way. Its App
+Profile holds every game installed through it, their saves and the Google
+sign-in ([details](GAPPS.md#saved-data)). The **Google Play (Lepton)** shortcut
+earlier versions added no longer starts, and its data is kept
+([details](GAPPS.md#the-old-google-play-lepton-shortcut)).
 
 ### Resetting a game's data
 
 There are two ways to start a game afresh. Both delete the same things.
 
-- **In Desktop Mode:** use **Leptron: Manage Games** or `leptron profiles
-  reset` ([below](#removing-games-android-data-and-the-library)). It shows
-  what will be deleted before it asks.
+- **With Leptron:** `leptron reset APP`. It shows what will be deleted
+  before it asks.
 - **From Steam, in Gaming Mode or Desktop Mode:** quit the game, then add
   `LEPTON_RESET_APP_DATA=true %command%` to its launch options
   (**Properties > General**). Launch it once, and **remove the option
-  again**. This works for Android Library games, older APK shortcuts and
-  Google Play.
+  again**. This works for Android Library games and older APK shortcuts.
 
 Resetting deletes the game's Android data: the installed copy, saves,
 sign-ins, settings and its folder in Android's shared storage
@@ -674,8 +604,8 @@ sign-ins, settings and its folder in Android's shared storage
 storage (Documents, Download…), the game's APK and split APKs in the Android
 Library, its OBB files, Container Storage, the Steam shortcut and its
 artwork, and the data of other games. The next launch installs the game again
-from the library. For Google Play, the reset deletes every game installed
-from the Play Store, their saves and the Google sign-in.
+from the library. For the Play Store as a Library app, the reset deletes every
+game installed from the Play Store, their saves and the Google sign-in.
 
 **If you leave the option in place,** every launch deletes the game's data
 again. After each reset, a message appears when the game closes, reminding
@@ -684,14 +614,11 @@ launch until you remove it.
 
 The reset never runs while the game is running or while anything is mounted
 in its data folder. It also never runs while Leptron is changing the Android
-Library, or while the library's drive is disconnected. It never runs under
-`leptron apply` either. In each of these cases nothing is deleted and the
-launch stops with a message. A folder where Lepton finds a link or Proton
+Library, or while the library's drive is disconnected. In each of these
+cases nothing is deleted and the launch stops with a message. A folder where Lepton finds a link or Proton
 files is never reset. `LEPTON_KEEP_APP_DATA=false` is ignored with a
 warning: inherited launch options cannot authorise deletion. `cleanup_all`
-stops and removes containers and keeps profiles. The separate Deck
-clean-slate utility is an explicitly confirmed destructive administrative
-action; do not use it for persistence tests.
+stops and removes containers and keeps profiles.
 
 When you press Stop in Steam, Lepton first sends the game to the background
 (as if you pressed Home) and waits 3 seconds so it can save, then lets Android
@@ -707,224 +634,89 @@ setting both to `0` gives the old instant stop.
 
 ## Android Library profiles and recovery
 
-Start with [the Android Library quick start](README.md#manage-sideloaded-apps-with-android-library)
-in Konsole (Desktop Mode) or a Fedora terminal. It needs nothing beyond the
-Lepton bundle: no Java and no Android SDK.
+The Android Library is managed with [Leptron](https://github.com/pjohno/leptron):
+importing, updating and removing apps, App Profiles, backups and migration are
+described in its [command reference](https://github.com/pjohno/leptron/blob/main/docs/cli.md).
+This section is what the Runtime does with a Library when a game starts.
 
-**Where things are.** The library location is remembered in
-`~/.config/lepton-x86_64/android-library.json`. Keep the drive mounted at
-the same path; Steam shortcuts point to the APK inside it. Choose a location
-outside Steam's library folders and Lepton's profile folders. The library
-holds the APKs, OBB files, per-app settings, Container Storage and the
-profiles of `leptron run`, in `compatdata/<package>`. A Steam shortcut's
-profile stays in Steam's `steamapps/compatdata/<AppID>`. Each is a separate
-Android installation and updates when it next launches. `leptron run
---data-root DIR` uses `DIR/<package>` instead. A `leptron run` profile made
-before v0.4.0-beta.1 in `~/.local/share/lepton-compat-data/<package>` is
-used where it is if it belongs to this library and app, and nothing is
-moved. If Leptron can't tell, `leptron run` stops and explains how to choose
-with `--data-root`.
+**Where things are.** Steam shortcuts point to the APK inside the Library, so
+keep its drive mounted at the same path. The library holds the APKs, OBB
+files, per-app settings and each app's one Android profile, in
+`compatdata/<package>`. Steam shortcuts, the desktop menu and `leptron run`
+all use that profile. Older data, in Steam's `steamapps/compatdata/<AppID>`
+or in `~/.local/share/lepton-compat-data/<package>`, is kept where it is.
+When the Library's profile is still empty, a launch asks, in Gaming Mode
+too, whether to copy the older data into it. After the copy the launch ends;
+start the game again. Data made before v0.5.0 cannot be used or copied: the
+launch says so, and choosing the Lepton tool that made it keeps it playable.
+Nothing is moved or merged silently.
 
 **Library on an SD card.** The card must use a Linux filesystem: ext4, which
-is what SteamOS's own Format SD card uses, or btrfs. A FAT32, exFAT or NTFS
-card is refused, and nothing is created on it. The library goes in a folder
-on the card, such as `/run/media/deck/MySDCard/Android_Library`, never in
-the card's top folder. A library already at the top of a card keeps working,
-and `leptron forget` still releases it; nothing is moved.
+is what SteamOS's own Format SD card uses, or btrfs. The library goes in a
+folder on the card, such as `/run/media/deck/MySDCard/Android_Library`, never
+in the card's top folder.
 
 **SD card removed.** Library apps stop with a message naming the missing
-library. Other Lepton games and Google Play keep working, without Container
-Storage. Nothing is created at the card's mount point. Put the card back and
-launch again. To stop using the library (for example, after moving it), run
-`leptron forget`, then `leptron init --path NEW-LOCATION`.
-No files are deleted, and a library that already exists at the new location
-is used as it is.
+library. Nothing is created at the card's mount point. Put the card back and
+launch again. A library or Steam library on a disconnected card is never
+treated as gone.
 
 **A refused update.** Android checks every update's signature and version.
 If it refuses one, that launch stops with the reason, the installed version
-and its data are unchanged, and the next launch plays it. `leptron
-info PACKAGE` shows the refused update; `leptron discard PACKAGE`
-removes it. Lepton never uninstalls an app or resets its data to get past a
-refused update. An APK signed with a new key is accepted only with a valid
-Android signing-key rotation.
+and its data are unchanged, and the next launch plays it. `leptron info APP`
+shows the refused update and `leptron update APP --cancel` removes it.
+Lepton never uninstalls an app or resets its data to get past a refused
+update. An APK signed with a new key is accepted only with a valid Android
+signing-key rotation.
 
 **Interrupted updates.** If an update is interrupted (Stop during the
 installation, power loss), the next launch checks what Android actually
 installed and either records it or installs again. If the library's own
 files were being replaced, the next launch finishes that, or run
-`leptron recover PACKAGE`.
+`leptron library repair`.
 
-**Going back.** `leptron restore-apk PACKAGE --yes` makes the
-previous library APK current again. It is kept after each accepted update.
-Profiles that haven't installed the newer version yet stay on the restored
-one. Profiles that already have the newer version keep it, because Android
-doesn't downgrade apps. Rolling an installed app and its private data back
-needs a backup of the profile made before the update.
+**Going back.** `leptron update APP --restore-apk` makes the previous
+library APK current again. Profiles that haven't installed the newer version
+yet stay on the restored one. Profiles that already have the newer version
+keep it, because Android doesn't downgrade apps. Rolling an installed app and
+its private data back needs a backup of the profile made before the update.
 
-**Games added before the Android Library.** Earlier versions of Leptron:
-Install Game (and `lepton-add-game FILE.apk`) made Steam shortcuts that point
-straight to the downloaded file. Those shortcuts keep working with their
-saves, launching from that file; Lepton never deletes or moves them, their
-files or their data. They are not managed by the library, and Lepton no longer
-creates new ones. To bring such a game into the library, install the file
-again (Install Game, or `leptron install` and `leptron add-to-steam`): it gets
-a new shortcut and a new Android profile, separate from the old shortcut's
-saves, because a profile can't yet be converted safely. Remove the old
-shortcut in Steam once you no longer need it. A profile created by the
-library can't be launched from a copy of the APK outside it, and Lepton says
-so instead of changing it.
-
-**Steam and standalone launches.** Adding a game to Steam (Install Game, or
-`leptron add-to-steam`) and playing it without Steam (`leptron run`) are two
-alternatives; neither needs the other. They use the same library APK but
-separate Android profiles: Steam's `steamapps/compatdata/<AppID>` and the
-library's `compatdata/<package>`. Their saves, settings, installed app data
-and Google sign-ins are separate, and adding a game you played with `leptron
-run` to Steam starts a new profile rather than moving or sharing the old one.
-An update made in the library reaches each profile on its next launch. Both
-show in **Leptron: Manage Games** and `leptron profiles list`.
+**Games added before the Android Library.** Earlier versions of Lepton made
+Steam shortcuts that point straight to the downloaded file. Those shortcuts
+keep working with their saves, launching from that file; Lepton never deletes
+or moves them, their files or their data. To bring such a game into the
+library, import the file with Leptron and add it to Steam again: it gets a
+new shortcut and a new Android profile, separate from the old shortcut's
+saves. A profile created by the library can't be launched from a copy of the
+APK outside it, and Lepton says so instead of changing it.
 
 ## Removing games, Android data and the library
 
-You never need to delete anything in Steam's `compatdata` by hand. Open
-**Leptron: Manage Games** (desktop or Games menu) and choose one of its
-three pages:
+Leptron removes games, App Profiles, Libraries and Runtimes. Each removal
+shows what it deletes and what it keeps, and asks first. See its
+[command reference](https://github.com/pjohno/leptron/blob/main/docs/cli.md)
+and, for removing everything, its
+[clean-slate steps](https://github.com/pjohno/leptron/blob/main/docs/steam-deck.md#starting-again-from-a-clean-slate).
+You never need to delete anything in Steam's `compatdata` by hand.
 
-- **Installed games.** Each library game, with its version, where it is
-  installed and the space it uses. Tap a game to view its details, reset its
-  data, remove one of its profiles, remove its Steam shortcut, uninstall it
-  (keeping its saves) or remove it completely.
-- **Android profiles.** Every Lepton Android profile: library games (from
-  Steam or `leptron run`), APK shortcuts made before the library, games
-  set up with earlier Lepton releases, Steam games, and the shared Google
-  Play profile, which is clearly marked. Tap one to open its folder in the
-  file manager, see its details, or reset or delete it. **Delete several
-  profiles…** lets you tick many at once and confirm them together, for
-  example the leftovers of games you tested with earlier versions. "Find
-  and clean orphaned profiles" appears when there are any.
-- **Android Library.** Its location and the space used by games and
-  Container Storage. You can open the folder, clean up orphaned profiles,
-  reset or remove the library, forget it, or choose a new location.
+The Runtime protects your data whichever tool asks it to delete something:
 
-Before deleting anything, it shows what will be deleted, what will be kept
-and how much space is freed, and it asks. If anything changed in the
-meantime, it shows the new list instead. When Steam shortcuts change, it
-asks you to exit Steam, and it never closes or starts Steam itself.
-
-### What each choice does
-
-| Choice | Command | Deletes | Keeps |
-| --- | --- | --- | --- |
-| **Reset game data** | `leptron profiles reset ID` | The installed app and its Android data: saves, sign-ins, settings | The Steam shortcut, the library APK, your files in the profile's shared storage (Documents, Download…). The next launch installs the game again |
-| **Remove profile** | `leptron profiles remove ID` | The whole Android profile and its folder | The Steam shortcut (launching it starts a new, empty profile) and the library APK |
-| **Remove Steam shortcut** | `leptron remove-from-steam PACKAGE` | The game's Steam shortcuts | The game and its saves |
-| **Uninstall** | `leptron uninstall PACKAGE --remove-shortcuts` | The library files (APK, OBB files, staged and previous versions) and the Steam shortcuts | The Android profiles (saves). They then show as orphaned |
-| **Remove completely** | `leptron uninstall PACKAGE --purge` | All of the above, every Android profile of the game, and its Steam artwork | Container Storage |
-| **Clean orphaned profiles** | `leptron profiles clean` | Profiles whose Steam shortcut was deleted or whose game was uninstalled | Google Play, Steam games, profiles of a library whose drive is not connected, and anything not certainly Lepton's |
-| **Forget library** | `leptron forget` | Nothing: Leptron stops using the library | All files |
-| **Reset library** | `leptron library reset` | Every game, with its profiles and shortcuts | The empty library, ready for new games, and Container Storage |
-| **Remove library** | `leptron library remove` | As reset, then the library's marker and setting | Container Storage, and every file at its location that is not the library's |
-
-`leptron uninstall PACKAGE` with no options still deletes only the library
-files and refuses while a Steam shortcut uses them, as before. Container
-Storage may hold your own files, so it is deleted only when you choose
-**Delete it too** in Manage Games, or add `--delete-container-storage`.
-
-In a terminal, add `--dry-run` to any of these commands to see the list
-without changing anything. Without `--yes`, the command asks before going
-ahead. `leptron profiles list` shows the profile IDs; profiles of a Steam
-shortcut are `steam-<AppID>`, and those of `leptron run` are
-`standalone-<package>`, with a short suffix when the same package has
-profiles in more than one place (two libraries, or the library and the old
-location). Profiles of a library on a removed SD card are not listed and are
-never changed.
-
-### Safety
-
-- A running game's profile is never changed. Neither is any profile while a
-  game is starting, while something is mounted inside it, or while Lepton
-  cannot ask Podman. Quit the game and try again.
-- Folders are recognised by what Lepton writes in them, including the
-  layout of earlier Lepton releases. A folder Lepton can't be sure about is
-  marked **needs your check**, with the reasons. It is never deleted
-  automatically. You can open it, check it, then choose **Delete it
-  anyway**: after a warning and the usual list, only the folders Lepton
-  creates in it are deleted.
-- A folder marked **NOT SAFE TO DELETE** holds Proton files, a link where
-  Lepton keeps a folder, or can't be read. Nothing in it is ever deleted,
-  not even with "Delete it anyway". Manage Games shows why and can open it.
-  Proton prefixes and Steam's other `compatdata` folders are never touched.
-  Files you put inside a profile folder are kept, and so is the folder.
-- If a profile is "in use" because something is still mounted in it after a
-  crash, Manage Games removes the game's stopped Android container first,
-  and deletes nothing if the mount remains. Restarting the Deck clears
-  leftover mounts.
-- A library or Steam library on a disconnected SD card is never treated as
-  gone. Its games and profiles are kept until the card is back. An empty
-  mount point is never taken for the library.
-- The shared Google Play profile is never cleaned automatically. Deleting it
-  needs an extra confirmation (`--shared`), because it holds every game
-  installed from Google Play and your Google sign-in.
-- Steam shortcuts are changed only while Steam is closed. The previous
-  `shortcuts.vdf` is kept next to it as `shortcuts.vdf.leptron-backup`.
-- If a removal is interrupted (power loss, for example), the profile shows
-  "removal interrupted". Running the same command again, or **Clean orphaned
-  profiles**, finishes it.
-
-### Recovering from a library at the top of an SD card
-
-Earlier versions allowed an Android Library directly at the top of a card,
-for example `/run/media/deck/MySDCard`. New libraries can't be made there
-any more, but an existing one keeps working. To remove it and start again
-without touching the card's Steam games or other files:
-
-1. Quit all games.
-2. Open **Leptron: Manage Games** > **Android Library** > **Remove the
-   library**, and keep Container Storage unless you are sure it holds
-   nothing you need.
-3. Check the list it shows. The games, their profiles and shortcuts, and the
-   library marker go. The card's `steamapps` folder and anything else that
-   isn't the library's are listed under "Will keep". Confirm, after exiting
-   Steam if it asks.
-4. Choose **Choose a new library location**, or run `leptron init --path
-   "/run/media/deck/MySDCard/Android_Library"`, then install the games
-   again with **Leptron: Install Game**.
-
-The same in Konsole:
-
-```bash
-leptron library remove --dry-run      # what goes and what stays
-leptron library remove                # asks, then removes it
-leptron init --path "/run/media/deck/MySDCard/Android_Library"
-```
-
-If you already used `leptron forget` on that library, name it:
-`leptron library remove --path /run/media/deck/MySDCard`. The top folder of
-the card itself is never removed.
+- A running game's profile is never changed, nor any profile while a game is
+  starting, while something is mounted inside it, or while Lepton cannot ask
+  Podman. Quit the game and try again. Restarting the Deck clears leftover
+  mounts after a crash.
+- Folders are recognised by what Lepton writes in them. A folder holding
+  Proton files, a link where Lepton keeps a folder, or one that can't be read
+  is never deleted. Proton prefixes and Steam's other `compatdata` folders
+  are never touched. Files you put inside a profile folder are kept.
+- Steam shortcuts are changed only while Steam is closed.
 
 ## Starting again from a clean slate
 
-To remove every Lepton install and trace from a Deck, run from the build
-computer (SSH as in step 2; Steam may stay open, no game may be running):
-
-```bash
-bash image-14/scripts/deck-clean-slate.sh --deck-ip 192.168.1.50 --check     # list
-bash image-14/scripts/deck-clean-slate.sh --deck-ip 192.168.1.50 --execute   # remove
-```
-
-It removes installs, backups, Steam tool registrations, settings, command links,
-menu/desktop icons, downloaded bundles and stopped Lepton containers. Android app
-data (game saves) is kept unless you add `--game-data`. That option recognises
-game data as `leptron profiles` does, deletes only the folders Lepton creates,
-and lists look-alikes that it keeps. To remove only games and their data, use
-[Leptron: Manage Games](#removing-games-android-data-and-the-library)
-instead. Delete the game shortcuts
-in Steam yourself and restart Steam afterwards. On the Deck itself, use `--local`
-instead of `--deck-ip`.
-
-Closing a direct Wayland game window requests Android task removal and launcher
-teardown when the image contains patch 0012. It does not guarantee the game saved
-its progress. A launcher-only update cannot add that Android fix to an old image.
+Lepton has no clean-slate script any more. Use Leptron's
+[clean-slate steps](https://github.com/pjohno/leptron/blob/main/docs/steam-deck.md#starting-again-from-a-clean-slate):
+they remove the Steam shortcuts, the apps and their data, the Library and
+the Runtimes, each after showing what goes.
 
 ## Troubleshooting
 
@@ -932,28 +724,44 @@ its progress. A launcher-only update cannot add that Android fix to an old image
 | --- | --- |
 | Installer: no supported GPU, or missing Intel driver | AMD RADV is the established path. Intel Gen9+ needs an Intel-enabled bundle; check for `vendor/lib64/hw/vulkan.intel.so`. Unsupported hardware can try `--allow-non-amd` with `LEPTON_FORCE_SOFTWARE=true`. |
 | GPU check reports SwiftShader | `LEPTON_FORCE_SOFTWARE` is set, or `/dev/dri` is not accessible to your user. |
-| Game shows no touch input | Touchscreen Native Support (step 5). |
+| Game shows no touch input | Touchscreen Native Support ([step 5](#5-add-a-game)). |
 | Game won't start; Lepton says it can't start with this tool | Its data came from another Lepton tool or Android build: select the tool the message names, or reset the game's data (see [Resetting a game's data](#resetting-a-games-data)). |
 | Desktop Mode: game too large, or fullscreen when it shouldn't be | Remove `LEPTON_DESKTOP_FULLSCREEN` / `LEPTON_RESOLUTION` from the launch options. Alt+F4 closes a fullscreen game. |
 | Lepton missing in Steam's compatibility list | Restart Steam after installing. |
 | Logs | `~/.steam/steam/logs/lepton-*.log`; GPU-check logs are listed at the end of its output. |
 
-## Maintenance tool selection
+## Retiring development dispatcher tools
 
-Bash and general desktop utilities follow the latest valid base version, using
-semantic version ordering. Custom GApps/NDK installations do not replace it.
-Manage Installs refreshes these links and safely handles older manager versions.
-New games use the latest base automatically in base-only environments; mixed
-runtime variants show a chooser. Scripts can explicitly use `--tool-id`.
-Existing Steam assignments stay unchanged. See [management](MAINTENANCE.md).
+v0.5.0 registers only versioned Lepton tools. Updated bundle installation retires
+all positively identified `lepton_leptron` registrations, including duplicate
+folder copies and standalone VDF registrations. The historical unversioned
+`lepton_x86_64_dev` checkout registration is also retired, unless it points to a
+genuine bundle. It renames their registration
+files to `.vdf.retired` (adding a number if necessary). Steam no longer reads
+them after restarting. Code and unknown files are retained; genuine bundles,
+symlinks, desktop launchers, profiles, saves and shortcuts are preserved.
 
-### Game management and completion
+For an existing shortcut assigned to **Leptron (each game's own Android runtime)**,
+keep the shortcut and select a versioned tool under **Properties > Compatibility**.
+This preserves its AppID, artwork and controller settings. With Steam exited,
+`leptron steam update APP --runtime TOOL_ID` also changes just the
+compatibility assignment.
 
-Use **Leptron: Manage Games** for Steam/application-menu launchers, selected app-data
-reset and uninstall with or without app data. Retained data has a separate recovery
-page; removing a launcher keeps its app data. CLI completion supports Bash, Zsh and
-Fish and is installed in user directories without editing shell startup files.
-Bash needs bash-completion (or manual sourcing); Zsh may need the installed directory
-added to `fpath` before `compinit -i`, which skips insecure completion directories.
-Completion includes APK/APKM/XAPK paths and follows the current management CLI;
-per-game runtime choices do not pin the management CLI. See the [game-management and completion guide](compat_tool/android-library.md#game-management-and-app-data-v041).
+Steam's explicit choice is validated against the authoritative profile at
+`Android_Library/compatdata/PACKAGE`. A compatible choice is recorded for later
+menu and `leptron run` launches. Existing Steam data must first be copied into
+the Library with `leptron profile copy APP --from SOURCE`; conflicting profiles
+require an explicit choice. Copying preserves the source. A disconnected
+Library stops launch.
+
+A runtime mismatch stops before Android starts. A desktop dialog explains the
+migration (`leptron profile migrate APP --runtime TOOL_ID`), including its
+assessment, warnings and confirmation. Migration retains a backup and validates
+the new runtime; incompatible migrations refuse without changing the profile.
+
+There is no default application runtime. One eligible installed tool can be
+assigned automatically; with several tools or a missing assignment's tool, choose
+one.
+
+See the [investigation and architecture record](compat_tool/steam-tool-investigation.md)
+for registration IDs, failure conditions and preserved functionality.

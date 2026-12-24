@@ -12,6 +12,8 @@ lepton_port_offset() { echo 0; }
 podman_subnet() { echo 192.0.2; }
 podman_ip() { echo 192.0.2.2; }
 print() { printf '%s\n' "$*"; }
+export XDG_RUNTIME_DIR; XDG_RUNTIME_DIR="$(mktemp -d)"; trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+println() { printf '%s\n' "$*"; }
 MOCK_SYSBAKE=false
 export LEPTON_NETWORK_SYSCTLS=false
 normal="$(setup_podman_network)"

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="lepton.status">
+
+    <application
+        android:label="Leptron"
+        android:allowBackup="false"
+        android:hasCode="true">
+
+        <!-- Not exported: only the launcher (root in the container) starts it.
+             singleTask: a new message replaces the text on the same page.
+             noHistory: once the game covers it, the page closes, so leaving
+             the game shows the home screen, not an old "Starting" message. -->
+        <activity
+            android:name=".StatusActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode" />
+    </application>
+</manifest>

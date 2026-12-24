@@ -61,8 +61,7 @@ class Home(unittest.TestCase):
         (directory / 'compat_tool/liblepton').mkdir(parents=True)
         (directory / 'compat_tool/sysbake/system').mkdir(parents=True)
         for asset in ('compat_tool/images/rootfs/system/build.prop', 'compat_tool/images/rootfs/vendor/build.prop',
-                     'compat_tool/images/rootfs/system/framework/services.jar', 'compat_tool/tools/leptron',
-                     'compat_tool/tools/lepton-add-game'):
+                     'compat_tool/images/rootfs/system/framework/services.jar'):
             target = directory / asset
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('fixture')
@@ -259,6 +258,46 @@ class DiscoveryTests(Home):
 
 
 class RegistrationTests(Home):
+    def test_local_legacy_registration_is_upgraded_without_changing_tool_id(self):
+        root = self.legacy('lepton_a', 'Lepton A')
+        with contextlib.redirect_stdout(io.StringIO()):
+            load('lepton-register-tool').register(root, self.home, execute=True, replace=True)
+        vdf = self.tools() / 'lepton_a.vdf'
+        self.assertIn('"install_path" ' + json.dumps(str(root)), vdf.read_text())
+        self.assertIn('"install_path" "."', (root / 'compatibilitytool.vdf').read_text())
+        manager = self.manage()
+        entry = manager.lookup(manager.discover(read_only=True), 'lepton_a')
+        self.assertEqual(manager.validation(entry), [])
+        self.assertEqual(entry['tool_layout'], 'self-contained')
+        self.assertEqual(entry['layout'], 'legacy')  # historical location label
+
+    def test_layout_generation_needs_no_steam_and_rejects_symlink_destinations(self):
+        root = self.lepton(self.home / '.local/share/lepton_a', 'lepton_a')
+        self.steam.rmdir()
+        module = load('lepton-register-tool')
+        before = sorted(root.rglob('*'))
+        module.prepare_layout(root)
+        self.assertEqual(sorted(root.rglob('*')), before)
+        victim = self.home / 'keep'
+        victim.write_text('unchanged')
+        (root / 'compatibilitytool.vdf').symlink_to(victim)
+        with self.assertRaisesRegex(ValueError, 'symlink'):
+            module.prepare_layout(root, True)
+        self.assertEqual(victim.read_text(), 'unchanged')
+        self.assertFalse((root / 'toolmanifest.vdf').exists())
+        (root / 'compatibilitytool.vdf').unlink()
+        module.prepare_layout(root, True)
+        self.assertTrue((root / 'toolmanifest.vdf').is_file())
+        self.assertFalse(self.steam.exists())
+
+    def test_canonical_local_development_tool_is_not_retired_as_dispatcher(self):
+        import lepton_legacy_tools
+        root = self.lepton(self.home / '.local/share/lepton-dev', 'lepton_x86_64_dev')
+        with contextlib.redirect_stdout(io.StringIO()):
+            load('lepton-register-tool').register(root, self.home, execute=True)
+        self.assertEqual(lepton_legacy_tools.cleanup(self.tools(), self.manage()), [])
+        self.assertTrue((self.tools() / 'lepton_x86_64_dev.vdf').is_file())
+
     def test_self_contained_registration_files(self):
         steam = self.self_contained('lepton_x86_64_v0_1_0_alpha', 'lepton v0.1.0-alpha x86_64 (community)')
         self.assertEqual((steam / 'compatibilitytool.vdf').read_text(),

@@ -26,7 +26,7 @@ printf '#!/bin/sh\n' > "$stage/compat_tool/images/rootfs_overlay/system/bin/bind
 chmod +x "$stage/compat_tool/images/rootfs_overlay/system/bin/binderfs-ensure"
 printf '<packages/>\n' > "$stage/compat_tool/sysbake/system/packages.xml"
 # Complete platform metadata is required before selecting a default tool.
-for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar tools/leptron tools/lepton-add-game; do
+for fixture_file in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar; do
     mkdir -p "$stage/compat_tool/$(dirname "$fixture_file")"
     [[ -f "$stage/compat_tool/$fixture_file" ]] || printf 'fixture\n' > "$stage/compat_tool/$fixture_file"
 done
@@ -51,7 +51,7 @@ export FAKE_ADB_ZIP="$work/fake-adb/platform-tools.zip" FAKE_CURL_LOG="$work/cur
 echo 0x1002 > "$work/drm/renderD128/device/vendor"
 printf 'nodev\tbinder\n' > "$work/binder"
 printf 'nodev\tproc\n' > "$work/no-binder"
-home="$work/home"; dest="$home/.local/share/lepton_x86_64_local"
+home="$work/home"; dest="$home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_local"
 local_install() {
     env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u LEPTON_SKIP_HOST_CHECK -u DISPLAY -u WAYLAND_DISPLAY \
         -u XDG_CURRENT_DESKTOP LEPTON_NO_DIALOGS=1 HOME="$home" PATH="$work/bin:$PATH" \
@@ -87,8 +87,8 @@ grep -q 'Using existing bundle' "$work/out"
 grep -qx local-desktop "$dest/compat_tool/install-profile"
 [[ -x "$dest/compat_tool/tools/lepton-direct-wayland" ]]
 ! tar -tzf "$out/lepton-x86_64-local.tar.gz" | grep -q '/install-profile$'
-grep -Fq "\"$dest/compat_tool\"" "$home/.local/share/Steam/compatibilitytools.d/lepton_x86_64_local.vdf"
-grep -Fqx "Exec=\"$home/.local/share/lepton-commands/lepton-desktop-launch\" \"$home/.local/share/lepton-commands/lepton-add-game-gui\"" "$home/.local/share/applications/lepton-x86_64-add-game.desktop"
+[[ -f "$dest/compatibilitytool.vdf" ]]
+[[ ! -e "$home/.local/share/applications/lepton-x86_64-add-game.desktop" && ! -L "$home/.local/bin/leptron" ]]
 # The existing bundle is reused; installing again needs --replace.
 if local_install --execute; then fail 'overwrote an existing install'; fi
 grep -q 'Using existing bundle' "$work/out" && grep -q -- '--replace' "$work/out"

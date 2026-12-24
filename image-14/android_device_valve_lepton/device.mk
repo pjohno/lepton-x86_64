@@ -128,6 +128,14 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.security.keymint-service
 
+# Status screen shown over the wallpaper while a game installs or starts.
+PRODUCT_PACKAGES += \
+    LeptonStatus
+
+# Display: never rotate Android's display for an app; letterbox portrait apps.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/display_settings.xml:$(TARGET_COPY_OUT_VENDOR)/etc/display_settings.xml
+
 # Media
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml \
@@ -236,9 +244,11 @@ PRODUCT_PACKAGES_REMOVE += Bluetooth
 PRODUCT_PROPERTY_OVERRIDES += \
     persist.bluetooth.enable=false
 
+# adbd accepts only the keys the launcher mounts at /adb_keys (Lepton's own
+# key and the user's ~/.android/adbkey.pub). ro.debuggable follows the build
+# variant: 1 for userdebug and eng, 0 for user.
 PRODUCT_PRODUCT_PROPERTIES+= \
-    ro.adb.secure=0 \
-    ro.debuggable=1
+    ro.adb.secure=1
 
 PRODUCT_PACKAGES += com.android.permission
 
@@ -247,7 +257,8 @@ PRODUCT_PACKAGES -= Bluetooth
 PRODUCT_PACKAGES -= BluetoothMidiService
 PRODUCT_PACKAGES -= com.android.bluetooth
 
-PRODUCT_PACKAGES += strace
-PRODUCT_PACKAGES += gdbserver
+# Debugging tools: userdebug and eng builds only
+PRODUCT_PACKAGES_DEBUG += strace
+PRODUCT_PACKAGES_DEBUG += gdbserver
 
 PRODUCT_PACKAGES += DocumentsUI

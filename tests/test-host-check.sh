@@ -32,6 +32,8 @@ host() {
 }
 ok() { host "$@" || fail "rejected: $*"; }
 refused() { if host "${@:2}"; then fail "accepted: ${*:2}"; fi; grep -Fq -- "$1" "$work/out" || fail "missing: $1"; }
+# warned TEXT [VAR=VALUE...]: accepted, with a [WARN] line containing TEXT.
+warned() { ok "${@:2}"; grep -q "^\[WARN\] .*$1" "$work/out" || fail "no warning: $1"; }
 
 ok
 grep -q '^\[PASS\] This computer meets the requirements' "$work/out"
@@ -49,8 +51,11 @@ stub nodialog podman gamescope setfattr python3
 refused 'Neither zenity nor kdialog' PATH="$work/nodialog:$work/base"
 stub kdialog-only podman gamescope setfattr python3 kdialog
 ok PATH="$work/kdialog-only:$work/base"
-refused 'Only Flatpak Steam was found' HOME="$work/flatpak-home"
-refused 'Steam not found' HOME="$work/empty-home"
+# Steam is optional (installing, leptron run and the menu work without it).
+warned 'Only Flatpak Steam was found' HOME="$work/flatpak-home"
+warned 'Steam not found' HOME="$work/empty-home"
+grep -q 'Lepton installs and runs without' "$work/out" || fail 'no explanation without Steam'
+! grep -q '^\[FAIL\]' "$work/out" || fail 'missing Steam reported as a failure'
 
 # Intel graphics: a warning, not a failure.
 ok LEPTON_SYSFS_DRM="$work/drm-intel"
@@ -74,13 +79,13 @@ ok LEPTON_HOST_OS_RELEASE="$work/fedora"
 grep -q '^\[WARN\] No usable Wayland socket' "$work/out"
 ok LEPTON_HOST_OS_RELEASE="$work/fedora" XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=absent XDG_RUNTIME_DIR="$work"
 grep -q '^\[WARN\] No usable Wayland socket' "$work/out"
-# Direct routing still requires Podman, Binder, attr, Python and native Steam.
+# Direct routing still requires Podman, Binder, attr and Python; Steam is optional.
 for tool in podman setfattr python3; do
     rm -rf "$work/without"; cp -a "$work/direct" "$work/without"; rm "$work/without/$tool"
     refused "$tool" LEPTON_HOST_OS_RELEASE="$work/fedora" PATH="$work/without:$work/base"
 done
 refused 'Android Binder' LEPTON_HOST_OS_RELEASE="$work/fedora" LEPTON_HOST_FILESYSTEMS="$work/no-binder"
-refused 'Only Flatpak Steam' LEPTON_HOST_OS_RELEASE="$work/fedora" HOME="$work/flatpak-home"
+warned 'Only Flatpak Steam' LEPTON_HOST_OS_RELEASE="$work/fedora" HOME="$work/flatpak-home"
 # Explicit steamos on Fedora restores its Gamescope requirement.
 if env -i HOME="$work/home" PATH="$work/direct:$work/base" LEPTON_HOST_OS_RELEASE="$work/fedora" \
     LEPTON_HOST_FILESYSTEMS="$work/binder" LEPTON_SYSFS_DRM="$work/drm-amd" \
@@ -91,8 +96,8 @@ grep -q 'Gamescope is not installed' "$work/out"
 # SteamOS over SSH (no desktop variables) is fine.
 ok XDG_CURRENT_DESKTOP=
 # Several problems are all reported, not just the first.
-refused '2 requirement(s) missing' LEPTON_HOST_FILESYSTEMS="$work/no-binder" HOME="$work/empty-home"
-echo 'PASS: host check: complete Deck, each missing requirement, dialogs, Flatpak/missing Steam, non-AMD warning, desktops'
+refused '2 requirement(s) missing' LEPTON_HOST_FILESYSTEMS="$work/no-binder" PATH="$work/nodialog:$work/base"
+echo 'PASS: host check: complete Deck, each missing requirement, dialogs, Flatpak/missing Steam warnings, non-AMD warning, desktops'
 
 # The documented minimum stays 3.9; older interpreters receive an actionable error.
 stub old-python python3

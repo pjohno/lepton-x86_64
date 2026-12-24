@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'compat_tool/tools'))
-import android_profiles as profiles
+import lepton_host as host
 import lepton_stale_resources as containers
 
 
@@ -31,7 +31,7 @@ class ClientTests(unittest.TestCase):
                     'open(sys.argv[1],"w").write(str(p.pid)); time.sleep(60)')
             start = time.monotonic()
             with self.assertRaises(subprocess.TimeoutExpired):
-                profiles.run_bounded([sys.executable, '-c', code, str(marker)], timeout=0.5)
+                host.run_bounded([sys.executable, '-c', code, str(marker)], timeout=0.5)
             self.assertLess(time.monotonic() - start, 3)
             child = Path('/proc') / marker.read_text()
             deadline = time.monotonic() + 2
@@ -40,20 +40,20 @@ class ClientTests(unittest.TestCase):
                     break
                 time.sleep(0.02)
             self.assertTrue(not child.exists() or '\nState:\tZ' in (child/'status').read_text())
-            self.assertEqual(profiles.run_bounded([sys.executable, '-c', 'print("recovered")'], 2).stdout, 'recovered\n')
+            self.assertEqual(host.run_bounded([sys.executable, '-c', 'print("recovered")'], 2).stdout, 'recovered\n')
 
     def test_stopped_client_is_resumed_then_terminated(self):
         start = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired):
-            profiles.run_bounded([sys.executable, '-c', 'import os,signal; os.kill(os.getpid(),signal.SIGSTOP)'], 0.2)
+            host.run_bounded([sys.executable, '-c', 'import os,signal; os.kill(os.getpid(),signal.SIGSTOP)'], 0.2)
         self.assertLess(time.monotonic() - start, 2)
 
     def test_noninteractive_session_and_stdin(self):
         code = 'import os,sys; print(os.getsid(0)==os.getpid(),sys.stdin.read()=="",os.isatty(0))'
-        self.assertEqual(profiles.run_bounded([sys.executable, '-c', code], 2).stdout, 'True True False\n')
+        self.assertEqual(host.run_bounded([sys.executable, '-c', code], 2).stdout, 'True True False\n')
 
     def test_management_timeout_is_actionable_without_wrapper_dump(self):
-        with patch.object(profiles, 'run_podman', side_effect=subprocess.TimeoutExpired(['bash', '-c', 'secret wrapper'], 8)):
+        with patch.object(host, 'run_podman', side_effect=subprocess.TimeoutExpired(['bash', '-c', 'secret wrapper'], 8)):
             with self.assertRaisesRegex(ValueError, 'Podman did not respond.*profile') as error:
                 containers.inventory()
             self.assertNotIn('secret wrapper', str(error.exception))
@@ -65,7 +65,7 @@ class ShutdownTests(unittest.TestCase):
     def setUp(self):
         self.stack = contextlib.ExitStack(); self.addCleanup(self.stack.close)
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        self.stack.enter_context(patch.object(profiles, 'launcher_lock', return_value=contextlib.nullcontext()))
+        self.stack.enter_context(patch.object(host, 'launcher_lock', return_value=contextlib.nullcontext()))
         self.stack.enter_context(patch.object(containers.time, 'sleep'))
 
     def test_disappears_during_home(self):
@@ -83,7 +83,7 @@ class ShutdownTests(unittest.TestCase):
             containers.inspect_owned(self.row, missing_ok=True)
 
     def test_failed_exec_timeout_does_not_start_conflicting_stop_or_cleanup(self):
-        with patch.object(containers, 'stopped', return_value=False), patch.object(profiles, 'run_podman', side_effect=subprocess.TimeoutExpired('podman', 5)) as run:
+        with patch.object(containers, 'stopped', return_value=False), patch.object(host, 'run_podman', side_effect=subprocess.TimeoutExpired('podman', 5)) as run:
             with self.assertRaisesRegex(ValueError, 'state is unknown'):
                 containers.request_stop(self.row)
             self.assertEqual(run.call_count, 1)
@@ -106,7 +106,7 @@ class ShutdownTests(unittest.TestCase):
                 active[0]=False
         def save_wait(seconds):
             self.assertFalse(active[0], 'owner must be able to acquire the launcher lock during save wait')
-        with patch.object(profiles,'launcher_lock',side_effect=lock), patch.object(containers.time,'sleep',side_effect=save_wait), patch.object(containers,'stopped',side_effect=[False,False,True]), patch.object(containers,'podman',return_value=subprocess.CompletedProcess([],0,'','')):
+        with patch.object(host, 'launcher_lock',side_effect=lock), patch.object(containers.time,'sleep',side_effect=save_wait), patch.object(containers,'stopped',side_effect=[False,False,True]), patch.object(containers,'podman',return_value=subprocess.CompletedProcess([],0,'','')):
             containers.request_stop(self.row)
 
     def test_unknown_state_retains_container(self):
@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
 
     @classmethod
     def call(cls,*args,check=True,timeout=12):
-        response=profiles.run_bounded([*cls.command,*args], timeout,env=cls.environment)
+        response=host.run_bounded([*cls.command,*args], timeout,env=cls.environment)
         if check and response.returncode:
             raise AssertionError(response.stderr)
         return response
@@ -231,7 +231,7 @@ int main(int argc, char **argv) {
 
     def test_concurrent_manual_requests(self):
         row,data=self.create('concurrent');before=self.identity(data)
-        clients=[subprocess.Popen([sys.executable,str(REPO/'compat_tool/tools/leptron'),'containers','stop',row['id'],'--yes'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True) for _ in range(2)]
+        clients=[subprocess.Popen([sys.executable,str(REPO/'compat_tool/tools/lepton_interface.py'),'stop',row['id']],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True) for _ in range(2)]
         results=[(p.communicate(timeout=15),p.returncode) for p in clients]
         self.assertTrue(any(status==0 for _,status in results),results)
         self.assertTrue(all(status==0 or b'Shutdown is already in progress' in streams[1] for streams,status in results),results)
@@ -316,7 +316,7 @@ cleanup_container "$LEPTON_CONTEXT"
     def test_exec_timeout_and_failure_recovery(self):
         row,data=self.create('timeout');before=self.identity(data)
         with self.assertRaises(subprocess.TimeoutExpired):
-            profiles.run_bounded([str(self.wrapper),'exec',row['id'],'/system/bin/hang'],0.5)
+            host.run_bounded([str(self.wrapper),'exec',row['id'],'/system/bin/hang'],0.5)
         self.call('ps','-a');self.call('inspect',row['id'])
         with contextlib.redirect_stdout(io.StringIO()):
             containers.request_stop(row)

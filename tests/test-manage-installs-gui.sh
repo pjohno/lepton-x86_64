@@ -13,12 +13,15 @@ mkdir -p "$work/bin" "$home/.local/share/Steam/compatibilitytools.d" "$home/.con
 make_install() {  # make_install TOOL_ID DISPLAY_NAME
     local dir="$home/.local/share/$1"
     mkdir -p "$dir/compat_tool/liblepton" "$dir/compat_tool/tools"
-    for name in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar sysbake/system/packages.xml tools/leptron; do
+    for name in images/rootfs/system/build.prop images/rootfs/vendor/build.prop images/rootfs/system/framework/services.jar sysbake/system/packages.xml; do
         mkdir -p "$dir/compat_tool/$(dirname "$name")"
         printf 'fixture\n' > "$dir/compat_tool/$name"
     done
     printf '#!/bin/sh\n' > "$dir/compat_tool/lepton"
+    # A tool from before Phase 3g carried lepton-add-game and leptron.
     printf '#!/bin/sh\n' > "$dir/compat_tool/tools/lepton-add-game"
+    printf '#!/bin/sh\n' > "$dir/compat_tool/tools/leptron"
+    printf '#!/bin/sh\n' > "$dir/compat_tool/tools/lepton-add-game-gui"
     printf '"compatibilitytools"\n{\n "compat_tools"\n {\n  "%s"\n  {\n   "install_path" "%s/compat_tool"\n   "display_name" "%s"\n  }\n }\n}\n' \
         "$1" "$dir" "$2" > "$home/.local/share/Steam/compatibilitytools.d/$1.vdf"
     printf 'LEPTON_X86_TOOL_ID=%s\nLEPTON_X86_INSTALL_DIR=%s\n' "$1" "$dir" > "$home/.config/lepton-x86_64/$1.env"
@@ -110,16 +113,18 @@ mkdir -p "$home/.local/share/Steam/compatibilitytools.d"; reset
 rm -rf "$home/.local/share/Steam/compatibilitytools.d"
 mv "$work/config-aside" "$home/.config/lepton-x86_64"; mv "$work/vdf-aside" "$home/.local/share/Steam/compatibilitytools.d"
 
-# kdialog: quoted checklist output; removing the last install clears links.
+# kdialog: quoted checklist output; removing an install clears the links an
+# earlier Lepton made into it (decision 218).
 make_install lepton_b 'Lepton B'
 mkdir -p "$home/.local/bin" "$home/.local/share/lepton-commands" "$home/.local/share/applications"
 ln -s "$home/.local/share/lepton_a/compat_tool/tools/lepton-add-game" "$home/.local/share/lepton-commands/lepton-add-game"
+ln -s "$home/.local/share/lepton_a/compat_tool/tools/lepton-add-game-gui" "$home/.local/share/lepton-commands/lepton-add-game-gui"
 ln -s "$home/.local/share/lepton_a/compat_tool/tools/leptron" "$home/.local/bin/leptron"
 printf '[Desktop Entry]\nExec="%s/lepton-add-game-gui"\n' "$home/.local/share/lepton-commands" > "$home/.local/share/applications/lepton-x86_64-add-game.desktop"
 reset; DIALOG=kdialog PICK=lepton_b manage --gui
 [[ ! -e "$home/.local/share/lepton_b" ]]
 manage --remove lepton_a --execute > "$work/last.log"
-grep -q 'Default install: none' "$work/last.log"
+grep -Fq "Removed: $home/.local/bin/leptron" "$work/last.log"
 [[ ! -e "$home/.config/lepton-x86_64/default.env" && ! -L "$home/.local/share/lepton-commands/lepton-add-game" && ! -L "$home/.local/bin/leptron" ]]
 [[ ! -e "$home/.local/share/applications/lepton-x86_64-add-game.desktop" ]]
-echo 'PASS: manage-installs windows: choose target, cancel/confirm, exclude, running-install guard, default handling, kdialog'
+echo 'PASS: manage-installs windows: choose target, cancel/confirm, exclude, running-install guard, leftover links, kdialog'

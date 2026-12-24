@@ -24,6 +24,16 @@ FINGERPRINT_INPUTS = (ROOTFS + 'system/build.prop', ROOTFS + 'vendor/build.prop'
                       ROOTFS + 'system/framework/services.jar', SYSBAKE + 'system/packages.xml')
 GAPPS_MARKER = 'system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
 NDK_MARKER = 'system/lib64/libndk_translation.so'
+LEPTRONATOR_MARKER = 'system/lib64/libberberis_arm64.so'
+LEPTRONATOR_MANIFEST = 'compat_tool/leptronator-provenance/payload-SHA256SUMS'
+LEPTRONATOR_FILES = frozenset({
+    LEPTRONATOR_MARKER, 'system/bin/arm64/linker64',
+    'system/lib64/arm64/libc.so', 'system/lib64/arm64/libEGL.so',
+    'system/lib64/arm64/libGLESv2.so', 'system/lib64/arm64/libvulkan.so',
+    'system/lib64/libberberis_proxy_libEGL.so',
+    'system/lib64/libberberis_proxy_libGLESv2.so',
+    'system/lib64/libberberis_proxy_libvulkan.so',
+})
 WIDEVINE_NAME = 'com.google.android.widevine'
 WIDEVINE_DIR = 'vendor/apex/' + WIDEVINE_NAME
 WIDEVINE_FILES = ('apex_manifest.pb', 'bin/hw/android.hardware.drm-service.widevine',
@@ -35,6 +45,13 @@ GAPPS_PACKAGES = ('com.google.android.gms', 'com.android.vending', 'com.google.a
 # recorded lack the field; readers treat it as false (metadata_components).
 METADATA_COMPONENTS = COMPONENTS
 CHUNK = 1024 * 1024
+# Installed permissions (Phase 1c): every archived entry is installed with
+# archived mode & INSTALLED_MODE_MASK, whatever the umask, ACLs or
+# filesystem. No setuid/setgid/sticky bits and no group/other write in an
+# installed tool; owner bits and group/other read/execute are kept.
+INSTALLED_MODE_MASK = 0o755
+INSTALLED_PERMISSIONS = 'archived & 0o755'
+ACL_XATTRS = ('system.posix_acl_access', 'system.posix_acl_default')
 
 
 class BundleError(Exception):
@@ -65,6 +82,31 @@ def tree_digest(records):
         kind, mode, value = records[name]
         digest.update(f'{name}\0{kind}\0{mode:04o}\0{value}\n'.encode('utf-8', 'surrogateescape'))
     return digest.hexdigest()
+
+
+def installed_records(records):
+    """RECORDS with the modes an installation gives them (INSTALLED_MODE_MASK)."""
+    return {name: (kind, mode & INSTALLED_MODE_MASK if kind != 'l' else mode, value)
+            for name, (kind, mode, value) in records.items()}
+
+
+def base_identity(sysbake_tree_digest, xattrs_sha256):
+    """Base id: the sysbake tree digest and the SHA-256 of sysbake.xattrs
+    (lepton_runtime.base_digest computes it from an installed tool)."""
+    combined = hashlib.sha256()
+    combined.update(sysbake_tree_digest.encode())
+    combined.update(b'\0')
+    combined.update((xattrs_sha256 or 'no-xattrs').encode())
+    return combined.hexdigest()
+
+
+def runtime_identities(rootfs_records, sysbake_records, xattrs_sha256):
+    """{archive, installed}: image and base ids of the records as archived
+    and as an installation gives them (the ids lepton_runtime computes)."""
+    def ids(rootfs, sysbake):
+        return dict(image_id=tree_digest(rootfs), base_id=base_identity(tree_digest(sysbake), xattrs_sha256))
+    return dict(archive=ids(rootfs_records, sysbake_records),
+                installed=ids(installed_records(rootfs_records), installed_records(sysbake_records)))
 
 
 def scan_directory(root, sockets=None):
@@ -144,6 +186,7 @@ class ArchiveScan:
         self.rootfs, self.sysbake, self.other = {}, {}, {}
         self.files = {}
         self.sha256 = None
+        self.root_mode = None
         names = set()
         hashes = {}
         digest = hashlib.sha256()
@@ -164,6 +207,7 @@ class ArchiveScan:
                         name = safe_name(member.name)
                         if not name:
                             require(member.isdir(), 'Archive root must be a directory')
+                            self.root_mode = member.mode & 0o7777
                             continue
                         require(name not in names, f'Duplicate archive path: {name}')
                         names.add(name)
@@ -244,9 +288,135 @@ class ArchiveScan:
     def fingerprint(self):
         return fingerprint_from(lambda name: self.files.get(name))
 
+    def records(self):
+        """Every entry's record, by its path in the archive."""
+        result = dict(self.other)
+        result.update({ROOTFS + name: record for name, record in self.rootfs.items()})
+        result.update({SYSBAKE + name: record for name, record in self.sysbake.items()})
+        return result
+
+    def identities(self):
+        """Image and base ids of this archive: as archived and as installed."""
+        xattrs = self.files.get(XATTRS)
+        return runtime_identities(self.rootfs, self.sysbake,
+                                  hashlib.sha256(xattrs).hexdigest() if xattrs is not None else None)
+
     def components(self):
         """Optional components installed in the archived rootfs (not BUNDLE.json)."""
         return records_components(self.rootfs, lambda name: self.files.get(ROOTFS + name, b''))
+
+
+def _differences(expected, actual, limit=5):
+    lines = []
+    for name in sorted(set(expected) | set(actual)):
+        if name not in actual:
+            lines.append(f'missing: {name}')
+        elif name not in expected:
+            lines.append(f'not in the archive: {name}')
+        elif expected[name] != actual[name]:
+            (k1, m1, v1), (k2, m2, v2) = expected[name], actual[name]
+            what = 'type' if k1 != k2 else 'link target' if k1 == 'l' and v1 != v2 else \
+                'content' if v1 != v2 else f'mode {m2:04o}, expected {m1:04o}'
+            lines.append(f'{what}: {name}')
+        if len(lines) == limit:
+            lines.append('...')
+            break
+    return lines
+
+
+def apply_installed_modes(root, records, root_mode=None):
+    """Give every archived entry below ROOT its installed mode, deepest first
+    (so restricted directories are changed after their contents). Symlinks
+    are never followed or changed, and the walk never enters them; entries
+    that are not in RECORDS are left for the verification to report. ROOT
+    is the installer's private extraction folder."""
+    root = str(root)
+
+    def failed(error):
+        raise BundleError(f'Cannot read {error.filename}: {error.strerror}')
+    for parent, dirs, files in os.walk(root, topdown=False, onerror=failed, followlinks=False):
+        for name in files + dirs:
+            path = os.path.join(parent, name)
+            record = records.get(os.path.relpath(path, root))
+            if record is None or record[0] == 'l' or stat.S_ISLNK(os.lstat(path).st_mode):
+                continue
+            os.chmod(path, record[1] & INSTALLED_MODE_MASK)
+    if root_mode is not None:
+        os.chmod(root, root_mode & INSTALLED_MODE_MASK)
+
+
+def acl_paths(root, limit=5):
+    """Paths below ROOT (and ROOT) carrying POSIX ACLs, which Android's
+    overlay cannot use."""
+    found = []
+    root = str(root)
+    for parent, dirs, files in os.walk(root, followlinks=False):
+        for path in ([parent] if parent == root else []) + [os.path.join(parent, n) for n in dirs + files]:
+            try:
+                names = os.listxattr(path, follow_symlinks=False)
+            except OSError:
+                continue
+            if any(attribute in ACL_XATTRS for attribute in names):
+                found.append(os.path.relpath(path, root))
+                if len(found) == limit:
+                    return found
+    return found
+
+
+def verify_installation(archive, root, sha256):
+    """Installer step after extraction into the private folder ROOT: the
+    archive must still be the checksum-verified one; ROOT must hold exactly
+    its entries (types, contents, link targets), without ACLs; every entry
+    then gets its installed mode and is verified again. Returns the
+    archive's identities (BUNDLE.json runtime_identity, when present, must
+    agree). Raises BundleError; ROOT is the caller's to remove."""
+    scan = ArchiveScan(archive)
+    require(scan.sha256 == sha256, 'The archive changed after its checksum was verified')
+    records = scan.records()
+    acls = acl_paths(root)
+    require(not acls, 'Installed files do not match the verified archive: POSIX ACLs (Android cannot use them): '
+            + ', '.join(acls))
+    actual = scan_directory(root)
+    content = {name: (kind, 0, value) for name, (kind, _, value) in actual.items()}
+    archived = {name: (kind, 0, value) for name, (kind, _, value) in records.items()}
+    problems = _differences(archived, content)
+    require(not problems, 'Installed files do not match the verified archive: ' + '; '.join(problems))
+    apply_installed_modes(root, records, scan.root_mode)
+    expected = installed_records(records)
+    problems = _differences(expected, scan_directory(root))
+    require(not problems, 'Installed files do not match the verified archive: ' + '; '.join(problems))
+    found = scan.identities()
+    declared = (scan.metadata() or {}).get('runtime_identity')
+    if declared is not None:
+        def ids(value):
+            return {key: (value or {}).get(key) for key in ('image_id', 'base_id')} if isinstance(value, dict) else None
+        require(isinstance(declared, dict) and declared.get('policy') == INSTALLED_PERMISSIONS and
+                ids(declared.get('archive')) == found['archive'] and
+                ids(declared.get('installed')) == found['installed'],
+                'BUNDLE.json runtime_identity does not match the archive content; the bundle is inconsistent')
+    return found
+
+
+def payload_identities(payload):
+    """runtime_identities of a payload folder about to be archived."""
+    payload = Path(payload)
+    xattrs = payload / XATTRS
+    return runtime_identities(scan_directory(payload / ROOTFS), scan_directory(payload / SYSBAKE, []),
+                              file_sha256(xattrs) if xattrs.is_file() and not xattrs.is_symlink() else None)
+
+
+def runtime_identity_metadata(identities):
+    return dict(policy=INSTALLED_PERMISSIONS, archive=identities['archive'], installed=identities['installed'])
+
+
+def identity_provenance_lines(identities):
+    """BUNDLE-PROVENANCE.txt lines: the archive's own identities and the
+    ones every installation has (the installer computes them itself)."""
+    return [f'Installed permissions: {INSTALLED_PERMISSIONS}',
+            f'Archived image ID: {identities["archive"]["image_id"]}',
+            f'Archived base ID: {identities["archive"]["base_id"]}',
+            f'Installed image ID: {identities["installed"]["image_id"]}',
+            f'Installed base ID: {identities["installed"]["base_id"]}']
 
 
 def fingerprint_from(read):
@@ -473,6 +643,34 @@ def detect_components(kind_of, read):
     return dict(gapps=gapps, ndk=ndk, widevine=widevine)
 
 
+def translator_for_rootfs(props, ndk, leptronator):
+    require(not (ndk and leptronator), 'Rootfs contains two ARM64 translators')
+    name = 'ndk' if ndk else 'leptronator' if leptronator else 'none'
+    expected = {'ndk': 'libndk_translation.so', 'leptronator': 'libberberis_arm64.so', 'none': '0'}
+    require(props.get('ro.dalvik.vm.native.bridge') == expected[name],
+            'Native bridge property does not match the installed translator')
+    return name
+
+
+def metadata_translator(metadata, actual):
+    require(metadata.get('translator', actual) == actual,
+            'BUNDLE.json translator does not match the installed translator')
+    return actual
+
+
+def leptronator_manifest(data):
+    entries = {}
+    for line in data.decode('ascii').splitlines():
+        match = re.fullmatch(r'([a-f0-9]{64})  (system/[A-Za-z0-9_./+-]+)', line)
+        require(match is not None, 'Invalid Leptronator checksum record')
+        digest, path = match.groups()
+        require(all(part not in ('', '.', '..') for part in path.split('/')) and path not in entries,
+                f'Invalid or duplicate Leptronator path: {path}')
+        entries[path] = digest
+    require(LEPTRONATOR_FILES <= entries.keys(), 'Incomplete Leptronator payload manifest')
+    return entries
+
+
 def stage_components(rootfs):
     rootfs = Path(rootfs)
 
@@ -487,6 +685,19 @@ def stage_components(rootfs):
             return 'd'
         return 'f' if path.is_file() else None
     return detect_components(kind_of, lambda name: (rootfs / name).read_bytes())
+
+
+def stage_translator(rootfs):
+    rootfs = Path(rootfs)
+    props = {}
+    for line in (rootfs / 'system/build.prop').read_text().splitlines():
+        if '=' in line and not line.startswith('#'):
+            key, value = line.split('=', 1)
+            props[key] = value
+    for name in (NDK_MARKER, LEPTRONATOR_MARKER):
+        path = rootfs / name
+        require(not path.is_symlink(), f'Unexpected symlink: {path}')
+    return translator_for_rootfs(props, (rootfs / NDK_MARKER).is_file(), (rootfs / LEPTRONATOR_MARKER).is_file())
 
 
 def implied_kind(kinds, name):
@@ -548,40 +759,30 @@ adb (pinned SHA256 and version) plus Google's NOTICE.txt, and changes nothing
 if that download or check fails. Offline: --adb-zip FILE with a copy of the
 same official ZIP.
 
-The installer verifies the checksum, extracts to ~/.local/share/{directory},
-registers the Steam compatibility tool "{name}", and writes
-~/.config/lepton-x86_64/{tool}.env. With --steam-compat it installs instead
-into Steam's own folder, ~/.steam/root/compatibilitytools.d/{directory}, as
-one self-contained compatibility tool (like GE-Proton); updates keep the
-folder an install already uses. It never overwrites an existing install
+The installer verifies the checksum and installs the Steam compatibility
+tool "{name}" as one self-contained folder (like GE-Proton). With Steam it
+goes into ~/.steam/root/compatibilitytools.d/{directory}; without Steam, or
+with --local, into ~/.local/share/lepton/compatibilitytools.d/{directory}.
+It also writes ~/.config/lepton-x86_64/{tool}.env. Updates keep the folder
+an install already uses. It never overwrites an existing install
 unless you choose to: from the desktop icon it asks "new tool or replace?" and
 then offers to remove older installs; in a terminal use --into TOOL_ID,
---replace or --remove TOOL_ID. "Leptron: Manage Installs" cleans up later.
+--replace or --remove TOOL_ID.
 Steam does not need to be closed to install or remove; restart it afterwards.
 
-Then use the new desktop/menu entries (no typing needed):
-  "Leptron: Tool Update"       later versions from GitHub Releases,
-                               updates, repair; stays when installs are removed
-  "Leptron: Check Graphics"    confirms AMD RADV graphics
-  "Leptron: Install Game"      installs an APK/APKM into the Android Library
-                               and adds it to Steam; asks you to exit Steam,
-                               then says when it is safe to start Steam again
-  "Leptron: Manage Games"      resets or removes games, their Android data
-                               and saves, cleans up orphaned profiles, and
-                               resets, removes or moves the Android Library
-  "Leptron: Manage Installs"   removes old installs and backups
-Terminal equivalents:
-  ~/.local/share/lepton-commands/lepton-run-apk --gpu-check --execute
-  leptron install ~/path/to/game.apk               # then, with Steam exited:
-  leptron add-to-steam PACKAGE
+Check graphics (boots Android once without an app, about a minute):
+  bash TOOL_FOLDER/tests/runtime/run-apk.sh --gpu-check --execute
 
-Enable Touchscreen Native Support in the game's controller
-layout (Controller Settings > Edit Layout > Default Action Set >
-Always-On Command > System > Touchscreen Native Support).
+Add and play Android apps with Leptron, which also installs, updates and
+removes Lepton Runtimes: https://github.com/pjohno/leptron
+Its Steam Deck guide is docs/steam-deck.md.
 
-Save using the game's own save/exit function before pressing Steam Stop.
-In 2048, Exit or going back through moves saves the board. Steam Stop keeps
-the last saved board but does not guarantee that new moves are saved.
+Enable Touchscreen Native Support in the game's controller layout
+(Controller Settings > Edit Layout > Action Sets > Default >
+Add Always On Command > System > Touchscreen Native Support).
+
+Save using the game's own save/exit function before pressing Steam Stop:
+Lepton gives the game a few seconds to save, but can't make it save.
 
 For Google sign-in and APKM games in a persistent profile, see GAPPS.md.
 Saved profiles and credentials are never bundled.
@@ -594,12 +795,33 @@ def write_metadata(payload, bundle, tool, name, directory, archive, installer):
     components = stage_components(payload / ROOTFS)
     # An empty name means the default (an explicit --tool-name is kept).
     name = name or default_display_name(bundle, components)
-    (payload / 'BUNDLE.json').write_text(bundle_metadata(bundle, tool, name, directory, components))
+    (payload / 'BUNDLE.json').write_text(bundle_metadata(
+        bundle, tool, name, directory, components, translator=stage_translator(payload / ROOTFS),
+        runtime_identity=runtime_identity_metadata(payload_identities(payload))))
     (payload / 'STEAM-DECK-INSTALL.txt').write_text(install_text(name, bundle, installer, directory, tool))
     return components
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == 'identity-provenance':
+        try:
+            data = json.loads(Path(argv[1]).read_text())
+            identities = data.get('runtime_identity') if isinstance(data, dict) else None
+            require(isinstance(identities, dict) and identities.get('policy') == INSTALLED_PERMISSIONS,
+                    f'{argv[1]} records no runtime identity')
+            print('\n'.join(identity_provenance_lines(identities)))
+        except (BundleError, OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'ERROR: {exc}', file=sys.stderr)
+            return 1
+        return 0
+    if len(argv) == 4 and argv[0] == 'install-verify':
+        try:
+            found = verify_installation(argv[1], argv[2], argv[3])
+        except (BundleError, OSError) as exc:
+            print(f'ERROR: {exc}', file=sys.stderr)
+            return 1
+        print(found['installed']['image_id'], found['installed']['base_id'])
+        return 0
     if len(argv) == 8 and argv[0] == 'write-metadata':
         try:
             components = write_metadata(*argv[1:])
@@ -608,8 +830,9 @@ def main(argv):
             return 1
         print('Components: ' + ', '.join(f'{k}={str(v).lower()}' for k, v in components.items()))
         return 0
-    print('Usage: lepton_bundle_lib.py write-metadata PAYLOAD BUNDLE_ID TOOL_ID NAME DIRECTORY ARCHIVE INSTALLER',
-          file=sys.stderr)
+    print('Usage: lepton_bundle_lib.py write-metadata PAYLOAD BUNDLE_ID TOOL_ID NAME DIRECTORY ARCHIVE INSTALLER\n'
+          '       lepton_bundle_lib.py install-verify ARCHIVE EXTRACTED_ROOT ARCHIVE_SHA256\n'
+          '       lepton_bundle_lib.py identity-provenance BUNDLE_JSON', file=sys.stderr)
     return 2
 
 

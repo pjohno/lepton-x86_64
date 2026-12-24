@@ -11,7 +11,9 @@ function is_system_baked() {
 
 
 # Run startup once, to get a `data` directory that we can overlay in the future
-BAKED_SYSTEM_DATA_DIR="${LEPTON_DIR}/../sysbake"
+# A game launch mounts its profile's preserved copy instead (check_kept_app_data).
+LEPTON_TOOL_SYSBAKE="${LEPTON_DIR}/../sysbake"
+BAKED_SYSTEM_DATA_DIR="$LEPTON_TOOL_SYSBAKE"
 function update_baked_system_data()
 {
     if [[ ! -f "$(data_mount_path)/system/packages.xml" ]]; then
@@ -164,7 +166,7 @@ function autobake()
 {
     if ! is_system_baked; then
         die "This Lepton tool's files are incomplete (no prepared Android system)." \
-            "Reinstall or repair it with \"Leptron: Tool Update\" in Desktop Mode."
+            "Reinstall it from its bundle (or, with Leptron, install that version again from the Runtimes page)."
     else
         # The depot does not contain xattrs, so we need to restore them from a
         # file. We perform this always in case someone interrupted the process.

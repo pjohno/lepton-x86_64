@@ -147,7 +147,7 @@ cp -a "$source" "$stage/compat_tool/images/rootfs"
         for name in ('internal/package-host-tools.py', 'lib/host-tools.json'):
             shutil.copyfile(actual / 'image-14/scripts' / name, repo / 'image-14/scripts' / name)
         shutil.copytree(actual / 'compat_tool/tools', repo / 'compat_tool/tools',
-                        ignore=shutil.ignore_patterns('__pycache__'))
+                        ignore=shutil.ignore_patterns('__pycache__'), symlinks=True)
         runtime = repo / 'compat_tool/liblepton/ndk_auxv/runtime.sh'
         runtime.parent.mkdir(parents=True)
         for name in ('build.sh', 'validate.sh', 'ndk_auxv.c'):

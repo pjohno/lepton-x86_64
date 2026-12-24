@@ -18,19 +18,35 @@ from unittest.mock import Mock,patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'compat_tool/tools'))
 import lepton_session_recovery as recovery
-import android_profiles as profiles
+recovery._other_users_unpatched=recovery.other_users  # setUp patches other_users out
 
 
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.snapshot=dict(id='old-id',name='lepton-steamlaunch-123',data='/profile',kind='running',activity='active session',owner=None)
         self.stack=contextlib.ExitStack();self.addCleanup(self.stack.close)
-        self.stack.enter_context(patch.object(recovery.profiles,'launcher_lock',return_value=contextlib.nullcontext()))
+        self.stack.enter_context(patch.object(recovery.host,'launcher_lock',return_value=contextlib.nullcontext()))
         self.stack.enter_context(patch.object(recovery,'other_users'))
         self.stack.enter_context(patch.object(recovery.containers,'inspect_owned',return_value={'State':{'Running':True}}))
 
     def ui(self,choice='stop',confirmed=True):
         return types.SimpleNamespace(choose=Mock(return_value=choice),ask=Mock(return_value=confirmed),show=Mock())
+
+    def test_dialogs_come_from_the_runtime_not_leptrons_gui(self):
+        # Phase 2b: a launch never loads lepton-manage-games to ask the player.
+        before=set(sys.modules)
+        calls=[]
+        with patch.dict(os.environ,{'DISPLAY':':9','LEPTON_DIALOG':'zenity'}), \
+                patch.object(recovery.shutil,'which',return_value='/usr/bin/zenity'), \
+                patch.object(recovery.host,'run_bounded',side_effect=lambda args,**_: calls.append(args) or
+                             types.SimpleNamespace(returncode=0,stdout='stop\n')):
+            ui=recovery.interface()
+            self.assertEqual(ui.choose('Pick',[('details','Details'),('stop','Stop')]),'stop')
+            self.assertTrue(ui.ask('Stop it?','Stop previous session'))
+        self.assertEqual(type(ui).__module__,'lepton_dialogs')
+        self.assertEqual([args[0] for args in calls],['zenity','zenity'])
+        self.assertIn('--title=Lepton: previous session',calls[1])
+        self.assertFalse({name for name in set(sys.modules)-before if 'manage' in name or 'dialogs'==name})
 
     def test_active_and_abandoned_sessions_both_require_confirmation(self):
         for activity in ('active session','abandoned running session','owner unknown'):
@@ -70,8 +86,24 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(recovery.containers,'stop') as stop:
             with self.assertRaises(ValueError) as error:recovery.recover(self.snapshot,'Metrolist')
             self.assertIn('Metrolist',str(error.exception))
-            self.assertIn('leptron containers stop lepton-steamlaunch-123',str(error.exception))
-            self.assertIn('Leptron: Manage Games',str(error.exception));stop.assert_not_called()
+            self.assertIn('lepton-runtime stop lepton-steamlaunch-123',str(error.exception))
+            self.assertIn('leptron session list',str(error.exception))
+            self.assertNotIn('Manage Games',str(error.exception));stop.assert_not_called()
+
+    def test_profile_used_by_another_container_names_only_that_container(self):
+        # leptron run (context 4084590530) while a Steam launch (AppID 3000000001) of the same profile runs.
+        rows=[dict(name='lepton-steamlaunch-3000000001',data='/profile')]
+        snapshot=dict(self.snapshot,name='lepton-steamlaunch-4084590530',kind='absent')
+        argv=['lepton_session_recovery.py','--name','lepton-steamlaunch-4084590530','--data','/profile','--check']
+        stderr=io.StringIO()
+        with patch.object(recovery,'other_users',recovery.__dict__['_other_users_unpatched']), \
+                patch.object(recovery,'probe',return_value=snapshot), \
+                patch.object(recovery.containers,'inventory',return_value=rows), \
+                patch.object(sys,'argv',argv), contextlib.redirect_stderr(stderr):
+            self.assertEqual(recovery.main(),1)
+        text=stderr.getvalue()
+        self.assertIn('lepton-runtime stop lepton-steamlaunch-3000000001',text)
+        self.assertNotIn('4084590530',text)
 
     def test_exited_container_requires_no_confirmation_or_stop(self):
         with patch.object(recovery.containers,'stop') as stop:
@@ -110,6 +142,9 @@ class LauncherRecoveryTests(unittest.TestCase):
             shutil.copy2(ROOT/'compat_tool/lepton',tool/'lepton')
             shutil.copytree(ROOT/'compat_tool/liblepton',tool/'liblepton')
             (tool/'tools').mkdir();(work/'bin').mkdir()
+            # The real per-profile lock (lepton_runtime.py hold-lock) and what it imports.
+            for name in ('lepton_runtime.py','lepton_bundle_lib.py','lepton_host.py','lepton_library_core.py','lepton_reset.py'):
+                shutil.copy2(ROOT/'compat_tool/tools'/name,tool/'tools'/name)
             # Shell-launched helpers must use this matrix interpreter too.
             (work/'bin/python3').symlink_to(sys.executable)
             home=work/'home';home.mkdir(mode=0o700)
