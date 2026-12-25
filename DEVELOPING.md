@@ -66,6 +66,7 @@ and resets Podman.
 | --- | --- |
 | `0001-mesa-android-sdk34-link-libzstd.patch` | Links Mesa with `libzstd` on Android 14 |
 | `0002-radv-android-yv12-hardware-buffers.patch` | RADV imports YV12 video buffers, so video can be displayed |
+| `0033-radv-android-ycbcr-descriptor-pools.patch` | Unity games no longer crash on AMD when they play a video (Outsmarted froze on its loading screen): RADV reserves descriptor pool space for all three planes of a video texture |
 | `0004-minigbm-gbm-mesa-driver.patch` | Real three-plane layout for YV12 buffers, so decoders can write frames |
 | `0007-eventhub-preserve-evdev-axes.patch` | Keeps real controllers' axis ranges |
 | `0008-inputreader-separate-steam-input-pads.patch` | Steam Input controllers appear as separate Android controllers |
