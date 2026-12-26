@@ -108,7 +108,8 @@ build. Use `--workflow images` explicitly for an image-only preflight.
 The report collects missing commands and failed probes together and prints
 separate readiness lines for compilation, rootfs packaging and a full bundle.
 Unselected stages say **NOT CHECKED**, rather than claiming they are ready.
-Required tools include Cargo, rustc, cc, make/binutils, attr (`getfattr` and
+Required tools include Cargo, rustc, cc, g++ with the Vulkan development files
+(for the [VR bridge](#the-vr-bridge)), make/binutils, attr (`getfattr` and
 `setfattr`), headless Weston, `ip`, rootless Podman and its UID/GID helpers,
 `fuse-overlayfs`, the appropriate FUSE helpers, and the core shell utilities
 used by provisioning/sysbake. Optional Google, NDK and transfer options add
@@ -701,6 +702,23 @@ its own copy directly into the stage; a shim built in the checkout for local
 testing is never copied into a stage or bundle. Client-side customisation
 reuses the bundled binary without AOSP ([CUSTOMIZING.md](CUSTOMIZING.md)). See
 [shim details](compat_tool/liblepton/ndk_auxv/README.md).
+
+### The VR bridge
+
+Every stage gets the OpenXR bridge, which lets Android VR apps use the PC's
+SteamVR. `deploy-compat-x86_64.sh` builds it from `openxr-bridge/` with the host
+`g++` and AOSP Clang, so all routes include it: `do_build_x86_64.sh`,
+`make-deck-bundle-x86_64.sh` and `build-incremental-bundle-x86_64.sh`. It ships
+at `compat_tool/liblepton/openxr/`, outside the Android image, so adding or
+changing it needs no image build. If it cannot be built, no stage is made.
+
+To leave it out on purpose, for example without an AOSP checkout, set
+`LEPTON_BUILD_VR=false` in the environment or `.build-env`. Bundles packaged
+from an older stage have no bridge either; packaging prints a warning.
+
+Apps that sign in to Steam also need Valve's Android Steam library, which is
+not part of Lepton: Lepton uses `androidarm64/` in the player's Steam folder if
+it is there.
 
 ### Create a customisation stage from a downloaded base bundle
 

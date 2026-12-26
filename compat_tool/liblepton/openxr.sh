@@ -45,7 +45,9 @@ function setup_openxr_bridge()
     local CLIENT=/data/steamvr/runtime/bin/androidarm64/vrclient.so
     mkdir -p "$(data_mount_path)/lepton_vr" "$(data_mount_path)$(dirname "${CLIENT#/data}")"
     podman_mount_entry "${DIR}" "${LEPTON_OPENXR_GUEST}" rw
-    podman_mount_entry "${LEPTON_OPENXR_DIR}/libopenxr_lepton.so" "${CLIENT}" ro
+    # Absent in bundles without an ARM64 translator.
+    [[ ! -f "${LEPTON_OPENXR_DIR}/libopenxr_lepton.so" ]] ||
+        podman_mount_entry "${LEPTON_OPENXR_DIR}/libopenxr_lepton.so" "${CLIENT}" ro
     # Native x86_64 apps: current OpenXR loaders try this per-ABI manifest first.
     println '{"file_format_version": "1.0.0", "runtime": {"name": "steamvr", "library_path": "'"${LEPTON_OPENXR_GUEST}"'/libopenxr_lepton_x86_64.so"}}' >"${DIR}/active_runtime.x86_64.json"
     cp "${LEPTON_OPENXR_DIR}/libopenxr_lepton_x86_64.so" "${DIR}/"

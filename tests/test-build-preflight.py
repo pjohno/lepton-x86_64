@@ -74,7 +74,7 @@ class PreflightTests(unittest.TestCase):
               'LEPTON_BUILD_JOBS=1\nLEPTON_MIN_FREE_GIB=0\n'
               'LEPTON_BUILD_CONTAINER=lepton-builder-ubuntu26:latest\n')
         tools = ('bash sh dirname uname id git podman rsync realpath df awk grep python3 tee mktemp timeout flock sha256sum '
-                 'date stat head findmnt nproc cmp cargo rustc cc make ar strip pkg-config getfattr setfattr '
+                 'date stat head findmnt nproc cmp cargo rustc cc g++ make ar strip pkg-config getfattr setfattr '
                  'weston ip fuse-overlayfs systemctl systemd-run newuidmap newgidmap unshare mount umount '
                  'ldd readelf curl unzip tar gzip install cp mv rm chmod chgrp mkdir ln readlink cut sed sort '
                  'touch cat sleep tail pgrep pkill ps env which seq basename stty rmdir simg2img sqfs2tar fuse2fs fusermount fusermount3 '
@@ -90,7 +90,7 @@ class PreflightTests(unittest.TestCase):
         (self.bin / 'python3').symlink_to(sys.executable)
         for name in ('make', 'pkg-config', 'newuidmap', 'newgidmap', 'rsync', 'curl', 'ip'):
             self.stub(name, 'exit 0')
-        for name in ('cc', 'rustc'):
+        for name in ('cc', 'g++', 'rustc'):
             self.stub(name, '''[[ "${NATIVE_FAIL:-0}" == 0 ]] || { echo 'toolchain unavailable' >&2; exit 1; }
 printf '#!/bin/sh\\nexit 0\\n' > "${!#}"
 chmod 755 "${!#}"''')

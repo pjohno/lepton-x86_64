@@ -190,6 +190,15 @@ if [[ -n "$LEPTRONATOR_PAYLOAD" ]]; then
         fail 'Missing dependency: llvm-readelf (from the prepared AOSP checkout or the host llvm package)'
 fi
 
+# The VR bridge is always built, so a bundle never lacks it unnoticed.
+# LEPTON_BUILD_VR=false leaves it out on purpose (it needs the AOSP checkout).
+case "${LEPTON_BUILD_VR:-true}" in
+    true) AOSP="${LEPTON_AOSP_DIR:-}" bash "$ROOT/openxr-bridge/build.sh" --check ||
+              fail 'Cannot build the VR bridge; see above (LEPTON_BUILD_VR=false makes a bundle without VR)' ;;
+    false) info '[WARN] LEPTON_BUILD_VR=false: this bundle will not run VR apps in SteamVR' ;;
+    *) fail 'LEPTON_BUILD_VR must be true or false' ;;
+esac
+
 STAGE_DIR="$(realpath -m -- "$STAGE_DIR")"
 [[ "$STAGE_DIR" != / && "$STAGE_DIR" != "$ROOT" ]] || fail 'Unsafe stage destination'
 [[ "$STAGE_DIR" != "$ROOT/"* && "$STAGE_DIR" != "$SRC" && "$STAGE_DIR" != "$SRC/"* ]] || fail 'Stage must not be inside repository or rootfs'
@@ -246,7 +255,7 @@ mkdir -p "$TEMP/compat_tool/images"
 # own directly into the private temporary stage.
 rsync -a --no-owner --no-group --exclude='/images/rootfs' \
     --exclude='/sysbake' --exclude='/sysbake.xattrs' --exclude='/liblepton/apk_extractor/target/' \
-    --exclude='/liblepton/ndk_auxv/bin/' --exclude=__pycache__/ \
+    --exclude='/liblepton/ndk_auxv/bin/' --exclude='/liblepton/openxr/' --exclude=__pycache__/ \
     "$ROOT/compat_tool/" "$TEMP/compat_tool/"
 # Keep stage-only host payloads identical to both archive packaging paths.
 python3 "$ROOT/image-14/scripts/internal/package-host-tools.py" "$ROOT" "$TEMP"
@@ -273,6 +282,17 @@ elif [[ "$WITH_NDK" == true ]]; then
 else
     mkdir "$TEMP/compat_tool/images/rootfs"
     rsync -a --no-owner --no-group "$SRC/" "$TEMP/compat_tool/images/rootfs/"
+fi
+if [[ "${LEPTON_BUILD_VR:-true}" == true ]]; then
+    # After the translator is in place: its ARM64 libraries are linked against.
+    info 'Building the OpenXR bridge to SteamVR'
+    AOSP="$LEPTON_AOSP_DIR" ROOTFS="$TEMP/compat_tool/images/rootfs" \
+        bash "$ROOT/openxr-bridge/build.sh" --bundle "$TEMP/compat_tool/liblepton/openxr"
+    for file in lepton-openxr-bridge libopenxr_lepton_x86_64.so; do
+        [[ -s "$TEMP/compat_tool/liblepton/openxr/$file" ]] || fail "VR bridge file missing after the build: $file"
+    done
+    [[ -z "$LEPTRONATOR_PAYLOAD" || -s "$TEMP/compat_tool/liblepton/openxr/libopenxr_lepton.so" ]] ||
+        fail 'VR bridge file missing after the build: libopenxr_lepton.so'
 fi
 if [[ -n "$SERVICES_JAR" ]]; then
     framework="$TEMP/compat_tool/images/rootfs/system/framework"
