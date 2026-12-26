@@ -1416,6 +1416,8 @@ function setup_podman_mounts()
         podman_mount_entry "$(steamvr configpath)" "/data/steamvr/config" ro
     fi
 
+    setup_openxr_bridge
+
     # Mount shader cache directory
     if [[ -d "${STEAM_COMPAT_SHADER_PATH:-}" ]]; then
         podman_mount_entry "${STEAM_COMPAT_SHADER_PATH}" "/data/shaders" rw,U
@@ -1447,6 +1449,7 @@ function setup_podman_mounts()
         done
     fi
     podman_mount_entry "${PREFIX}/mounts/public.libraries.txt" "/system/etc/public.libraries.txt" ro,U
+    mount_vr_public_libraries
 
     # We need to insert our vulkan loader libraries here so that libopenxr_loader.so can load them.
     # The vulkan loader can load them no problem (sigh) but our plebian libopenxr_loader.so cannot.

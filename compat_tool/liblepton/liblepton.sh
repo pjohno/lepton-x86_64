@@ -21,6 +21,7 @@ MDNS_PUBLISH_PATH="${LEPTON_DIR}/mdns_publisher/bin/lepton-mdns-publish"
 # Include our libraries of functionality
 source "${LEPTON_DIR}/utils.sh"
 source "${LEPTON_DIR}/networking.sh"
+source "${LEPTON_DIR}/openxr.sh"
 source "${LEPTON_DIR}/mounting.sh"
 source "${LEPTON_DIR}/android_library.sh"
 source "${LEPTON_DIR}/app_metadata.sh"
