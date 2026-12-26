@@ -27,7 +27,7 @@ Google-free Lepton releases.
 | Stage type (`STAGE.json` `state`) | Made by | Android changes | Sysbake |
 | --- | --- | --- | --- |
 | `prepared` | `lepton-customize --execute` | allowed (inject) | discarded; `sysbake_required: true` |
-| `customized` | `lepton-customize inject` | done | `sysbake_required: true` |
+| `customized` | `lepton-customize inject` or `lepton-customize tv` | done | `sysbake_required: true` |
 | `baked` | `lepton-customize sysbake` | refused | fresh, validated, recorded |
 | `restored-complete` | `lepton-customize restore` | refused | original from the archive, `sysbake_required: false` |
 
@@ -314,6 +314,41 @@ tree digest, and explicitly sets `sysbake_required: true`. Component evidence is
 **The result is not installable until a fresh sysbake is generated and the
 stage is packaged** (below). Injection does not boot Android, provision ADB,
 produce an archive or register a compatibility tool.
+
+## Make an Android TV bundle (experimental)
+
+`lepton-customize tv` turns a clean prepared stage into an Android TV stage.
+Sysbake and package it as usual. The result is a separate bundle,
+`lepton-tv-x86_64-ID.tar.gz`, that installs beside standard Lepton with its own
+tool ID. Standard bundles are not affected.
+
+```bash
+lepton-customize tv --check   --stage-dir ~/lepton-work/base-stage --output-stage ~/lepton-work/tv-stage
+lepton-customize tv --execute --stage-dir ~/lepton-work/base-stage --output-stage ~/lepton-work/tv-stage
+lepton-customize sysbake --execute --stage-dir ~/lepton-work/tv-stage
+lepton-customize package --execute --stage-dir ~/lepton-work/tv-stage \
+  --output-dir ~/lepton-work/bundles --bundle-id my-tv
+```
+
+What changes in the TV image:
+
+- Apps are told this is a television without a touchscreen.
+- The phone status and navigation bars are gone.
+- Text and buttons are sized for a TV, worked out from the screen at each start.
+- Esc on a keyboard is Back. Apps cannot use Esc for anything else.
+
+What it does not have:
+
+- Android's live TV service, and the "Watch Next" and channel storage of a TV
+  home screen. Apps that only read or write them usually carry on without.
+- Certification. Streaming services and apps that check for a certified or
+  unmodified device may refuse to run. Lepton does not work around this.
+- Google apps: `tv` and `inject` cannot be combined, because Google's phone apps
+  are not the TV versions.
+
+Expect to use a controller, remote or keyboard. Many TV apps ignore mouse clicks
+and touch. Use a separate Steam shortcut or saved profile for the TV version of
+an app that you also use with standard Lepton.
 
 ## Stage ADB (optional)
 
@@ -635,6 +670,7 @@ sysbake helper runs against Podman/Weston/systemd test doubles):
 ```bash
 python3 -B tests/test-customize.py           # prepared stages
 python3 -B tests/test-customize-inject.py    # injection
+python3 -B tests/test-customize-tv.py        # Android TV
 python3 -B tests/test-customize-package.py   # adb, sysbake, package, restore, install
 python3 -B tests/test-compare-bundles.py     # comparison
 ```

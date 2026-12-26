@@ -553,9 +553,9 @@ def check_components(root, state, core):
         checked(core, L.leptronator_manifest, manifest.read_bytes())
         verify_manifest(rootfs, manifest, core)
     for name, folder in (('ndk', 'compat_tool/ndk-provenance'), ('gapps', 'compat_tool/provenance/gapps'),
-                         ('widevine', 'compat_tool/provenance/widevine')):
+                         ('widevine', 'compat_tool/provenance/widevine'), ('tv', 'compat_tool/provenance/tv')):
         manifest = root / folder / 'SHA256SUMS'
-        if actual[name] and manifest.is_file():
+        if (name == 'tv' or actual[name]) and manifest.is_file():
             verify_manifest(rootfs, manifest, core)
     library = root / 'tools/customize/lib/google-services.sh'
     if actual['gapps'] and library.is_file():
@@ -613,7 +613,8 @@ def provenance_text(args, state, metadata, source, components, digests, original
         lines.append(f'Original launcher source commit (source bundle): {commit[1]}')
     if customized:
         lines.append('Android artifacts: base image from the source bundle (tools/BASE-IMAGE-PROVENANCE.txt), '
-                     'modified afterwards by lepton-customize inject; not compiled from a new source checkout')
+                     'modified afterwards by lepton-customize ' + ('tv' if state.get('form_factor') == 'tv' else 'inject') +
+                     '; not compiled from a new source checkout')
     else:
         lines.append('Android artifacts: unchanged from the source bundle (tools/IMAGE-PROVENANCE.txt)')
     sysbake = state['sysbake']
@@ -642,7 +643,9 @@ def package_main(args, core):
     metadata, source, source_files = source_identity(root, core)
     core.require(args.bundle_id != metadata.get('bundle_id'),
                  'Choose a new --bundle-id; the source bundle ID belongs to the original release')
-    args.tool_id = args.tool_id or 'lepton_custom_' + re.sub(r'[.-]', '_', args.bundle_id)
+    form_factor = L.stage_form_factor(root / L.ROOTFS)
+    core.require(state.get('form_factor', form_factor) == form_factor, 'Stage form factor does not match the rootfs')
+    args.tool_id = args.tool_id or ('lepton_tv_custom_' if form_factor == 'tv' else 'lepton_custom_') + re.sub(r'[.-]', '_', args.bundle_id)
     safe_id(args.tool_id, r'[A-Za-z0-9_]+', 'tool ID', core, 96)
     core.require(args.tool_id != metadata.get('tool_id'), 'Choose a new --tool-id; the source tool ID belongs to the original release')
     if args.tool_name is not None:
@@ -652,14 +655,14 @@ def package_main(args, core):
     core.require(output.parent.is_dir() and output.parent.resolve() == output.parent and not output.is_symlink(),
                  'Output directory parent must exist without symlinks')
     core.require(output != root and root not in output.parents, 'Bundle output must be outside the stage')
-    name = f'lepton-x86_64-{args.bundle_id}'
+    name = L.bundle_prefix(form_factor) + args.bundle_id
     targets = [output / (name + suffix) for suffix in ('.tar.gz', '.install.sh', '.tar.gz.sha256')]
     for target in targets:
         core.require(not target.exists() and not target.is_symlink(), f'Output already exists; refusing overwrite: {target}')
     check_stage_for_package(root, state, core)
     components = check_components(root, state, core)
     # Version first, with the optional components: "lepton ID x86_64 (custom, GApps + NDK)".
-    args.tool_name = args.tool_name or L.default_display_name(args.bundle_id, components, 'custom')
+    args.tool_name = args.tool_name or L.default_display_name(args.bundle_id, components, 'custom', form_factor)
     print('Verifying the Android rootfs and sysbake against the stage record...', flush=True)
     rootfs_records, sysbake_records = stage_integrity(root, state, core)
     fingerprint = L.stage_fingerprint(root)['fingerprint']
@@ -676,6 +679,7 @@ def package_main(args, core):
         'BUNDLE.json': L.bundle_metadata(args.bundle_id, args.tool_id, args.tool_name, args.tool_id, components,
                                          origin='lepton-customize', source_bundle_id=metadata.get('bundle_id'),
                                          translator=checked(core, L.stage_translator, root / L.ROOTFS),
+                                         **L.form_factor_metadata(form_factor),
                                          runtime_identity=L.runtime_identity_metadata(identities)).encode(),
         'STEAM-DECK-INSTALL.txt': L.install_text(args.tool_name, args.bundle_id, name + '.install.sh',
                                                  args.tool_id, args.tool_id).encode(),
@@ -693,7 +697,8 @@ def package_main(args, core):
         generated['tools/IMAGE-PROVENANCE.txt'] = (
             'Customised Android rootfs: NOT compiled from a source checkout.\n'
             f'It is the base image of source bundle {metadata.get("bundle_id")} (tools/BASE-IMAGE-PROVENANCE.txt)\n'
-            'with optional components added by lepton-customize inject (see compat_tool/provenance).\n').encode()
+            'changed by lepton-customize ' + ('tv' if state.get('form_factor') == 'tv' else 'inject') +
+            ' (see compat_tool/provenance).\n').encode()
     legacy = root / 'tools/PROVENANCE.txt'
     if legacy.is_file():
         kept = [line for line in legacy.read_text(errors='replace').splitlines() if not line.startswith('Google ')]

@@ -631,7 +631,8 @@ def run(args):
             publish(temporary, destination)
             temporary = None
             print(f'PASS: independent working stage: {destination}\nFresh sysbake is still required; no components were injected.\n'
-                  'Next: lepton-customize inject (optional components) or lepton-customize sysbake')
+                  'Next: lepton-customize inject (optional components), lepton-customize tv (Android TV) '
+                  'or lepton-customize sysbake')
         finally:
             bundle.tar.close()
             if temporary is not None:
@@ -640,7 +641,7 @@ def run(args):
 
 COMPANIONS = {'inject': 'lepton_customize_inject.py', 'adb': 'lepton_customize_package.py',
               'sysbake': 'lepton_customize_package.py', 'package': 'lepton_customize_package.py',
-              'restore': 'lepton_customize_package.py'}
+              'restore': 'lepton_customize_package.py', 'tv': 'lepton_customize_tv.py'}
 
 
 def companion_main(command, argv):
@@ -671,7 +672,7 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in COMPANIONS:
         return companion_main(sys.argv[1], sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__, epilog='Later stages: lepton-customize '
-                                     '{inject,adb,sysbake,package,restore} --help')
+                                     '{inject,tv,adb,sysbake,package,restore} --help')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='validate only; no files or downloads')
     mode.add_argument('--execute', action='store_true', help='create an independent working stage')
