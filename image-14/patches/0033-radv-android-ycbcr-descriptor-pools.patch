@@ -1,0 +1,30 @@
+Lepton: RADV sizes descriptor pools for multi-planar Android video
+
+Software video decoders output YV12, which RADV samples through a YCbCr
+conversion. Such a combined image sampler takes one descriptor per plane
+(3 x 96 bytes), but a pool reserves one descriptor for each one requested.
+Unity does not multiply its pool sizes by the plane count: a pool made for
+16 video sets is full after 5, vkAllocateDescriptorSets returns
+VK_ERROR_OUT_OF_POOL_MEMORY, Unity ignores that and passes a null set to
+vkUpdateDescriptorSets, and the game crashes when its first video plays
+(seen in Outsmarted 3.7.3). Intel's driver does not fail here.
+
+Reserve three planes for each combined image sampler when the device enables
+VK_ANDROID_external_memory_android_hardware_buffer. Only pool memory grows.
+
+--- a/src/amd/vulkan/radv_descriptor_pool.c
++++ b/src/amd/vulkan/radv_descriptor_pool.c
+@@ -128,7 +128,12 @@
+          }
+          break;
+       case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+-         bo_size += pCreateInfo->pPoolSizes[i].descriptorCount * radv_get_combined_image_sampler_desc_size(pdev);
++         {
++            /* A YCbCr sampler of an Android external format needs one descriptor per plane. */
++            const unsigned planes = device->vk.enabled_extensions.ANDROID_external_memory_android_hardware_buffer ? 3 : 1;
++            bo_size += (uint64_t)pCreateInfo->pPoolSizes[i].descriptorCount * planes *
++                       radv_get_combined_image_sampler_desc_size(pdev);
++         }
+          break;
+       case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
+          bo_size += pCreateInfo->pPoolSizes[i].descriptorCount;
