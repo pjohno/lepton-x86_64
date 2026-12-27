@@ -286,6 +286,13 @@ class EligibilityTests(MigrateCase):
             reasons = migrate.eligibility(dict(source, gapps=old), dict(destination, gapps=new))
             self.assertEqual(len(reasons), 1, reasons)
             self.assertIn("Google services", reasons[0])
+        # TV and standard either way; a pin without the field is a standard image.
+        for old, new in ((None, "tv"), ("phone", "tv"), ("tv", "phone")):
+            reasons = migrate.eligibility(dict(source, form_factor=old), dict(destination, form_factor=new))
+            self.assertEqual(len(reasons), 1, reasons)
+            self.assertIn("Lepton TV", reasons[0])
+        for old, new in ((None, "phone"), ("tv", "tv")):
+            self.assertEqual(migrate.eligibility(dict(source, form_factor=old), dict(destination, form_factor=new)), [])
         self.assertEqual(migrate.eligibility(source, destination), [])
         # ARM64 translators: native to Leptronator is the v0.4.x upgrade; losing one or an
         # unknown one is refused; NDK and Leptronator either way are unverified.

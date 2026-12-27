@@ -208,6 +208,14 @@ class WorkflowTests(P.CustomizedWorkflowTests):
         self.package(restored, 'v2')
         again = json.loads(self.read_member(self.bundles / 'lepton-tv-x86_64-v2.tar.gz', 'BUNDLE.json'))
         self.assertEqual(again['form_factor'], 'tv')
+        # Google components are refused on a stage made from a TV bundle too.
+        restaged, self.output = self.root / 'restaged', self.root / 'with-google'
+        self.run_tool(self.source, '--execute', '--bundle', str(archive), '--checksum', str(archive) + '.sha256',
+                      '--stage-dir', str(restaged))
+        self.source = restaged
+        with self.assertRaisesRegex(M.InvalidBundle, 'holds an Android TV image'):
+            self.run_inject(('gapps',))
+        self.assertFalse(self.output.exists())
         # The installer keeps the TV name.
         (self.bundles / 'lepton-x86_64-v1.install.sh').symlink_to('lepton-tv-x86_64-v1.install.sh')
         home = self.root / 'home'

@@ -336,6 +336,16 @@ What changes in the TV image:
 - The phone status and navigation bars are gone.
 - Text and buttons are sized for a TV, worked out from the screen at each start.
 - Esc on a keyboard is Back. Apps cannot use Esc for anything else.
+- Hardware video decoding is on where the graphics driver supports it.
+  `LEPTON_VIDEO_HWACCEL=false` turns it off.
+- Controllers can disconnect and reconnect while an app runs.
+  `LEPTON_GAMEPAD_HOTPLUG=false` turns this off. It stays off by itself if your
+  user account can read keyboards directly, usually because it is in the `input`
+  group: hotplug shows Android all input devices, so apps could then see
+  everything you type. The launch log says so.
+
+An app's saved switch in Leptron also wins over the last two. They come from the
+launcher in the source bundle: bundles made from Lepton v0.5.0 do not have them.
 
 What it does not have:
 
@@ -343,12 +353,14 @@ What it does not have:
   home screen. Apps that only read or write them usually carry on without.
 - Certification. Streaming services and apps that check for a certified or
   unmodified device may refuse to run. Lepton does not work around this.
-- Google apps: `tv` and `inject` cannot be combined, because Google's phone apps
-  are not the TV versions.
+- Google apps: `inject` refuses TV images. Google's phone apps are not the TV
+  versions, and Google publishes no x86_64 TV image for Android 14 to take those
+  from.
 
 Expect to use a controller, remote or keyboard. Many TV apps ignore mouse clicks
 and touch. Use a separate Steam shortcut or saved profile for the TV version of
-an app that you also use with standard Lepton.
+an app that you also use with standard Lepton: Lepton refuses to move an app's
+data between the two.
 
 ## Stage ADB (optional)
 
@@ -631,7 +643,7 @@ these scripts.** The existing inotify implementation is unchanged.
 
 The release packager (`deck-bundle.sh`) includes `lepton-customize` with its
 companions (`lepton_customize_inject.py`, `lepton_customize_package.py`,
-`lepton_bundle_lib.py`), `lepton-compare-bundles`, this guide,
+`lepton_customize_tv.py`, `lepton_bundle_lib.py`), `lepton-compare-bundles`, this guide,
 and the source-only helpers `tools/customize/internal/sysbake-isolated-x86_64.sh`,
 `internal/private_storage.py`, `internal/inject-ndk-translation.sh`, `internal/extract-ndk-translation.sh`,
 `lib/google-services.sh`, `lib/workspace.sh` and `prepare-google-inputs.sh`. These helpers operate on

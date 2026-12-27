@@ -279,6 +279,20 @@ class SigningAndKeystoreTests(RuntimeCase):
         self.assertEqual(again["image_id"], ident["image_id"])
         self.assertTrue(all(key in json.loads(cache.read_text())["manifest"] for key in runtime.MANIFEST_KEYS))
 
+    def test_form_factor_is_added_to_older_records_without_hashing_again(self):
+        tool = make_tool(self.work)
+        self.assertEqual(runtime.runtime_pin(runtime.identity(tool))["form_factor"], "phone")
+        marker = tool / "images/rootfs" / runtime.bundle.TV_MARKER
+        marker.parent.mkdir(parents=True)
+        marker.write_text("<permissions/>")
+        self.assertEqual(runtime.identity(tool)["manifest"]["form_factor"], "tv")
+        cache = runtime.identity_cache(runtime.tool_paths(tool))
+        cached = json.loads(cache.read_text())
+        del cached["manifest"]["form_factor"]
+        cache.write_text(json.dumps(cached))
+        with mock.patch.object(runtime, "content_digest", side_effect=AssertionError("hashed again")):
+            self.assertEqual(runtime.runtime_pin(runtime.identity(tool))["form_factor"], "tv")
+
 
 class ProfileTests(RuntimeCase):
     def test_new_matching_and_unsupported_profiles(self):
