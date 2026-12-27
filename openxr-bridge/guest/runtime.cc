@@ -254,7 +254,7 @@ static XrResult XRAPI_CALL EnumerateEnvironmentBlendModes(XrInstance, XrSystemId
 #define VKD(X) X(GetDeviceQueue) X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) \
     X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(AllocateMemory) X(FreeMemory) \
     X(CreateSemaphore) X(DestroySemaphore) X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) \
-    X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) \
+    X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers) X(FreeCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) \
     X(CmdPipelineBarrier) X(CmdCopyImageToBuffer) X(QueueSubmit) X(DeviceWaitIdle) X(GetMemoryFdKHR) X(GetSemaphoreFdKHR)
 
 static struct Vk {
@@ -429,7 +429,7 @@ struct Swapchain {
     VkSemaphore sem[MAX_IMAGES];
     VkFence fence[MAX_IMAGES];
     bool busy[MAX_IMAGES];
-    VkCommandBuffer cmd[MAX_IMAGES];
+    VkCommandBuffer cmd[MAX_IMAGES], first;  // first: sets the images' initial layout
 };
 static Swapchain* gChains;
 
@@ -440,8 +440,12 @@ static Swapchain* findChain(XrSwapchain h) {
     pthread_mutex_unlock(&gVkLock);
     return s;
 }
-static void freeChain(Swapchain* s) {
+static void freeChain(Swapchain* s) {  // gVkLock not held
     vk.DeviceWaitIdle(vk.dev);
+    pthread_mutex_lock(&gVkLock);
+    vk.FreeCommandBuffers(vk.dev, vk.pool, s->n, s->cmd);  // null entries are allowed
+    vk.FreeCommandBuffers(vk.dev, vk.pool, 1, &s->first);
+    pthread_mutex_unlock(&gVkLock);
     for (uint32_t i = 0; i < s->n; i++) {
         if (s->image[i]) vk.DestroyImage(vk.dev, s->image[i], nullptr);
         if (s->buffer[i]) vk.DestroyBuffer(vk.dev, s->buffer[i], nullptr);
@@ -502,11 +506,11 @@ static bool makeImages(Swapchain* s, int* fds, uint64_t* bytes) {
     if (ci.usageFlags & XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT) flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
     if (ci.faceCount == 6) flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
 
-    VkCommandBuffer first;
     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, vk.pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, s->n};
     if (vk.AllocateCommandBuffers(vk.dev, &ai, s->cmd)) return false;
     ai.commandBufferCount = 1;
-    if (vk.AllocateCommandBuffers(vk.dev, &ai, &first)) return false;
+    if (vk.AllocateCommandBuffers(vk.dev, &ai, &s->first)) return false;
+    VkCommandBuffer first = s->first;
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vk.BeginCommandBuffer(first, &bi);
 
@@ -580,11 +584,17 @@ static XrResult XRAPI_CALL CreateSwapchain(XrSession h, const XrSwapchainCreateI
     auto* s = (Swapchain*)calloc(1, sizeof(Swapchain));
     if (!s) return XR_ERROR_OUT_OF_MEMORY;
     s->id = r.get<uint64_t>(); s->n = r.get<uint32_t>(); s->ci = c; s->layers = c.arraySize * c.faceCount;
+    if (r.bad || !s->n || s->n > MAX_IMAGES) {
+        ERR("swapchain has %u images; 1 to %d are supported", s->n, MAX_IMAGES);
+        call1(OP_DESTROY_SWAPCHAIN, s->id);
+        free(s);
+        return XR_ERROR_RUNTIME_FAILURE;
+    }
     int fds[MAX_IMAGES];
     for (int& f : fds) f = -1;
     uint64_t bytes = 0;
     pthread_mutex_lock(&gVkLock);
-    bool ok = s->n && s->n <= MAX_IMAGES && makeImages(s, fds, &bytes);
+    bool ok = makeImages(s, fds, &bytes);
     pthread_mutex_unlock(&gVkLock);
     XrResult res = XR_ERROR_RUNTIME_FAILURE;
     if (ok) {
