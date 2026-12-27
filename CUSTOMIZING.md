@@ -330,6 +330,12 @@ lepton-customize package --execute --stage-dir ~/lepton-work/tv-stage \
   --output-dir ~/lepton-work/bundles --bundle-id my-tv
 ```
 
+With a build checkout and its images, `--tv` does the same in one step:
+
+```bash
+bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --tv --bundle-id my-tv
+```
+
 What changes in the TV image:
 
 - Apps are told this is a television without a touchscreen.
@@ -345,7 +351,8 @@ What changes in the TV image:
   everything you type. The launch log says so.
 
 An app's saved switch in Leptron also wins over the last two. They come from the
-launcher in the source bundle: bundles made from Lepton v0.5.0 do not have them.
+launcher in the source bundle, so a TV bundle made from Lepton v0.5.0 does not
+have them. A `--tv` build uses the launcher in the checkout.
 
 What it does not have:
 

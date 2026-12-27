@@ -810,10 +810,12 @@ def write_metadata(payload, bundle, tool, name, directory, archive, installer):
     """Official packager: flags come from the payload rootfs."""
     payload = Path(payload)
     components = stage_components(payload / ROOTFS)
+    form_factor = stage_form_factor(payload / ROOTFS)
     # An empty name means the default (an explicit --tool-name is kept).
-    name = name or default_display_name(bundle, components)
+    name = name or default_display_name(bundle, components, form_factor=form_factor)
     (payload / 'BUNDLE.json').write_text(bundle_metadata(
         bundle, tool, name, directory, components, translator=stage_translator(payload / ROOTFS),
+        **form_factor_metadata(form_factor),
         runtime_identity=runtime_identity_metadata(payload_identities(payload))))
     (payload / 'STEAM-DECK-INSTALL.txt').write_text(install_text(name, bundle, installer, directory, tool))
     return components

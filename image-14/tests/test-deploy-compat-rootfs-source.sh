@@ -136,6 +136,27 @@ expect_fail --execute --stage-dir "$OUTPUT/failed-stage"
 
 mv "$clang.saved" "$clang"
 
+# --tv changes a copy of the same rootfs, with the code of lepton-customize tv.
+cp "$REPO/image-14/scripts/internal/make-tv-image.py" "$FAKE/image-14/scripts/internal/"
+expect_fail --check --tv --stage-dir "$OUTPUT/tv-stage"
+grep -Fq 'Android TV image: Missing Android file' "$TMP/failure.log"
+python3 -B "$REPO/tests/test-customize-tv.py" --write-image "$NORMAL"
+(cd "$NORMAL" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$TMP/before-tv"
+for option in --with-gapps --with-widevine --with-ndk; do
+    expect_fail --check --tv "$option" --stage-dir "$OUTPUT/tv-stage"
+    grep -Fq -- '--tv cannot be combined' "$TMP/failure.log"
+done
+run --check --tv --stage-dir "$OUTPUT/tv-stage" > /dev/null
+[[ ! -e "$OUTPUT/tv-stage" ]]
+run --execute --tv --stage-dir "$OUTPUT/tv-stage" > /dev/null
+tv_root="$OUTPUT/tv-stage/compat_tool/images/rootfs"
+[[ -f "$tv_root/vendor/etc/permissions/tv_core_hardware.xml" && ! -e "$tv_root/vendor/etc/permissions/handheld_core_hardware.xml" ]]
+grep -Eq '^key 1 +BACK$' "$tv_root/system/usr/keylayout/Generic.kl"
+(cd "$tv_root" && sha256sum --quiet -c "$OUTPUT/tv-stage/compat_tool/provenance/tv/SHA256SUMS")
+grep -Fq 'build scripts (--tv)' "$OUTPUT/tv-stage/compat_tool/provenance/tv/README.txt"
+(cd "$NORMAL" && sha256sum --quiet -c "$TMP/before-tv")
+[[ ! -e "$NORMAL/vendor/etc/permissions/tv_core_hardware.xml" ]]
+
 # Opt-in NDK deployment invokes the real injector, never downloads a payload,
 # and leaves the original native source untouched. Only the compiler is stubbed.
 cp "$REPO/image-14/scripts/internal/inject-ndk-translation.sh" "$FAKE/image-14/scripts/internal/"
@@ -180,4 +201,4 @@ not_stale() { ! cmp -s "$FAKE/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_a
 not_stale "$OUTPUT/ndk-stage/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
 [[ -s "$OUTPUT/ndk-stage/compat_tool/ndk-provenance/NDK-INJECTION-REPORT.txt" ]]
 expect_fail --execute --with-ndk --ndk-payload "$payload" --stage-dir "$OUTPUT/ndk-stage"
-echo 'PASS: Default/alternate/opt-in NDK staging, preflight, isolation and overwrite guards'
+echo 'PASS: Default/alternate/TV/opt-in NDK staging, preflight, isolation and overwrite guards'

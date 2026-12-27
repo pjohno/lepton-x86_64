@@ -244,6 +244,19 @@ def apply(rootfs, files, core):
     core.require(zipfile.ZipFile(rootfs / FRAMEWORK).testzip() is None, 'The changed framework-res.apk is damaged')
 
 
+def make_image(stage, files, source, core):
+    """Apply FILES (from changes) to the image below STAGE and record them."""
+    rootfs = stage / core.ROOTFS
+    apply(rootfs, files, core)
+    provenance = stage / PROVENANCE
+    provenance.mkdir(parents=True)
+    (provenance / 'SHA256SUMS').write_text(''.join(
+        f'{L["file_sha256"](rootfs / name)}  {name}\n' for name in sorted(files)))
+    (provenance / 'README.txt').write_text(
+        f'Android TV image made by {source}.\n'
+        'SHA256SUMS lists the files it changed or added. Removed:\n' + ''.join(f'  {name}\n' for name in REMOVED))
+
+
 def run(args, core):
     core.require(os.geteuid() != 0 and platform.system() == 'Linux' and platform.machine() == 'x86_64',
                  'Run as an unprivileged user on a Linux x86_64 PC')
@@ -275,14 +288,7 @@ def run(args, core):
                            '--exclude=/tools/platform-tools/', '--exclude=/tools/licenses/google-platform-tools-NOTICE.txt',
                            '--', str(source) + '/', str(target) + '/'], core)
         rootfs = target / core.ROOTFS
-        apply(rootfs, files, core)
-        provenance = target / PROVENANCE
-        provenance.mkdir(parents=True)
-        (provenance / 'SHA256SUMS').write_text(''.join(
-            f'{L["file_sha256"](rootfs / name)}  {name}\n' for name in sorted(files)))
-        (provenance / 'README.txt').write_text(
-            f'Android TV image made by lepton-customize tv from bundle {metadata["bundle_id"]}.\n'
-            'SHA256SUMS lists the files it changed or added. Removed:\n' + ''.join(f'  {name}\n' for name in REMOVED))
+        make_image(target, files, f'lepton-customize tv from bundle {metadata["bundle_id"]}', core)
         try:
             digest = L['tree_digest'](L['scan_directory'](rootfs))
             translator = L['stage_translator'](rootfs)

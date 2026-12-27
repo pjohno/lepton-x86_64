@@ -486,6 +486,40 @@ run --transfer-only --execute --bundle-dir "$out" --bundle-id fixture --deck-ip 
 [[ $(wc -l < "$TRACE") == 5 ]]
 grep -q 'LEPTON_NO_DIALOGS=1 bash "$HOME/Downloads/lepton-deck-bundles/lepton-x86_64-fixture.install.sh" --into lepton_x86_64_old$' "$TRACE.args"
 grep -q 'Deck install lepton_x86_64_old overwritten' "$work/transfer-replace.log"
+# An Android TV stage: its own file names and tool, with the same bundle ID.
+tv_root="$stage/compat_tool/images/rootfs"
+mkdir -p "$tv_root/vendor/etc/permissions" "$stage/compat_tool/provenance/tv"
+printf '<permissions/>\n' > "$tv_root/vendor/etc/permissions/tv_core_hardware.xml"
+(cd "$tv_root" && sha256sum vendor/etc/permissions/tv_core_hardware.xml) > "$stage/compat_tool/provenance/tv/SHA256SUMS"
+reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id fixture --tv
+# The stage still has the Google apps of the cases above.
+reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id fixture
+grep -q 'cannot include Google apps' "$work/rejected.log"
+mv "$tv_root/system/product/priv-app/PrebuiltGmsCore" "$work/staged-gms"
+run --package-only --execute --stage-dir "$stage" --bundle-dir "$out" --bundle-id fixture > "$work/tv-package.log"
+tv_archive="$out/lepton-tv-x86_64-fixture.tar.gz"
+(cd "$out" && sha256sum --quiet -c "$(basename "$tv_archive").sha256")
+grep -Fqx "DEFAULT_ARCHIVE='lepton-tv-x86_64-fixture.tar.gz'" "$out/lepton-tv-x86_64-fixture.install.sh"
+tar -xOf "$tv_archive" ./BUNDLE.json > "$work/tv.json"
+python3 - "$work/tv.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+found = [m.get(key) for key in ('bundle_id', 'tool_id', 'install_directory', 'display_name', 'form_factor')]
+assert found == ['fixture', 'lepton_tv_x86_64_fixture', 'lepton_tv_x86_64_fixture', 'lepton TV fixture x86_64 (community)', 'tv'], found
+PY
+tar -xOf "$tv_archive" ./tools/BUNDLE-PROVENANCE.txt | grep -q '^Android TV: '
+tar -xOf "$archive" ./BUNDLE.json > "$work/standard.json"
+not grep -q form_factor "$work/standard.json"
+bash "$repo/image-14/scripts/transfer-deck-bundle.sh" --check --tv --bundle-id fixture --bundle-dir "$out" > /dev/null
+rm -f "$TRACE" "$TRACE.args"
+run --transfer-only --execute --tv --bundle-dir "$out" --bundle-id fixture --deck-ip 192.0.2.1 > "$work/tv-transfer.log"
+grep -q 'lepton-tv-install-fixture.desktop' "$TRACE.args"
+grep -Fqx 'Name=Install Lepton TV fixture' "$TRACE.desktop"
+grep -Fq 'lepton-tv-x86_64-fixture.install.sh' "$TRACE.desktop"
+printf 'changed\n' >> "$tv_root/vendor/etc/permissions/tv_core_hardware.xml"
+reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id tampered-tv
+rm -r "$tv_root/vendor/etc" "$stage/compat_tool/provenance/tv"
+mv "$work/staged-gms" "$tv_root/system/product/priv-app/PrebuiltGmsCore"
 printf 'broken' >> "$archive"
 reject --transfer-only --check --bundle-dir "$out" --bundle-id fixture --deck-ip 192.0.2.1
 # Image provenance: carried only when it describes this bundle's rootfs.

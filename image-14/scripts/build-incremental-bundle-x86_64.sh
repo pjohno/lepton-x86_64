@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd -P)"
-MODE=''; ID=''; OUTPUT=''; BUNDLE_ARGS=(); CAPABILITY_ARGS=(); SYSBAKE_RENDERING=software; BUILD_TRANSLATOR=true
+MODE=''; ID=''; OUTPUT=''; BUNDLE_ARGS=(); CAPABILITY_ARGS=(); SYSBAKE_RENDERING=software; BUILD_TRANSLATOR=true; TV=false
 usage() {
     cat <<'HELP'
 Usage: bash image-14/scripts/build-incremental-bundle-x86_64.sh --check|--execute --bundle-id ID --output-dir NEW_DIR [bundle options]
@@ -18,6 +18,7 @@ Bundle options are forwarded unchanged to make-deck-bundle-x86_64.sh:
   --leptronator-payload DIR   Reuse a verified ARM64 payload
   --native-only               Build a native x86_64 comparison bundle
   --with-ndk [--ndk-payload DIR] --with-gapps [--google-images DIR]
+  --tv                        Android TV bundle (not with --with-*)
   --with-widevine --services-jar FILE --tool-id ID --tool-name NAME
   --from-stage DIR | --adb-zip FILE
   --sysbake-rendering software|amd|intel --sysbake-timeout SECONDS
@@ -33,6 +34,7 @@ while (($#)); do
         --native-only) BUILD_TRANSLATOR=false; BUNDLE_ARGS+=("$1"); shift ;;
         --with-ndk) BUILD_TRANSLATOR=false; BUNDLE_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
         --with-gapps|--with-widevine) BUNDLE_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
+        --tv) TV=true; BUNDLE_ARGS+=("$1"); shift ;;
         --leptronator-payload) BUILD_TRANSLATOR=false; BUNDLE_ARGS+=("$1" "${2:?}"); shift 2 ;;
         --ndk-payload|--google-images|--services-jar|--tool-id|--tool-name|--from-stage|--adb-zip|--sysbake-rendering|--sysbake-timeout)
             [[ "$1" != --sysbake-rendering ]] || SYSBAKE_RENDERING="${2:?}"
@@ -42,6 +44,7 @@ while (($#)); do
     esac
 done
 [[ -n "$MODE" && -n "$OUTPUT" && "$ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && ${#ID} -le 64 ]] || { usage >&2; exit 2; }
+[[ "$TV" == false || ${#CAPABILITY_ARGS[@]} -eq 0 ]] || fail '--tv cannot be combined with --with-gapps, --with-widevine or --with-ndk'
 source "${LEPTON_BUILD_CONFIG:-$ROOT/.build-env}"
 source "$SCRIPT_DIR/lib/workspace.sh"
 lepton_workspace

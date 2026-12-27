@@ -255,5 +255,15 @@ def load_tests(loader, _tests, _pattern):
     return unittest.TestSuite(loader.loadTestsFromTestCase(case) for case in (ResourceTests, WorkflowTests))
 
 
+def write_image(rootfs):
+    """The Android files a TV image changes, for the shell tests."""
+    for name, data in {T.FRAMEWORK: framework(resource_table()), T.KEYS: KEYLAYOUT, 'system/etc/init/other.rc': b'# other\n',
+                       **dict.fromkeys(T.REMOVED, b'<permissions/>')}.items():
+        (rootfs / name).parent.mkdir(parents=True, exist_ok=True)
+        (rootfs / name).write_bytes(data)
+
+
 if __name__ == '__main__':
+    if len(sys.argv) == 3 and sys.argv[1] == '--write-image':
+        sys.exit(write_image(Path(sys.argv[2])))
     unittest.main()

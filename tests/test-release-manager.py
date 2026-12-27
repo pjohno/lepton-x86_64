@@ -615,6 +615,13 @@ class InstalledTools(Base):
         self.assertEqual(M.component_kind(dict(gapps=True, ndk=True, widevine=True)), "GApps + NDK + Widevine")
         self.assertEqual(M.component_kind({}), "base")
 
+    def test_tv_installs_are_never_offered_the_standard_bundle(self):
+        self.assertEqual(M.component_kind(dict(form_factor="tv", gapps=False)), "Android TV")
+        installed = tool("lepton_tv_x86_64_v0_1_0", "v0.1.0", M.component_kind(dict(form_factor="tv")))
+        releases, _ = M.parse_releases([])
+        self.assertIsNone(M.update_for(installed, releases))
+        self.assertIn("Android TV", M.repair_target(installed, releases)[1])
+
 
 if __name__ == "__main__":
     unittest.main()

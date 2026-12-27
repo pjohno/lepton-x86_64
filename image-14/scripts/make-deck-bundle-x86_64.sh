@@ -23,6 +23,7 @@ LEPTRONATOR_PAYLOAD=''
 PROVISION_ARGS=()
 BUNDLE_ARGS=()
 CAPABILITY_ARGS=()
+TV=false; PREFIX=lepton-x86_64-; TV_STAGE=''; TV_OPTION=''
 
 usage() {
     cat <<'HELP'
@@ -35,7 +36,8 @@ isolated image/rootfs/stage/bundle outputs. Use image-14/do_build_x86_64.sh
 for a fresh Android checkout.
 
 Options:
-  --stage-dir DIR             New stage (default: workspace stages/ID)
+  --stage-dir DIR             New stage (default: workspace stages/ID, or
+                              stages/tv-ID with --tv)
   --bundle-dir DIR            Archive directory (default: workspace bundles/)
   --rootfs-source DIR         Alternative packaged Android 14 x86_64 rootfs
   --leptronator-payload DIR   Use a verified ARM64 payload from the normal builder
@@ -45,6 +47,8 @@ Options:
   --with-gapps [--google-images DIR]      Add local Google Play services
                               (default inputs: workspace google-inputs/)
   --with-widevine              Add Widevine L3 DRM from the same Google image
+  --tv                        Android TV bundle, lepton-tv-x86_64-ID, from the
+                              same rootfs (not with the Google options above)
   --services-jar FILE         Tested framework override (older rootfs + GApps)
   --tool-id ID / --tool-name NAME         Steam tool identity
   --from-stage DIR | --adb-zip FILE       Offline Deck tool provisioning (the
@@ -76,6 +80,7 @@ while (($#)); do
             DEPLOY_ARGS+=("$1" "${2:?$1 requires a value}"); shift 2 ;;
         --with-ndk) WITH_NDK=true; DEPLOY_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
         --with-gapps|--with-widevine) DEPLOY_ARGS+=("$1"); CAPABILITY_ARGS+=("$1"); shift ;;
+        --tv) TV=true; DEPLOY_ARGS+=("$1"); shift ;;
         --tool-id|--tool-name) BUNDLE_ARGS+=("$1" "${2:?$1 requires a value}"); shift 2 ;;
         --from-stage|--adb-zip) PROVISION_ARGS+=("$1" "${2:?$1 requires a value}"); shift 2 ;;
         --sysbake-rendering) SYSBAKE_RENDERING="${2:?}"; shift 2 ;;
@@ -89,6 +94,11 @@ done
     fail 'Bundle ID must be 1-64 letters, digits, dots, hyphens or underscores'
 [[ "$SYSBAKE_RENDERING" == software || "$SYSBAKE_RENDERING" == amd || "$SYSBAKE_RENDERING" == intel ]] || fail 'Invalid --sysbake-rendering'
 [[ "$SYSBAKE_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || fail 'Invalid --sysbake-timeout'
+if [[ "$TV" == true ]]; then
+    [[ "$WITH_NDK" == false && " ${DEPLOY_ARGS[*]} " != *' --with-gapps '* && " ${DEPLOY_ARGS[*]} " != *' --with-widevine '* ]] ||
+        fail '--tv cannot be combined with --with-gapps, --with-widevine or --with-ndk'
+    PREFIX=lepton-tv-x86_64-; TV_STAGE=tv-; TV_OPTION=' --tv'
+fi
 [[ $(id -u) -ne 0 ]] || fail 'Run as a normal user (without sudo)'
 [[ -f "$CONFIG" ]] || fail "Missing $CONFIG (copy .build-env.example)"
 # shellcheck source=/dev/null
@@ -106,9 +116,9 @@ else
     DEPLOY_ARGS+=(--leptronator-payload "$LEPTRONATOR_PAYLOAD")
 fi
 
-STAGE="$(realpath -m -- "${STAGE:-$LEPTON_STAGES_DIR/$BUNDLE_ID}")"
+STAGE="$(realpath -m -- "${STAGE:-$LEPTON_STAGES_DIR/$TV_STAGE$BUNDLE_ID}")"
 BUNDLE_DIR="$(realpath -m -- "${BUNDLE_DIR:-$LEPTON_DECK_BUNDLE_DIR}")"
-ARCHIVE="$BUNDLE_DIR/lepton-x86_64-$BUNDLE_ID.tar.gz"
+ARCHIVE="$BUNDLE_DIR/$PREFIX$BUNDLE_ID.tar.gz"
 [[ ! -e "$STAGE" && ! -L "$STAGE" ]] || fail "Stage already exists (choose another --bundle-id or --stage-dir): $STAGE"
 [[ ! -e "$ARCHIVE" && ! -L "$ARCHIVE" ]] || fail "Bundle already exists: $ARCHIVE"
 [[ "$BUNDLE_DIR" != "$STAGE" && "$BUNDLE_DIR" != "$STAGE/"* ]] || fail 'Bundle directory must be outside the stage'
@@ -180,5 +190,5 @@ bash "$SCRIPT_DIR/internal/deploy-compat-x86_64.sh" --package-only --execute --s
 printf '\n[PASS] Bundle ready: %s\n' "$ARCHIVE"
 if [[ -z "$DECK_IP" ]]; then
     info "The stage is no longer needed: podman unshare rm -rf \"$STAGE\""
-    printf '[INFO] Send it with: bash image-14/scripts/transfer-deck-bundle.sh --bundle-id %q --bundle-dir %q --deck-ip DECK_IP\n' "$BUNDLE_ID" "$BUNDLE_DIR"
+    printf '[INFO] Send it with: bash image-14/scripts/transfer-deck-bundle.sh%s --bundle-id %q --bundle-dir %q --deck-ip DECK_IP\n' "$TV_OPTION" "$BUNDLE_ID" "$BUNDLE_DIR"
 fi
