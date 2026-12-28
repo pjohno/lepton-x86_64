@@ -20,6 +20,9 @@ A release of version `VERSION` contains exactly:
 | `lepton-x86_64-VERSION.install.sh` | the same (`compat_tool/tools/lepton-install-bundle`) |
 | `lepton-x86_64-VERSION.tar.gz.sha256.sig` | `publish-release.sh --execute`, when signing |
 
+An Android TV release has the same files, named `lepton-tv-x86_64-VERSION`; see
+[Android TV releases](#android-tv-releases).
+
 Release artifacts use `lepton-x86_64-VERSION` for both SteamOS and Linux
 desktops. The release manager also accepts complete older releases named
 `lepton-x86_64-steamdeck-VERSION`. Keep previously downloaded archives,
@@ -251,6 +254,32 @@ release, publish a new version.
 
 **What is never uploaded:** only the release files listed above are uploaded.
 Workspaces, stages, Google inputs, signing keys and credentials never are.
+
+## Android TV releases
+
+The Android TV bundle is made from the same Android images and has the same
+version as the standard release, but it is a separate GitHub Release with the
+tag `tv-VERSION`. Release managers and Leptron skip a release that holds any
+unexpected file, so TV files must never be added to a standard release.
+
+Publish the standard release first: the TV notes link to it. Then, from the same
+commit, add `--tv` in steps 3 and 7 to 9:
+```bash
+bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --tv --bundle-id v0.1.0
+bash image-14/scripts/publish-release.sh --check   --tv --version v0.1.0 --signing-key ~/.config/lepton-release/signing-key
+bash image-14/scripts/publish-release.sh --execute --tv --version v0.1.0 --signing-key ~/.config/lepton-release/signing-key
+bash image-14/scripts/publish-release.sh --publish --tv --version v0.1.0
+```
+
+- `--version` stays the plain version; the script adds `tv-` to the tag.
+- The notes come from [.github/RELEASE_TEMPLATE_TV.md](.github/RELEASE_TEMPLATE_TV.md).
+- A TV release is never marked "latest", so that stays the standard release.
+- The publisher refuses a standard bundle with `--tv`, a TV bundle without it,
+  and TV bundles made with `lepton-customize tv`.
+- Leptron 0.1.0 does not offer TV releases. Release a newer Leptron with
+  `runtime install --tv` first, or at the same time.
+- In step 5, test TV apps with a controller on the Deck, and with the standard
+  Runtime of the same version installed beside it.
 
 ## First stable release
 

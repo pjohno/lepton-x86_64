@@ -12,7 +12,7 @@ trap 'rm -rf -- "$work"' EXIT
 # A repository whose "github" remote is a local bare repository.
 fake="$work/repo"
 for file in image-14/scripts/publish-release.sh image-14/scripts/lib/workspace.sh image-14/scripts/lib/image-provenance.sh \
-            image-14/patches/0001-mesa-android-sdk34-link-libzstd.patch .github/RELEASE_TEMPLATE.md \
+            image-14/patches/0001-mesa-android-sdk34-link-libzstd.patch .github/RELEASE_TEMPLATE.md .github/RELEASE_TEMPLATE_TV.md \
             compat_tool/tools/lepton-install-bundle compat_tool/release-keys/allowed_signers; do
     install -D "$repo/$file" "$fake/$file"
 done
@@ -34,15 +34,19 @@ out="$work/bundles"
 mkdir -p "$out"
 
 # make_bundle VERSION [COMMIT] [extra payload path] — writes the three files.
+# TV=true: an Android TV bundle; FORM_FACTOR overrides what BUNDLE.json says.
 make_bundle() {
     local version="$1" commit="${2:-$(git -C "$fake" rev-parse HEAD)}" extra="${3:-}"
-    local name="lepton-x86_64-$version" payload="$work/payload-$version"
+    local kind='' form_factor="${FORM_FACTOR-}"
+    [[ "${TV:-}" != true ]] || { kind=tv-; form_factor="${FORM_FACTOR-tv}"; }
+    local name="lepton-${kind}x86_64-$version" payload="$work/payload-$version"
     rm -rf -- "$payload" "$out/$name".*
     mkdir -p "$payload/compat_tool" "$payload/tools"
     printf '#!/bin/sh\n' > "$payload/compat_tool/lepton"
-    printf '{"bundle_id": "%s", "tool_id": "lepton_x86_64_%s", "gapps": %s%s%s%s}\n' \
-        "${BUNDLE_ID:-$version}" "$(tr '.-' '__' <<< "$version")" "${GAPPS:-false}" \
+    printf '{"bundle_id": "%s", "tool_id": "lepton_%sx86_64_%s", "gapps": %s%s%s%s%s}\n' \
+        "${BUNDLE_ID:-$version}" "${kind/-/_}" "$(tr '.-' '__' <<< "$version")" "${GAPPS:-false}" \
         "${NDK-, \"ndk\": false}" "${WIDEVINE:+, \"widevine\": $WIDEVINE}" "${ORIGIN:+, \"origin\": \"$ORIGIN\"}" \
+        "${form_factor:+, \"form_factor\": \"$form_factor\"}" \
         > "$payload/BUNDLE.json"
     local prop=9297b881810c2b0e12c92f6e2b46265813eb26ba6f46446dfd998c6ed6499810
     printf '%bLauncher source commit: %s\nLauncher working tree: %s\n%s  system/build.prop\n' \
@@ -191,6 +195,31 @@ publish --execute --version v0.2.0 --unsigned && publish --publish --version v0.
     { cat "$work/out.log"; exit 1; }
 [[ "$(release_field v0.2.0 'r["draft"], r["prerelease"], r["latest"]')" == "(False, False, True)" ]]
 
+# Android TV: the same version, in its own release with its own tag, never "latest".
+[[ ! -e "$out/lepton-tv-x86_64-v0.2.0.tar.gz" ]]
+expect_fail 'make-deck-bundle-x86_64.sh --tv --bundle-id v0.2.0' --check --tv --version v0.2.0 --unsigned
+TV=true make_bundle v0.2.0
+publish --check --tv --version v0.2.0 --unsigned || { cat "$work/out.log"; exit 1; }
+grep -q 'Release tv-v0.2.0 is ready (stable); nothing was changed' "$work/out.log"
+expect_fail 'No draft release tv-v0.2.0 to publish' --publish --tv --version v0.2.0 --unsigned
+publish --execute --tv --version v0.2.0 --unsigned || { cat "$work/out.log"; exit 1; }
+grep -Fq -- '--publish --tv --version v0.2.0' "$work/out.log"
+[[ "$(release_field tv-v0.2.0 'sorted(a["name"] for a in r["assets"])')" == \
+   "['lepton-tv-x86_64-v0.2.0.install.sh', 'lepton-tv-x86_64-v0.2.0.tar.gz', 'lepton-tv-x86_64-v0.2.0.tar.gz.sha256']" ]]
+[[ "$(release_field tv-v0.2.0 'r["name"]')" == 'Lepton TV Runtime v0.2.0' ]]
+release_field tv-v0.2.0 'r["body"]' > "$work/tv-notes"
+grep -q 'leptron runtime install tv-v0.2.0' "$work/tv-notes"
+not grep -q '{{' "$work/tv-notes"
+publish --publish --tv --version v0.2.0 --unsigned || { cat "$work/out.log"; exit 1; }
+[[ "$(release_field tv-v0.2.0 'r["draft"], r["prerelease"], r["latest"]')" == "(False, False, False)" ]]
+[[ "$(release_field v0.2.0 'r["latest"], len(r["assets"])')" == "(True, 3)" ]]
+expect_fail 'Release tv-v0.2.0 is already published' --check --tv --version v0.2.0 --unsigned
+# Neither kind can be published as the other, whatever the files are called.
+FORM_FACTOR=tv make_bundle v0.2.1
+expect_fail 'it is an Android TV bundle (use --tv)' --check --version v0.2.1 --unsigned
+TV=true FORM_FACTOR='' make_bundle v0.2.1
+expect_fail 'it is not an Android TV bundle (leave out --tv)' --check --tv --version v0.2.1 --unsigned
+
 # Signing: once allowed_signers lists a key, releases must be signed by it.
 ssh-keygen -q -t ed25519 -N '' -C test -f "$work/key"
 ssh-keygen -q -t ed25519 -N '' -C other -f "$work/other-key"
@@ -217,4 +246,4 @@ cp "$out/lepton-x86_64-$T.tar.gz.sha256" "$work/m"
 ssh-keygen -q -Y sign -f "$work/other-key" -n lepton-release "$work/m"
 mv "$work/m.sig" "$out/lepton-x86_64-$T.tar.gz.sha256.sig"
 expect_fail 'is not a valid signature' --check --version "$T"
-echo 'PASS: publish-release: read-only --check, refusals (dirty tree, files, checksums, contents, provenance, branch, tag, size, signing), draft creation and verified upload, resume, interrupted upload, publish (prerelease/latest), no changes to published releases, signed releases'
+echo 'PASS: publish-release: read-only --check, refusals (dirty tree, files, checksums, contents, provenance, branch, tag, size, signing), draft creation and verified upload, resume, interrupted upload, publish (prerelease/latest), Android TV releases (own tag, never latest), no changes to published releases, signed releases'
