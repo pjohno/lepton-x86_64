@@ -258,6 +258,11 @@ class Capabilities:
                     else:
                         detail = 'compiler did not produce an executable probe'
                 self.report('bundle', f'Native {compiler} compilation/linking/execution' + ('' if ok else ': ' + detail), ok)
+        if self.present.get('g++'):
+            src = work / 'probe.cc'
+            src.write_text('#include <vulkan/vulkan.h>\nint main() { return vkEnumerateInstanceVersion(nullptr) == 12345; }\n')
+            ok, detail = self.run(['g++', str(src), '-lvulkan', '-o', str(work / 'vulkan-probe')])
+            self.report('bundle', 'Vulkan development files (VR bridge)' + ('' if ok else ': ' + detail), ok)
         if self.present.get('cargo'):
             ok, detail = self.run(['cargo', '--version'], env={**os.environ, 'RUSTUP_AUTO_INSTALL': '0', 'CARGO_NET_OFFLINE': 'true'})
             self.report('bundle', 'Cargo toolchain availability' + ('' if ok else ': ' + detail), ok)
@@ -323,12 +328,12 @@ class Capabilities:
             self.tools('compilation', common, 'Android compilation host tools',
                        'git podman rsync python3 util-linux coreutils', 'git podman rsync python3 util-linux coreutils')
         if bundle_selected:
-            self.tools('bundle', common + ' cargo rustc cc make ar strip pkg-config getfattr setfattr weston ip fuse-overlayfs '
+            self.tools('bundle', common + ' cargo rustc cc g++ make ar strip pkg-config getfattr setfattr weston ip fuse-overlayfs '
                        'systemctl systemd-run newuidmap newgidmap unshare mount umount ldd readelf curl unzip tar gzip fusermount3 mountpoint '
                        'install cp mv rm chmod chgrp mkdir rmdir ln readlink cut sed sort touch cat sleep tail pgrep pkill ps env which seq basename stty',
                        'Bundle/native tools/sysbake host tools',
-                       'sudo dnf install cargo rust gcc make pkgconf-pkg-config attr weston iproute fuse-overlayfs podman shadow-utils systemd util-linux curl unzip rsync binutils which procps-ng coreutils',
-                       'sudo apt install cargo rustc build-essential pkg-config attr weston iproute2 fuse-overlayfs podman uidmap systemd dbus-user-session util-linux curl unzip rsync binutils debianutils procps coreutils')
+                       'sudo dnf install cargo rust gcc gcc-c++ vulkan-headers vulkan-loader-devel make pkgconf-pkg-config attr weston iproute fuse-overlayfs podman shadow-utils systemd util-linux curl unzip rsync binutils which procps-ng coreutils',
+                       'sudo apt install cargo rustc build-essential libvulkan-dev pkg-config attr weston iproute2 fuse-overlayfs podman uidmap systemd dbus-user-session util-linux curl unzip rsync binutils debianutils procps coreutils')
             if self.args.with_gapps or self.args.with_widevine:
                 self.tools('bundle', 'debugfs', 'Optional Google image extraction', 'e2fsprogs', 'e2fsprogs')
             if self.args.transfer:

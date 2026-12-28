@@ -1416,6 +1416,8 @@ function setup_podman_mounts()
         podman_mount_entry "$(steamvr configpath)" "/data/steamvr/config" ro
     fi
 
+    setup_openxr_bridge
+
     # Mount shader cache directory
     if [[ -d "${STEAM_COMPAT_SHADER_PATH:-}" ]]; then
         podman_mount_entry "${STEAM_COMPAT_SHADER_PATH}" "/data/shaders" rw,U
@@ -1437,15 +1439,17 @@ function setup_podman_mounts()
     mkdir -p "${PREFIX}/mounts"
     # Mount steamclient.so directory.  Note that we have to add `libsteamclient` and friends
     # to `/system/etc/public.libraries.txt` so that it's all loadable.
+    # These are ARM64 libraries, so they go where translated apps look for system libraries.
     podman_extract_rootfs_file "/system/etc/public.libraries.txt" "${PREFIX}/mounts/public.libraries.txt"
     if [[ -f "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}/androidarm64/libsteamclient.so" ]]; then
         for LIBNAME in "${STEAM_COMPAT_CLIENT_INSTALL_PATH}/androidarm64/"*.so; do
             LIBNAME="$(lepton_basename "${LIBNAME}")"
             println "${LIBNAME} nopreload" >>"${PREFIX}/mounts/public.libraries.txt"
-            podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}/androidarm64/${LIBNAME}" "/system/lib64/${LIBNAME}" ro,U
+            podman_mount_entry "${STEAM_COMPAT_CLIENT_INSTALL_PATH}/androidarm64/${LIBNAME}" "/system/lib64/arm64/${LIBNAME}" ro,U
         done
     fi
     podman_mount_entry "${PREFIX}/mounts/public.libraries.txt" "/system/etc/public.libraries.txt" ro,U
+    mount_vr_public_libraries
 
     # We need to insert our vulkan loader libraries here so that libopenxr_loader.so can load them.
     # The vulkan loader can load them no problem (sigh) but our plebian libopenxr_loader.so cannot.

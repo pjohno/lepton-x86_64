@@ -175,7 +175,7 @@ tar -xOf "$archive" ./STEAM-DECK-INSTALL.txt | grep -q 'installer needs an inter
 not grep -q 'apk_extractor/target/' "$work/contents"
 tar -xOf "$archive" ./compat_tool/toolmanifest.vdf | grep -Fq '"commandline" "/lepton-x86_64-entry %verb% --"'
 grep -qx './compat_tool/lepton-x86_64-entry' "$work/contents"
-for file in compat_tool/liblepton/properties.sh compat_tool/liblepton/networking.sh tests/runtime/run-apk.sh tests/runtime/unpack-apkm.py tests/runtime/read-gsf-id.py; do
+for file in compat_tool/liblepton/properties.sh compat_tool/liblepton/networking.sh compat_tool/liblepton/openxr.sh tests/runtime/run-apk.sh tests/runtime/unpack-apkm.py tests/runtime/read-gsf-id.py; do
     tar -xOf "$archive" "./$file" > "$work/packaged-source"
     cmp "$repo/$file" "$work/packaged-source"
 done
@@ -516,4 +516,18 @@ tar -xOf "$out/lepton-x86_64-prov-rootfs.tar.gz" ./tools/IMAGE-PROVENANCE.txt | 
 printf stale > "$hwc"
 LEPTON_IMAGES_DIR="$images" run --package-only --execute --stage-dir "$stage" --bundle-dir "$out" --bundle-id prov-hwc-mismatch > /dev/null
 not grep -qx './tools/IMAGE-PROVENANCE.txt' <(tar -tzf "$out/lepton-x86_64-prov-hwc-mismatch.tar.gz")
+# VR bridge: packaged when staged, refused when incomplete, and a stage without
+# one still packages but says so.
+vr="$stage/compat_tool/liblepton/openxr"
+run --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id vr > "$work/vr.log" 2>&1
+grep -q 'no VR bridge' "$work/vr.log"
+mkdir "$vr"
+printf bridge > "$vr/lepton-openxr-bridge"
+reject --package-only --check --stage-dir "$stage" --bundle-dir "$out" --bundle-id vr
+grep -q 'incomplete VR bridge.*libopenxr_lepton_x86_64.so' "$work/rejected.log"
+printf library > "$vr/libopenxr_lepton_x86_64.so"
+run --package-only --execute --stage-dir "$stage" --bundle-dir "$out" --bundle-id vr > "$work/vr.log" 2>&1
+not grep -q 'no VR bridge' "$work/vr.log"
+tar -xOf "$out/lepton-x86_64-vr.tar.gz" ./compat_tool/liblepton/openxr/lepton-openxr-bridge | cmp - "$vr/lepton-openxr-bridge"
+echo 'PASS: the VR bridge is packaged, and an incomplete one is refused'
 echo 'PASS: rootfs-specific image provenance wins over workspace defaults; hwcomposer hash mismatch refused'
