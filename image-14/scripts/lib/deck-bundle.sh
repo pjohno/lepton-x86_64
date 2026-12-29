@@ -161,6 +161,18 @@ else
     bash "$repo/compat_tool/liblepton/ndk_auxv/validate.sh" \
         "$stage/compat_tool/liblepton/ndk_auxv/bin/liblepton_ndk_auxv.so"
 fi
+# A stage has the whole VR bridge or, made by LEPTON_BUILD_VR=false or an older
+# checkout, none of it.
+openxr="$stage/compat_tool/liblepton/openxr"
+if [[ ! -d "$openxr" ]]; then
+    echo 'WARNING: this stage has no VR bridge; the bundle will not run VR apps in SteamVR' >&2
+else
+    openxr_files=(lepton-openxr-bridge libopenxr_lepton_x86_64.so)
+    [[ ! -f "$rootfs/system/lib64/libberberis_arm64.so" ]] || openxr_files+=(libopenxr_lepton.so)
+    for file in "${openxr_files[@]}"; do
+        [[ -s "$openxr/$file" ]] || { echo "ERROR: incomplete VR bridge in the stage: $file" >&2; exit 1; }
+    done
+fi
 for program in rsync tar gzip sha256sum awk grep mktemp install; do
     command -v "$program" >/dev/null || { echo "ERROR: missing $program" >&2; exit 1; }
 done
@@ -168,7 +180,7 @@ done
 # Refresh every runtime script together: they share variables (e.g. utils.sh
 # defines STEAM_LOG_PATH for mounting.sh), so mixing old and new copies breaks.
 runtime_scripts=(android_library.sh app_metadata.sh baking.sh completions.sh debug.sh gdb.sh google_games.sh liblepton.sh mounting.sh
-    networking.sh perfetto.sh performance_debugging.sh properties.sh strace.sh utils.sh vulkan_layers.sh)
+    networking.sh openxr.sh perfetto.sh performance_debugging.sh properties.sh strace.sh utils.sh vulkan_layers.sh)
 [[ -f "$repo/compat_tool/liblepton/soreplacements.txt" ]] || {
     echo "ERROR: missing Fedora source compat_tool/liblepton/soreplacements.txt" >&2
     exit 1

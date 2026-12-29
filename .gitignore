@@ -43,3 +43,7 @@ __pycache__/
 
 # Local development handovers
 HANDOFF-*.txt
+
+# Built OpenXR bridge
+/openxr-bridge/out/
+/compat_tool/liblepton/openxr/

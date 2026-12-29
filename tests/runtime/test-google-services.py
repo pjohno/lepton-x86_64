@@ -158,6 +158,10 @@ cp -a "$source" "$stage/compat_tool/images/rootfs"
                          '[[ "$1" == --target=x86_64-linux-android34 ]]\n'
                          'shift\nexec cc -D__ANDROID__ "$@"\n')
         clang.chmod(0o755)
+        bridge = repo / 'openxr-bridge/build.sh'
+        bridge.parent.mkdir()
+        bridge.write_text('#!/bin/bash\nset -eu\n[[ "$1" == --bundle ]] || exit 0\nmkdir -p "$2"\n'
+                          'for f in lepton-openxr-bridge libopenxr_lepton_x86_64.so; do echo fixture > "$2/$f"; done\n')
         (repo / 'compat_tool/lepton').touch()
         extractor = repo / 'compat_tool/liblepton/apk_extractor'
         extractor.mkdir()

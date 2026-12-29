@@ -20,6 +20,19 @@ cp "$REPO/image-14/scripts/lib/host-tools.json" "$FAKE/image-14/scripts/lib/"
 cp "$REPO/image-14/scripts/lib/workspace.sh" "$FAKE/image-14/scripts/lib/"
 mkdir -p "$FAKE/compat_tool/liblepton/ndk_auxv"
 cp "$REPO/compat_tool/liblepton/ndk_auxv/"{build.sh,validate.sh,ndk_auxv.c} "$FAKE/compat_tool/liblepton/ndk_auxv/"
+# Stand-in for the VR bridge build (its real build needs the Android sources).
+mkdir -p "$FAKE/openxr-bridge"
+cat > "$FAKE/openxr-bridge/build.sh" <<'STUB'
+#!/usr/bin/env bash
+# Stand-in for the real bridge build: same interface, no Android sources.
+set -euo pipefail
+[[ -z "${BRIDGE_FAIL:-}" ]] || { echo 'ERROR: OpenXR bridge: fixture failure' >&2; exit 1; }
+[[ -n "$AOSP" ]]
+[[ "$1" != --check ]] || exit 0
+[[ "$1" == --bundle && -f "$ROOTFS/system/build.prop" ]]
+mkdir -p "$2"
+for f in lepton-openxr-bridge libopenxr_lepton_x86_64.so; do echo fixture > "$2/$f"; done
+STUB
 # Carry the actual host tools through the real stage rsync path.
 rsync -a --exclude=__pycache__/ "$REPO/compat_tool/tools/" "$FAKE/compat_tool/tools/"
 : > "$FAKE/compat_tool/lepton"
@@ -119,6 +132,23 @@ bash "$REPO/compat_tool/liblepton/ndk_auxv/validate.sh" "$base_shim"
 [[ -z "$(find "$OUTPUT/standard-stage/compat_tool/images/rootfs" -name liblepton_ndk_auxv.so -print)" ]]
 # The shim is compiled straight into the stage; the checkout is not written.
 [[ ! -e "$FAKE/compat_tool/liblepton/ndk_auxv/bin" ]]
+# The VR bridge is in every stage by default, built for it and never copied from
+# the checkout. A failed build makes no stage; leaving it out must be explicit.
+vr="compat_tool/liblepton/openxr"
+[[ -s "$OUTPUT/standard-stage/$vr/lepton-openxr-bridge" && -s "$OUTPUT/standard-stage/$vr/libopenxr_lepton_x86_64.so" ]]
+mkdir -p "$FAKE/$vr"
+echo stale > "$FAKE/$vr/stale-file"
+BRIDGE_FAIL=1 expect_fail --check --stage-dir "$OUTPUT/vr-stage"
+grep -Fq 'LEPTON_BUILD_VR=false' "$TMP/failure.log"
+BRIDGE_FAIL=1 expect_fail --execute --stage-dir "$OUTPUT/vr-stage"
+[[ ! -e "$OUTPUT/vr-stage" ]]
+LEPTON_BUILD_VR=maybe expect_fail --check --stage-dir "$OUTPUT/vr-stage"
+BRIDGE_FAIL=1 LEPTON_BUILD_VR=false run --execute --stage-dir "$OUTPUT/no-vr-stage" > "$TMP/no-vr.log"
+grep -Fq 'will not run VR apps' "$TMP/no-vr.log"
+[[ ! -e "$OUTPUT/no-vr-stage/$vr" ]]
+run --execute --stage-dir "$OUTPUT/vr-stage" > /dev/null
+[[ -s "$OUTPUT/vr-stage/$vr/lepton-openxr-bridge" && ! -e "$OUTPUT/vr-stage/$vr/stale-file" ]]
+rm -r -- "$FAKE/$vr"
 # Compiler failure cannot fall back to a stale binary or produce a stage, even
 # when a valid-looking developer build is left in the checkout.
 clang="$OUTPUT/aosp/prebuilts/clang/host/linux-x86/clang-r510928/bin/clang"
