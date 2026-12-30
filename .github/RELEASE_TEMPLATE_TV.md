@@ -16,7 +16,7 @@ Google, and it is experimental.
 
 ## Install
 
-**With Leptron** (a version newer than 0.1.0): Leptron Launcher's Runtimes page
+**With Leptron** (0.1.1 or later): Leptron Launcher's Runtimes page
 > **Download official runtimes**, then choose **Android TV** as the type; or run
 `leptron runtime install {{TAG}}`.
 

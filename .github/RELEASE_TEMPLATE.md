@@ -7,7 +7,7 @@ runs Android 14 games and apps on x86_64 Linux: Valve's Lepton, extended, on
 Waydroid. It is an independent community project, not affiliated with or
 endorsed by Valve. To add, play and remove games, and to install Runtimes
 without a terminal, use [Leptron](https://github.com/pjohno/leptron), released
-separately (Leptron 0.1.0 is its first release). The Steam Deck is the main
+separately. The Steam Deck is the main
 target; desktop Linux and the features marked experimental below are still
 experimental.
 
@@ -52,9 +52,9 @@ The installer needs an internet connection; it doesn't need root or a password.
 **With Leptron:** Leptron Launcher's Runtimes page > **Download official
 runtimes** installs this release; so does `leptron runtime install`.
 
-**From v0.4.x:** install this release alongside it. Each game keeps its
-Runtime until you choose another, and its saves are kept (see "Game data"
-below). Remove older Runtimes with Leptron when no game needs them; it uses
+**From an earlier version:** install this release alongside it. Each game
+keeps its Runtime until you choose another, and its saves are kept (see "Game
+data" below). Remove older Runtimes with Leptron when no game needs them; it uses
 the older Runtime's own removal tool.
 
 Then add games with Leptron: see its
@@ -79,68 +79,38 @@ covers the Runtime itself.
   Such locally customised bundles are not published or supported releases.
   Notes below that mention Google Play or Widevine apply only to them.
 
-## Changes since v0.4.x
+## Changes since v0.5.0
 
-**ARM64 games in the standard release.** The Android image now includes
-Leptronator, an open-source ARM64 translator, so games built only for ARM64
-run without a custom bundle, with OpenGL ES and Vulkan graphics.
-Compatibility varies from game to game. Google's NDK translation is
-deprecated: it remains only in development bundles built with `--with-ndk`,
-and its launch options apply only to them.
+**Android VR games on a PC (experimental).** VR games made for Android
+headsets can run through SteamVR on the PC, with head tracking and
+controllers. Lepton connects a game when its app says it is for VR;
+`LEPTON_VR=on` or `off` in the launch options overrides that. Start SteamVR
+and connect the headset first. See
+[VR games](https://github.com/pjohno/lepton-x86_64/blob/{{COMMIT}}/USING.md#vr-games-experimental)
+for what is needed and what does not work yet.
 
-**Lepton is now the Runtime only.** The `leptron` command, Install Game,
-Manage Games, Tool Update, Check Graphics, Manage Installs, the Google
-utilities, completions and menu entries are no longer part of Lepton.
-[Leptron](https://github.com/pjohno/leptron) replaces them. Installing this
-release alongside v0.4.x leaves that version's commands and menu entries
-working with it. Replacing a v0.4.x install with this release removes the
-ones that pointed into it. Games, their data and Steam shortcuts are never
-touched. The **Google Play (Lepton)** shortcut no longer starts: with a
-Runtime that has Google apps, add the Play Store's APK to your Library as an
-app instead. Leptron can remove the old shortcut and its data.
+**Android TV.** A separate Android TV Runtime is published beside this release,
+for apps made for a television and used with a controller or keyboard. It
+installs side by side with this one. Leptron 0.1.1 or later can install it.
 
-**Android Library apps.** Apps installed with Leptron live in an Android
-Library and have one Android profile each. Steam shortcuts, the desktop
-menu and `leptron run` all use it, so saves are the same wherever the app is
-started. Steam need not be running to play a Library app from Leptron.
+**Updated ARM64 translator.** Leptronator includes the latest work from
+Digitalis, the project it is based on. It corrects floating-point results,
+rounding and several instructions, improves thread handling, and generates
+shorter code for common operations.
 
-**Each profile belongs to its Android image.** A profile records the image
-and base that created it, and is started only on that image: another
-Runtime stops and names the one that made it, instead of letting Android
-upgrade the data in place. Moving an app to a newer image is a migration
-you confirm. Lepton backs the profile up, starts Android once to upgrade it,
-checks the app, and restores the backup if anything fails.
+**Fix.** Steam's own Android libraries, when present in the Steam folder, are now
+placed where translated ARM64 games look for them.
 
-**Removing Runtimes.** Leptron can always remove a Runtime. It shows which
-apps and Steam shortcuts use it, and what is deleted and kept, then removes
-it. Steam may be running. App data outside the Runtime's folder is kept.
-
-**Per-app hardware video and controller hotplug.** Leptron Launcher's
-**Hardware video decoding** and **Controller hotplug** switches save the
-setting with a Library app; the Runtime applies it at the next start, from
-Leptron or Steam. A launch option for the same setting wins.
-
-**Displays and input.**
-- On a docked Steam Deck in Gaming Mode, touch input switches automatically
-  to left-click mode on the TV or monitor, so a mouse or the trackpads work;
-  the built-in screen keeps native multitouch. `LEPTON_GAMING_TOUCH_MODE`
-  overrides it.
-- Portrait-only apps are letterboxed at 3:4 instead of rotating Android's
-  display, so input lands where you touch or click.
-  `LEPTON_PORTRAIT_ASPECT` changes the shape per game.
-- Text clipboard sharing between Android and direct Wayland desktops (not
-  through Gamescope); `LEPTON_CLIPBOARD_SHARING=false` turns it off.
-- A status page shows while an app starts, and Android has a Lepton
-  wallpaper.
-
-**Fixes.**
-- A launch no longer hangs, holding up every later launch, when Podman
-  cannot create the container.
-- Installing a Library app over a built-in copy of the same app works.
-- Launch messages name the log that holds the details.
+Coming from v0.4.x? The
+[v0.5.0 release notes](https://github.com/pjohno/lepton-x86_64/releases/tag/v0.5.0)
+describe the larger changes, such as the built-in ARM64 translator and the move
+of the `leptron` command to its own project.
 
 ## Game data, earlier versions and limitations
 
+- **Moving v0.5.0 games.** This release uses a new Android image. When you
+  choose it for a Library app that has v0.5.0 data, the next start asks whether
+  to migrate the data, and backs it up first.
 - **Moving v0.4.x games.** This release uses a new Android image, so data
   made by v0.4.x is not started as it is.
   - A Library app played once with v0.4.4 can be migrated: its first start
@@ -170,6 +140,8 @@ Leptron or Steam. A launch option for the same setting wins.
 - **Desktop PCs** are experimental: only Fedora GNOME and KDE Plasma on
   Wayland have been tested. X11 is not supported, and SELinux-enforcing
   systems need the policy module (see Supported hardware).
+- **VR** is experimental. It has been tested on one Fedora PC with an AMD
+  graphics card and a Steam Frame, not on the Steam Deck.
 - **Controller hotplug** is experimental and gives Android access to all
   input devices, including the keyboard.
 - **Test keys.** As in earlier releases and in Waydroid, Android's system

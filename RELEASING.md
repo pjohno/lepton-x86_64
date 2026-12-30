@@ -276,8 +276,8 @@ bash image-14/scripts/publish-release.sh --publish --tv --version v0.1.0
 - A TV release is never marked "latest", so that stays the standard release.
 - The publisher refuses a standard bundle with `--tv`, a TV bundle without it,
   and TV bundles made with `lepton-customize tv`.
-- Leptron 0.1.0 does not offer TV releases. Release a newer Leptron with
-  `runtime install --tv` first, or at the same time.
+- Leptron offers TV releases from version 0.1.1 (`runtime install --tv`). Release
+  that version first, or at the same time.
 - In step 5, test TV apps with a controller on the Deck, and with the standard
   Runtime of the same version installed beside it.
 

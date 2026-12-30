@@ -24,6 +24,9 @@ binary translator built from source and included in the standard release.
 - Steam, desktop menu and standalone launches through Leptron.
 - Shared application data across launch methods when using the Android Library.
 - Optional Google Play services and Widevine support.
+- A separate Android TV Runtime, for apps made for a television.
+- Experimental: Android VR games through SteamVR on a PC
+  ([VR games](USING.md#vr-games-experimental)).
 
 **To install, update and manage your Android apps and runtimes, use
 [Leptron](https://github.com/pjohno/leptron)** (a `leptron` command and the
