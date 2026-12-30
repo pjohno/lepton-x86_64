@@ -82,6 +82,49 @@ function lepton_dma_heap_problem()
     fi
 }
 
+# Android TV images (lepton-customize tv) have this feature list; the same
+# path as TV_MARKER in lepton_bundle_lib.py.
+LEPTON_TV_MARKER=vendor/etc/permissions/tv_core_hardware.xml
+# Whether this account can read a keyboard's raw events, and so every key
+# press in any window. The container keeps the account's groups. Members of
+# "input" can also read a keyboard connected later.
+function lepton_keyboard_readable()
+{
+    local INPUT="${1:-/dev/input}" SYSFS="${2:-/sys/class/input}" EVENT KEYS
+    [[ " $(id -nG 2>/dev/null) " != *" input "* ]] || return 0
+    for EVENT in "${INPUT}"/event*; do
+        [[ -r "${EVENT}" ]] || continue
+        KEYS=
+        read -r KEYS 2>/dev/null < "${SYSFS}/${EVENT##*/}/device/capabilities/key" || true
+        KEYS="${KEYS##* }"  # the lowest 64 keys
+        # Keys 1 to 31 (Esc, digits, letters): udev's own test for a keyboard.
+        [[ "${KEYS}" =~ ^[0-9a-f]{1,16}$ ]] || continue
+        (( (16#${KEYS} & 0xfffffffe) != 0xfffffffe )) || return 0
+    done
+    return 1
+}
+# What a TV image turns on by itself. A launch option or the Library app's
+# saved switch, on or off, is already set here and wins.
+function lepton_tv_defaults()
+{
+    [[ -f "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}/${LEPTON_TV_MARKER}" ]] || return 0
+    if [[ ! -v LEPTON_VIDEO_HWACCEL ]]; then
+        LEPTON_VIDEO_HWACCEL=true
+        println "Lepton TV: hardware video decoding is on by default (LEPTON_VIDEO_HWACCEL=false turns it off)"
+    fi
+    if [[ ! -v LEPTON_GAMEPAD_HOTPLUG && "${LEPTON_GAMEPAD_PASSTHROUGH:-true}" == true ]]; then
+        # Hotplug shows Android all of /dev/input.
+        if lepton_keyboard_readable; then
+            println "Lepton TV: controller hotplug stays off, because this user account can read keyboards directly" \
+                "(often through the 'input' group) and Android apps could then see everything typed on this computer." \
+                "LEPTON_GAMEPAD_HOTPLUG=true turns it on anyway"
+        else
+            LEPTON_GAMEPAD_HOTPLUG=true
+            println "Lepton TV: controller hotplug is on by default (LEPTON_GAMEPAD_HOTPLUG=false turns it off)"
+        fi
+    fi
+}
+
 # Hardware video decoding (experimental): the image's Codec2 FFmpeg service
 # decodes video with VA-API on the GPU gralloc uses (gralloc.gbm.device).
 # Off by default: the service then lists no components and Android's own

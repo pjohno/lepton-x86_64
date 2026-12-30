@@ -39,6 +39,8 @@ compat_tool/liblepton/ndk_auxv/test.sh
 tests/test-customize.py
 tests/test-customize-inject.py
 tests/test-customize-package.py
+tests/test-customize-tv.py
+tests/test-tv-defaults.sh
 tests/test-compare-bundles.py
 tests/test-build-integration.py
 tests/test-release-manager.py

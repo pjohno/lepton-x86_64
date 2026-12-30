@@ -317,9 +317,11 @@ def installed_tools():
 
 
 def component_kind(meta):
-    """'base', or the optional components a bundle records (older bundles
+    """'base', or what makes a bundle different from the published base
+    bundle: Android TV, or the optional components it records (older bundles
     lack the widevine field, which then means no Widevine)."""
-    names = [label for key, label in (("gapps", "GApps"), ("ndk", "NDK"), ("widevine", "Widevine"))
+    names = ["Android TV"] if meta.get("form_factor") == "tv" else []
+    names += [label for key, label in (("gapps", "GApps"), ("ndk", "NDK"), ("widevine", "Widevine"))
              if meta.get(key) is True]
     return " + ".join(names) or "base"
 
@@ -758,7 +760,7 @@ def choose_target(ui, release, tools):
     skipped = [t["name"] for t in tools if t["variant"] != "base"]
     text = "How should %s be installed?" % release.tag
     if skipped:
-        text += "\n(Installs with GApps, NDK or Widevine are not offered for replacement: %s)" % ", ".join(skipped)
+        text += "\n(Android TV installs and those with GApps, NDK or Widevine are not offered for replacement: %s)" % ", ".join(skipped)
     choice = ui.choose(text, rows)
     if choice is None:
         return None

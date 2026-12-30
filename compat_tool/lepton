@@ -218,6 +218,7 @@ case "${COMMAND}" in
         determine_app --start "${3:-}"
 
         log_to_file
+        lepton_tv_defaults
 
         # The Google Play launcher (a shortcut to a .lepton-launch file) was
         # removed in Phase 3g.2: the Play Store is now a Library app.

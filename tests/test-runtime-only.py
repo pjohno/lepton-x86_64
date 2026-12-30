@@ -49,6 +49,7 @@ REMOVED_ENTRIES = ("Leptron: Manage Games", "Leptron: Install Game", "Leptron: C
 # Build and packaging tools that stay in the tool folder but never run at
 # launch; they may still use management modules until extraction (Phase 3).
 BUILD_TOOLS = {"lepton-customize", "lepton_customize_package.py", "lepton_customize_inject.py",
+               "lepton_customize_tv.py",
                "lepton-compare-bundles"}
 # (file, module it imports that a runtime-only tool lacks): why it is safe.
 # Empty since Phase 3g.2: the removal check reads the Runtime's own inventory

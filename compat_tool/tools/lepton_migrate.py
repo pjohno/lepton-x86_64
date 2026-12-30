@@ -90,6 +90,16 @@ def rule_gapps(source, destination):
                               "this release (Google sign-ins, GMS data and Play-installed apps cannot follow)")
 
 
+def rule_form_factor(source, destination):
+    # Pins from before TV images record none: those were phone images.
+    old, new = (pin.get("form_factor") or "phone" for pin in (source, destination))
+    if old != new:
+        names = dict(phone="standard Lepton", tv="Lepton TV")
+        return INCOMPATIBLE, (f"moving an app's data from {names.get(old, old)} to {names.get(new, new)} is not "
+                              "supported: the data keeps settings such as the text size, which do not suit the other. "
+                              "Set the app up separately there")
+
+
 def rule_sdk(source, destination):
     if not isinstance(source.get("sdk"), int) or not isinstance(destination.get("sdk"), int):
         return INCOMPATIBLE, "the Android version of one of the images is unknown, so the move cannot be checked"
@@ -200,8 +210,8 @@ def rule_fingerprint_changes(source, destination):
                               "new image; the destination image must be rebuilt with a new build number")
 
 
-RULES = [rule_same_image, rule_gapps, rule_sdk, rule_security_patch, rule_signing, rule_build_variant,
-         rule_translator, rule_build_age, rule_keymint, rule_fingerprint_changes]
+RULES = [rule_same_image, rule_gapps, rule_form_factor, rule_sdk, rule_security_patch, rule_signing,
+         rule_build_variant, rule_translator, rule_build_age, rule_keymint, rule_fingerprint_changes]
 
 
 def registry_paths(tool_roots=None):

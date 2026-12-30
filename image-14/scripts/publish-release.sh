@@ -15,6 +15,7 @@ BUNDLE_DIR=''
 COMMIT_ARG=''
 SIGNING_KEY="${LEPTON_RELEASE_SIGNING_KEY:-}"
 UNSIGNED=false
+TV=false
 ALLOW_DIRTY=false
 REPLACE_DRAFT_ASSETS=false
 NOTES_FILE=''
@@ -35,6 +36,8 @@ Usage: bash image-14/scripts/publish-release.sh --check|--execute|--publish --ve
 
 Options:
   --version V          Release version and bundle ID, e.g. v0.1.0-alpha (required)
+  --tv                 Publish the Android TV bundle (lepton-tv-x86_64-VERSION) as
+                       its own release, tagged tv-VERSION and never marked latest
   --bundle-dir DIR     Where the bundle files are (default: workspace bundles/)
   --commit SHA         Expected source commit (default: the bundle's own
                        recorded commit; both must agree)
@@ -45,7 +48,8 @@ Options:
                        compat_tool/release-keys/allowed_signers at the release commit
   --unsigned           Allow an unsigned release (only while allowed_signers lists
                        no key; users are then asked to confirm before installing)
-  --notes-file FILE    Release notes (default: .github/RELEASE_TEMPLATE.md, filled in)
+  --notes-file FILE    Release notes (default: .github/RELEASE_TEMPLATE.md, or
+                       RELEASE_TEMPLATE_TV.md with --tv, filled in)
   --replace-draft-assets  Replace files of an existing DRAFT that differ from the
                        local ones (never touches a published release)
   --allow-dirty        Allow uncommitted changes in this checkout (not recommended)
@@ -55,6 +59,7 @@ Release files (exactly these, from make-deck-bundle-x86_64.sh --bundle-id VERSIO
   lepton-x86_64-VERSION.tar.gz.sha256
   lepton-x86_64-VERSION.install.sh
   lepton-x86_64-VERSION.tar.gz.sha256.sig   (the signature, if signed)
+With --tv their names start with lepton-tv-x86_64- instead.
 See RELEASING.md for the whole workflow.
 HELP
 }
@@ -73,6 +78,7 @@ while (($#)); do
         --remote) REMOTE="${2:?--remote requires NAME}"; shift 2 ;;
         --signing-key) SIGNING_KEY="${2:?--signing-key requires FILE}"; shift 2 ;;
         --unsigned) UNSIGNED=true; shift ;;
+        --tv) TV=true; shift ;;
         --notes-file) NOTES_FILE="${2:?--notes-file requires FILE}"; shift 2 ;;
         --replace-draft-assets) REPLACE_DRAFT_ASSETS=true; shift ;;
         --allow-dirty) ALLOW_DIRTY=true; shift ;;
@@ -88,6 +94,14 @@ ident = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 pattern = r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-%s(?:\.%s)*)?" % (ident, ident)
 sys.exit(0 if re.fullmatch(pattern, sys.argv[1]) and len(sys.argv[1]) <= 64 else 1)' "$VERSION" ||
     fail "Version must look like v0.1.0, v0.1.0-alpha or v0.2.0-beta.2 (got: $VERSION)"
+# A TV release has the same version as a standard one, and needs its own tag and
+# release: release managers skip a release that holds any other files.
+TAG="$VERSION"; PREFIX=lepton-x86_64-; PRODUCT='Lepton Runtime'
+TEMPLATE=.github/RELEASE_TEMPLATE.md; TV_OPTION=''
+if [[ "$TV" == true ]]; then
+    TAG="tv-$VERSION"; PREFIX=lepton-tv-x86_64-; PRODUCT='Lepton TV Runtime'
+    TEMPLATE=.github/RELEASE_TEMPLATE_TV.md; TV_OPTION=' --tv'
+fi
 PRERELEASE=false
 [[ "$VERSION" != *-* ]] || PRERELEASE=true
 for program in git gh python3 tar gzip sha256sum ssh-keygen; do
@@ -124,13 +138,13 @@ if [[ -z "$BUNDLE_DIR" ]]; then
     BUNDLE_DIR="$LEPTON_DECK_BUNDLE_DIR"
 fi
 BUNDLE_DIR="$(realpath -e -- "$BUNDLE_DIR")" || fail "Bundle directory not found: $BUNDLE_DIR"
-NAME="lepton-x86_64-$VERSION"
+NAME="$PREFIX$VERSION"
 ARCHIVE="$BUNDLE_DIR/$NAME.tar.gz"
 MANIFEST="$ARCHIVE.sha256"
 INSTALLER="$BUNDLE_DIR/$NAME.install.sh"
 SIGNATURE="$MANIFEST.sig"
 for file in "$ARCHIVE" "$MANIFEST" "$INSTALLER"; do
-    [[ -f "$file" && ! -L "$file" ]] || fail "Missing release file: $file (make it with make-deck-bundle-x86_64.sh --bundle-id $VERSION)"
+    [[ -f "$file" && ! -L "$file" ]] || fail "Missing release file: $file (make it with make-deck-bundle-x86_64.sh$TV_OPTION --bundle-id $VERSION)"
 done
 for file in "$ARCHIVE" "$MANIFEST" "$INSTALLER"; do
     size="$(stat -c %s "$file")"
@@ -155,13 +169,16 @@ tar -xzOf "$ARCHIVE" ./BUNDLE.json > "$WORK/BUNDLE.json" 2>/dev/null || fail 'Ar
 tar -xzOf "$ARCHIVE" ./tools/BUNDLE-PROVENANCE.txt > "$WORK/provenance" 2>/dev/null ||
     fail 'Archive has no tools/BUNDLE-PROVENANCE.txt (bundle made before provenance was recorded)'
 tar -tzf "$ARCHIVE" > "$WORK/contents"
-python3 - "$WORK/BUNDLE.json" "$VERSION" <<'PY' || fail 'BUNDLE.json does not describe a base bundle of this version'
+python3 - "$WORK/BUNDLE.json" "$VERSION" "$TV" <<'PY' || fail 'BUNDLE.json does not describe a base bundle of this version'
 import json, re, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 version = sys.argv[2]
+tv = sys.argv[3] == "true"
 problems = []
 if m.get("bundle_id") != version: problems.append("bundle_id is %r" % m.get("bundle_id"))
-if m.get("tool_id") != "lepton_x86_64_" + re.sub(r"[.-]", "_", version): problems.append("tool_id is %r" % m.get("tool_id"))
+if (m.get("form_factor") == "tv") != tv:
+    problems.append("it is an Android TV bundle (use --tv)" if not tv else "it is not an Android TV bundle (leave out --tv)")
+elif m.get("tool_id") != ("lepton_tv_x86_64_" if tv else "lepton_x86_64_") + re.sub(r"[.-]", "_", version): problems.append("tool_id is %r" % m.get("tool_id"))
 # Google-free policy: gapps and ndk must be recorded as false; widevine must be
 # false or absent (legacy metadata). Archive contents are checked below as well.
 for flag in ("gapps", "ndk"):
@@ -228,15 +245,15 @@ git show "$COMMIT:compat_tool/tools/lepton-install-bundle" |
 cmp -s "$WORK/expected-installer" "$INSTALLER" ||
     fail "The installer differs from compat_tool/tools/lepton-install-bundle at $COMMIT"
 pass 'Installer matches the source commit'
-local_tag="$(git rev-parse --verify --quiet "refs/tags/$VERSION^{commit}" || true)"
-[[ -z "$local_tag" || "$local_tag" == "$COMMIT" ]] || fail "Local tag $VERSION points at $local_tag, not $COMMIT"
-remote_tag="$(git ls-remote --tags "$REMOTE" "refs/tags/$VERSION^{}" "refs/tags/$VERSION" | awk 'NR==1{print $1}')"
+local_tag="$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}" || true)"
+[[ -z "$local_tag" || "$local_tag" == "$COMMIT" ]] || fail "Local tag $TAG points at $local_tag, not $COMMIT"
+remote_tag="$(git ls-remote --tags "$REMOTE" "refs/tags/$TAG^{}" "refs/tags/$TAG" | awk 'NR==1{print $1}')"
 if [[ -n "$remote_tag" ]]; then
-    peeled="$(git ls-remote --tags "$REMOTE" "refs/tags/$VERSION^{}" | awk '{print $1}')"
-    [[ "${peeled:-$remote_tag}" == "$COMMIT" ]] || fail "Tag $VERSION on GitHub points at ${peeled:-$remote_tag}, not $COMMIT"
-    pass "Tag $VERSION on GitHub points at the source commit"
+    peeled="$(git ls-remote --tags "$REMOTE" "refs/tags/$TAG^{}" | awk '{print $1}')"
+    [[ "${peeled:-$remote_tag}" == "$COMMIT" ]] || fail "Tag $TAG on GitHub points at ${peeled:-$remote_tag}, not $COMMIT"
+    pass "Tag $TAG on GitHub points at the source commit"
 else
-    info "Tag $VERSION does not exist on GitHub yet; GitHub creates it at $COMMIT when the release is published"
+    info "Tag $TAG does not exist on GitHub yet; GitHub creates it at $COMMIT when the release is published"
 fi
 
 step 'Signature'
@@ -268,9 +285,9 @@ else
     fail 'No signature: pass --signing-key FILE, or --unsigned while no release key exists (see RELEASING.md)'
 fi
 
-step "GitHub release $VERSION"
+step "GitHub release $TAG"
 gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[]' > "$WORK/releases.jsonl"
-python3 - "$WORK/releases.jsonl" "$VERSION" > "$WORK/release.json" <<'PY'
+python3 - "$WORK/releases.jsonl" "$TAG" > "$WORK/release.json" <<'PY'
 import json, sys
 found = None
 for line in open(sys.argv[1], encoding="utf-8"):
@@ -281,13 +298,13 @@ for line in open(sys.argv[1], encoding="utf-8"):
 print(json.dumps(found))
 PY
 STATE="$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("none" if r is None else ("draft" if r["draft"] else "published"))' "$WORK/release.json")"
-[[ "$STATE" != published ]] || fail "Release $VERSION is already published; it is never changed by this script"
+[[ "$STATE" != published ]] || fail "Release $TAG is already published; it is never changed by this script"
 if [[ "$STATE" == draft ]]; then
     target="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("target_commitish",""))' "$WORK/release.json")"
     [[ "$target" == "$COMMIT" ]] || fail "The existing draft targets $target, not $COMMIT; delete or fix the draft on GitHub"
-    info "A draft release $VERSION exists (resuming)"
+    info "A draft release $TAG exists (resuming)"
 else
-    info "No release $VERSION on GitHub yet"
+    info "No release $TAG on GitHub yet"
 fi
 
 # Compare the draft's files with the local ones: prints one line per file:
@@ -318,23 +335,23 @@ PY
 
 if [[ "$MODE" == check ]]; then
     [[ "$STATE" == none ]] || compare_assets "$WORK/release.json" | sed 's/^/[INFO]   draft file: /'
-    printf '\n[PASS] Release %s is ready (%s); nothing was changed.\n' "$VERSION" \
+    printf '\n[PASS] Release %s is ready (%s); nothing was changed.\n' "$TAG" \
         "$([[ "$PRERELEASE" == true ]] && echo prerelease || echo stable)"
     exit 0
 fi
 
 if [[ "$MODE" == publish ]]; then
-    [[ "$STATE" == draft ]] || fail "No draft release $VERSION to publish; run --execute first"
+    [[ "$STATE" == draft ]] || fail "No draft release $TAG to publish; run --execute first"
     compare_assets "$WORK/release.json" > "$WORK/compare"
     if grep -qv '^same ' "$WORK/compare"; then
         sed 's/^/  /' "$WORK/compare" >&2
         fail 'The draft files do not match the local release files; run --execute again'
     fi
     [[ "$SIGNED" != pending ]] || fail 'The draft has no signature yet; run --execute first'
-    latest=true; [[ "$PRERELEASE" == false ]] || latest=false
-    gh release edit "$VERSION" --repo "$REPO" --draft=false --prerelease="$PRERELEASE" --latest="$latest" >/dev/null
-    url="$(gh release view "$VERSION" --repo "$REPO" --json url --jq .url)"
-    printf '\n[PASS] Published %s (%s) at %s\n' "$VERSION" \
+    latest=true; [[ "$PRERELEASE" == false && "$TV" == false ]] || latest=false
+    gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease="$PRERELEASE" --latest="$latest" >/dev/null
+    url="$(gh release view "$TAG" --repo "$REPO" --json url --jq .url)"
+    printf '\n[PASS] Published %s (%s) at %s\n' "$TAG" \
         "$([[ "$PRERELEASE" == true ]] && echo prerelease || echo stable)" "$url"
     exit 0
 fi
@@ -354,22 +371,22 @@ if [[ "$STATE" == none ]]; then
         NOTES_FILE="$WORK/notes.md"
         auth='Signed: Leptron checks the signature before installing.'
         [[ "$SIGNED" == true ]] || auth='NOT signed: checksums only.'
-        python3 - "$ROOT/.github/RELEASE_TEMPLATE.md" "$VERSION" "$COMMIT" "$auth" > "$NOTES_FILE" <<'PY'
+        python3 - "$ROOT/$TEMPLATE" "$VERSION" "$COMMIT" "$auth" "$TAG" > "$NOTES_FILE" <<'PY'
 import sys, time
 text = open(sys.argv[1], encoding="utf-8").read()
 for key, value in (("VERSION", sys.argv[2]), ("COMMIT", sys.argv[3]), ("AUTHENTICATION", sys.argv[4]),
-                   ("DATE", time.strftime("%Y-%m-%d"))):
+                   ("TAG", sys.argv[5]), ("DATE", time.strftime("%Y-%m-%d"))):
     text = text.replace("{{%s}}" % key, value)
 print(text, end="")
 PY
     fi
     prerelease_flag=()
     [[ "$PRERELEASE" == false ]] || prerelease_flag=(--prerelease)
-    gh release create "$VERSION" --repo "$REPO" --draft --target "$COMMIT" \
-        --title "Lepton Runtime $VERSION" --notes-file "$NOTES_FILE" "${prerelease_flag[@]}" >/dev/null
-    pass "Created draft release $VERSION (target $COMMIT)"
+    gh release create "$TAG" --repo "$REPO" --draft --target "$COMMIT" \
+        --title "$PRODUCT $VERSION" --notes-file "$NOTES_FILE" "${prerelease_flag[@]}" >/dev/null
+    pass "Created draft release $TAG (target $COMMIT)"
     gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[]' > "$WORK/releases.jsonl"
-    python3 - "$WORK/releases.jsonl" "$VERSION" > "$WORK/release.json" <<'PY'
+    python3 - "$WORK/releases.jsonl" "$TAG" > "$WORK/release.json" <<'PY'
 import json, sys
 print(json.dumps(next((json.loads(l) for l in open(sys.argv[1]) if l.strip()
                        and json.loads(l).get("tag_name") == sys.argv[2]), None)))
@@ -394,10 +411,10 @@ while read -r status name; do
 done < "$WORK/compare"
 if ((${#upload[@]})); then
     info "Uploading ${#upload[@]} file(s)"
-    gh release upload "$VERSION" --repo "$REPO" "${clobber[@]}" "${upload[@]}"
+    gh release upload "$TAG" --repo "$REPO" "${clobber[@]}" "${upload[@]}"
 fi
 gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[]' > "$WORK/releases.jsonl"
-python3 - "$WORK/releases.jsonl" "$VERSION" > "$WORK/release.json" <<'PY'
+python3 - "$WORK/releases.jsonl" "$TAG" > "$WORK/release.json" <<'PY'
 import json, sys
 print(json.dumps(next((json.loads(l) for l in open(sys.argv[1]) if l.strip()
                        and json.loads(l).get("tag_name") == sys.argv[2]), None)))
@@ -411,10 +428,10 @@ pass 'Uploaded files verified (names, sizes and SHA256 where GitHub reports it)'
 url="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("html_url",""))' "$WORK/release.json")"
 cat <<EOF
 
-[DONE] Draft release $VERSION is ready for review: $url
+[DONE] Draft release $TAG is ready for review: $url
   Source commit: $COMMIT
   Files: $(sed 's/^same //' "$WORK/compare" | paste -sd' ')
   Signature: $([[ "$SIGNED" == true ]] && echo signed || echo 'NOT signed (--unsigned)')
 Review the notes on GitHub, then publish:
-  bash image-14/scripts/publish-release.sh --publish --version $VERSION
+  bash image-14/scripts/publish-release.sh --publish$TV_OPTION --version $VERSION
 EOF

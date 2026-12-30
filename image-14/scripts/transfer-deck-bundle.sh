@@ -14,6 +14,7 @@ Copies the bundle's archive, checksum and installer to
 puts an "Install Lepton ID" icon on the Deck desktop.
 
 Options:
+  --tv                 The Android TV bundle with this ID (lepton-tv-x86_64-ID)
   --check              Verify the local bundle only; connect to nothing
   --replace TOOL_ID    Also install now over SSH, overwriting the Deck's
                        install TOOL_ID (its games keep working). Tool IDs are
@@ -27,9 +28,12 @@ fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 
 MODE=--execute
 ARGS=()
+TV_ARGS=()
+PREFIX=lepton-x86_64-
 while (($#)); do
     case "$1" in
         --check) MODE=--check; shift ;;
+        --tv) TV_ARGS=(--tv); PREFIX=lepton-tv-x86_64-; shift ;;
         --bundle-id|--deck-ip|--bundle-dir) ARGS+=("$1" "${2:?$1 requires a value}"); shift 2 ;;
         --replace) ARGS+=(--deck-replace "${2:?--replace requires a tool ID}"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
@@ -52,11 +56,11 @@ if [[ "$MODE" == --check ]]; then
         case "${ARGS[i]}" in --bundle-id) id="${ARGS[i+1]}" ;; --bundle-dir) dir="${ARGS[i+1]}" ;; esac
     done
     [[ -n "$dir" ]] || fail 'Set LEPTON_OUTPUT_DIR in .build-env or pass --bundle-dir'
-    archive="lepton-x86_64-$id.tar.gz"
-    [[ -f "$dir/$archive" && -f "$dir/$archive.sha256" && -f "$dir/lepton-x86_64-$id.install.sh" ]] ||
+    archive="$PREFIX$id.tar.gz"
+    [[ -f "$dir/$archive" && -f "$dir/$archive.sha256" && -f "$dir/$PREFIX$id.install.sh" ]] ||
         fail "Bundle $id not found in $dir (archive, .sha256 and .install.sh are needed)"
     ( cd "$dir" && sha256sum --quiet -c "$archive.sha256" ) || fail 'Checksum mismatch'
     printf '[PASS] Bundle %s is complete and verified; nothing was sent\n' "$id"
     exit 0
 fi
-exec bash "$SCRIPT_DIR/internal/deploy-compat-x86_64.sh" --transfer-only "$MODE" "${ARGS[@]}"
+exec bash "$SCRIPT_DIR/internal/deploy-compat-x86_64.sh" --transfer-only "$MODE" "${TV_ARGS[@]}" "${ARGS[@]}"

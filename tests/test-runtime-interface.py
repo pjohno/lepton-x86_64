@@ -1199,9 +1199,11 @@ class Interface(unittest.TestCase):
 
     def test_describe_1_1_fields(self):
         code, data, _ = self.run_interface("describe")
-        self.assertEqual(data["interface"], {"major": 1, "minor": 13})
+        self.assertEqual(data["interface"], {"major": 1, "minor": 14})
         self.assertIs(data["gapps"], False)
-        for capability in ("describe-1.1", "library-profile", "describe-gapps", "profile-remove-unverified"):
+        self.assertEqual(data["form_factor"], "phone")
+        for capability in ("describe-1.1", "library-profile", "describe-gapps", "describe-form-factor",
+                           "profile-remove-unverified"):
             self.assertIn(capability, data["capabilities"])
         self.assertIn("release", data["android"])
         self.assertIn("translator", data)  # the 1.0 string stays

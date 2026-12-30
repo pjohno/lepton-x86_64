@@ -5,7 +5,7 @@
 package_deck_bundle() (
 set -Eeuo pipefail
 local repo="$1" stage="$2" outdir="$3" bundle_id="$4" deck_ip="$5" transfer_only="$6" mode="$7"
-local tool_id="${8:-}" tool_name="${9:-}" deck_replace="${10:-}" install_name
+local tool_id="${8:-}" tool_name="${9:-}" deck_replace="${10:-}" tv="${11:-false}" install_name prefix=lepton-x86_64- product=Lepton
 [[ "$bundle_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && ${#bundle_id} -le 64 ]] || {
     echo 'ERROR: bundle ID must contain 1-64 letters, digits, dots, dashes or underscores' >&2
     exit 2
@@ -24,9 +24,12 @@ fi
 
 outdir="$(realpath -m -- "$outdir")"
 [[ "$outdir" != / && "$outdir" != "$repo" ]] || { echo "ERROR: unsafe bundle output directory" >&2; exit 1; }
-archive="$outdir/lepton-x86_64-${bundle_id}.tar.gz"
+# The stage says what it is; a transfer has none, so its caller does.
+[[ ! -f "$stage/compat_tool/images/rootfs/vendor/etc/permissions/tv_core_hardware.xml" ]] || tv=true
+[[ "$tv" != true ]] || { prefix=lepton-tv-x86_64-; product='Lepton TV'; }
+archive="$outdir/$prefix${bundle_id}.tar.gz"
 checksum="$archive.sha256"
-installer="$outdir/lepton-x86_64-${bundle_id}.install.sh"
+installer="$outdir/$prefix${bundle_id}.install.sh"
 
 # Write the per-bundle Deck installer: the generic installer with this archive
 # name as its default, so the Deck user runs a single command.
@@ -72,19 +75,20 @@ transfer_bundle() {
     local installer_name entry_name
     installer_name="$(basename -- "$installer")"
     entry_name="lepton-install-${bundle_id}.desktop"
+    [[ "$tv" != true ]] || entry_name="lepton-tv-install-${bundle_id}.desktop"
     # @HOME@ is replaced on the Deck with its real home directory.
     # shellcheck disable=SC2087  # local expansion of the bundle names is intended
     ssh "$remote" "mkdir -p \"\$HOME/Desktop\" && sed \"s|@HOME@|\$HOME|g\" > \"\$HOME/Desktop/$entry_name\" && chmod 755 \"\$HOME/Desktop/$entry_name\"" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Install Lepton $bundle_id
+Name=Install $product $bundle_id
 Comment=Install this Lepton x86_64 bundle and register it with Steam
 Exec=konsole -e bash "@HOME@/Downloads/lepton-deck-bundles/$installer_name" --pause
 Icon=system-software-install
 Terminal=false
 DESKTOP
     printf 'PASS: transferred and verified on Steam Deck at %s\n' "$remote"
-    printf 'Desktop icon added on the Deck: Install Lepton %s\n' "$bundle_id"
+    printf 'Desktop icon added on the Deck: Install %s %s\n' "$product" "$bundle_id"
     if [[ -n "$deck_replace" ]]; then
         # Non-interactive install over SSH: no dialogs or Konsole window. The
         # installer refuses if a game from that install is running.
@@ -93,7 +97,7 @@ DESKTOP
         printf 'PASS: Deck install %s overwritten; restart Steam to see its new name.\n' "$deck_replace"
     fi
     printf 'NOTE: existing Steam Deck Lepton installation was not changed.\n'
-    printf 'To install: double-tap "Install Lepton %s" on the Deck desktop, or run\n' "$bundle_id"
+    printf 'To install: double-tap "Install %s %s" on the Deck desktop, or run\n' "$product" "$bundle_id"
     printf '  bash ~/Downloads/lepton-deck-bundles/%s\n' "$(basename -- "$installer")"
 }
 
@@ -117,6 +121,8 @@ stage="$(realpath -e -- "$stage")"
 if [[ -z "$tool_id" ]]; then
     if [[ -f "$stage/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk" ]]; then
         tool_id="lepton_gapps_${bundle_id//[.-]/_}"
+    elif [[ "$tv" == true ]]; then
+        tool_id="lepton_tv_x86_64_${bundle_id//[.-]/_}"
     else
         # Bundle-specific by default so a new install never collides with an
         # existing one (e.g. the legacy lepton_x86_64_dev install on a Deck).
@@ -135,6 +141,12 @@ if [[ -f "$stage/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCo
     if [[ -f "$stage/compat_tool/provenance/gapps/SHA256SUMS" ]]; then
         (cd "$stage/compat_tool/images/rootfs" && sha256sum -c "$stage/compat_tool/provenance/gapps/SHA256SUMS" >/dev/null)
     fi
+fi
+if [[ "$tv" == true ]]; then
+    [[ ! -f "$stage/compat_tool/images/rootfs/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk" ]] || {
+        echo 'ERROR: an Android TV bundle cannot include Google apps' >&2; exit 1; }
+    (cd "$stage/compat_tool/images/rootfs" && sha256sum -c "$stage/compat_tool/provenance/tv/SHA256SUMS" >/dev/null) || {
+        echo 'ERROR: the staged Android TV files differ from their record (compat_tool/provenance/tv)' >&2; exit 1; }
 fi
 rootfs="$stage/compat_tool/images/rootfs"
 ndk_compat_excludes=()
@@ -406,6 +418,7 @@ done
     fi
     printf 'Bundle ID: %s\nTool ID: %s\n' "$bundle_id" "$tool_id"
     printf 'Android artifacts: staged rootfs (packaging does not rebuild Android)\n'
+    [[ "$tv" != true ]] || printf 'Android TV: changed after the image build; see compat_tool/provenance/tv\n'
     # Archived and installed image/base IDs (write-metadata computed them).
     python3 "$repo/compat_tool/tools/lepton_bundle_lib.py" identity-provenance "$tmp/payload/BUNDLE.json"
     for path in system/build.prop system/framework/services.jar; do

@@ -428,6 +428,15 @@ Widevine L3 from the same Google image; see [GAPPS.md](GAPPS.md)). Both keep
 the built-in translator. Steps 1 to 5 in one command:
 `bash image-14/do_build_x86_64.sh --execute --bundle-id ID [--with-gapps] [--with-widevine]`.
 
+For Android TV, add `--tv` to step 4, or to the one command. It uses the same
+images, changed for a TV after the build, and writes
+`lepton-tv-x86_64-ID.tar.gz` beside the standard bundle. The bundle ID can be the
+same as the standard one: file names, Steam tool ID and `BUNDLE.json`
+(`"form_factor": "tv"`) differ. `--tv` cannot be combined with `--with-gapps`,
+`--with-widevine` or `--with-ndk`. See
+[CUSTOMIZING.md](CUSTOMIZING.md#make-an-android-tv-bundle-experimental) for what
+the TV image changes.
+
 Steps 4 and 5 use the payload from step 3b. If it is missing, they stop and
 say so. `--with-ndk` (Google's proprietary translator from the Google inputs) and
 `--native-only` remain only for development comparison bundles and cannot be

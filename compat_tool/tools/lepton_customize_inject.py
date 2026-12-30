@@ -331,6 +331,9 @@ def run(args, core):
             disjoint(cache, path, core)
     # Refuse unsuitable stage types before asking for host tools.
     view = StageView(source, core)
+    core.require(not (source / core.ROOTFS / core.bundle_lib.TV_MARKER).exists(),
+                 'This stage holds an Android TV image; Google components cannot be added to it. '
+                 'Inject into a stage of a standard bundle instead')
     tools = {'bash', 'readelf', 'rsync', 'python3', 'sha256sum', 'realpath', 'find', 'grep', 'sort', 'mktemp', 'debugfs', 'dirname', 'mkdir', 'chmod', 'rm'}
     if args.google_zip:
         tools.update(('lpunpack', 'sfdisk', 'dd', 'unzip', 'debugfs', 'cut', 'mv', 'rm', 'mkdir', 'chmod', 'cat', 'basename'))

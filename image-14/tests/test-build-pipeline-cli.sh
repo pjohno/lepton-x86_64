@@ -25,6 +25,17 @@ grep -q -- '--with-gapps' "$work/help"
 grep -q -- '--with-ndk' "$work/help"
 grep -q -- '--sysbake-rendering' "$work/help"
 reject '--google-images requires --with-gapps' --check --bundle-id fixture --google-images "$work/existing"
+grep -q -- '--tv' "$work/help"
+reject 'Refusing to reuse an existing Android checkout' --check --bundle-id fixture --tv
+incremental() { bash "$repo/image-14/scripts/build-incremental-bundle-x86_64.sh" --check --bundle-id fixture --output-dir "$work/new" "$@"; }
+bundle() { LEPTON_BUILD_CONFIG="$work/repo/.build-env" bash "$repo/image-14/scripts/make-deck-bundle-x86_64.sh" --check --bundle-id fixture "$@"; }
+for option in --with-gapps --with-widevine --with-ndk; do
+    reject '--tv cannot be combined' --check --bundle-id fixture --tv "$option"
+    for script in incremental bundle; do
+        if "$script" --tv "$option" > "$work/result" 2>&1; then echo "FAIL: $script accepted --tv $option"; exit 1; fi
+        grep -Fq -- '--tv cannot be combined' "$work/result"
+    done
+done
 reject 'Invalid tool ID' --check --bundle-id fixture --tool-id '../bad'
 reject 'Invalid sysbake rendering' --check --bundle-id fixture --sysbake-rendering bogus
 reject '--ndk-payload requires --with-ndk' --check --bundle-id fixture --ndk-payload "$work/payload"

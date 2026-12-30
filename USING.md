@@ -38,7 +38,8 @@ Properties > Launch Options, followed by `%command%`:
 | --- | --- |
 | `LEPTON_RESET_APP_DATA=true` | Start the game afresh: permanently delete its Android data (installed copy, saves, sign-ins, settings) when it launches, in Gaming Mode or Desktop Mode, Android Library games included. The library APK, Steam shortcut, artwork and your shared files are kept. **Remove the option after one launch**: while it is set, every launch resets the game again ([details](INSTALL-STEAM-DECK.md#resetting-a-games-data)) |
 | `LEPTON_SHARED_FOLDERS=Pictures` | Share host folders with the game's Android shared storage; none are shared unless named. Each is read-only unless it ends in `:rw`. `Documents`, `Downloads`, `Videos`, `Music` and `Pictures` appear as `Shared` inside Android's own folder (`Pictures/Shared`); `Books` is `~/Books`, `"Films=/run/media/deck/SD/Films"` any folder. Android indexes shared files for gallery and music apps at each launch, so share what the game needs rather than a whole collection ([details](compat_tool/configuration.md#shared-folders)) |
-| `LEPTON_GAMEPAD_HOTPLUG=true` | Experimental: connect and disconnect controllers while the game runs (see [limitations](#known-limitations)) |
+| `LEPTON_GAMEPAD_HOTPLUG=true` | Experimental: connect and disconnect controllers while the game runs; on by default in TV bundles (see [limitations](#known-limitations)) |
+| `LEPTON_VR=on`, `LEPTON_VR=off` | Experimental: connect an app to SteamVR, or never do so. Without it, Lepton connects apps that say they are for VR ([VR games](#vr-games-experimental)) |
 | `LEPTON_GAMEPAD_PASSTHROUGH=false` | Don't pass controllers to Android |
 | `LEPTON_STOP_SAVE_WAIT=<s>`, `LEPTON_STOP_SHUTDOWN_WAIT=<s>` | Time given to the game to save at Stop (default 3 s) and to Android to shut down (default 5 s); `0` and `0` stop instantly |
 | `LEPTON_NDK_TRANSLATION_MODE=light-translate-or-interpret` | Deprecated: only for development bundles built with Google's NDK translation (`--with-ndk`); slower, most compatible translation. Standard bundles use Leptronator and ignore it |
@@ -71,6 +72,8 @@ Properties > Launch Options, followed by `%command%`:
   `LEPTON_VIDEO_HWACCEL=true` in an app's launch options decodes H.264, HEVC
   (including Main10), VP9 and, on AMD, AV1 on the GPU
   ([video-vaapi.md](image-14/docs/video-vaapi.md)). HDR video is shown as SDR.
+- Android TV apps, with the separate Android TV Runtime (`lepton-tv-x86_64`), used
+  with a controller or keyboard.
 - ARM64-only games, through the included Leptronator translator, with
   OpenGL ES and Vulkan graphics.
 - Optional, in bundles you build yourself: Google Play services and
@@ -85,6 +88,30 @@ Compatibility varies from game to game: see the [tested games](GAMES.md).
 accounts used on emulators or containers. Lepton x86_64 does not test or support
 them; if you try one, use an account you can afford to lose
 ([details](GAMES.md)).
+
+## VR games (experimental)
+
+Android VR games can run through SteamVR on a Linux PC, with head tracking and
+controllers. Lepton recognises an app made for VR and connects it.
+
+**You need:**
+- SteamVR running, with the headset connected, before you start the game.
+- For games that sign in to Steam: Valve's Android Steam libraries. They come
+  with a Steam Frame, not with Steam on a PC, and Lepton does not include them.
+  Copy the `androidarm64` folder from your own Steam Frame's Steam folder into
+  Steam's folder on the PC (usually `~/.local/share/Steam`). Without them, such
+  a game may show a black or wrong picture.
+
+**Limits:**
+- Tested on one Fedora PC with an AMD graphics card and a Steam Frame. Other
+  headsets, graphics cards and the Steam Deck have not been tested.
+- Only games that draw with Vulkan work. OpenGL ES games do not.
+- Passthrough, foveated rendering and depth layers are not supported.
+- Some surfaces in one tested game were bright pink.
+
+If a game does not appear in the headset, the bridge's log is
+`$XDG_RUNTIME_DIR/lepton-openxr/<launch>/bridge.log`. `LEPTON_VR=off %command%`
+starts a game without VR.
 
 ## Known limitations
 

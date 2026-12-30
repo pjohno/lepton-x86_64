@@ -27,7 +27,7 @@ Google-free Lepton releases.
 | Stage type (`STAGE.json` `state`) | Made by | Android changes | Sysbake |
 | --- | --- | --- | --- |
 | `prepared` | `lepton-customize --execute` | allowed (inject) | discarded; `sysbake_required: true` |
-| `customized` | `lepton-customize inject` | done | `sysbake_required: true` |
+| `customized` | `lepton-customize inject` or `lepton-customize tv` | done | `sysbake_required: true` |
 | `baked` | `lepton-customize sysbake` | refused | fresh, validated, recorded |
 | `restored-complete` | `lepton-customize restore` | refused | original from the archive, `sysbake_required: false` |
 
@@ -315,6 +315,60 @@ tree digest, and explicitly sets `sysbake_required: true`. Component evidence is
 stage is packaged** (below). Injection does not boot Android, provision ADB,
 produce an archive or register a compatibility tool.
 
+## Make an Android TV bundle (experimental)
+
+`lepton-customize tv` turns a clean prepared stage into an Android TV stage.
+Sysbake and package it as usual. The result is a separate bundle,
+`lepton-tv-x86_64-ID.tar.gz`, that installs beside standard Lepton with its own
+tool ID. Standard bundles are not affected.
+
+```bash
+lepton-customize tv --check   --stage-dir ~/lepton-work/base-stage --output-stage ~/lepton-work/tv-stage
+lepton-customize tv --execute --stage-dir ~/lepton-work/base-stage --output-stage ~/lepton-work/tv-stage
+lepton-customize sysbake --execute --stage-dir ~/lepton-work/tv-stage
+lepton-customize package --execute --stage-dir ~/lepton-work/tv-stage \
+  --output-dir ~/lepton-work/bundles --bundle-id my-tv
+```
+
+With a build checkout and its images, `--tv` does the same in one step:
+
+```bash
+bash image-14/scripts/make-deck-bundle-x86_64.sh --execute --tv --bundle-id my-tv
+```
+
+What changes in the TV image:
+
+- Apps are told this is a television without a touchscreen.
+- The phone status and navigation bars are gone.
+- Text and buttons are sized for a TV, worked out from the screen at each start.
+- Esc on a keyboard is Back. Apps cannot use Esc for anything else.
+- Hardware video decoding is on where the graphics driver supports it.
+  `LEPTON_VIDEO_HWACCEL=false` turns it off.
+- Controllers can disconnect and reconnect while an app runs.
+  `LEPTON_GAMEPAD_HOTPLUG=false` turns this off. It stays off by itself if your
+  user account can read keyboards directly, usually because it is in the `input`
+  group: hotplug shows Android all input devices, so apps could then see
+  everything you type. The launch log says so.
+
+An app's saved switch in Leptron also wins over the last two. They come from the
+launcher in the source bundle, so a TV bundle made from Lepton v0.5.0 does not
+have them. A `--tv` build uses the launcher in the checkout.
+
+What it does not have:
+
+- Android's live TV service, and the "Watch Next" and channel storage of a TV
+  home screen. Apps that only read or write them usually carry on without.
+- Certification. Streaming services and apps that check for a certified or
+  unmodified device may refuse to run. Lepton does not work around this.
+- Google apps: `inject` refuses TV images. Google's phone apps are not the TV
+  versions, and Google publishes no x86_64 TV image for Android 14 to take those
+  from.
+
+Expect to use a controller, remote or keyboard. Many TV apps ignore mouse clicks
+and touch. Use a separate Steam shortcut or saved profile for the TV version of
+an app that you also use with standard Lepton: Lepton refuses to move an app's
+data between the two.
+
 ## Stage ADB (optional)
 
 Sysbake and packaging do not need ADB. To test APKs against a stage before
@@ -596,7 +650,7 @@ these scripts.** The existing inotify implementation is unchanged.
 
 The release packager (`deck-bundle.sh`) includes `lepton-customize` with its
 companions (`lepton_customize_inject.py`, `lepton_customize_package.py`,
-`lepton_bundle_lib.py`), `lepton-compare-bundles`, this guide,
+`lepton_customize_tv.py`, `lepton_bundle_lib.py`), `lepton-compare-bundles`, this guide,
 and the source-only helpers `tools/customize/internal/sysbake-isolated-x86_64.sh`,
 `internal/private_storage.py`, `internal/inject-ndk-translation.sh`, `internal/extract-ndk-translation.sh`,
 `lib/google-services.sh`, `lib/workspace.sh` and `prepare-google-inputs.sh`. These helpers operate on
@@ -635,6 +689,7 @@ sysbake helper runs against Podman/Weston/systemd test doubles):
 ```bash
 python3 -B tests/test-customize.py           # prepared stages
 python3 -B tests/test-customize-inject.py    # injection
+python3 -B tests/test-customize-tv.py        # Android TV
 python3 -B tests/test-customize-package.py   # adb, sysbake, package, restore, install
 python3 -B tests/test-compare-bundles.py     # comparison
 ```

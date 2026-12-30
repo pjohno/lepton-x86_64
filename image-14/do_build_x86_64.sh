@@ -19,6 +19,7 @@ WITH_WIDEVINE=false
 GOOGLE_IMAGES=''
 TOOL_ID=''
 TOOL_NAME=''
+TV=false
 
 usage() {
     cat <<'HELP'
@@ -29,6 +30,8 @@ Usage:
             --with-gapps --google-images /path/to/logical-partitions
 Add --with-widevine separately for optional Widevine, or --native-only
 for a native x86_64 comparison. The standard build compiles Leptronator.
+            --tv for an Android TV bundle (lepton-tv-x86_64-ID) instead of the
+            standard one; not with --with-gapps, --with-widevine or --with-ndk
             --tool-id lepton_unique_id --tool-name "Lepton GApps"
             --sysbake-rendering software|amd|intel (default software)
 GApps includes Play services, GSF, Play Store, Chrome and Trichrome, extracted
@@ -73,6 +76,7 @@ while (( $# )); do
         --with-ndk) WITH_NDK=true; shift ;;
         --with-gapps) WITH_GAPPS=true; shift ;;
         --with-widevine) WITH_WIDEVINE=true; shift ;;
+        --tv) TV=true; shift ;;
         --google-images) GOOGLE_IMAGES="${2:?}"; shift 2 ;;
         --tool-id) TOOL_ID="${2:?}"; shift 2 ;;
         --tool-name) TOOL_NAME="${2:?}"; shift 2 ;;
@@ -102,12 +106,16 @@ lepton_workspace
 # reported directly rather than behind an unrelated or slower check.
 [[ "$WITH_NDK" == true || -z "$NDK_PAYLOAD" ]] || fail '--ndk-payload requires --with-ndk'
 [[ "$NATIVE_ONLY" == false || "$WITH_NDK" == false ]] || fail 'Choose only one translator mode'
+[[ "$TV" == false || ( "$WITH_GAPPS" == false && "$WITH_WIDEVINE" == false && "$WITH_NDK" == false ) ]] ||
+    fail '--tv cannot be combined with --with-gapps, --with-widevine or --with-ndk'
 DEPLOY_ARGS=()
+PREFIX=lepton-x86_64-
+[[ "$TV" == false ]] || { DEPLOY_ARGS+=(--tv); PREFIX=lepton-tv-x86_64-; }
 if [[ "$WITH_NDK" == true ]]; then
     NDK_PAYLOAD="$(realpath -e -- "${NDK_PAYLOAD:-${LEPTON_NDK_PAYLOAD:-}}")" || fail 'An existing local NDK payload is required'
     [[ -d "$NDK_PAYLOAD" && -f "$(dirname "$NDK_PAYLOAD")/SHA256SUMS" && -f "$NDK_PAYLOAD/system/lib64/libndk_translation.so" ]] || fail 'Incomplete extracted NDK payload'
     (cd "$NDK_PAYLOAD" && sha256sum -c "$(dirname "$NDK_PAYLOAD")/SHA256SUMS" >/dev/null) || fail 'NDK payload hash verification failed'
-    DEPLOY_ARGS=(--with-ndk --ndk-payload "$NDK_PAYLOAD")
+    DEPLOY_ARGS+=(--with-ndk --ndk-payload "$NDK_PAYLOAD")
 fi
 
 [[ "$WITH_GAPPS" == true || "$WITH_WIDEVINE" == true || -z "$GOOGLE_IMAGES" ]] ||
@@ -165,7 +173,7 @@ BUNDLE_DIR="$LEPTON_DECK_BUNDLE_DIR"
 [[ "$BUNDLE_DIR" != / && "$BUNDLE_DIR" != "$HOME" &&
    "$BUNDLE_DIR" != "$REPO" && "$BUNDLE_DIR" != "$STAGE" &&
    "$BUNDLE_DIR" != "$STAGE/"* ]] || fail 'Unsafe bundle output directory'
-ARCHIVE="$BUNDLE_DIR/lepton-x86_64-$BUNDLE_ID.tar.gz"
+ARCHIVE="$BUNDLE_DIR/$PREFIX$BUNDLE_ID.tar.gz"
 [[ ! -e "$ARCHIVE" && ! -L "$ARCHIVE" &&
    ! -e "$ARCHIVE.sha256" && ! -L "$ARCHIVE.sha256" ]] ||
     fail "Bundle already exists: $ARCHIVE"
@@ -292,7 +300,7 @@ PROVENANCE="$STAGE/tools/BUILD-PROVENANCE.txt"
     printf 'Android system.img SHA256: %s\n' "$(sha256sum "$PRODUCT/system.img" | awk '{print $1}')"
     printf 'Android vendor.img SHA256: %s\n' "$(sha256sum "$PRODUCT/vendor.img" | awk '{print $1}')"
     printf 'Baked packages.xml SHA256: %s\n' "$(sha256sum "$STAGE/compat_tool/sysbake/system/packages.xml" | awk '{print $1}')"
-    printf 'Optional GApps: %s; NDK: %s\n' "$WITH_GAPPS" "$WITH_NDK"
+    printf 'Optional GApps: %s; NDK: %s; Android TV: %s\n' "$WITH_GAPPS" "$WITH_NDK" "$TV"
     printf 'Google payload/image hashes: compat_tool/provenance/gapps/ (when enabled)\n'
     printf 'inotify version: see tools/PROVENANCE.txt; Google ADB is not bundled (the installer downloads it)\n'
 } > "$PROVENANCE"

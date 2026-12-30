@@ -24,6 +24,8 @@ FINGERPRINT_INPUTS = (ROOTFS + 'system/build.prop', ROOTFS + 'vendor/build.prop'
                       ROOTFS + 'system/framework/services.jar', SYSBAKE + 'system/packages.xml')
 GAPPS_MARKER = 'system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
 NDK_MARKER = 'system/lib64/libndk_translation.so'
+# Only TV images (lepton-customize tv) have this feature list.
+TV_MARKER = 'vendor/etc/permissions/tv_core_hardware.xml'
 LEPTRONATOR_MARKER = 'system/lib64/libberberis_arm64.so'
 LEPTRONATOR_MANIFEST = 'compat_tool/leptronator-provenance/payload-SHA256SUMS'
 LEPTRONATOR_FILES = frozenset({
@@ -700,6 +702,20 @@ def stage_translator(rootfs):
     return translator_for_rootfs(props, (rootfs / NDK_MARKER).is_file(), (rootfs / LEPTRONATOR_MARKER).is_file())
 
 
+def stage_form_factor(rootfs):
+    """'tv' for an Android TV image, else 'phone' (phones, tablets, Steam Deck)."""
+    return 'tv' if (Path(rootfs) / TV_MARKER).is_file() else 'phone'
+
+
+def form_factor_metadata(form_factor):
+    """BUNDLE.json names the form factor of TV bundles only; without it, phone."""
+    return {} if form_factor == 'phone' else {'form_factor': form_factor}
+
+
+def bundle_prefix(form_factor):
+    return 'lepton-tv-x86_64-' if form_factor == 'tv' else 'lepton-x86_64-'
+
+
 def implied_kind(kinds, name):
     """Kind of an archived path; a directory may be implied by entries below it."""
     kind = kinds.get(name)
@@ -727,14 +743,15 @@ def metadata_components(metadata):
 COMPONENT_LABELS = (('gapps', 'GApps'), ('ndk', 'NDK'), ('widevine', 'Widevine'))
 
 
-def default_display_name(bundle_id, components, kind='community'):
+def default_display_name(bundle_id, components, kind='community', form_factor='phone'):
     """Steam's name for a tool, version first so it shows in narrow menus:
     "lepton v0.2.0-alpha x86_64 (community)", or with optional components
     "lepton v0.2.0-alpha x86_64 (community, GApps + NDK)". lepton-install-bundle
     applies the same rule to bundles packaged with the older names."""
     extras = [label for key, label in COMPONENT_LABELS if components.get(key)]
     detail = kind + (', ' + ' + '.join(extras) if extras else '')
-    return f'lepton {bundle_id} x86_64 ({detail})'
+    product = 'lepton TV' if form_factor == 'tv' else 'lepton'
+    return f'{product} {bundle_id} x86_64 ({detail})'
 
 
 def bundle_metadata(bundle_id, tool_id, display_name, install_directory, components, **extra):
@@ -793,10 +810,12 @@ def write_metadata(payload, bundle, tool, name, directory, archive, installer):
     """Official packager: flags come from the payload rootfs."""
     payload = Path(payload)
     components = stage_components(payload / ROOTFS)
+    form_factor = stage_form_factor(payload / ROOTFS)
     # An empty name means the default (an explicit --tool-name is kept).
-    name = name or default_display_name(bundle, components)
+    name = name or default_display_name(bundle, components, form_factor=form_factor)
     (payload / 'BUNDLE.json').write_text(bundle_metadata(
         bundle, tool, name, directory, components, translator=stage_translator(payload / ROOTFS),
+        **form_factor_metadata(form_factor),
         runtime_identity=runtime_identity_metadata(payload_identities(payload))))
     (payload / 'STEAM-DECK-INSTALL.txt').write_text(install_text(name, bundle, installer, directory, tool))
     return components

@@ -79,6 +79,13 @@ Interface 1.7 adds `launch-google-sign-in` and `google-device-id`:
   google.com/android/uncertified when it says the device is not certified.
   The profile's database is only read.
 
+Interface 1.14 adds `describe-form-factor`: `describe` reports
+`"form_factor"`, `"phone"` for standard Lepton or `"tv"` for an Android TV
+Runtime. Both can have the same version, so a manager needs this to tell them
+apart. App data never moves between the two (`check` refuses it). A Runtime
+that does not report the field is standard Lepton, except a TV Runtime made
+before 1.14: its `BUNDLE.json` has `"form_factor": "tv"`.
+
 Interface 1.13 adds `library-launch-settings`: a Library app's saved
 `launch_settings` (`video_hwaccel`, `gamepad_hotplug`) apply at its launch,
 from Leptron or Steam, unless the launch sets `LEPTON_VIDEO_HWACCEL` or

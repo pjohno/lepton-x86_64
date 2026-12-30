@@ -29,7 +29,7 @@ import lepton_host as host  # noqa: E402
 import lepton_library_core as core  # noqa: E402
 import lepton_runtime as runtime  # noqa: E402
 
-INTERFACE = {"major": 1, "minor": 13}
+INTERFACE = {"major": 1, "minor": 14}
 # 1.1 added describe-1.1 (android.release, translator_info, location) and
 # library-profile (a Library app always launches with its own profile).
 # 1.4 added profile-other (list, set aside or delete a Library app's data
@@ -63,6 +63,8 @@ INTERFACE = {"major": 1, "minor": 13}
 # 1.13 library-launch-settings: a Library app's saved launch_settings
 # (video_hwaccel, gamepad_hotplug) apply at its launch, from Leptron or
 # Steam, unless the launch sets LEPTON_VIDEO_HWACCEL or LEPTON_GAMEPAD_HOTPLUG.
+# 1.14 describe-form-factor: describe reports "form_factor", "phone" (standard
+# Lepton) or "tv" (Android TV). A Runtime without it is standard Lepton.
 CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "launch-remembers-runtime",
                 "launch-apply-only", "launch-reset",
                 "launch-recover-base", "launch-shared-folders", "profile-status", "profile-copy", "reset",
@@ -75,7 +77,7 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
                 "runtime-remove-other", "google-play-data-remove", "runtime-remove-switches",
                 "runtime-remove-leaves-references", "runtime-remove-never-blocked-by-checks",
-                "library-launch-settings")
+                "library-launch-settings", "describe-form-factor")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -210,7 +212,8 @@ def describe(_args):
                 image_id=ident["image_id"], base_id=ident["base_id"], android=android,
                 variant=bundle.get("variant"), translator=bundle.get("translator"),
                 translator_info=translator_info(bundle.get("translator")), location=location(),
-                steam_registered=steam, gapps=bundle.get("gapps") is True)
+                steam_registered=steam, gapps=bundle.get("gapps") is True,
+                form_factor=bundle.get("form_factor") or "phone")
 
 
 def verify(_args):

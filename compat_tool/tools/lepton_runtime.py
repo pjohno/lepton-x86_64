@@ -226,6 +226,7 @@ def image_manifest(rootfs):
         "android_fingerprint": android or None,
         "partition_fingerprints": fingerprints,
         "gapps": bool(components.get("gapps")),
+        "form_factor": bundle.stage_form_factor(rootfs),
         "translator": translator,
         "platform_certificate": platform_certificate(rootfs),
         "keymint": keymint_hals(rootfs),
@@ -436,6 +437,8 @@ def identity(compat_tool=None, refresh=False, log=None, rootfs=None, sysbake=Non
                         HEX64.fullmatch(str(cached.get("base_id"))) and
                         isinstance(cached.get("manifest"), dict) and
                         all(key in cached["manifest"] for key in MANIFEST_KEYS)):
+                    # Older records lack it; one file tells, so do not hash again.
+                    cached["manifest"].setdefault("form_factor", bundle.stage_form_factor(paths["rootfs"]))
                     if record and source != record and write_cache:
                         keep_identity_record(paths, cached)
                     return cached
@@ -1251,7 +1254,7 @@ def runtime_pin(ident):
                 security_patch=manifest.get("security_patch"), build_tags=manifest.get("build_tags"),
                 build_type=manifest.get("build_type"), gapps=manifest.get("gapps"),
                 translator=manifest.get("translator"), platform_certificate=manifest.get("platform_certificate"),
-                keymint=manifest.get("keymint"))
+                keymint=manifest.get("keymint"), form_factor=manifest.get("form_factor"))
 
 
 def write_profile(profile, data, event=None, **details):

@@ -23,14 +23,15 @@ GOOGLE_IMAGES=''
 SERVICES_JAR=''
 TOOL_ID=''
 TOOL_NAME=''
+TV=false
 
 fail() { printf '[FAIL] %s\n' "$*" >&2; exit 1; }
 info() { printf '[INFO] %s\n' "$*"; }
 usage() {
     cat <<'HELP'
-Usage: bash image-14/scripts/internal/deploy-compat-x86_64.sh [--check|--execute] [--stage-dir DIR] [--rootfs-source DIR] [--leptronator-payload DIR | --with-ndk --ndk-payload DIR] [--with-gapps --google-images DIR] [--with-widevine] [--services-jar FILE]
+Usage: bash image-14/scripts/internal/deploy-compat-x86_64.sh [--check|--execute] [--stage-dir DIR] [--rootfs-source DIR] [--leptronator-payload DIR | --with-ndk --ndk-payload DIR] [--with-gapps --google-images DIR] [--with-widevine] [--tv] [--services-jar FILE]
        bash image-14/scripts/internal/deploy-compat-x86_64.sh --package-only [--check|--execute] --stage-dir DIR --bundle-id ID [--bundle-dir DIR] [--tool-id ID] [--tool-name NAME] [--deck-ip IPv4]
-       bash image-14/scripts/internal/deploy-compat-x86_64.sh --transfer-only [--check|--execute] --bundle-id ID --deck-ip IPv4 [--bundle-dir DIR]
+       bash image-14/scripts/internal/deploy-compat-x86_64.sh --transfer-only [--check|--execute] [--tv] --bundle-id ID --deck-ip IPv4 [--bundle-dir DIR]
 
 --stage-dir DIR: required. Assemble an isolated, complete compatibility-tool
                  stage under DIR/compat_tool, including a fresh rootfs and the
@@ -66,6 +67,9 @@ Usage: bash image-14/scripts/internal/deploy-compat-x86_64.sh [--check|--execute
 --deck-ip IPv4: transfer the archive/checksum after packaging, only in --execute.
 --deck-replace TOOL_ID: after transfer, install on the Deck over SSH, overwriting
                  the existing install TOOL_ID (its Steam shortcuts keep working).
+--tv: make the staged Android an Android TV image (as lepton-customize tv).
+      Not with --with-gapps, --with-widevine or --with-ndk. Packaging sees
+      this in the stage; with --transfer-only it selects the TV bundle.
 --transfer-only: verify/send an existing archive without repackaging.
 Packaging/transfer --check validates inputs without writing or connecting remotely.
 
@@ -82,6 +86,7 @@ while (($#)); do
         --with-ndk) WITH_NDK=true; shift ;;
         --with-gapps) WITH_GAPPS=true; shift ;;
         --with-widevine) WITH_WIDEVINE=true; shift ;;
+        --tv) TV=true; shift ;;
         --google-images) GOOGLE_IMAGES="${2:?}"; shift 2 ;;
         --services-jar) SERVICES_JAR="${2:?}"; shift 2 ;;
         --tool-id) TOOL_ID="${2:?}"; shift 2 ;;
@@ -106,6 +111,7 @@ if [[ -n "${LEPTON_OUTPUT_DIR:-}" ]]; then
 fi
 if [[ "$PACKAGE_ONLY" == true ]]; then
     [[ -z "$ROOTFS_SOURCE" && -z "$NDK_PAYLOAD" && -z "$LEPTRONATOR_PAYLOAD" && "$WITH_NDK" == false && "$WITH_GAPPS" == false && "$WITH_WIDEVINE" == false && -z "$GOOGLE_IMAGES" && -z "$SERVICES_JAR" ]] || fail 'Packaging cannot be combined with rootfs staging options'
+    [[ "$TV" == false || "$TRANSFER_ONLY" == true ]] || fail 'Packaging reads --tv from the stage; pass it when staging'
     [[ -n "$BUNDLE_ID" ]] || fail '--bundle-id is required for packaging/transfer'
     STAGE_DIR="${STAGE_DIR:-${LEPTON_DECK_STAGE_DIR:-}}"
     [[ -n "$BUNDLE_DIR" || -n "${LEPTON_DECK_BUNDLE_DIR:-}" ]] || fail 'Set LEPTON_OUTPUT_DIR in .build-env or pass --bundle-dir'
@@ -115,11 +121,13 @@ if [[ "$PACKAGE_ONLY" == true ]]; then
         [[ "$DECK_REPLACE" =~ ^[A-Za-z0-9_]{1,96}$ ]] || fail 'Invalid --deck-replace tool ID'
         [[ -n "$DECK_IP" ]] || fail '--deck-replace requires --deck-ip'
     fi
-    package_deck_bundle "$ROOT" "$STAGE_DIR" "$BUNDLE_DIR" "$BUNDLE_ID" "$DECK_IP" "$TRANSFER_ONLY" "$MODE" "$TOOL_ID" "$TOOL_NAME" "$DECK_REPLACE"
+    package_deck_bundle "$ROOT" "$STAGE_DIR" "$BUNDLE_DIR" "$BUNDLE_ID" "$DECK_IP" "$TRANSFER_ONLY" "$MODE" "$TOOL_ID" "$TOOL_NAME" "$DECK_REPLACE" "$TV"
     exit 0
 fi
 [[ -z "$BUNDLE_DIR" && -z "$BUNDLE_ID" && -z "$DECK_IP" && -z "$DECK_REPLACE" && -z "$TOOL_ID" && -z "$TOOL_NAME" ]] || fail 'Bundle options require --package-only or --transfer-only'
 [[ -n "$STAGE_DIR" ]] || fail '--stage-dir is required (make-deck-bundle-x86_64.sh sets it)'
+[[ "$TV" == false || ( "$WITH_GAPPS" == false && "$WITH_WIDEVINE" == false && "$WITH_NDK" == false ) ]] ||
+    fail '--tv cannot be combined with --with-gapps, --with-widevine or --with-ndk'
 [[ "$WITH_NDK" == true || -z "$NDK_PAYLOAD" ]] || fail '--ndk-payload requires --with-ndk'
 [[ "$WITH_NDK" == false || -z "$LEPTRONATOR_PAYLOAD" ]] || fail 'Choose only one ARM64 translator'
 if [[ -n "$LEPTRONATOR_PAYLOAD" ]]; then
@@ -169,6 +177,7 @@ grep -qx 'ro.build.version.sdk=34' "$SRC/system/build.prop" || fail 'Expected An
 if [[ "$WITH_GAPPS" == true ]]; then
     google_services_framework_check "${SERVICES_JAR:-$SRC/system/framework/services.jar}"
 fi
+[[ "$TV" == false ]] || python3 -B "$ROOT/image-14/scripts/internal/make-tv-image.py" --check "$SRC"
 [[ -f "$ROOT/compat_tool/lepton" ]] || fail 'Lepton launcher missing'
 [[ -f "$EXTRACTOR/Makefile" ]] || fail 'APK extractor Makefile missing'
 [[ "$(uname -m)" == x86_64 ]] || fail 'Requires x86_64 host'
@@ -311,6 +320,7 @@ if [[ "$WITH_WIDEVINE" == true ]]; then
     widevine_inject "$TEMP/compat_tool/images/rootfs" "$GOOGLE_IMAGES" "$TEMP/compat_tool/provenance/widevine"
     info '[PASS] Widevine L3 added (vendor/apex/com.google.android.widevine)'
 fi
+[[ "$TV" == false ]] || python3 -B "$ROOT/image-14/scripts/internal/make-tv-image.py" --execute "$TEMP"
 [[ -x "$TEMP/compat_tool/images/rootfs/system/bin/sh" ]] || fail 'Staged Android shell missing'
 [[ -f "$TEMP/compat_tool/images/rootfs/vendor/lib64/hw/vulkan.radeon.so" ]] || fail 'Staged RADV driver missing'
 [[ -x "$TEMP/compat_tool/liblepton/apk_extractor/bin/apk-info-extractor" ]] || fail 'Staged native extractor missing'
