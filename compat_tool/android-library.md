@@ -658,6 +658,19 @@ Steam profile first. A migration:
    not finish, or the command is interrupted, the backup is put back and the
    profile is exactly as it was.
 
+A migration backup is deleted automatically once the game has had 5 normal
+sessions on the new image **and** 14 days have passed since the migration.
+A normal session is a launch from the Library in which the game started and
+that lasted 30 seconds or more, whether it ended by the game exiting or by
+Steam's Stop; the migration's own Android start does not count. The count is
+kept in the backup's `backup.json` (`sessions`) and starts again when a
+backup of the game is restored. The deletion runs after a session has ended,
+never during a launch, and only when nothing uses the backup; otherwise it
+waits for a later session. Manual backups and the backups a restore makes
+are never deleted automatically. Lepton can tell that the game ran, not that
+its saves are right: after the deletion there is no way back to the old
+image with that data.
+
 If the machine stops during step 3, every launch refuses the profile and
 says to run `lepton-runtime migrate recover`, which puts the backup back.
 `leptron profile restore` brings back any backup later; whatever was played

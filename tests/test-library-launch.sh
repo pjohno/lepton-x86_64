@@ -196,4 +196,27 @@ assert_status 3 lepton_managed_profile "$profile" existing > "$work/refusal"
 out="$(cat "$work/refusal")"
 grep -q 'belongs to an Android Library app' <<< "$out" || fail "unclear managed-profile error"
 
-echo "PASS: library launches recognised from the target without Leptron settings; unmanaged, Steam and Google Play launches without library or Container Storage; missing game file; nothing created on a missing drive; reconnection; invalid markers refused; managed profile reuse; interrupted library update finished at launch"
+# #79: only a normal session of a Library launch counts towards deleting
+# migration backups: the game started, 30 s or more, not an apply-only boot.
+(
+    LEPTON_MANAGED_APP="$work/app" LEPTON_LIBRARY_ROOT="$library"
+    get_baked_app_data_dir() { print "$profile"; }
+    lepton_library_helper() { printf '%s\n' "$*" >> "$work/ended"; }
+    : > "$work/ended"
+    lepton_managed_session_ended "$((EPOCHSECONDS - 31))"
+    [[ "$(cat "$work/ended")" == "ended $library org.example.game $profile" ]] || fail "normal session not counted"
+    : > "$work/ended"
+    lepton_managed_session_ended "$((EPOCHSECONDS - 5))"
+    lepton_managed_session_ended ""
+    LEPTON_LIBRARY_APPLY_ONLY=true lepton_managed_session_ended "$((EPOCHSECONDS - 600))"
+    [[ ! -s "$work/ended" ]] || fail "short, unknown or apply-only session counted"
+    lepton_library_helper() { return 1; }
+    lepton_managed_session_ended "$((EPOCHSECONDS - 60))" > "$work/warning" 2>&1 || fail "a helper failure failed the launch"
+    grep -q 'could not update the migration backups' "$work/warning" || fail "helper failure not reported"
+    LEPTON_MANAGED_APP=""
+    lepton_library_helper() { echo called >> "$work/ended"; }
+    lepton_managed_session_ended "$((EPOCHSECONDS - 60))"
+    [[ ! -s "$work/ended" ]] || fail "an unmanaged launch counted"
+)
+
+echo "PASS: library launches recognised from the target without Leptron settings; unmanaged, Steam and Google Play launches without library or Container Storage; missing game file; nothing created on a missing drive; reconnection; invalid markers refused; managed profile reuse; interrupted library update finished at launch; only normal Library sessions count towards migration backup deletion"

@@ -681,6 +681,23 @@ class ProfileTests(LibraryCase):
             self.assertEqual(saved["standalone_tool"], tool)
             self.assertEqual(saved["revision"], json.loads(before)["revision"])
 
+    def test_an_ended_session_counts_only_when_the_game_started(self):
+        # #79: the launcher calls this after a normal session.
+        self.install(self.apk("v1.apk"))
+        self.launch()
+        baked = self.profile("steam")
+        overlay = baked / "data_overlay"
+        overlay.mkdir()
+        with patch("lepton_migrate.session_ended") as counted:
+            runtime.session_ended(self.root, package, baked)
+            counted.assert_not_called()
+            (overlay / "lepton-on-app-start").touch()
+            runtime.session_ended(self.root, package, baked)
+            counted.assert_called_once()
+            self.assertEqual(counted.call_args.args, (self.root, baked.parent))
+            with self.assertRaises(ValueError):
+                runtime.session_ended(self.root, "org.example.other", baked)
+
     def test_accepted_update_is_promoted(self):
         directory, _, apk, _ = self.install(self.apk("v1.apk"))
         self.launch()

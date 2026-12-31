@@ -32,6 +32,7 @@ backup back. Rules are a list of functions, so later releases can add
 eligibility checks (and the GApps migration v0.5.0 does not offer).
 """
 import contextlib
+import datetime
 import hashlib
 import json
 import os
@@ -54,6 +55,11 @@ SPACE_RESERVE = 64 << 20
 # installed code, which Android replaces but never changes in place, and the
 # unpacked APK cache of older Steam launches. Relative to the profile.
 LINKED = ("baked/data_overlay/app", "lepton-apkm")
+# A migration backup is deleted automatically once the migrated profile has
+# had this many normal sessions AND this many days have passed (#79). A
+# normal session: the game started and the session lasted 30 s or more.
+RETIRE_SESSIONS = 5
+RETIRE_DAYS = 14
 TOKEN_VARIABLE = "LEPTON_MIGRATION"
 ROLLBACK_WAIT = 30  # seconds for the validation boot's launcher to let the profile go
 
@@ -479,10 +485,12 @@ def linkable_size(root, profile):
 
 def backup_line(result):
     size, linked, free = result["size"], result.get("linked_size") or 0, result["free"]
+    kept = (f"kept until the game has had {RETIRE_SESSIONS} normal sessions on the new image and "
+            f"{RETIRE_DAYS} days have passed, then deleted")
     if not linked:
-        return f"  backup: a full copy ({size / 1e6:.0f} MB; {free / 1e6:.0f} MB free), kept afterwards"
+        return f"  backup: a full copy ({size / 1e6:.0f} MB; {free / 1e6:.0f} MB free), {kept}"
     return (f"  backup: a copy of the game's data ({(size - linked) / 1e6:.0f} MB; {free / 1e6:.0f} MB free), "
-            f"kept afterwards; the installed app ({linked / 1e6:.0f} MB) is shared with the profile, not copied")
+            f"{kept}; the installed app ({linked / 1e6:.0f} MB) is shared with the profile, not copied")
 
 
 # ---------------------------------------------------------------- carry out
@@ -652,6 +660,90 @@ def rollback(profile, log=lambda message: None, lock=None):
     return Path(backup)
 
 
+# ---------------------------------------------------------------- automatic deletion
+
+def backup_age(record, moment=None):
+    """Days since the backup in RECORD (backup.json) was made, or None."""
+    try:
+        made = datetime.datetime.fromisoformat(record["time"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if made.tzinfo is None:
+        return None
+    moment = moment or datetime.datetime.now(datetime.timezone.utc)
+    return (moment - made).total_seconds() / 86400
+
+
+def due(record, moment=None):
+    """Whether a migration backup's record says it may be deleted now."""
+    age = backup_age(record, moment)
+    sessions = record.get("sessions")
+    return (isinstance(sessions, int) and sessions >= RETIRE_SESSIONS and age is not None
+            and age >= RETIRE_DAYS)
+
+
+def session_ended(root, profile, log=lambda message: print(message, file=sys.stderr), moment=None):
+    """After a normal session of PROFILE: count it in each of its migration
+    backups, and delete those that are due. Best effort: a backup that is in
+    use, locked or changed is left for a later session. Returns the deleted
+    backups' paths."""
+    root, profile = Path(root), Path(profile)
+    data = runtime.read_profile(profile)
+    if not data or data["state"] != "ready":
+        return []
+    import lepton_other_profiles as others
+    folder = root / ".lepton/backups" / profile.name
+    # Finish deletions a stopped launcher left (delete_backup).
+    for leftover in folder.glob(".*.deleting"):
+        with contextlib.suppress(OSError, ValueError):
+            lepton_import.remove_in_namespace(leftover)
+    deleted = []
+    for item in previous_backups(root, profile, data["profile_id"]):
+        path = folder / item["name"]
+        try:
+            with runtime.profile_lock(path):
+                if rolling_backup(path, profile, data["profile_id"]) != item:
+                    raise ValueError("backup record or folder changed")
+                record_path = path / "backup.json"
+                record = json.loads(record_path.read_text())
+                sessions = record.get("sessions") if isinstance(record.get("sessions"), int) else 0
+                record = dict(record, sessions=sessions + 1)
+                if not due(record, moment):
+                    runtime.atomic_json(record_path, record)
+                    continue
+                others.unused(path)
+                delete_backup(path)
+            deleted.append(str(path))
+            log(f"Deleted migration backup {path}: {record['sessions']} normal sessions and "
+                f"{backup_age(record, moment):.0f} days since the migration")
+        except (OSError, ValueError, runtime.RuntimeError_, others.Busy) as exc:
+            log(f"Kept migration backup {path} for now: {exc}")
+    return deleted
+
+
+def delete_backup(path):
+    """Delete the backup at PATH so that it is never seen half-deleted: it is
+    renamed to a hidden name and loses its record first. Steam may kill the
+    launcher during the removal; the next session finishes it."""
+    path = Path(path)
+    aside = path.with_name(f".{path.name}.deleting")
+    os.rename(path, aside)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(aside / "backup.json")
+    lepton_import.remove_in_namespace(aside)
+
+
+def reset_sessions(root, profile, profile_id):
+    """A restore starts the count again for the profile's migration backups."""
+    folder = Path(root) / ".lepton/backups" / Path(profile).name
+    for item in previous_backups(Path(root), Path(profile), profile_id):
+        record_path = folder / item["name"] / "backup.json"
+        with contextlib.suppress(OSError, ValueError):
+            record = json.loads(record_path.read_text())
+            if record.get("sessions"):
+                runtime.atomic_json(record_path, dict(record, sessions=0))
+
+
 # ---------------------------------------------------------------- recovery and backups
 
 def recover(root, package, log=lambda message: print(message, file=sys.stderr)):
@@ -770,6 +862,7 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr), *, c
         if restored:
             runtime.write_profile(profile, dict(restored, state="ready", operation=None), "restored",
                                   backup=item["id"], replaced=str(current))
+            reset_sessions(root, profile, restored["profile_id"])
     return current
 
 

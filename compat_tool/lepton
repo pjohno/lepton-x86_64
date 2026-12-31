@@ -449,6 +449,8 @@ case "${COMMAND}" in
             fi
             println "Signal ${1} received, killing container..."
             teardown
+            # Steam's Stop or Exit Game ends a session normally, by a signal.
+            [[ "${1}" == ERR ]] || lepton_managed_session_ended "${app_start_time:-}"
             exit 0
         }
 
@@ -530,6 +532,7 @@ case "${COMMAND}" in
 
         wait_for_container
         teardown
+        lepton_managed_session_ended "${app_start_time:-}"
         ;;
     sysbake)
         if [[ -z "${GITLAB_CI:-}" && "${LEPTON_ALLOW_LOCAL_SYSBAKE:-0}" != "1" ]]; then

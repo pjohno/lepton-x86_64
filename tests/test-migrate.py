@@ -159,6 +159,76 @@ class MigrateTests(MigrateCase):
         backup = migrate.carry_out(self.root, result, log=lambda _: None, boot=self.boot())
         self.assertEqual(json.loads((backup / "backup.json").read_text())["linked"], [])
 
+    def later(self, days):
+        import datetime
+        return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=days)
+
+    def test_migration_backup_is_deleted_after_five_sessions_and_fourteen_days(self):
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        record = lambda: json.loads((backup / "backup.json").read_text())  # noqa: E731
+        for count in range(1, 6):
+            self.assertEqual(migrate.session_ended(self.root, self.target, log=lambda _: None,
+                                                   moment=self.later(3)), [])
+            self.assertEqual(record()["sessions"], count)
+        # Five sessions, but only 3 days: kept. A session after 14 days deletes it.
+        self.assertTrue(backup.is_dir())
+        messages = []
+        self.assertEqual(migrate.session_ended(self.root, self.target, log=messages.append,
+                                               moment=self.later(14)), [str(backup)])
+        self.assertFalse(os.path.lexists(backup))
+        self.assertIn("6 normal sessions and 14 days", messages[0])
+        self.assertEqual(migrate.backups(self.root), [])
+
+    def test_fourteen_days_alone_do_not_delete_a_migration_backup(self):
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        for _ in range(4):
+            migrate.session_ended(self.root, self.target, log=lambda _: None, moment=self.later(30))
+        self.assertTrue(backup.is_dir())
+        self.assertEqual(json.loads((backup / "backup.json").read_text())["sessions"], 4)
+
+    def test_only_migration_backups_are_deleted_automatically(self):
+        manual = migrate.lepton_import.backup_folder(self.root, PACKAGE)
+        migrate.make_backup(self.target, manual, {"reason": "manual backup"})
+        for _ in range(6):
+            self.assertEqual(migrate.session_ended(self.root, self.target, log=lambda _: None,
+                                                   moment=self.later(30)), [])
+        self.assertTrue(manual.is_dir())
+        self.assertNotIn("sessions", json.loads((manual / "backup.json").read_text()))
+
+    def test_a_backup_in_use_is_kept_for_a_later_session(self):
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        record = backup / "backup.json"
+        record.write_text(json.dumps(dict(json.loads(record.read_text()), sessions=9)))
+        messages = []
+        with runtime.profile_lock(backup):
+            self.assertEqual(migrate.session_ended(self.root, self.target, log=messages.append,
+                                                   moment=self.later(30)), [])
+        self.assertTrue(backup.is_dir())
+        self.assertIn("Kept migration backup", messages[0])
+        self.assertEqual(migrate.session_ended(self.root, self.target, log=lambda _: None,
+                                               moment=self.later(30)), [str(backup)])
+
+    def test_an_interrupted_deletion_is_hidden_and_finished_later(self):
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        with mock.patch.object(migrate.lepton_import, "remove_in_namespace", side_effect=ValueError("killed")):
+            with self.assertRaises(ValueError):
+                migrate.delete_backup(backup)
+        leftover = backup.with_name(f".{backup.name}.deleting")
+        self.assertTrue(leftover.is_dir())
+        self.assertEqual(migrate.backups(self.root), [], "a half-deleted backup is never listed")
+        migrate.session_ended(self.root, self.target, log=lambda _: None)
+        self.assertFalse(os.path.lexists(leftover))
+
+    def test_a_restore_starts_the_count_again(self):
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        for _ in range(3):
+            migrate.session_ended(self.root, self.target, log=lambda _: None)
+        manual = migrate.lepton_import.backup_folder(self.root, PACKAGE)
+        migrate.make_backup(self.target, manual, {"reason": "manual backup",
+                                                  "runtime": runtime.read_profile(self.target)["runtime"]})
+        migrate.restore(self.root, f"{PACKAGE}/{manual.name}", log=lambda _: None)
+        self.assertEqual(json.loads((backup / "backup.json").read_text())["sessions"], 0)
+
     def allow_round_trip(self):
         # Match tool_a's patch level so returning to it is a supported move.
         (self.new / "compat_tool/images/rootfs/system/build.prop").write_text(
