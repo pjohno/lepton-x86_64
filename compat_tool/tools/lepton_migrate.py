@@ -58,6 +58,14 @@ LINKED = ("baked/data_overlay/app", "lepton-apkm")
 # A migration backup is deleted automatically once the migrated profile has
 # had this many normal sessions AND this many days have passed (#79). A
 # normal session: the game started and the session lasted 30 s or more.
+# The game's own folder in shared storage, where most games keep downloaded
+# data, and often their saves too. Hard-linked only when the user chooses it
+# (link_downloads): a game that changes one of those files in place changes
+# the backup's copy too.
+def downloads(package):
+    return f"external/Android/data/{package}"
+
+
 RETIRE_SESSIONS = 5
 RETIRE_DAYS = 14
 TOKEN_VARIABLE = "LEPTON_MIGRATION"
@@ -375,8 +383,10 @@ def retire_previous(result, backup, log):
             log(f"Migration succeeded, but could not remove previous backup {path}: {exc}")
 
 
-def plan(root, package, runtime_key):
-    """What a migration would do, or Refused with every reason. Changes nothing."""
+def plan(root, package, runtime_key, link_downloads=False):
+    """What a migration would do, or Refused with every reason. Changes nothing.
+    LINK_DOWNLOADS: the backup hard-links the game's folder in shared storage
+    too (downloads), at the user's risk."""
     root = Path(root)
     _, _, apk = core.load_app(root, package)
     profile = profile_of(root, package)
@@ -416,7 +426,8 @@ def plan(root, package, runtime_key):
     if busy:
         reasons.append(f"it is running ({', '.join(busy)}); stop the game first")
     size, _ = host.disk_usage(profile)
-    linked = linkable_size(root, profile)
+    downloads_size = folder_size(profile / downloads(package))
+    linked = linkable_size(root, profile, linked_folders(package, link_downloads))
     needed = int((size - linked) * SPACE_MARGIN) + SPACE_RESERVE
     if base_source:
         needed += host.disk_usage(Path(base_source) / "compat_tool/sysbake")[0]
@@ -431,7 +442,8 @@ def plan(root, package, runtime_key):
     new_pin = dict(destination_pin, base_id=source_pin["base_id"],
                    legacy_fingerprint=runtime.legacy_fingerprint(Path(destination_root) / "compat_tool/images/rootfs",
                                                                  base_sysbake))
-    return dict(package=package, profile=str(profile), apk=str(apk), size=size, linked_size=linked, free=free,
+    return dict(package=package, profile=str(profile), apk=str(apk), size=size, linked_size=linked,
+                downloads_size=downloads_size, link_downloads=bool(link_downloads), free=free,
                 source=source_pin, destination=new_pin, destination_tool=str(destination_root),
                 destination_name=runtime.tool_metadata(destination_root / "compat_tool")["display_name"],
                 base_stored=base is not None, base_source=base_source,
@@ -443,7 +455,7 @@ def plan(root, package, runtime_key):
 def plan_digest(result):
     """Bind a front end's confirmation to its profile, runtime and warnings."""
     keys = ('package', 'profile', 'profile_id', 'apk', 'source', 'destination',
-            'destination_tool', 'classification', 'warnings', 'basis', 'previous_backups')
+            'destination_tool', 'classification', 'warnings', 'basis', 'previous_backups', 'link_downloads')
     return hashlib.sha256(json.dumps({key: result.get(key) for key in keys},
                                     sort_keys=True).encode()).hexdigest()
 
@@ -467,19 +479,30 @@ def summary(result):
         [f"  WARNING: {warning}" for warning in result.get("warnings") or []])
 
 
-def linkable_size(root, profile):
-    """Bytes of PROFILE's LINKED folders that a backup in ROOT can hard-link:
-    those on the same filesystem as ROOT's backups. Each is counted alone."""
+def linked_folders(package, link_downloads=False):
+    return LINKED + ((downloads(package),) if link_downloads else ())
+
+
+def folder_size(folder):
+    with contextlib.suppress(OSError):
+        if folder.is_dir() and not folder.is_symlink():
+            return host.disk_usage(folder)[0]
+    return 0
+
+
+def linkable_size(root, profile, folders=LINKED):
+    """Bytes of PROFILE's FOLDERS that a backup in ROOT can hard-link: those on
+    the same filesystem as ROOT's backups. Each is counted alone."""
     try:
         device = os.stat(root).st_dev
     except OSError:
         return 0
     total = 0
-    for relative in LINKED:
+    for relative in folders:
         folder = Path(profile) / relative
         with contextlib.suppress(OSError):
-            if folder.is_dir() and not folder.is_symlink() and os.stat(folder).st_dev == device:
-                total += host.disk_usage(folder)[0]
+            if os.stat(folder).st_dev == device:
+                total += folder_size(folder)
     return total
 
 
@@ -488,9 +511,17 @@ def backup_line(result):
     kept = (f"kept until the game has had {RETIRE_SESSIONS} normal sessions on the new image and "
             f"{RETIRE_DAYS} days have passed, then deleted")
     if not linked:
-        return f"  backup: a full copy ({size / 1e6:.0f} MB; {free / 1e6:.0f} MB free), {kept}"
-    return (f"  backup: a copy of the game's data ({(size - linked) / 1e6:.0f} MB; {free / 1e6:.0f} MB free), "
-            f"{kept}; the installed app ({linked / 1e6:.0f} MB) is shared with the profile, not copied")
+        line = f"  backup: a full copy ({size / 1e6:.0f} MB; {free / 1e6:.0f} MB free), {kept}"
+    else:
+        shared, verb = (("the installed app and the game's downloads", "are") if result.get("link_downloads")
+                        else ("the installed app", "is"))
+        line = (f"  backup: a copy of the game's data ({(size - linked) / 1e6:.0f} MB; {free / 1e6:.0f} MB free), "
+                f"{kept}; {shared} ({linked / 1e6:.0f} MB) {verb} shared with the profile, not copied")
+    if result.get("link_downloads"):
+        line += ("\n  WARNING: the game's folder in shared storage (Android/data/" + result["package"] + ") is "
+                 "shared with the backup, not copied. If the game changes those files, the backup changes too, "
+                 "so the backup cannot bring back saves kept there")
+    return line
 
 
 # ---------------------------------------------------------------- carry out
@@ -540,7 +571,8 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         data = runtime.consume_reconstruction_undo(profile, data)
         make_backup(profile, backup, dict(reason="before migration", runtime=result["source"],
                                           migrated_to=result["destination"], profile_id=data["profile_id"],
-                                          validation="pending", retention="rolling"))
+                                          validation="pending", retention="rolling"),
+                    linked=linked_folders(result["package"], result.get("link_downloads")))
         operation = dict(kind="migrate", token=token, backup=str(backup), pid=os.getpid(), started=runtime.now(),
                          source=result["source"], destination=result["destination"],
                          classification=result.get("classification", VERIFIED),

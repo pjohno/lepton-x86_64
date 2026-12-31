@@ -658,6 +658,17 @@ Steam profile first. A migration:
    not finish, or the command is interrupted, the backup is put back and the
    profile is exactly as it was.
 
+**Downloads (optional).** A game's folder in shared storage
+(`external/Android/data/PACKAGE`) usually holds the data it downloaded after
+installation, which can be tens of GB. `lepton-runtime migrate plan` reports
+its size (`downloads_size`). With `--link-downloads` (plan and apply), the
+backup hard-links that folder as well, so a migration needs almost no extra
+space. This is the user's choice and a risk: many games, Unity games in
+particular, keep their saves in the same folder, and a game that changes a
+file in place changes the backup's file too. The backup then cannot bring
+back what was kept there. The plan says so, and the choice is part of the
+confirmed plan (`--expect`).
+
 A migration backup is deleted automatically once the game has had 5 normal
 sessions on the new image **and** 14 days have passed since the migration.
 A normal session is a launch from the Library in which the game started and

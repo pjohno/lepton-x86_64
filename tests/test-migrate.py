@@ -159,6 +159,33 @@ class MigrateTests(MigrateCase):
         backup = migrate.carry_out(self.root, result, log=lambda _: None, boot=self.boot())
         self.assertEqual(json.loads((backup / "backup.json").read_text())["linked"], [])
 
+    def test_downloads_are_hard_linked_only_when_chosen(self):
+        files = self.target / "external/Android/data" / PACKAGE / "files"
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "assets.pak").write_bytes(b"pak" * 8192)
+        plain = migrate.plan(self.root, PACKAGE, str(self.new))
+        self.assertGreater(plain["downloads_size"], 0)
+        self.assertFalse(plain["link_downloads"])
+        self.assertNotIn("Android/data", migrate.summary(plain))
+        chosen = migrate.plan(self.root, PACKAGE, str(self.new), link_downloads=True)
+        self.assertGreaterEqual(chosen["linked_size"], plain["linked_size"] + chosen["downloads_size"])
+        self.assertNotEqual(migrate.plan_digest(plain), migrate.plan_digest(chosen), "the choice is confirmed")
+        self.assertIn("the backup cannot bring back saves kept there", migrate.summary(chosen))
+        backup = migrate.carry_out(self.root, chosen, log=lambda _: None, boot=self.boot())
+        copied = backup / "external/Android/data" / PACKAGE / "files/assets.pak"
+        self.assertEqual(os.stat(copied).st_ino, os.stat(files / "assets.pak").st_ino)
+        self.assertIn(f"external/Android/data/{PACKAGE}", json.loads((backup / "backup.json").read_text())["linked"])
+
+    def test_downloads_are_copied_by_default(self):
+        files = self.target / "external/Android/data" / PACKAGE / "files"
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "save.dat").write_bytes(b"save")
+        backup = migrate.carry_out(self.root, self.plan(), log=lambda _: None, boot=self.boot())
+        copied = backup / "external/Android/data" / PACKAGE / "files/save.dat"
+        self.assertNotEqual(os.stat(copied).st_ino, os.stat(files / "save.dat").st_ino)
+        (files / "save.dat").write_bytes(b"changed")
+        self.assertEqual(copied.read_bytes(), b"save")
+
     def later(self, days):
         import datetime
         return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=days)
