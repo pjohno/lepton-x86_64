@@ -634,13 +634,22 @@ Steam profile first. A migration:
 1. checks, changing nothing: the profile has data, is not running and is not
    in the middle of another operation; its runtime is known (a profile
    without `profile.json`, made before v0.5.0, is refused); its base is in
-   the base store or in an installed tool; there is room for a full backup
-   copy plus 10 %; the destination tool's launcher honours runtime pins
+   the base store or in an installed tool; there is room for the backup
+   copy plus 10 % (the installed app is not copied, see below); the destination tool's launcher honours runtime pins
    (v0.5.0 or later); and the move between the two images is not known to be
    incompatible (below). Every reason is listed.
 2. under the profile's lock: stores the base, copies the whole profile to
    `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`), and marks the
-   profile `migrating`, pinned to the new image on its own base.
+   profile `migrating`, pinned to the new image on its own base. The
+   installed app (`baked/data_overlay/app`) and the unpacked APK cache
+   (`lepton-apkm/`) are hard-linked, not copied, so they take no space
+   twice: Android never changes those files in place, it installs an update
+   into a new folder and deletes the old one, and the backup keeps its own
+   link to the old files. `backup.json` lists the linked folders
+   (`linked`). Where hard links are not possible (another filesystem), they
+   are copied as before. Manual backups (`leptron profile backup`) are made
+   the same way. A backup's own size (`own_bytes` in
+   `lepton-runtime migrate backups`) counts only what deleting it frees.
 3. starts Android once on the new image through the destination tool, in
    `leptron update --now`'s mode: no game is started; Android boots, runs its update
    path, and the library's package is reconciled and verified; then it shuts
@@ -648,6 +657,30 @@ Steam profile first. A migration:
 4. on success marks the profile `ready` and keeps the backup. If Android does
    not finish, or the command is interrupted, the backup is put back and the
    profile is exactly as it was.
+
+**Downloads (optional).** A game's folder in shared storage
+(`external/Android/data/PACKAGE`) usually holds the data it downloaded after
+installation, which can be tens of GB. `lepton-runtime migrate plan` reports
+its size (`downloads_size`). With `--link-downloads` (plan and apply), the
+backup hard-links that folder as well, so a migration needs almost no extra
+space. This is the user's choice and a risk: many games, Unity games in
+particular, keep their saves in the same folder, and a game that changes a
+file in place changes the backup's file too. The backup then cannot bring
+back what was kept there. The plan says so, and the choice is part of the
+confirmed plan (`--expect`).
+
+A migration backup is deleted automatically once the game has had 5 normal
+sessions on the new image **and** 14 days have passed since the migration.
+A normal session is a launch from the Library in which the game ran for 30
+seconds or more after it started, whether it ended by the game exiting or by
+Steam's Stop; the migration's own Android start does not count. The count is
+kept in the backup's `backup.json` (`sessions`) and starts again when a
+backup of the game is restored. The deletion runs after a session has ended,
+never during a launch, and only when nothing uses the backup; otherwise it
+waits for a later session. Manual backups and the backups a restore makes
+are never deleted automatically. Lepton can tell that the game ran, not that
+its saves are right: after the deletion there is no way back to the old
+image with that data.
 
 If the machine stops during step 3, every launch refuses the profile and
 says to run `lepton-runtime migrate recover`, which puts the backup back.

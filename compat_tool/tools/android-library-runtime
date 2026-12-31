@@ -485,6 +485,31 @@ def remember_launch(root, package, baked):
         core.atomic_json(directory / "config.json", dict(config, preferred_runtime=assignment, standalone_tool=assignment))
 
 
+# A session counts as normal when the game ran at least this long (#79).
+NORMAL_SESSION = 30
+
+
+def session_ended(root, package, baked, moment=None):
+    """After a session: if it was normal, count it in the profile's migration
+    backups and delete those that are due (#79). Normal: the game started
+    (Android wrote the start marker; a launch that only installed it never
+    does) and ran NORMAL_SESSION seconds or more after that."""
+    import lepton_migrate
+    core.check_marker(root)
+    try:
+        started = (baked / "data_overlay" / "lepton-on-app-start").stat().st_mtime
+    except FileNotFoundError:
+        return
+    if (moment or time.time()) - started < NORMAL_SESSION:
+        print(f"{package}: a short session; it does not count towards deleting migration backups",
+              file=sys.stderr)
+        return
+    receipt = core.read_json(baked / "lepton-managed.json")
+    if receipt.get("package") != package:
+        raise ValueError("Launch receipt does not match this Library app")
+    lepton_migrate.session_ended(root, baked.parent, log=lambda message: print(message, file=sys.stderr))
+
+
 def install_pending(root, package, baked):
     """True when this launch will ask Android to install or replace code."""
     directory, config, _ = core.load_app(root, package)
@@ -561,7 +586,7 @@ def main():
     reset = actions.add_parser("reset-profile")
     reset.add_argument("--library", type=Path, help="the library of a managed launch: its receipts go too")
     reset.add_argument("profile", type=Path)
-    for name in ("install", "pending", "launched"):
+    for name in ("install", "pending", "launched", "ended"):
         action = actions.add_parser(name)
         action.add_argument("root", type=Path)
         action.add_argument("package")
@@ -612,6 +637,8 @@ def main():
             print(message, file=sys.stderr)
     elif args.action == "launched":
         remember_launch(args.root, args.package, args.baked.resolve())
+    elif args.action == "ended":
+        session_ended(args.root, args.package, args.baked.resolve())
     elif args.action == "pending":
         sys.exit(0 if install_pending(args.root, args.package, args.baked.resolve()) else 1)
     else:

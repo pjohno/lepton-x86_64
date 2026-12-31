@@ -13,7 +13,8 @@ versioned launcher offers the assessed migration, or refuses incompatibility.
      original tool is not needed afterwards; the destination is
      eligible (RULES); there is room for a backup copy.
   2. Under the profile's lock: the base is stored, the whole profile is
-     copied to ROOT/.lepton/backups/PACKAGE/<id>/, and profile.json is set to
+     copied to ROOT/.lepton/backups/PACKAGE/<id>/ (the installed code
+     hard-linked, see LINKED), and profile.json is set to
      state "migrating", pinned to the destination image on the profile's own
      base (Android's update path upgrades the data on the next boot, as a
      system update does).
@@ -31,6 +32,7 @@ backup back. Rules are a list of functions, so later releases can add
 eligibility checks (and the GApps migration v0.5.0 does not offer).
 """
 import contextlib
+import datetime
 import hashlib
 import json
 import os
@@ -49,6 +51,23 @@ import lepton_host as host
 
 SPACE_MARGIN = 1.1
 SPACE_RESERVE = 64 << 20
+# Folders a backup hard-links instead of copying (lepton_backup_copy.py): the
+# installed code, which Android replaces but never changes in place, and the
+# unpacked APK cache of older Steam launches. Relative to the profile.
+LINKED = ("baked/data_overlay/app", "lepton-apkm")
+# A migration backup is deleted automatically once the migrated profile has
+# had this many normal sessions AND this many days have passed (#79). A
+# normal session: the game started and the session lasted 30 s or more.
+# The game's own folder in shared storage, where most games keep downloaded
+# data, and often their saves too. Hard-linked only when the user chooses it
+# (link_downloads): a game that changes one of those files in place changes
+# the backup's copy too.
+def downloads(package):
+    return f"external/Android/data/{package}"
+
+
+RETIRE_SESSIONS = 5
+RETIRE_DAYS = 14
 TOKEN_VARIABLE = "LEPTON_MIGRATION"
 ROLLBACK_WAIT = 30  # seconds for the validation boot's launcher to let the profile go
 
@@ -364,8 +383,10 @@ def retire_previous(result, backup, log):
             log(f"Migration succeeded, but could not remove previous backup {path}: {exc}")
 
 
-def plan(root, package, runtime_key):
-    """What a migration would do, or Refused with every reason. Changes nothing."""
+def plan(root, package, runtime_key, link_downloads=False):
+    """What a migration would do, or Refused with every reason. Changes nothing.
+    LINK_DOWNLOADS: the backup hard-links the game's folder in shared storage
+    too (downloads), at the user's risk."""
     root = Path(root)
     _, _, apk = core.load_app(root, package)
     profile = profile_of(root, package)
@@ -405,7 +426,9 @@ def plan(root, package, runtime_key):
     if busy:
         reasons.append(f"it is running ({', '.join(busy)}); stop the game first")
     size, _ = host.disk_usage(profile)
-    needed = int(size * SPACE_MARGIN) + SPACE_RESERVE
+    downloads_size = folder_size(profile / downloads(package))
+    linked = linkable_size(root, profile, linked_folders(package, link_downloads))
+    needed = int((size - linked) * SPACE_MARGIN) + SPACE_RESERVE
     if base_source:
         needed += host.disk_usage(Path(base_source) / "compat_tool/sysbake")[0]
     free = shutil.disk_usage(root).free
@@ -419,7 +442,8 @@ def plan(root, package, runtime_key):
     new_pin = dict(destination_pin, base_id=source_pin["base_id"],
                    legacy_fingerprint=runtime.legacy_fingerprint(Path(destination_root) / "compat_tool/images/rootfs",
                                                                  base_sysbake))
-    return dict(package=package, profile=str(profile), apk=str(apk), size=size, free=free,
+    return dict(package=package, profile=str(profile), apk=str(apk), size=size, linked_size=linked,
+                downloads_size=downloads_size, link_downloads=bool(link_downloads), free=free,
                 source=source_pin, destination=new_pin, destination_tool=str(destination_root),
                 destination_name=runtime.tool_metadata(destination_root / "compat_tool")["display_name"],
                 base_stored=base is not None, base_source=base_source,
@@ -431,7 +455,7 @@ def plan(root, package, runtime_key):
 def plan_digest(result):
     """Bind a front end's confirmation to its profile, runtime and warnings."""
     keys = ('package', 'profile', 'profile_id', 'apk', 'source', 'destination',
-            'destination_tool', 'classification', 'warnings', 'basis', 'previous_backups')
+            'destination_tool', 'classification', 'warnings', 'basis', 'previous_backups', 'link_downloads')
     return hashlib.sha256(json.dumps({key: result.get(key) for key in keys},
                                     sort_keys=True).encode()).hexdigest()
 
@@ -445,7 +469,7 @@ def summary(result):
         f" {result['destination_name']}",
         f"  keeping its Android base {source['base_id'][:12]}" +
         ("" if result["base_stored"] else f" (stored first, from {result['base_source']})"),
-        f"  backup: a full copy ({result['size'] / 1e6:.0f} MB; {result['free'] / 1e6:.0f} MB free), kept afterwards",
+        backup_line(result),
         *[f"  after successful validation, remove previous migration backup {result['package']}/{item['name']}"
           for item in result.get("previous_backups", [])],
         "  then Android starts once on the new image, without the game, to update and verify the data;",
@@ -453,6 +477,51 @@ def summary(result):
         f"  transition: {result.get('classification', VERIFIED)}" +
         ("" if result.get("warnings") else f" ({result.get('basis', '')})")] +
         [f"  WARNING: {warning}" for warning in result.get("warnings") or []])
+
+
+def linked_folders(package, link_downloads=False):
+    return LINKED + ((downloads(package),) if link_downloads else ())
+
+
+def folder_size(folder):
+    with contextlib.suppress(OSError):
+        if folder.is_dir() and not folder.is_symlink():
+            return host.disk_usage(folder)[0]
+    return 0
+
+
+def linkable_size(root, profile, folders=LINKED):
+    """Bytes of PROFILE's FOLDERS that a backup in ROOT can hard-link: those on
+    the same filesystem as ROOT's backups. Each is counted alone."""
+    try:
+        device = os.stat(root).st_dev
+    except OSError:
+        return 0
+    total = 0
+    for relative in folders:
+        folder = Path(profile) / relative
+        with contextlib.suppress(OSError):
+            if os.stat(folder).st_dev == device:
+                total += folder_size(folder)
+    return total
+
+
+def backup_line(result):
+    size, linked, free = result["size"], result.get("linked_size") or 0, result["free"]
+    kept = (f"kept until the game has had {RETIRE_SESSIONS} normal sessions on the new image and "
+            f"{RETIRE_DAYS} days have passed, then deleted")
+    if not linked:
+        line = f"  backup: a full copy ({size / 1e6:.0f} MB; {free / 1e6:.0f} MB free), {kept}"
+    else:
+        shared, verb = (("the installed app and the game's downloads", "are") if result.get("link_downloads")
+                        else ("the installed app", "is"))
+        line = (f"  backup: a copy of the game's data ({(size - linked) / 1e6:.0f} MB; {free / 1e6:.0f} MB free), "
+                f"{kept}; {shared} ({linked / 1e6:.0f} MB) {verb} shared with the profile, not copied")
+    if result.get("link_downloads"):
+        line += ("\n  WARNING: the game's folder in shared storage (Android/data/" + result["package"] + ") is "
+                 "shared with the backup, not copied. If the game changes those files, the backup changes too, "
+                 "so the backup cannot bring back saves kept there")
+    return line
 
 
 # ---------------------------------------------------------------- carry out
@@ -502,7 +571,8 @@ def carry_out(root, result, log=lambda message: print(message, file=sys.stderr),
         data = runtime.consume_reconstruction_undo(profile, data)
         make_backup(profile, backup, dict(reason="before migration", runtime=result["source"],
                                           migrated_to=result["destination"], profile_id=data["profile_id"],
-                                          validation="pending", retention="rolling"))
+                                          validation="pending", retention="rolling"),
+                    linked=linked_folders(result["package"], result.get("link_downloads")))
         operation = dict(kind="migrate", token=token, backup=str(backup), pid=os.getpid(), started=runtime.now(),
                          source=result["source"], destination=result["destination"],
                          classification=result.get("classification", VERIFIED),
@@ -551,16 +621,19 @@ def write_fingerprint(profile, value):
     os.replace(temporary, path)
 
 
-def make_backup(profile, backup, record):
+def make_backup(profile, backup, record, linked=LINKED):
     """A complete copy of PROFILE at BACKUP (in Podman's user namespace),
-    published by rename once complete."""
+    published by rename once complete. The LINKED folders are hard-linked,
+    not copied, where the filesystem allows it; backup.json lists them."""
     backup.parent.mkdir(parents=True, exist_ok=True)
     stage = backup.with_name("." + backup.name + ".partial")
     stage.mkdir(mode=0o700)
     try:
-        lepton_import.in_namespace(["cp", "-a", "--reflink=auto", "--", f"{profile}/.", f"{stage}/"])
+        output = lepton_import.in_namespace([sys.executable, "-I", str(Path(__file__).with_name("lepton_backup_copy.py")),
+                                             str(profile), str(stage), *linked])
+        done = json.loads(output)
         runtime.atomic_json(stage / "backup.json", dict(schema=1, package=Path(profile).name, original=str(profile),
-                                                        time=runtime.now(), **record))
+                                                        time=runtime.now(), linked=done["linked"], **record))
         os.rename(stage, backup)
     except BaseException:
         with contextlib.suppress(ValueError, OSError):
@@ -619,6 +692,90 @@ def rollback(profile, log=lambda message: None, lock=None):
     return Path(backup)
 
 
+# ---------------------------------------------------------------- automatic deletion
+
+def backup_age(record, moment=None):
+    """Days since the backup in RECORD (backup.json) was made, or None."""
+    try:
+        made = datetime.datetime.fromisoformat(record["time"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if made.tzinfo is None:
+        return None
+    moment = moment or datetime.datetime.now(datetime.timezone.utc)
+    return (moment - made).total_seconds() / 86400
+
+
+def due(record, moment=None):
+    """Whether a migration backup's record says it may be deleted now."""
+    age = backup_age(record, moment)
+    sessions = record.get("sessions")
+    return (isinstance(sessions, int) and sessions >= RETIRE_SESSIONS and age is not None
+            and age >= RETIRE_DAYS)
+
+
+def session_ended(root, profile, log=lambda message: print(message, file=sys.stderr), moment=None):
+    """After a normal session of PROFILE: count it in each of its migration
+    backups, and delete those that are due. Best effort: a backup that is in
+    use, locked or changed is left for a later session. Returns the deleted
+    backups' paths."""
+    root, profile = Path(root), Path(profile)
+    data = runtime.read_profile(profile)
+    if not data or data["state"] != "ready":
+        return []
+    import lepton_other_profiles as others
+    folder = root / ".lepton/backups" / profile.name
+    # Finish deletions a stopped launcher left (delete_backup).
+    for leftover in folder.glob(".*.deleting"):
+        with contextlib.suppress(OSError, ValueError):
+            lepton_import.remove_in_namespace(leftover)
+    deleted = []
+    for item in previous_backups(root, profile, data["profile_id"]):
+        path = folder / item["name"]
+        try:
+            with runtime.profile_lock(path):
+                if rolling_backup(path, profile, data["profile_id"]) != item:
+                    raise ValueError("backup record or folder changed")
+                record_path = path / "backup.json"
+                record = json.loads(record_path.read_text())
+                sessions = record.get("sessions") if isinstance(record.get("sessions"), int) else 0
+                record = dict(record, sessions=sessions + 1)
+                if not due(record, moment):
+                    runtime.atomic_json(record_path, record)
+                    continue
+                others.unused(path)
+                delete_backup(path)
+            deleted.append(str(path))
+            log(f"Deleted migration backup {path}: {record['sessions']} normal sessions and "
+                f"{backup_age(record, moment):.0f} days since the migration")
+        except (OSError, ValueError, runtime.RuntimeError_, others.Busy) as exc:
+            log(f"Kept migration backup {path} for now: {exc}")
+    return deleted
+
+
+def delete_backup(path):
+    """Delete the backup at PATH so that it is never seen half-deleted: it is
+    renamed to a hidden name and loses its record first. Steam may kill the
+    launcher during the removal; the next session finishes it."""
+    path = Path(path)
+    aside = path.with_name(f".{path.name}.deleting")
+    os.rename(path, aside)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(aside / "backup.json")
+    lepton_import.remove_in_namespace(aside)
+
+
+def reset_sessions(root, profile, profile_id):
+    """A restore starts the count again for the profile's migration backups."""
+    folder = Path(root) / ".lepton/backups" / Path(profile).name
+    for item in previous_backups(Path(root), Path(profile), profile_id):
+        record_path = folder / item["name"] / "backup.json"
+        with contextlib.suppress(OSError, ValueError):
+            record = json.loads(record_path.read_text())
+            if record.get("sessions"):
+                runtime.atomic_json(record_path, dict(record, sessions=0))
+
+
 # ---------------------------------------------------------------- recovery and backups
 
 def recover(root, package, log=lambda message: print(message, file=sys.stderr)):
@@ -655,8 +812,21 @@ def _alive(pid):
     return True
 
 
-def backups(root, package=None):
-    """[{id, package, path, ...backup.json}] of ROOT/.lepton/backups."""
+def own_size(path):
+    """Bytes only the backup at PATH holds: what deleting it frees. Files it
+    shares by hard link with a profile or another backup are not counted.
+    None when it cannot be measured."""
+    try:
+        output = lepton_import.in_namespace(["find", str(path), "-xdev", "(", "-type", "d", "-o", "-links", "1", ")",
+                                             "-printf", "%b\n"])
+        return sum(int(line) for line in output.split()) * 512
+    except (OSError, ValueError):
+        return None
+
+
+def backups(root, package=None, sizes=False):
+    """[{id, package, path, ...backup.json}] of ROOT/.lepton/backups. With SIZES,
+    each also has own_bytes (own_size)."""
     found = []
     base = Path(root) / ".lepton/backups"
     for folder in sorted(base.glob("*/*")):
@@ -672,8 +842,10 @@ def backups(root, package=None):
             if folder.name.startswith("."):
                 continue
             data = {"damaged": True}
-        found.append(dict(data, id=f"{folder.parent.name}/{folder.name}", package=folder.parent.name,
-                          path=str(folder)))
+        item = dict(data, id=f"{folder.parent.name}/{folder.name}", package=folder.parent.name, path=str(folder))
+        if sizes:
+            item["own_bytes"] = own_size(folder)
+        found.append(item)
     return found
 
 
@@ -722,6 +894,7 @@ def restore(root, key, log=lambda message: print(message, file=sys.stderr), *, c
         if restored:
             runtime.write_profile(profile, dict(restored, state="ready", operation=None), "restored",
                                   backup=item["id"], replaced=str(current))
+            reset_sessions(root, profile, restored["profile_id"])
     return current
 
 

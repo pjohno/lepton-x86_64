@@ -307,7 +307,17 @@ def prepare(argv, compat_tool, environ):
                     import lepton_migrate as migrate
                     key = runtime.tool_metadata(compat_tool)['tool_id']
                     try:
-                        plan = migrate.plan(root, package, str(compat_tool.parent))
+                        try:
+                            plan = migrate.plan(root, package, str(compat_tool.parent))
+                        except migrate.Refused as refused:
+                            # Too little space to copy the game's downloads: sharing
+                            # them with the backup may be the only way (offer_migration).
+                            try:
+                                plan = migrate.plan(root, package, str(compat_tool.parent), link_downloads=True)
+                            except migrate.Refused:
+                                raise refused from None
+                            if not plan.get("downloads_size"):
+                                raise refused from None
                         message += "\n" + migrate.summary(plan)
                         message += (f"\nTo review and confirm the migration: leptron profile migrate {package} "
                                     f"--runtime {shlex.quote(str(compat_tool.parent))}, or "
@@ -469,6 +479,45 @@ def offer_two_profiles(request):
     return run_start_fresh(request.root, request.package, [request.steam], reset_library=True)
 
 
+# Downloads this large are offered to be shared with the backup instead of
+# copied (#79): several backups of this size do not fit on a Steam Deck.
+LINK_DOWNLOADS_OFFER = 2 * 10**9
+
+
+def gigabytes(size):
+    return f"{size / 1e9:.1f} GB"
+
+
+def choose_downloads(request, name, compat_tool):
+    """The plan to carry out: REQUEST's, or one that hard-links the game's
+    downloads into the backup if the player chooses it. None: cancelled."""
+    import lepton_migrate as migrate
+    plan, size = request.plan, request.plan.get('downloads_size') or 0
+    risk = ("If the game later changes those files, the backup's files change too, so saves kept with them "
+            "could not be brought back by the backup.")
+    if plan.get('link_downloads'):
+        answer = player_dialog(
+            'question', 'Lepton: not enough space',
+            f"There is not enough free space to copy {name}'s downloaded game data ({gigabytes(size)}) into the "
+            f"backup. It can be shared with the backup instead, which needs no extra space. {risk}\n\n"
+            "Migrate and share the downloaded data with the backup?", 'Share and migrate', 'Cancel')
+        return plan if answer == SHOWN else None
+    if size < LINK_DOWNLOADS_OFFER:
+        return plan
+    answer = player_dialog(
+        'question', 'Lepton: large game data',
+        f"{name}'s downloaded game data takes {gigabytes(size)}. Copying it into the backup needs that much "
+        f"free space again. It can be shared with the backup instead, which saves the space. {risk}\n\n"
+        "Share the downloaded data with the backup?", 'Share (saves space)', 'Copy (safer)')
+    if answer != SHOWN:
+        return plan
+    try:
+        return migrate.plan(request.root, request.package, str(compat_tool.parent), link_downloads=True)
+    except (migrate.Refused, ValueError, OSError) as exc:
+        print(f"Lepton: the downloads cannot be shared ({exc}); they are copied.", file=sys.stderr)
+        return plan
+
+
 def offer_migration(request, compat_tool):
     """Ask outside locks, then let the migration CLI revalidate and keep a
     backup. The player sees a short question; the full plan (images, base,
@@ -478,7 +527,8 @@ def offer_migration(request, compat_tool):
     name = app_name(request.root, request.package) if request.root else request.package
     question = (f"Moving {name} to this version of Lepton requires an Android update. Existing data will be "
                 "backed up first, as it could become corrupted.\n\n"
-                "Migrate this application's existing data now? Backups can be deleted from the Leptron Launcher.")
+                "Migrate this application's existing data now? The backup is deleted automatically once the game "
+                "has run normally for a while, and can be restored or deleted from the Leptron Launcher.")
     try:
         answer = player_dialog('question', 'Lepton: Android update', question, 'Migrate', 'Cancel')
         if answer == NO_DIALOG:
@@ -488,11 +538,17 @@ def offer_migration(request, compat_tool):
         if answer != SHOWN:
             print(f"Lepton: {request.package} was not migrated; its data is unchanged.", file=sys.stderr)
             return False
+        plan = choose_downloads(request, name, compat_tool)
+        if plan is None:
+            print(f"Lepton: {request.package} was not migrated; its data is unchanged.", file=sys.stderr)
+            return False
         # This tool's own interface: the migration needs no Leptron.
         command = [sys.executable, '-E', str(compat_tool / 'tools/lepton_interface.py'), 'migrate', 'apply',
                    '--library', str(request.root), '--package', request.package, '--runtime',
-                   str(compat_tool.parent), '--yes', '--expect', migrate.plan_digest(request.plan)]
-        if request.plan['classification'] == migrate.UNVERIFIED:
+                   str(compat_tool.parent), '--yes', '--expect', migrate.plan_digest(plan)]
+        if plan.get('link_downloads'):
+            command.append('--link-downloads')
+        if plan['classification'] == migrate.UNVERIFIED:
             if player_dialog('question', 'Unverified migration',
                              'This migration is unverified. Existing saves or sign-in may stop working. A backup '
                              'will be retained. Accept this risk?', 'Accept the risk', 'Cancel') != SHOWN:

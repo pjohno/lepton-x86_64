@@ -52,12 +52,14 @@ def has_data(profile):
 
 def in_namespace(argv):
     """Run ARGV where Android's files (owned by the user's subordinate IDs)
-    can be read and written: Podman's user namespace, when Podman is there."""
+    can be read and written: Podman's user namespace, when Podman is there.
+    Returns its standard output."""
     podman = host.podman()
     command = [podman, "unshare", *argv] if shutil.which(podman) else list(argv)
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
         raise ValueError(f"{' '.join(argv[:2])} failed: {result.stderr.strip() or result.returncode}")
+    return result.stdout
 
 
 def remove_in_namespace(path):

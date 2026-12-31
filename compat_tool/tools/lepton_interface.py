@@ -77,7 +77,8 @@ CAPABILITIES = ("describe", "verify", "check", "launch", "launch-profile", "laun
                 "profile-remove-unverified", "launch-google-sign-in", "google-device-id",
                 "runtime-remove-other", "google-play-data-remove", "runtime-remove-switches",
                 "runtime-remove-leaves-references", "runtime-remove-never-blocked-by-checks",
-                "library-launch-settings", "describe-form-factor")
+                "library-launch-settings", "describe-form-factor", "backup-hard-links", "migrate-link-downloads",
+                "backup-own-size", "migrate-backup-retirement")
 TRANSLATOR_NAMES = {"leptronator": "Leptronator", "ndk": "Google NDK translation"}
 
 OK, ERROR, USAGE, REFUSED, BUSY, CONFIRM = 0, 1, 2, 3, 4, 5
@@ -1549,14 +1550,15 @@ def migrate(args):
     root, _ = library_of(Path("/nonexistent"), args.library)
     try:
         if args.action == "backups":
-            return dict(status="ok", backups=migration.backups(root, args.package))
+            return dict(status="ok", backups=migration.backups(root, args.package, sizes=True))
         if args.action == "recover":
             return dict(status="ok", result=migration.recover(root, args.package, log=log))
         if args.action == "restore":
             if not args.yes:
                 raise Refusal("confirmation-required", f"Restore backup {args.key}? Confirm with --yes.", CONFIRM)
             return dict(status="ok", result=str(migration.restore(root, args.key, log=log)))
-        plan = migration.plan(root, args.package, args.runtime or str(tool_root()))
+        plan = migration.plan(root, args.package, args.runtime or str(tool_root()),
+                              link_downloads=args.link_downloads)
         digest = migration.plan_digest(plan)
         summary = migration.summary(plan)
         if args.action == "plan":
@@ -1719,6 +1721,9 @@ def parser():
     sub.add_argument("--runtime", help="the destination tool (default: this one)")
     sub.add_argument("--expect")
     sub.add_argument("--accept-unverified", action="store_true")
+    sub.add_argument("--link-downloads", action="store_true",
+                     help="plan/apply: hard-link the game's folder in shared storage into the backup, not copy it "
+                          "(saves kept there are then not protected)")
     sub.add_argument("--key", help="restore: the backup")
     sub.add_argument("--yes", action="store_true")
     return top

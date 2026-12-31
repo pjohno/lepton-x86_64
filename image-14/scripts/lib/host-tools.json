@@ -25,6 +25,7 @@
   "lepton_installs.py": "0644",
   "lepton_profile_inventory.py": "0644",
   "lepton_steam_inventory.py": "0644",
+  "lepton_backup_copy.py": "0644",
   "lepton_host.py": "0644",
   "lepton_import.py": "0644",
   "lepton_interface.py": "0644",

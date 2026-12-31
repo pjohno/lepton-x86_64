@@ -149,6 +149,21 @@ function lepton_managed_launch_rc()
     println "    exec -- /system/bin/cmd lepton mount_vulkan_layers"
 }
 
+# After the session: a normal one counts towards deleting the profile's
+# migration backups (#79). The helper checks that the game started and ran
+# 30 s or more; a session shorter than that since the container started
+# cannot qualify, so it is not asked. Never fails a launch.
+function lepton_managed_session_ended()
+{
+    local STARTED="$1"
+    lepton_managed_app || return 0
+    [[ "${LEPTON_LIBRARY_APPLY_ONLY:-false}" != true ]] || return 0
+    [[ -n "$STARTED" ]] && (( EPOCHSECONDS >= STARTED + 30 )) || return 0
+    lepton_library_helper ended "$LEPTON_LIBRARY_ROOT" "$(get_app_id)" "$(get_baked_app_data_dir)" ||
+        println "WARNING: could not update the migration backups of $(get_app_id)" >&2
+    return 0
+}
+
 # Will this launch install or replace the app's code? An install is followed
 # by NDK preparation, so the previous translator choice does not apply.
 function lepton_managed_install_pending()
