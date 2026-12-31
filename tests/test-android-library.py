@@ -691,12 +691,17 @@ class ProfileTests(LibraryCase):
         with patch("lepton_migrate.session_ended") as counted:
             runtime.session_ended(self.root, package, baked)
             counted.assert_not_called()
-            (overlay / "lepton-on-app-start").touch()
-            runtime.session_ended(self.root, package, baked)
+            marker = overlay / "lepton-on-app-start"
+            marker.touch()
+            started = marker.stat().st_mtime
+            # The game ran only 10 s: a crash on start is not a normal session.
+            runtime.session_ended(self.root, package, baked, moment=started + 10)
+            counted.assert_not_called()
+            runtime.session_ended(self.root, package, baked, moment=started + 31)
             counted.assert_called_once()
             self.assertEqual(counted.call_args.args, (self.root, baked.parent))
             with self.assertRaises(ValueError):
-                runtime.session_ended(self.root, "org.example.other", baked)
+                runtime.session_ended(self.root, "org.example.other", baked, moment=started + 31)
 
     def test_accepted_update_is_promoted(self):
         directory, _, apk, _ = self.install(self.apk("v1.apk"))

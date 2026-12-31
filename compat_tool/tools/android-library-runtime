@@ -485,13 +485,24 @@ def remember_launch(root, package, baked):
         core.atomic_json(directory / "config.json", dict(config, preferred_runtime=assignment, standalone_tool=assignment))
 
 
-def session_ended(root, package, baked):
-    """After a normal session (the launcher checked its length): count it in
-    the profile's migration backups and delete those that are due (#79). The
-    game must have started; a launch that only installed it is not a session."""
+# A session counts as normal when the game ran at least this long (#79).
+NORMAL_SESSION = 30
+
+
+def session_ended(root, package, baked, moment=None):
+    """After a session: if it was normal, count it in the profile's migration
+    backups and delete those that are due (#79). Normal: the game started
+    (Android wrote the start marker; a launch that only installed it never
+    does) and ran NORMAL_SESSION seconds or more after that."""
     import lepton_migrate
     core.check_marker(root)
-    if not (baked / "data_overlay" / "lepton-on-app-start").is_file():
+    try:
+        started = (baked / "data_overlay" / "lepton-on-app-start").stat().st_mtime
+    except FileNotFoundError:
+        return
+    if (moment or time.time()) - started < NORMAL_SESSION:
+        print(f"{package}: a short session; it does not count towards deleting migration backups",
+              file=sys.stderr)
         return
     receipt = core.read_json(baked / "lepton-managed.json")
     if receipt.get("package") != package:

@@ -149,8 +149,10 @@ function lepton_managed_launch_rc()
     println "    exec -- /system/bin/cmd lepton mount_vulkan_layers"
 }
 
-# After the session: a normal one (the game started, 30 s or more) counts
-# towards deleting the profile's migration backups (#79). Never fails a launch.
+# After the session: a normal one counts towards deleting the profile's
+# migration backups (#79). The helper checks that the game started and ran
+# 30 s or more; a session shorter than that since the container started
+# cannot qualify, so it is not asked. Never fails a launch.
 function lepton_managed_session_ended()
 {
     local STARTED="$1"

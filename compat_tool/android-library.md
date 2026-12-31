@@ -671,8 +671,8 @@ confirmed plan (`--expect`).
 
 A migration backup is deleted automatically once the game has had 5 normal
 sessions on the new image **and** 14 days have passed since the migration.
-A normal session is a launch from the Library in which the game started and
-that lasted 30 seconds or more, whether it ended by the game exiting or by
+A normal session is a launch from the Library in which the game ran for 30
+seconds or more after it started, whether it ended by the game exiting or by
 Steam's Stop; the migration's own Android start does not count. The count is
 kept in the backup's `backup.json` (`sessions`) and starts again when a
 backup of the game is restored. The deletion runs after a session has ended,
