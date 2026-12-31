@@ -497,7 +497,7 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertEqual(run.call_count, 1, 'a cancelled migration shows nothing more')
         question = run.call_args[0][0][3]
         self.assertIn('requires an Android update', question)
-        self.assertIn('Backups can be deleted from the Leptron Launcher', question)
+        self.assertIn('can be restored or deleted from the Leptron Launcher', question)
         self.assertNotIn('image', question)
         self.assertNotIn('leptron profile migrate', question)
         self.assertIn(plan_text, log.getvalue())
@@ -520,6 +520,49 @@ class VersionedLaunchTests(library_tests.LibraryCase):
         self.assertIn('The profile was put back.', message)
         self.assertNotIn('step 1', message)
         self.assertIn('step 1', log.getvalue())
+
+    def test_large_downloads_can_be_shared_with_the_backup(self):
+        import lepton_migrate
+        plan = dict(classification=lepton_migrate.VERIFIED, downloads_size=37 * 10**9, link_downloads=False)
+        shared = dict(plan, link_downloads=True)
+        request = dispatch.MigrationRequired('plan', self.package, 'lepton_b', plan, self.root)
+        ok = subprocess.CompletedProcess([], 0, stdout='', stderr='')
+        for answer, expected in ((0, shared), (1, plan)):
+            with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
+                 mock.patch.object(lepton_migrate, 'plan', return_value=shared) as planned, \
+                 mock.patch.object(dispatch.subprocess, 'run',
+                                   side_effect=[ok, subprocess.CompletedProcess([], answer), ok]) as run:
+                self.assertTrue(dispatch.offer_migration(request, self.b))
+            question = run.call_args_list[1][0][0][3]
+            self.assertIn('37.0 GB', question)
+            self.assertIn('could not be brought back by the backup', question)
+            command = run.call_args_list[-1][0][0]
+            self.assertEqual(command[command.index('--expect') + 1], lepton_migrate.plan_digest(expected))
+            self.assertEqual('--link-downloads' in command, answer == 0)
+            if answer == 0:
+                self.assertEqual(planned.call_args.kwargs, {'link_downloads': True})
+
+    def test_small_downloads_are_copied_without_asking(self):
+        import lepton_migrate
+        request = dispatch.MigrationRequired('plan', self.package, 'lepton_b',
+                                               dict(classification=lepton_migrate.VERIFIED, downloads_size=10**8),
+                                               self.root)
+        ok = subprocess.CompletedProcess([], 0, stdout='', stderr='')
+        with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
+             mock.patch.object(dispatch.subprocess, 'run', side_effect=[ok, ok]) as run:
+            self.assertTrue(dispatch.offer_migration(request, self.b))
+        self.assertNotIn('--link-downloads', run.call_args_list[-1][0][0])
+
+    def test_sharing_downloads_when_copying_does_not_fit_needs_its_own_confirmation(self):
+        import lepton_migrate
+        plan = dict(classification=lepton_migrate.VERIFIED, downloads_size=37 * 10**9, link_downloads=True)
+        request = dispatch.MigrationRequired('plan', self.package, 'lepton_b', plan, self.root)
+        ok = subprocess.CompletedProcess([], 0, stdout='', stderr='')
+        with mock.patch.dict(os.environ, {'DISPLAY': ':1'}), \
+             mock.patch.object(dispatch.subprocess, 'run', side_effect=[ok, subprocess.CompletedProcess([], 1)]) as run:
+            self.assertFalse(dispatch.offer_migration(request, self.b))
+        self.assertEqual(run.call_count, 2, 'declined: nothing runs')
+        self.assertIn('not enough free space', run.call_args_list[1][0][0][3])
 
     def test_unverified_migration_requires_second_risk_confirmation(self):
         import lepton_migrate
