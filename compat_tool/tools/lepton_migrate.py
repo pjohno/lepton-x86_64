@@ -13,7 +13,8 @@ versioned launcher offers the assessed migration, or refuses incompatibility.
      original tool is not needed afterwards; the destination is
      eligible (RULES); there is room for a backup copy.
   2. Under the profile's lock: the base is stored, the whole profile is
-     copied to ROOT/.lepton/backups/PACKAGE/<id>/, and profile.json is set to
+     copied to ROOT/.lepton/backups/PACKAGE/<id>/ (the installed code
+     hard-linked, see LINKED), and profile.json is set to
      state "migrating", pinned to the destination image on the profile's own
      base (Android's update path upgrades the data on the next boot, as a
      system update does).
@@ -49,6 +50,10 @@ import lepton_host as host
 
 SPACE_MARGIN = 1.1
 SPACE_RESERVE = 64 << 20
+# Folders a backup hard-links instead of copying (lepton_backup_copy.py): the
+# installed code, which Android replaces but never changes in place, and the
+# unpacked APK cache of older Steam launches. Relative to the profile.
+LINKED = ("baked/data_overlay/app", "lepton-apkm")
 TOKEN_VARIABLE = "LEPTON_MIGRATION"
 ROLLBACK_WAIT = 30  # seconds for the validation boot's launcher to let the profile go
 
@@ -405,7 +410,8 @@ def plan(root, package, runtime_key):
     if busy:
         reasons.append(f"it is running ({', '.join(busy)}); stop the game first")
     size, _ = host.disk_usage(profile)
-    needed = int(size * SPACE_MARGIN) + SPACE_RESERVE
+    linked = linkable_size(root, profile)
+    needed = int((size - linked) * SPACE_MARGIN) + SPACE_RESERVE
     if base_source:
         needed += host.disk_usage(Path(base_source) / "compat_tool/sysbake")[0]
     free = shutil.disk_usage(root).free
@@ -419,7 +425,7 @@ def plan(root, package, runtime_key):
     new_pin = dict(destination_pin, base_id=source_pin["base_id"],
                    legacy_fingerprint=runtime.legacy_fingerprint(Path(destination_root) / "compat_tool/images/rootfs",
                                                                  base_sysbake))
-    return dict(package=package, profile=str(profile), apk=str(apk), size=size, free=free,
+    return dict(package=package, profile=str(profile), apk=str(apk), size=size, linked_size=linked, free=free,
                 source=source_pin, destination=new_pin, destination_tool=str(destination_root),
                 destination_name=runtime.tool_metadata(destination_root / "compat_tool")["display_name"],
                 base_stored=base is not None, base_source=base_source,
@@ -445,7 +451,7 @@ def summary(result):
         f" {result['destination_name']}",
         f"  keeping its Android base {source['base_id'][:12]}" +
         ("" if result["base_stored"] else f" (stored first, from {result['base_source']})"),
-        f"  backup: a full copy ({result['size'] / 1e6:.0f} MB; {result['free'] / 1e6:.0f} MB free), kept afterwards",
+        backup_line(result),
         *[f"  after successful validation, remove previous migration backup {result['package']}/{item['name']}"
           for item in result.get("previous_backups", [])],
         "  then Android starts once on the new image, without the game, to update and verify the data;",
@@ -453,6 +459,30 @@ def summary(result):
         f"  transition: {result.get('classification', VERIFIED)}" +
         ("" if result.get("warnings") else f" ({result.get('basis', '')})")] +
         [f"  WARNING: {warning}" for warning in result.get("warnings") or []])
+
+
+def linkable_size(root, profile):
+    """Bytes of PROFILE's LINKED folders that a backup in ROOT can hard-link:
+    those on the same filesystem as ROOT's backups. Each is counted alone."""
+    try:
+        device = os.stat(root).st_dev
+    except OSError:
+        return 0
+    total = 0
+    for relative in LINKED:
+        folder = Path(profile) / relative
+        with contextlib.suppress(OSError):
+            if folder.is_dir() and not folder.is_symlink() and os.stat(folder).st_dev == device:
+                total += host.disk_usage(folder)[0]
+    return total
+
+
+def backup_line(result):
+    size, linked, free = result["size"], result.get("linked_size") or 0, result["free"]
+    if not linked:
+        return f"  backup: a full copy ({size / 1e6:.0f} MB; {free / 1e6:.0f} MB free), kept afterwards"
+    return (f"  backup: a copy of the game's data ({(size - linked) / 1e6:.0f} MB; {free / 1e6:.0f} MB free), "
+            f"kept afterwards; the installed app ({linked / 1e6:.0f} MB) is shared with the profile, not copied")
 
 
 # ---------------------------------------------------------------- carry out
@@ -551,16 +581,19 @@ def write_fingerprint(profile, value):
     os.replace(temporary, path)
 
 
-def make_backup(profile, backup, record):
+def make_backup(profile, backup, record, linked=LINKED):
     """A complete copy of PROFILE at BACKUP (in Podman's user namespace),
-    published by rename once complete."""
+    published by rename once complete. The LINKED folders are hard-linked,
+    not copied, where the filesystem allows it; backup.json lists them."""
     backup.parent.mkdir(parents=True, exist_ok=True)
     stage = backup.with_name("." + backup.name + ".partial")
     stage.mkdir(mode=0o700)
     try:
-        lepton_import.in_namespace(["cp", "-a", "--reflink=auto", "--", f"{profile}/.", f"{stage}/"])
+        output = lepton_import.in_namespace([sys.executable, "-I", str(Path(__file__).with_name("lepton_backup_copy.py")),
+                                             str(profile), str(stage), *linked])
+        done = json.loads(output)
         runtime.atomic_json(stage / "backup.json", dict(schema=1, package=Path(profile).name, original=str(profile),
-                                                        time=runtime.now(), **record))
+                                                        time=runtime.now(), linked=done["linked"], **record))
         os.rename(stage, backup)
     except BaseException:
         with contextlib.suppress(ValueError, OSError):
@@ -655,8 +688,21 @@ def _alive(pid):
     return True
 
 
-def backups(root, package=None):
-    """[{id, package, path, ...backup.json}] of ROOT/.lepton/backups."""
+def own_size(path):
+    """Bytes only the backup at PATH holds: what deleting it frees. Files it
+    shares by hard link with a profile or another backup are not counted.
+    None when it cannot be measured."""
+    try:
+        output = lepton_import.in_namespace(["find", str(path), "-xdev", "(", "-type", "d", "-o", "-links", "1", ")",
+                                             "-printf", "%b\n"])
+        return sum(int(line) for line in output.split()) * 512
+    except (OSError, ValueError):
+        return None
+
+
+def backups(root, package=None, sizes=False):
+    """[{id, package, path, ...backup.json}] of ROOT/.lepton/backups. With SIZES,
+    each also has own_bytes (own_size)."""
     found = []
     base = Path(root) / ".lepton/backups"
     for folder in sorted(base.glob("*/*")):
@@ -672,8 +718,10 @@ def backups(root, package=None):
             if folder.name.startswith("."):
                 continue
             data = {"damaged": True}
-        found.append(dict(data, id=f"{folder.parent.name}/{folder.name}", package=folder.parent.name,
-                          path=str(folder)))
+        item = dict(data, id=f"{folder.parent.name}/{folder.name}", package=folder.parent.name, path=str(folder))
+        if sizes:
+            item["own_bytes"] = own_size(folder)
+        found.append(item)
     return found
 
 

@@ -68,6 +68,7 @@ tests/test-base-preservation.py
 tests/test-profile-import.py
 tests/test-profile-reconstruction.py
 tests/test-migrate.py
+tests/test-backup-copy.py
 tests/test-lock-uninherit.sh
 tests/test-shared-folders.sh
 tests/test-android-library.py

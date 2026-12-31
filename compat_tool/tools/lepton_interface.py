@@ -1549,7 +1549,7 @@ def migrate(args):
     root, _ = library_of(Path("/nonexistent"), args.library)
     try:
         if args.action == "backups":
-            return dict(status="ok", backups=migration.backups(root, args.package))
+            return dict(status="ok", backups=migration.backups(root, args.package, sizes=True))
         if args.action == "recover":
             return dict(status="ok", result=migration.recover(root, args.package, log=log))
         if args.action == "restore":

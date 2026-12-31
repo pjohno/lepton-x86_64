@@ -634,13 +634,22 @@ Steam profile first. A migration:
 1. checks, changing nothing: the profile has data, is not running and is not
    in the middle of another operation; its runtime is known (a profile
    without `profile.json`, made before v0.5.0, is refused); its base is in
-   the base store or in an installed tool; there is room for a full backup
-   copy plus 10 %; the destination tool's launcher honours runtime pins
+   the base store or in an installed tool; there is room for the backup
+   copy plus 10 % (the installed app is not copied, see below); the destination tool's launcher honours runtime pins
    (v0.5.0 or later); and the move between the two images is not known to be
    incompatible (below). Every reason is listed.
 2. under the profile's lock: stores the base, copies the whole profile to
    `ROOT/.lepton/backups/PACKAGE/<id>/` (with `backup.json`), and marks the
-   profile `migrating`, pinned to the new image on its own base.
+   profile `migrating`, pinned to the new image on its own base. The
+   installed app (`baked/data_overlay/app`) and the unpacked APK cache
+   (`lepton-apkm/`) are hard-linked, not copied, so they take no space
+   twice: Android never changes those files in place, it installs an update
+   into a new folder and deletes the old one, and the backup keeps its own
+   link to the old files. `backup.json` lists the linked folders
+   (`linked`). Where hard links are not possible (another filesystem), they
+   are copied as before. Manual backups (`leptron profile backup`) are made
+   the same way. A backup's own size (`own_bytes` in
+   `lepton-runtime migrate backups`) counts only what deleting it frees.
 3. starts Android once on the new image through the destination tool, in
    `leptron update --now`'s mode: no game is started; Android boots, runs its update
    path, and the library's package is reconciled and verified; then it shuts

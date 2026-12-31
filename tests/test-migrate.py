@@ -118,6 +118,47 @@ class MigrateTests(MigrateCase):
                                                                              self.ident["image_id"]))
         self.assertEqual([item["id"] for item in migrate.backups(self.root)], [f"{PACKAGE}/{backup.name}"])
 
+    def test_backup_hard_links_the_installed_code(self):
+        # #79: the installed app takes no space twice; the rest is a real copy.
+        code = self.target / "baked/data_overlay/app/~~abc==/org.example.game-def=="
+        code.mkdir(parents=True)
+        (code / "base.apk").write_bytes(b"apk" * 4096)
+        (self.target / "lepton-apkm/0123").mkdir(parents=True)
+        (self.target / "lepton-apkm/0123/base.apk").write_bytes(b"apk" * 4096)
+        before = management.tree(self.target)
+        result = self.plan()
+        self.assertGreater(result["linked_size"], 0)
+        self.assertLess(result["linked_size"], result["size"])
+        self.assertIn("is shared with the profile, not copied", migrate.summary(result))
+        backup = migrate.carry_out(self.root, result, log=lambda _: None, boot=self.boot())
+        self.assertEqual([p for p in management.tree(backup) if p[0] != "backup.json"], before)
+        linked = backup / "baked/data_overlay/app/~~abc==/org.example.game-def==/base.apk"
+        self.assertEqual(os.stat(linked).st_ino, os.stat(code / "base.apk").st_ino)
+        self.assertEqual(os.stat(backup / "lepton-apkm/0123/base.apk").st_ino,
+                         os.stat(self.target / "lepton-apkm/0123/base.apk").st_ino)
+        record = json.loads((backup / "backup.json").read_text())
+        self.assertEqual(record["linked"], ["baked/data_overlay/app", "lepton-apkm"])
+        # Deleting the backup frees only what it holds alone.
+        [item] = migrate.backups(self.root, sizes=True)
+        self.assertLess(item["own_bytes"], migrate.host.disk_usage(backup)[0] - 2 * 4096)
+        # Android replaces the code on an update; the backup keeps the old version.
+        for path in (code / "base.apk", code):
+            path.unlink() if path.is_file() else path.rmdir()
+        self.assertEqual(linked.read_bytes(), b"apk" * 4096)
+        self.assertEqual(os.stat(linked).st_nlink, 1)
+        [item] = migrate.backups(self.root, sizes=True)
+        self.assertGreaterEqual(item["own_bytes"], 3 * 4096, "the backup now holds the old code alone")
+        # Restoring it brings the old code back.
+        migrate.restore(self.root, item["id"], log=lambda _: None)
+        self.assertEqual((code / "base.apk").read_bytes(), b"apk" * 4096)
+
+    def test_a_profile_without_installed_code_still_gets_a_full_copy(self):
+        result = self.plan()
+        self.assertEqual(result["linked_size"], 0)
+        self.assertIn("backup: a full copy", migrate.summary(result))
+        backup = migrate.carry_out(self.root, result, log=lambda _: None, boot=self.boot())
+        self.assertEqual(json.loads((backup / "backup.json").read_text())["linked"], [])
+
     def allow_round_trip(self):
         # Match tool_a's patch level so returning to it is a supported move.
         (self.new / "compat_tool/images/rootfs/system/build.prop").write_text(
