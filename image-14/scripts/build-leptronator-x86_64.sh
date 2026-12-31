@@ -168,6 +168,11 @@ translator_installed="$tree/out/target/product/leptronator_x86_64/system"
    ! -L "${translator_installed%/system}" && ! -L "$translator_installed" ]] ||
     fail 'Unexpected symbolic link in the translator product output path'
 rm -rf -- "$translator_installed"
+# The compile writes only to the log. Report its progress (and stalls) here
+# once a minute; the follower stops when this script exits, whatever the result.
+python3 -I -B "$root/image-14/scripts/internal/build-progress.py" follow --label 'Translator build' --log "$log" &
+follower=$!
+trap 'kill "$follower" 2>/dev/null || true' EXIT
 podman run --rm -i --network=none --userns=keep-id --group-add keep-groups \
     --security-opt=label=disable --hostname=lepton-build \
     -e BUILD_USERNAME=lepton -e BUILD_HOSTNAME=lepton-build \
@@ -179,6 +184,9 @@ source build/envsetup.sh >/dev/null
 lunch "$LUNCH"
 m -j"$JOBS" "$@"
 INNER
+kill "$follower" 2>/dev/null || true
+wait "$follower" 2>/dev/null || true
+trap - EXIT
 [[ -d "$translator_installed" ]] || fail "Translator compilation installed nothing; see $log"
 parent=$(dirname -- "$output")
 mkdir -p -- "$parent"

@@ -338,7 +338,8 @@ for name in "${manifests[@]}"; do
 done
 if (( ${#projects[@]} )); then
   echo "[$(date -u +%H:%M:%SZ)] [START] Synchronizing ${#projects[@]} new project(s)"
-  .repo/repo/repo sync -j4 "${projects[@]}"
+  python3 -B /workspace/scripts/internal/build-progress.py tty --label 'New projects' -- \
+    .repo/repo/repo sync -j4 "${projects[@]}"
 fi
 .repo/repo/repo manifest -r -o .lepton-resolved-manifest.xml
 echo "[$(date -u +%H:%M:%SZ)] [PASS] New projects synchronized; resolved manifest updated"
