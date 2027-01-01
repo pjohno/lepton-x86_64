@@ -342,6 +342,8 @@ What changes in the TV image:
 - The phone status and navigation bars are gone.
 - Text and buttons are sized for a TV, worked out from the screen at each start.
 - Esc on a keyboard is Back. Apps cannot use Esc for anything else.
+- Android's TV provider is installed, so apps can publish channels and
+  "watch next" rows for a TV home screen. Apps such as VLC close without it.
 - Hardware video decoding is on where the graphics driver supports it.
   `LEPTON_VIDEO_HWACCEL=false` turns it off.
 - Controllers can disconnect and reconnect while an app runs.

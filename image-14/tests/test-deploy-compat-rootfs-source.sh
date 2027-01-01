@@ -182,6 +182,7 @@ run --execute --tv --stage-dir "$OUTPUT/tv-stage" > /dev/null
 tv_root="$OUTPUT/tv-stage/compat_tool/images/rootfs"
 [[ -f "$tv_root/vendor/etc/permissions/tv_core_hardware.xml" && ! -e "$tv_root/vendor/etc/permissions/handheld_core_hardware.xml" ]]
 grep -Eq '^key 1 +BACK$' "$tv_root/system/usr/keylayout/Generic.kl"
+[[ -f "$tv_root/system/priv-app/TvProvider/TvProvider.apk" && ! -e "$tv_root/system/etc/lepton-tv" ]]
 (cd "$tv_root" && sha256sum --quiet -c "$OUTPUT/tv-stage/compat_tool/provenance/tv/SHA256SUMS")
 grep -Fq 'build scripts (--tv)' "$OUTPUT/tv-stage/compat_tool/provenance/tv/README.txt"
 (cd "$NORMAL" && sha256sum --quiet -c "$TMP/before-tv")

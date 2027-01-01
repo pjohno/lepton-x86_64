@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT
+// TvProvider (android.media.tv) for the Android TV image. The base image
+// carries the app here, under /system/etc, where Android does not look for
+// apps; lepton-customize tv moves it into /system/priv-app. TV apps that put
+// rows on the home screen, such as VLC, crash without it.
+prebuilt_etc {
+    name: "lepton-tv-provider",
+    src: ":TvProvider",
+    filename: "TvProvider.apk",
+    sub_dir: "lepton-tv",
+}
