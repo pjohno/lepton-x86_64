@@ -28,9 +28,15 @@ FRAMEWORK = 'system/framework/framework-res.apk'
 KEYS = 'system/usr/keylayout/Generic.kl'
 DENSITY = 'system/bin/lepton-tv-density.sh'
 DENSITY_RC = 'system/etc/init/lepton-tv.rc'
-# Phone feature lists that the TV list replaces.
+# TvProvider holds the rows apps put on a TV home screen (android.media.tv);
+# TV apps such as VLC crash without it. The base image carries it where
+# Android does not look for apps, and the TV image installs it.
+PROVIDER_CARRIED = 'system/etc/lepton-tv/TvProvider.apk'
+PROVIDER = 'system/priv-app/TvProvider/TvProvider.apk'
+# Phone feature lists that the TV list replaces, and the carried TvProvider.
 REMOVED = ('vendor/etc/permissions/handheld_core_hardware.xml',
-           'vendor/etc/permissions/android.hardware.touchscreen.xml')
+           'vendor/etc/permissions/android.hardware.touchscreen.xml',
+           PROVIDER_CARRIED)
 
 # Android's TV features (device/google/atv/permissions/tv_core_hardware.xml), except
 #  - leanback_only: other apps should still install;
@@ -216,6 +222,19 @@ def keys_with_escape_as_back(text, core):
     return result
 
 
+def tv_provider(source, core):
+    """The carried TvProvider, checked to be an app with its code inside."""
+    try:
+        with zipfile.ZipFile(source) as archive:
+            names = set(archive.namelist())
+            damaged = archive.testzip()
+    except (OSError, zipfile.BadZipFile):
+        names, damaged = set(), True
+    core.require(not damaged and {'AndroidManifest.xml', 'classes.dex'} <= names,
+                 f'The Android image carries a damaged TvProvider: {PROVIDER_CARRIED}')
+    return source.read_bytes()
+
+
 def changes(rootfs, core):
     """The new content of every file the TV image changes or adds."""
     for name in (FRAMEWORK, KEYS, *REMOVED):
@@ -225,7 +244,11 @@ def changes(rootfs, core):
         path = rootfs / name
         core.require(not path.exists() and not path.is_symlink(), f'Already present in the Android image: {name}')
         core.require(path.parent.is_dir() and path.parent.resolve() == path.parent, f'Unsafe Android folder for {name}')
-    return {FEATURES: (FEATURE_XML, 0o644), DENSITY: (DENSITY_SCRIPT, 0o755), DENSITY_RC: (DENSITY_INIT, 0o644),
+    apps = (rootfs / PROVIDER).parent
+    core.require(not apps.exists() and not apps.is_symlink(), f'Already present in the Android image: {apps.relative_to(rootfs)}')
+    core.require(apps.parent.is_dir() and apps.parent.resolve() == apps.parent, f'Unsafe Android folder for {PROVIDER}')
+    return {PROVIDER: (tv_provider(rootfs / PROVIDER_CARRIED, core), 0o644),
+            FEATURES: (FEATURE_XML, 0o644), DENSITY: (DENSITY_SCRIPT, 0o755), DENSITY_RC: (DENSITY_INIT, 0o644),
             KEYS: (keys_with_escape_as_back((rootfs / KEYS).read_bytes(), core), None),
             FRAMEWORK: (framework_with_tv_settings(rootfs / FRAMEWORK, core), None)}
 
@@ -235,12 +258,18 @@ def apply(rootfs, files, core):
         path = rootfs / name
         if mode is None:
             mode = stat.S_IMODE(path.stat().st_mode)
+        if not path.parent.is_dir():
+            path.parent.mkdir()
+            os.chmod(path.parent, 0o755)
         temporary = path.with_name('.' + path.name + '.lepton-tv')
         temporary.write_bytes(data)
         os.chmod(temporary, mode)
         os.replace(temporary, path)
     for name in REMOVED:
         (rootfs / name).unlink()
+    carried = (rootfs / PROVIDER_CARRIED).parent
+    if not any(carried.iterdir()):
+        carried.rmdir()
     core.require(zipfile.ZipFile(rootfs / FRAMEWORK).testzip() is None, 'The changed framework-res.apk is damaged')
 
 

@@ -342,6 +342,8 @@ What changes in the TV image:
 - The phone status and navigation bars are gone.
 - Text and buttons are sized for a TV, worked out from the screen at each start.
 - Esc on a keyboard is Back. Apps cannot use Esc for anything else.
+- Android's TV provider is installed, so apps can publish channels and
+  "watch next" rows for a TV home screen. Apps such as VLC close without it.
 - Hardware video decoding is on where the graphics driver supports it.
   `LEPTON_VIDEO_HWACCEL=false` turns it off.
 - Controllers can disconnect and reconnect while an app runs.
@@ -349,6 +351,9 @@ What changes in the TV image:
   user account can read keyboards directly, usually because it is in the `input`
   group: hotplug shows Android all input devices, so apps could then see
   everything you type. The launch log says so.
+- Media keys on a keyboard or headset (Play/Pause, Next, Previous, Stop) and the
+  desktop's media player controls reach the app playing in Android.
+  `LEPTON_MEDIA_CONTROLS=false` turns this off.
 
 An app's saved switch in Leptron also wins over the last two. They come from the
 launcher in the source bundle, so a TV bundle made from Lepton v0.5.0 does not

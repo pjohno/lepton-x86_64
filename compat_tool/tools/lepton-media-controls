@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Desktop media controls for a running Lepton instance (#80).
+
+    lepton-media-controls CONTAINER [--identity TEXT] [--interval S]
+
+Offers the instance as an MPRIS player on the session bus, so that the
+desktop's media keys (KDE and GNOME take them as global shortcuts and send
+them to MPRIS players, never to the focused window), its media controls and,
+where the desktop forwards them, Bluetooth headset buttons control Android's
+media playback, also while the window is not focused.
+
+Commands become Android media key events (`input keyevent KEYCODE_MEDIA_*`
+through `podman exec`, as Lepton already sends HOME); Android delivers them to
+its active media session. The state comes from `dumpsys media_session`: the
+player reports Playing or Paused only while an Android app is playing, and
+Stopped otherwise, so native players keep the media keys. Volume stays on the
+host. The name is released when this process ends, however it ends.
+
+Needs PyGObject (gi) and a session bus; without them it explains and exits 0.
+"""
+import argparse
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import warnings
+
+BUS_PREFIX = "org.mpris.MediaPlayer2.lepton"
+OBJECT_PATH = "/org/mpris/MediaPlayer2"
+NO_TRACK = "/org/mpris/MediaPlayer2/TrackList/NoTrack"
+EXEC_TIMEOUT = 8
+KEYS = {
+    "PlayPause": "KEYCODE_MEDIA_PLAY_PAUSE",
+    "Play": "KEYCODE_MEDIA_PLAY",
+    "Pause": "KEYCODE_MEDIA_PAUSE",
+    "Stop": "KEYCODE_MEDIA_STOP",
+    "Next": "KEYCODE_MEDIA_NEXT",
+    "Previous": "KEYCODE_MEDIA_PREVIOUS",
+}
+# android.media.session.PlaybackState
+PLAYING_STATES = {3, 4, 5, 6, 8, 9, 10, 11}   # playing, ff, rewind, buffering, connecting, skipping, ...
+PAUSED_STATES = {2}
+ACTION_STOP, ACTION_PAUSE, ACTION_PLAY = 1, 2, 4
+ACTION_PREVIOUS, ACTION_NEXT, ACTION_PLAY_PAUSE = 16, 32, 512
+
+INTROSPECTION = """
+<node>
+  <interface name="org.mpris.MediaPlayer2">
+    <method name="Raise"/>
+    <method name="Quit"/>
+    <property name="CanQuit" type="b" access="read"/>
+    <property name="CanRaise" type="b" access="read"/>
+    <property name="HasTrackList" type="b" access="read"/>
+    <property name="Identity" type="s" access="read"/>
+    <property name="SupportedUriSchemes" type="as" access="read"/>
+    <property name="SupportedMimeTypes" type="as" access="read"/>
+  </interface>
+  <interface name="org.mpris.MediaPlayer2.Player">
+    <method name="Next"/>
+    <method name="Previous"/>
+    <method name="Pause"/>
+    <method name="PlayPause"/>
+    <method name="Stop"/>
+    <method name="Play"/>
+    <method name="Seek"><arg direction="in" name="Offset" type="x"/></method>
+    <method name="SetPosition">
+      <arg direction="in" name="TrackId" type="o"/><arg direction="in" name="Position" type="x"/>
+    </method>
+    <method name="OpenUri"><arg direction="in" name="Uri" type="s"/></method>
+    <signal name="Seeked"><arg name="Position" type="x"/></signal>
+    <property name="PlaybackStatus" type="s" access="read"/>
+    <property name="Rate" type="d" access="readwrite"/>
+    <property name="Metadata" type="a{sv}" access="read"/>
+    <property name="Volume" type="d" access="readwrite"/>
+    <property name="Position" type="x" access="read"/>
+    <property name="MinimumRate" type="d" access="read"/>
+    <property name="MaximumRate" type="d" access="read"/>
+    <property name="CanGoNext" type="b" access="read"/>
+    <property name="CanGoPrevious" type="b" access="read"/>
+    <property name="CanPlay" type="b" access="read"/>
+    <property name="CanPause" type="b" access="read"/>
+    <property name="CanSeek" type="b" access="read"/>
+    <property name="CanControl" type="b" access="read"/>
+  </interface>
+</node>
+"""
+
+
+# ------------------------------------------------------------------ parsing
+
+def parse_sessions(text):
+    """The media sessions in `dumpsys media_session` output, and the package
+    holding the media button session ('' when none)."""
+    button = ""
+    match = re.search(r"Media button session is (\S+?)/", text)
+    if match:
+        button = match.group(1)
+    sessions, current = [], None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("package="):
+            current = {"package": stripped[len("package="):].split()[0], "active": False,
+                       "state": 0, "position": 0, "updated": 0, "speed": 0.0, "actions": 0,
+                       "title": "", "artist": ""}
+            sessions.append(current)
+        elif current is None:
+            continue
+        elif stripped.startswith("active="):
+            current["active"] = stripped == "active=true"
+        elif stripped.startswith("state=PlaybackState"):
+            for key, pattern, kind in (("state", r"state=[A-Z_]*\((\d+)\)", int),
+                                       ("position", r"position=(-?\d+)", int),
+                                       ("updated", r"updated=(\d+)", int),
+                                       ("speed", r"speed=(-?[\d.]+)", float),
+                                       ("actions", r"actions=(\d+)", int)):
+                found = re.search(pattern, stripped)
+                if found:
+                    current[key] = kind(found.group(1))
+        elif stripped.startswith("metadata:"):
+            found = re.search(r"description=(.*)$", stripped)
+            if found:
+                parts = found.group(1).rsplit(", ", 2)
+                clean = [part if part != "null" else "" for part in parts]
+                current["title"] = clean[0] if clean else ""
+                current["artist"] = clean[1] if len(clean) > 1 else ""
+    return sessions, button
+
+
+def choose(sessions, button):
+    """The session the desktop should see: a playing one first (the media
+    button session preferred), then a paused active one, else none."""
+    active = [s for s in sessions if s["active"]]
+    playing = [s for s in active if s["state"] in PLAYING_STATES]
+    if playing:
+        return next((s for s in playing if s["package"] == button), playing[0])
+    # Paused: the media button session, else the first active one (Android
+    # names none once an app such as VLC pauses).
+    return next((s for s in active if s["package"] == button), active[0] if active else None)
+
+
+def keycode_for(method, session):
+    """The Android key for an MPRIS command. PlayPause becomes Pause or Play
+    from the session's state where the app offers them: some apps (VLC) only
+    resume on the toggle key, never pause."""
+    if method == "PlayPause" and session is not None:
+        actions = session["actions"]
+        if status(session) == "Playing" and actions & ACTION_PAUSE:
+            return KEYS["Pause"]
+        if status(session) != "Playing" and actions & ACTION_PLAY:
+            return KEYS["Play"]
+    return KEYS[method]
+
+
+def status(session):
+    if session is None:
+        return "Stopped"
+    if session["state"] in PLAYING_STATES:
+        return "Playing"
+    if session["state"] in PAUSED_STATES:
+        return "Paused"
+    return "Stopped"
+
+
+def position_us(session, now_ms):
+    """Android's position in microseconds. Android's elapsedRealtime is the
+    shared kernel's CLOCK_BOOTTIME, so the host can extrapolate it."""
+    if session is None:
+        return 0
+    position = session["position"]
+    if session["state"] == 3 and session["updated"]:
+        position += int((now_ms - session["updated"]) * session["speed"])
+    return max(0, position) * 1000
+
+
+def capabilities(session):
+    if session is None:
+        return dict(CanPlay=False, CanPause=False, CanGoNext=False, CanGoPrevious=False)
+    actions = session["actions"]
+    toggle = bool(actions & ACTION_PLAY_PAUSE)
+    return dict(CanPlay=bool(actions & ACTION_PLAY) or toggle,
+                CanPause=bool(actions & ACTION_PAUSE) or toggle,
+                CanGoNext=bool(actions & ACTION_NEXT),
+                CanGoPrevious=bool(actions & ACTION_PREVIOUS))
+
+
+def boottime_ms():
+    return int(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000)
+
+
+# ------------------------------------------------------------------ Android
+
+class Android:
+    def __init__(self, container, podman="podman"):
+        self.container, self.podman = container, podman
+        self.missing = 0
+        self.reported = set()
+
+    def run(self, *command):
+        try:
+            result = subprocess.run([self.podman, "exec", self.container, *command], stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=EXEC_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if result.returncode != 0:
+            gone = "no such container" in result.stderr.lower() or "no container with" in result.stderr.lower()
+            self.missing = self.missing + 1 if gone else 0
+            error = (result.stderr.strip().splitlines() or ["exit status %d" % result.returncode])[-1]
+            if not gone and error not in self.reported:
+                # Once per distinct error, so a failing launch log says why without repeating every poll.
+                self.reported.add(error)
+                print("lepton-media-controls: %s failed: %s" % (command[0], error), flush=True)
+            return None
+        self.missing = 0
+        return result.stdout
+
+    def sessions(self):
+        text = self.run("/system/bin/dumpsys", "media_session")
+        return None if text is None else parse_sessions(text)
+
+    def key(self, keycode):
+        return self.run("/system/bin/input", "keyevent", keycode) is not None
+
+    def gone(self):
+        return self.missing >= 3
+
+
+# ------------------------------------------------------------------ D-Bus
+
+def serve(android, identity, interval):
+    # PyGObject marks older names deprecated; a launch log needs none of that.
+    warnings.simplefilter("ignore", DeprecationWarning)
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    node = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION)
+    loop = GLib.MainLoop()
+    state = {"session": None, "metadata": {}, "published": {}}
+    lock = threading.Lock()
+    connection_box = {}
+
+    def metadata_of(session):
+        data = {"mpris:trackid": GLib.Variant("o", NO_TRACK)}
+        if session is not None and session["title"]:
+            data["mpris:trackid"] = GLib.Variant("o", "/org/lepton/track/%d" % (abs(hash(session["title"])) % 10**9))
+            data["xesam:title"] = GLib.Variant("s", session["title"])
+            if session["artist"]:
+                data["xesam:artist"] = GLib.Variant("as", [session["artist"]])
+        return data
+
+    def player_properties():
+        session = state["session"]
+        values = {"PlaybackStatus": GLib.Variant("s", status(session)),
+                  "Metadata": GLib.Variant("a{sv}", metadata_of(session))}
+        for name, value in capabilities(session).items():
+            values[name] = GLib.Variant("b", value)
+        return values
+
+    def publish():
+        connection = connection_box.get("connection")
+        if connection is None:
+            return
+        values = player_properties()
+        changed = {name: value for name, value in values.items()
+                   if state["published"].get(name) is None or not state["published"][name].equal(value)}
+        if not changed:
+            return
+        state["published"].update(changed)
+        connection.emit_signal(None, OBJECT_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                               GLib.Variant("(sa{sv}as)", ("org.mpris.MediaPlayer2.Player", changed, [])))
+
+    def refresh_now():
+        def work():
+            with lock:
+                result = android.sessions()
+            GLib.idle_add(apply, result)
+        threading.Thread(target=work, daemon=True).start()
+
+    def apply(result):
+        if android.gone():
+            print("lepton-media-controls: the instance has stopped", flush=True)
+            loop.quit()
+            return False
+        if result is not None:
+            state["session"] = choose(*result)
+            publish()
+        return False
+
+    def tick():
+        refresh_now()
+        playing = status(state["session"]) == "Playing"
+        GLib.timeout_add_seconds(interval if playing else max(interval, 5), tick)
+        return False
+
+    def command(name):
+        keycode = keycode_for(name, state["session"])
+        def work():
+            with lock:
+                android.key(keycode)
+            time.sleep(0.4)
+            refresh_now()
+        threading.Thread(target=work, daemon=True).start()
+
+    def method_call(connection, sender, path, interface, method, parameters, invocation):
+        if interface == "org.mpris.MediaPlayer2.Player" and method in KEYS:
+            command(method)
+        # Raise, Quit, Seek, SetPosition and OpenUri are not offered
+        # (CanRaise, CanQuit and CanSeek are false): accepted and ignored.
+        invocation.return_value(None)
+
+    def get_property(connection, sender, path, interface, name):
+        if interface == "org.mpris.MediaPlayer2":
+            fixed = {"CanQuit": GLib.Variant("b", False), "CanRaise": GLib.Variant("b", False),
+                     "HasTrackList": GLib.Variant("b", False), "Identity": GLib.Variant("s", identity),
+                     "SupportedUriSchemes": GLib.Variant("as", []), "SupportedMimeTypes": GLib.Variant("as", [])}
+            return fixed.get(name)
+        values = player_properties()
+        values.update({"Rate": GLib.Variant("d", 1.0), "MinimumRate": GLib.Variant("d", 1.0),
+                       "MaximumRate": GLib.Variant("d", 1.0), "Volume": GLib.Variant("d", 1.0),
+                       "CanSeek": GLib.Variant("b", False), "CanControl": GLib.Variant("b", True),
+                       "Position": GLib.Variant("x", position_us(state["session"], boottime_ms()))})
+        return values.get(name)
+
+    def set_property(connection, sender, path, interface, name, value):
+        return True     # Volume and Rate stay with the host and Android
+
+    def bus_acquired(connection, name):
+        connection_box["connection"] = connection
+        # register_object_with_closures2 is the newer name (PyGObject 3.52+).
+        register = getattr(connection, "register_object_with_closures2", connection.register_object)
+        for interface in node.interfaces:
+            register(OBJECT_PATH, interface, method_call, get_property, set_property)
+
+    def name_acquired(connection, name):
+        print("lepton-media-controls: offering %s as MPRIS player %s" % (android.container, name), flush=True)
+        tick()
+
+    def name_lost(connection, name):
+        print("lepton-media-controls: no session bus or name %s; media controls are off" % name, flush=True)
+        loop.quit()
+
+    name = "%s.instance%d" % (BUS_PREFIX, os.getpid())
+    owner = Gio.bus_own_name(Gio.BusType.SESSION, name, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                             bus_acquired, name_acquired, name_lost)
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, lambda *_: (loop.quit(), False)[1])
+    loop.run()
+    Gio.bus_unown_name(owner)
+    return 0
+
+
+def die_with_parent():
+    """Stop when the launcher dies, even if it is killed (Linux)."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(1, signal.SIGTERM)       # PR_SET_PDEATHSIG
+    except (OSError, AttributeError):
+        pass
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("container")
+    parser.add_argument("--identity", default="Android (Lepton)")
+    parser.add_argument("--interval", type=int, default=2, help="seconds between state checks while playing")
+    parser.add_argument("--podman", default="podman", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.interval < 1:
+        parser.error("--interval must be at least 1")
+    die_with_parent()
+    if not os.environ.get("DBUS_SESSION_BUS_ADDRESS") and not os.path.exists(
+            os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"), "bus")):
+        print("lepton-media-controls: no session bus; media controls are off", flush=True)
+        return 0
+    try:
+        import gi  # noqa: F401
+    except ImportError:
+        print("lepton-media-controls: PyGObject (python3-gi) is not installed; media controls are off", flush=True)
+        return 0
+    return serve(Android(args.container, args.podman), args.identity, args.interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

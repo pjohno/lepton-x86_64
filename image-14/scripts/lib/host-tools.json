@@ -12,6 +12,7 @@
   "lepton-install-bundle": "0755",
   "lepton-launch-dialog": "0755",
   "lepton-manage-installs": "0755",
+  "lepton-media-controls": "0755",
   "lepton-register-tool": "0755",
   "lepton-release-manager": "0755",
   "lepton_bundle_lib.py": "0644",

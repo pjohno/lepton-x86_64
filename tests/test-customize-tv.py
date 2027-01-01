@@ -87,6 +87,20 @@ def resource_table(layout='plain', utf8=True, without=()):
     return chunk(2, struct.pack('<I', 1), pool([]) + package)
 
 
+def provider_apk(dex=True):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as archive:
+        archive.writestr('AndroidManifest.xml', b'manifest')
+        if dex:
+            archive.writestr('classes.dex', b'dex\n035\0')
+    return data.getvalue()
+
+
+def removed_files():
+    """The base-image files a TV image no longer has, as a fixture."""
+    return {name: provider_apk() if name == T.PROVIDER_CARRIED else b'<permissions/>' for name in T.REMOVED}
+
+
 def framework(table, compression=zipfile.ZIP_STORED):
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w') as archive:
@@ -163,6 +177,17 @@ class ResourceTests(unittest.TestCase):
                 self.assertEqual(log.read_text() if log.exists() else None, expected and f'density {expected}\n')
 
 
+class ImageSourceTests(unittest.TestCase):
+    def test_the_image_carries_tv_provider_where_the_tv_step_looks(self):
+        device = REPO / 'image-14/android_device_valve_lepton'
+        module = (device / 'LeptonTvProvider/Android.bp').read_text()
+        fields = dict(re.findall(r'^\s*(\w+): "([^"]*)",$', module, re.M))
+        self.assertEqual(fields, {'name': 'lepton-tv-provider', 'src': ':TvProvider',
+                                  'filename': 'TvProvider.apk', 'sub_dir': 'lepton-tv'})
+        self.assertEqual('system/etc/' + fields['sub_dir'] + '/' + fields['filename'], T.PROVIDER_CARRIED)
+        self.assertRegex((device / 'device.mk').read_text(), r'PRODUCT_PACKAGES \+= \\\n\s+lepton-tv-provider\n')
+
+
 class WorkflowTests(P.CustomizedWorkflowTests):
     def extend_bundle(self):
         super().extend_bundle()
@@ -170,9 +195,10 @@ class WorkflowTests(P.CustomizedWorkflowTests):
         put('compat_tool/tools/lepton_customize_tv.py', (REPO / 'compat_tool/tools/lepton_customize_tv.py').read_bytes(), 0o644)
         put(rootfs + T.FRAMEWORK, framework(resource_table()), 0o644)
         put(rootfs + T.KEYS, KEYLAYOUT, 0o644)
-        for name in T.REMOVED:
-            put(rootfs + name, b'<permissions/>', 0o644)
+        for name, data in removed_files().items():
+            put(rootfs + name, data, 0o644)
         put(rootfs + 'system/etc/init/other.rc', b'# other\n', 0o644)
+        put(rootfs + 'system/priv-app/Other/Other.apk', provider_apk(), 0o644)
 
     def tv(self, mode='--execute', source=None, output=None, ok=True):
         return self.run_tool(self.source, 'tv', mode, '--stage-dir', str(source or self.source),
@@ -186,8 +212,11 @@ class WorkflowTests(P.CustomizedWorkflowTests):
         state = self.state(self.output)
         self.assertEqual((state['state'], state['form_factor'], state['sysbake_required']), ('customized', 'tv', True))
         before, after = (P.INJECT.tree(stage / M.ROOTFS) for stage in (self.source, self.output))
-        self.assertEqual(set(before) - set(after), set(T.REMOVED))
-        self.assertEqual(set(after) - set(before), {T.FEATURES, T.DENSITY, T.DENSITY_RC})
+        carried, installed = (str(Path(name).parent) for name in (T.PROVIDER_CARRIED, T.PROVIDER))
+        self.assertEqual(set(before) - set(after), {*T.REMOVED, carried})
+        self.assertEqual(set(after) - set(before), {T.FEATURES, T.DENSITY, T.DENSITY_RC, T.PROVIDER, installed})
+        self.assertEqual((self.output / M.ROOTFS / T.PROVIDER).read_bytes(), provider_apk())
+        self.assertEqual(oct((self.output / M.ROOTFS / T.PROVIDER).parent.stat().st_mode & 0o777), '0o755')
         self.assertEqual({n for n in after if n in before and after[n] != before[n]}, {T.FRAMEWORK, T.KEYS})
         self.assertEqual({n: after[n][0] for n in (T.FRAMEWORK, T.KEYS)}, {n: before[n][0] for n in (T.FRAMEWORK, T.KEYS)})
         self.assertIn('no validated sysbake', self.package(self.output, 'v1', ok=False))
@@ -239,6 +268,9 @@ class WorkflowTests(P.CustomizedWorkflowTests):
         self.assertRegex(self.tv(output=self.source / 'inside', ok=False), 'overlap|outside')
         (self.output / M.ROOTFS / T.KEYS).write_bytes(b'tampered')
         self.assertIn('changed after', self.sysbake(self.output, ok=False))
+        (self.source / M.ROOTFS / T.PROVIDER_CARRIED).write_bytes(provider_apk(dex=False))
+        self.assertIn('damaged TvProvider', self.tv(output=self.root / 'stripped', ok=False))
+        self.assertFalse((self.root / 'stripped').exists())
         (self.source / M.ROOTFS / T.FRAMEWORK).unlink()
         self.assertIn('Missing Android file', self.tv(output=self.root / 'missing', ok=False))
         self.assertFalse((self.root / 'missing').exists())
@@ -252,13 +284,14 @@ for name in dir(P.CustomizedWorkflowTests):
 
 
 def load_tests(loader, _tests, _pattern):
-    return unittest.TestSuite(loader.loadTestsFromTestCase(case) for case in (ResourceTests, WorkflowTests))
+    return unittest.TestSuite(loader.loadTestsFromTestCase(case) for case in (ResourceTests, ImageSourceTests, WorkflowTests))
 
 
 def write_image(rootfs):
     """The Android files a TV image changes, for the shell tests."""
     for name, data in {T.FRAMEWORK: framework(resource_table()), T.KEYS: KEYLAYOUT, 'system/etc/init/other.rc': b'# other\n',
-                       **dict.fromkeys(T.REMOVED, b'<permissions/>')}.items():
+                       'system/priv-app/Other/Other.apk': provider_apk(),
+                       **removed_files()}.items():
         (rootfs / name).parent.mkdir(parents=True, exist_ok=True)
         (rootfs / name).write_bytes(data)
 

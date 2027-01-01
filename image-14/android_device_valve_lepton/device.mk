@@ -132,6 +132,10 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     LeptonStatus
 
+# TvProvider for the Android TV image, carried unscanned (see LeptonTvProvider).
+PRODUCT_PACKAGES += \
+    lepton-tv-provider
+
 # Display: never rotate Android's display for an app; letterbox portrait apps.
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/display_settings.xml:$(TARGET_COPY_OUT_VENDOR)/etc/display_settings.xml

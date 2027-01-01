@@ -976,6 +976,12 @@ function generate_app_launch_rc()
     if is_app; then
         println "on property:sys.boot_completed=1 && property:ro.lepton.app_baked=1" >>"${APP_LAUNCH_RC}"
 
+        # Android counts its setup as unfinished until its home screen has been
+        # shown once (Provision), which a launch straight into an app never does.
+        # Until then it drops media keys and ignores HOME, which Stop sends so the
+        # game can save.
+        println "    exec -- /system/bin/settings put secure user_setup_complete 1" >>"${APP_LAUNCH_RC}"
+
         # Make sure the obb symlink is in order.
         local APP_ID="$(get_app_id)"
         if lepton_managed_app; then

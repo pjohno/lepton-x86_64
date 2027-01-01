@@ -103,11 +103,20 @@ function lepton_keyboard_readable()
     done
     return 1
 }
+function lepton_is_tv_image()
+{
+    [[ -f "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}/${LEPTON_TV_MARKER}" ]]
+}
 # What a TV image turns on by itself. A launch option or the Library app's
 # saved switch, on or off, is already set here and wins.
 function lepton_tv_defaults()
 {
-    [[ -f "${LEPTON_TEST_ROOTFS:-${LEPTON_DIR}/../images/rootfs}/${LEPTON_TV_MARKER}" ]] || return 0
+    lepton_is_tv_image || return 0
+    if [[ ! -v LEPTON_MEDIA_CONTROLS ]]; then
+        # Desktops send media keys to MPRIS players, not to the focused window.
+        LEPTON_MEDIA_CONTROLS=true
+        println "Lepton TV: desktop media controls are on by default (LEPTON_MEDIA_CONTROLS=false turns them off)"
+    fi
     if [[ ! -v LEPTON_VIDEO_HWACCEL ]]; then
         LEPTON_VIDEO_HWACCEL=true
         println "Lepton TV: hardware video decoding is on by default (LEPTON_VIDEO_HWACCEL=false turns it off)"

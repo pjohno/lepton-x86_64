@@ -10,7 +10,7 @@ LEPTON_DIR="$ROOT/compat_tool/liblepton"
 print() { printf '%s' "$*"; }
 println() { printf '%s\n' "$*"; }
 source "$LEPTON_DIR/properties.sh"
-unset LEPTON_VIDEO_HWACCEL LEPTON_GAMEPAD_HOTPLUG LEPTON_GAMEPAD_PASSTHROUGH
+unset LEPTON_VIDEO_HWACCEL LEPTON_GAMEPAD_HOTPLUG LEPTON_GAMEPAD_PASSTHROUGH LEPTON_MEDIA_CONTROLS
 
 grep -Fqx "TV_MARKER = '$LEPTON_TV_MARKER'" "$ROOT/compat_tool/tools/lepton_bundle_lib.py" ||
     fail 'the launcher and lepton_bundle_lib.py disagree about the TV marker'
@@ -50,21 +50,23 @@ keyboard=1
 lepton_keyboard_readable() { return "$keyboard"; }
 result() { # rootfs
     LEPTON_TEST_ROOTFS="$work/$1" lepton_tv_defaults > "$work/log"
-    echo "${LEPTON_VIDEO_HWACCEL-unset} ${LEPTON_GAMEPAD_HOTPLUG-unset}"
+    echo "${LEPTON_VIDEO_HWACCEL-unset} ${LEPTON_GAMEPAD_HOTPLUG-unset} ${LEPTON_MEDIA_CONTROLS-unset}"
 }
 expect() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
-expect 'standard image' "$(result phone)" 'unset unset'
+expect 'standard image' "$(result phone)" 'unset unset unset'
 [[ ! -s "$work/log" ]] || fail 'a standard image says nothing'
-expect 'TV image' "$(result tv)" 'true true'
-expect 'choices win' "$(LEPTON_VIDEO_HWACCEL=false; LEPTON_GAMEPAD_HOTPLUG=false; result tv)" 'false false'
-expect 'no controllers' "$(LEPTON_GAMEPAD_PASSTHROUGH=false; result tv)" 'true unset'
-expect 'readable keyboard' "$(keyboard=0; result tv)" 'true unset'
+expect 'TV image' "$(result tv)" 'true true true'
+grep -q 'desktop media controls are on by default' "$work/log" || fail 'the log must say media controls are on'
+expect 'choices win' "$(LEPTON_VIDEO_HWACCEL=false; LEPTON_GAMEPAD_HOTPLUG=false; LEPTON_MEDIA_CONTROLS=false; result tv)" 'false false false'
+expect 'media controls chosen on a standard image' "$(LEPTON_MEDIA_CONTROLS=true; result phone)" 'unset unset true'
+expect 'no controllers' "$(LEPTON_GAMEPAD_PASSTHROUGH=false; result tv)" 'true unset true'
+expect 'readable keyboard' "$(keyboard=0; result tv)" 'true unset true'
 grep -q 'hotplug stays off' "$work/log" || fail 'the log must say why hotplug is off'
-expect 'readable keyboard, chosen anyway' "$(keyboard=0; LEPTON_GAMEPAD_HOTPLUG=true; result tv)" 'true true'
+expect 'readable keyboard, chosen anyway' "$(keyboard=0; LEPTON_GAMEPAD_HOTPLUG=true; result tv)" 'true true true'
 
 # The launcher applies them after a Library app's saved switches, and before
 # anything that uses them.
-order="$(grep -nE '^ +(lepton_library_resolve |lepton_tv_defaults$|setup_container$|start_lepton_hotplug_watcher$)' "$ROOT/compat_tool/lepton" |
-    sed -E 's/^[0-9]+: +//; s/ .*//' | awk '/lepton_library_resolve/ { on = 1 } on' | head -4 | tr '\n' ' ')"
-expect 'launcher order' "$order" 'lepton_library_resolve lepton_tv_defaults setup_container start_lepton_hotplug_watcher '
-echo 'PASS: TV defaults (hardware video, controller hotplug), overrides and the keyboard check'
+order="$(grep -nE '^ +(lepton_library_resolve |lepton_tv_defaults$|setup_container$|start_lepton_hotplug_watcher$|start_lepton_media_controls$)' "$ROOT/compat_tool/lepton" |
+    sed -E 's/^[0-9]+: +//; s/ .*//' | awk '/lepton_library_resolve/ { on = 1 } on' | head -5 | tr '\n' ' ')"
+expect 'launcher order' "$order" 'lepton_library_resolve lepton_tv_defaults setup_container start_lepton_hotplug_watcher start_lepton_media_controls '
+echo 'PASS: TV defaults (hardware video, controller hotplug, media controls), overrides and the keyboard check'
