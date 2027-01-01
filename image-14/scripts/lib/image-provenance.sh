@@ -63,6 +63,7 @@ LEPTON_CUSTOM_PATCHES=(
     "external/stagefright-plugins|0030-stagefright-plugins-va-direct-output.patch"
     "hardware/waydroid|0031-hwc-clipboard-sharing-opt-out.patch"
     "external/mesa|0033-radv-android-ycbcr-descriptor-pools.patch"
+    "frameworks/av|0034-frameworks-av-codec2-sw-decoders-picture-width.patch"
 )
 
 # image_source_status REPO AOSP: verify copied source content and every patch.

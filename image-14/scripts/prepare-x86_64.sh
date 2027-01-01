@@ -145,7 +145,8 @@ for name in \
   "$IMAGE/patches/0029-stagefright-plugins-copy-back-download.patch" \
   "$IMAGE/patches/0030-stagefright-plugins-va-direct-output.patch" \
   "$IMAGE/patches/0031-hwc-clipboard-sharing-opt-out.patch" \
-  "$IMAGE/patches/0033-radv-android-ycbcr-descriptor-pools.patch"; do
+  "$IMAGE/patches/0033-radv-android-ycbcr-descriptor-pools.patch" \
+  "$IMAGE/patches/0034-frameworks-av-codec2-sw-decoders-picture-width.patch"; do
   [[ -f "$name" ]] || err "Missing required file: $name"
 done
 podman image exists "$BUILDER" || err "Missing builder image: $BUILDER"
@@ -476,6 +477,7 @@ apply_custom /workspace/output/external/stagefright-plugins /workspace/patches/0
 apply_custom /workspace/output/external/stagefright-plugins /workspace/patches/0030-stagefright-plugins-va-direct-output.patch StagefrightVaDirectOutput
 apply_custom /workspace/output/hardware/waydroid /workspace/patches/0031-hwc-clipboard-sharing-opt-out.patch HwcClipboardSharingOptOut
 apply_custom /workspace/output/external/mesa /workspace/patches/0033-radv-android-ycbcr-descriptor-pools.patch RADV-YCbCrPools
+apply_custom /workspace/output/frameworks/av /workspace/patches/0034-frameworks-av-codec2-sw-decoders-picture-width.patch Codec2SoftPictureWidth
 INNER
   touch "$STATE/patches.done"
   rm -- "$STATE/patches.started"
