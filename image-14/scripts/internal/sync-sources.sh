@@ -26,6 +26,9 @@ if [[ -e .lepton-clean14-state/reset.started ]]; then
   # Reset explicitly discards source edits, including local branches.
   sync_args+=(-d)
 fi
-.repo/repo/repo sync "${sync_args[@]}"
+# repo reports progress only to a terminal: run it on one and turn its
+# redraws into timestamped lines for the terminal and the persistent log.
+python3 -B "$(dirname -- "${BASH_SOURCE[0]}")/build-progress.py" tty --label 'Android sources' -- \
+  .repo/repo/repo sync "${sync_args[@]}"
 .repo/repo/repo manifest -r -o .lepton-resolved-manifest.xml
 echo "[$(date -u +%H:%M:%SZ)] [PASS] Android sources synchronized; resolved manifest updated"

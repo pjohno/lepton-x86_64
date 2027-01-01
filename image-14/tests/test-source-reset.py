@@ -156,7 +156,8 @@ else:
 
     def prepare_fixture(self):
         fake = self.base / 'source'
-        for name in ('prepare-x86_64.sh', 'lib/workspace.sh', 'internal/recover-source-locks.py', 'internal/reset-sources.sh', 'internal/sync-sources.sh'):
+        for name in ('prepare-x86_64.sh', 'lib/workspace.sh', 'internal/recover-source-locks.py', 'internal/reset-sources.sh', 'internal/sync-sources.sh',
+                     'internal/build-progress.py'):
             dest = fake / 'image-14/scripts' / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(SCRIPTS / name, dest)
