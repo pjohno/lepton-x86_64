@@ -51,7 +51,25 @@ the standard Runtime: see
 
 Leptron's switches for each app turn the last two on or off.
 
+## Changes since v0.5.1
+
+- **Media keys and desktop media controls** work with the running app:
+  Play/Pause, Next, Previous and Stop, from a keyboard, a headset or the
+  desktop's own controls. Set `LEPTON_MEDIA_CONTROLS=false` to turn this off.
+- **VLC no longer closes** when a video is paused or stopped. Android's TV
+  channel database was missing, which apps that list channels or "watch next"
+  videos need.
+- Migration backups are smaller and are deleted automatically, as in the
+  [standard release](https://github.com/pjohno/lepton-x86_64/releases/tag/{{VERSION}}).
+
 ## Limitations
+
+- In the Steam Deck's Gaming Mode, a keyboard's Play/Pause key does not reach the
+  app. Next and Previous do.
+- VLC's video player ignores the Next and Previous keys. Its on-screen buttons
+  work.
+- Games that draw videos themselves can show a green bar when hardware video
+  decoding is on.
 
 - Google apps cannot be added. Apps that need Google services may not work.
 - It is not a certified Android TV device. Streaming services that check for one

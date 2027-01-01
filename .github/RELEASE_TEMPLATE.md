@@ -79,43 +79,47 @@ covers the Runtime itself.
   Such locally customised bundles are not published or supported releases.
   Notes below that mention Google Play or Widevine apply only to them.
 
-## Changes since v0.5.0
+## Changes since v0.5.1
 
-**Android VR games on a PC (experimental).** VR games made for Android
-headsets can run through SteamVR on the PC, with head tracking and
-controllers. Lepton connects a game when its app says it is for VR;
-`LEPTON_VR=on` or `off` in the launch options overrides that. Start SteamVR
-and connect the headset first. See
-[VR games](https://github.com/pjohno/lepton-x86_64/blob/{{COMMIT}}/USING.md#vr-games-experimental)
-for what is needed and what does not work yet.
+**Smaller migration backups, deleted automatically.** When you move a game to
+a newer Runtime, the backup now shares the installed app with the game instead
+of copying it. It is deleted once the game has run normally five times and 14
+days have passed. Backups you make yourself are kept.
 
-**Android TV.** A separate Android TV Runtime is published beside this release,
-for apps made for a television and used with a controller or keyboard. It
-installs side by side with this one. Leptron 0.1.1 or later can install it.
+- If a game has 2 GB or more of downloaded data, Lepton asks whether to share
+  that with the backup too. This saves space, but files the game changes later
+  also change in the backup.
+- Leptron 0.1.2 can restore a backup from Leptron Launcher.
 
-**Updated ARM64 translator.** Leptronator includes the latest work from
-Digitalis, the project it is based on. It corrects floating-point results,
-rounding and several instructions, improves thread handling, and generates
-shorter code for common operations.
+**No green bar beside videos.** Games that draw videos themselves, such as
+Outsmarted, showed a green bar at the right edge with Android's software
+decoders.
 
-**Fix.** Steam's own Android libraries, when present in the Steam folder, are now
-placed where translated ARM64 games look for them.
+**Media keys (off by default).** With `LEPTON_MEDIA_CONTROLS=true` in the launch
+options, the desktop's Play/Pause, Next, Previous and Stop keys and its media
+controls work with the running Android app. The Android TV Runtime turns this
+on by default.
 
-Coming from v0.4.x? The
-[v0.5.0 release notes](https://github.com/pjohno/lepton-x86_64/releases/tag/v0.5.0)
-describe the larger changes, such as the built-in ARM64 translator and the move
-of the `leptron` command to its own project.
+**Stopping a game.** The Home signal that Steam's Stop button sends before
+Android shuts down now reaches games started directly, so more of them can
+save.
+
+Coming from v0.5.0? The
+[v0.5.1 release notes](https://github.com/pjohno/lepton-x86_64/releases/tag/v0.5.1)
+cover Android VR games, the Android TV Runtime and the updated ARM64 translator.
+From v0.4.x, see also the
+[v0.5.0 release notes](https://github.com/pjohno/lepton-x86_64/releases/tag/v0.5.0).
 
 ## Game data, earlier versions and limitations
 
-- **Moving v0.5.0 games.** This release uses a new Android image. When you
-  choose it for a Library app that has v0.5.0 data, the next start asks whether
-  to migrate the data, and backs it up first.
+- **Moving v0.5.0 and v0.5.1 games.** This release uses a new Android image.
+  When you choose it for a Library app that has data from either version, the
+  next start asks whether to migrate the data, and backs it up first.
 - **Moving v0.4.x games.** This release uses a new Android image, so data
   made by v0.4.x is not started as it is.
   - A Library app played once with v0.4.4 can be migrated: its first start
     with this release asks whether to migrate its data, and backs it up
-    first. Backups can be deleted from Leptron Launcher.
+    first.
   - Data that exists only in a Steam shortcut's own profile, and data never
     started with v0.4.4, cannot be migrated: keep the v0.4.x Runtime for
     those games, or start them afresh.
@@ -131,7 +135,8 @@ of the `leptron` command to its own project.
   (VA-API) is opt-in and experimental:
   - HDR is shown as SDR;
   - 4K60 is not guaranteed on other hardware or while a game loads the GPU;
-  - it has been tested with VLC and Fossify Gallery.
+  - it has been tested with VLC and Fossify Gallery;
+  - games that draw videos themselves can still show a green bar.
   Playback in apps such as YouTube is not established, and Widevine (in
   customised bundles) does not guarantee playback.
 - **Steam's Stop button** gives the game a few seconds to save before Android
