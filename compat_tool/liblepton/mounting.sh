@@ -980,6 +980,9 @@ function generate_app_launch_rc()
         # shown once (Provision), which a launch straight into an app never does.
         # Until then it drops media keys and ignores HOME, which Stop sends so the
         # game can save.
+        # Once setup is complete, Android covers the first full-screen app with a
+        # "Viewing full screen" message until it is tapped. Mark it as seen first.
+        println "    exec -- /system/bin/settings put secure immersive_mode_confirmations confirmed" >>"${APP_LAUNCH_RC}"
         println "    exec -- /system/bin/settings put secure user_setup_complete 1" >>"${APP_LAUNCH_RC}"
 
         # Make sure the obb symlink is in order.
