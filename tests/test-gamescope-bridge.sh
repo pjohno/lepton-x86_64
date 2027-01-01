@@ -352,14 +352,17 @@ rm -f "$work/x11/"*
 
 # Lifecycle: the nested Gamescope never outlives the bridge.
 # Long-running Gamescope that stops on TERM after its own (graceful) delay.
-xfake gamescope 'echo "$$" > "$WORK/gamescope.pid"; echo "gamescope $*" >> "$LOG"
+# Its PID file means "ready": written only once the TERM trap is installed.
+xfake gamescope 'echo "gamescope $*" >> "$LOG"
 trap '"'"'echo "gamescope got TERM" >> "$LOG"; /bin/sleep "${FAKE_STOP_DELAY:-0}"; echo "gamescope stopped cleanly" >> "$LOG"; kill "$!" 2>/dev/null; exit 0'"'"' TERM
+echo "$$" > "$WORK/gamescope.pid"
 /bin/sleep 60 & wait'
 alive() { kill -0 "$1" 2>/dev/null; }
 wait_for() { local n; for ((n = 0; n < 100; n++)); do "$@" && return 0; /bin/sleep 0.05; done; return 1; }
 # 1. Unexpected error after Gamescope started: the bridge reports it and stops
-#    Gamescope instead of leaving it (and Android) running.
-xfake sleep 'exit 1'
+#    Gamescope instead of leaving it (and Android) running. The failing
+#    command first waits (at most 5s) for Gamescope to be ready for TERM.
+xfake sleep 'n=0; while [ ! -s "$WORK/gamescope.pid" ] && [ "$n" -lt 100 ]; do n=$((n + 1)); /bin/sleep 0.05; done; exit 1'
 xfake xwininfo 'exit 0'
 if x11_run; then fail 'bridge ignored a failing command'; fi
 "$real_grep" -qE '^ERROR: lepton-gamescope-bridge stopped at line [0-9]+: sleep 0.25 \(exit 1\)$' "$work/err" || fail "unexpected stop was silent: $(cat "$work/err")"

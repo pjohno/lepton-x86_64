@@ -122,9 +122,12 @@ class BackupCopyCase(unittest.TestCase):
                 self.run_copy()
 
     def test_sockets_in_linked_folders_are_copied(self):
-        path = self.profile / CODE / "socket"
+        # Bind through the folder's descriptor: the full path can exceed the
+        # 108-byte AF_UNIX limit under the workflow runner's temporary folder.
+        folder = os.open(str(self.profile / CODE), os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, folder)
         with socket.socket(socket.AF_UNIX) as server:
-            server.bind(str(path))
+            server.bind("/proc/self/fd/{}/socket".format(folder))
             self.run_copy()
         self.assertTrue(stat.S_ISSOCK(os.lstat(self.stage / CODE / "socket").st_mode))
 
