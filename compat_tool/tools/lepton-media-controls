@@ -132,12 +132,14 @@ def parse_sessions(text):
 
 def choose(sessions, button):
     """The session the desktop should see: a playing one first (the media
-    button session preferred), then the media button session, else none."""
+    button session preferred), then a paused active one, else none."""
     active = [s for s in sessions if s["active"]]
     playing = [s for s in active if s["state"] in PLAYING_STATES]
     if playing:
         return next((s for s in playing if s["package"] == button), playing[0])
-    return next((s for s in active if s["package"] == button), None)
+    # Paused: the media button session, else the first active one (Android
+    # names none once an app such as VLC pauses).
+    return next((s for s in active if s["package"] == button), active[0] if active else None)
 
 
 def keycode_for(method, session):

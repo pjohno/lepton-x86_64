@@ -71,6 +71,11 @@ class ParsingTests(unittest.TestCase):
     def test_a_paused_media_button_session_is_paused_and_nothing_active_is_stopped(self):
         sessions, button = M.parse_sessions(dump(state='PAUSED(2)'))
         self.assertEqual(M.status(M.choose(sessions, button)), 'Paused')
+        # VLC paused: Android names no media button session, VLC is still the one.
+        text = re.sub(r'Media button session is \S+', 'Media button session is null', dump(state='PAUSED(2)'))
+        sessions, button = M.parse_sessions(text)
+        self.assertEqual((button, M.choose(sessions, button)['package']), ('', 'org.smarttube.stable'))
+        self.assertEqual(M.keycode_for('PlayPause', M.choose(sessions, button)), 'KEYCODE_MEDIA_PLAY')
         sessions, button = M.parse_sessions(dump(active='false'))
         self.assertIsNone(M.choose(sessions, button))
         self.assertEqual(M.status(None), 'Stopped')
