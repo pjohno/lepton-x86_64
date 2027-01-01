@@ -680,6 +680,16 @@ On Intel GPUs supported by both drivers, libva tries iHD before i965. On the UHD
   in the log). This predates the copy-back work, which does not change it. Not
   fixed for this release.
 - **HDR shown as SDR:** see "Future work". PQ content looks too bright.
+- **Green bar in games that draw video themselves:** Unity (Outsmarted,
+  Unity 6000.3, Vulkan) draws the whole decoded buffer and ignores the crop
+  rectangle that SurfaceFlinger honours, so any padding in the buffer shows
+  as a green bar. Patch 0034 removed the padding from Android's software
+  decoders (`c2.android.avc`, `.hevc`, `.mpeg2` fetched `ALIGN128(width)`
+  buffers). With hardware decoding on, the Steam Deck still shows the same
+  bar: the FFmpeg service's output buffers are also larger than the picture.
+  Not fixed for v0.5.2. A fix belongs in how the service or minigbm sizes the
+  buffers, not in a per-frame copy, which would lose the direct-output
+  speed.
 - **Android's own software decoders:** comparing a `c2.android.*` decoder with
   itself sometimes gives one or a few differing frames, under heavy host load or
   on Intel. This is in Android's software path, not VA-API; not investigated.

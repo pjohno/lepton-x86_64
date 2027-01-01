@@ -136,7 +136,16 @@ starts a game without VR.
   the data; select the tool that created it, or reset the game's data
   ([details](INSTALL-STEAM-DECK.md#game-data-between-launches)).
 - **Hardware video decoding** (`LEPTON_VIDEO_HWACCEL=true`) is experimental
-  and tested with VLC and Fossify Gallery; HDR is shown as SDR.
+  and tested with VLC and Fossify Gallery; HDR is shown as SDR. Games that
+  draw their videos themselves (Unity games such as Outsmarted) can show a
+  green bar along the video's right or bottom edge while it is on, which it
+  is by default in TV bundles. With hardware decoding off, the video fills
+  the screen.
+- **Media keys in Gaming Mode:** a keyboard's Play/Pause key does nothing;
+  Next and Previous work. The key is lost in the nested Gamescope before it
+  reaches Android. Use the controller or the app's on-screen controls. In
+  Desktop Mode, media keys work with `LEPTON_MEDIA_CONTROLS=true`. VLC
+  ignores Next and Previous from media keys; its on-screen buttons work.
 - **Clipboard** (v0.5.0 images): text only, and only on direct Wayland
   desktops, not through Gamescope (Steam Deck). Text copied before a game starts
   may need copying again. Text an app marks as sensitive stays in Android;
