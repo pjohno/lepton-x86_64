@@ -42,6 +42,7 @@ tests/test-customize-package.py
 tests/test-customize-tv.py
 tests/test-tv-defaults.sh
 tests/test-media-controls.py
+tests/test-setup-complete.sh
 tests/test-compare-bundles.py
 tests/test-build-integration.py
 tests/test-release-manager.py

@@ -85,6 +85,17 @@ class ParsingTests(unittest.TestCase):
                          dict(CanPlay=True, CanPause=True, CanGoNext=False, CanGoPrevious=False))
         self.assertEqual(set(M.capabilities(None).values()), {False})
 
+    def test_play_pause_becomes_pause_or_play_where_offered(self):
+        def key(method, **kwargs):
+            sessions, button = M.parse_sessions(dump(**kwargs))
+            return M.keycode_for(method, M.choose(sessions, button))
+        self.assertEqual(key('PlayPause'), 'KEYCODE_MEDIA_PAUSE')
+        self.assertEqual(key('PlayPause', state='PAUSED(2)'), 'KEYCODE_MEDIA_PLAY')
+        # Only the toggle offered, or nothing known: the toggle key.
+        self.assertEqual(key('PlayPause', actions=M.ACTION_PLAY_PAUSE), 'KEYCODE_MEDIA_PLAY_PAUSE')
+        self.assertEqual(M.keycode_for('PlayPause', None), 'KEYCODE_MEDIA_PLAY_PAUSE')
+        self.assertEqual(key('Next'), 'KEYCODE_MEDIA_NEXT')
+
     def test_position_is_extrapolated_only_while_playing(self):
         sessions, button = M.parse_sessions(dump())
         playing = M.choose(sessions, button)
@@ -102,10 +113,13 @@ case "$1" in
 /system/bin/dumpsys) cat "$FAKE/dumpsys" ;;
 /system/bin/input)
     echo "$3" >> "$FAKE/keys"
-    if [[ "$3" == KEYCODE_MEDIA_PLAY_PAUSE ]]; then
+    case "$3" in
+    KEYCODE_MEDIA_PAUSE) sed -i 's/PLAYING(3)/PAUSED(2)/' "$FAKE/dumpsys" ;;
+    KEYCODE_MEDIA_PLAY) sed -i 's/PAUSED(2)/PLAYING(3)/' "$FAKE/dumpsys" ;;
+    KEYCODE_MEDIA_PLAY_PAUSE)
         if grep -q 'PLAYING(3)' "$FAKE/dumpsys"; then sed -i 's/PLAYING(3)/PAUSED(2)/' "$FAKE/dumpsys"
-        else sed -i 's/PAUSED(2)/PLAYING(3)/' "$FAKE/dumpsys"; fi
-    fi ;;
+        else sed -i 's/PAUSED(2)/PLAYING(3)/' "$FAKE/dumpsys"; fi ;;
+    esac ;;
 *) exit 1 ;;
 esac
 '''
@@ -189,11 +203,14 @@ class BusTests(unittest.TestCase):
             self.assertEqual(self.player('CanSeek'), '(<false>,)')
             self.call('PlayPause')
             self.until(lambda: 'Paused' in self.player('PlaybackStatus'), 'Paused after PlayPause')
+            self.call('PlayPause')
+            self.until(lambda: 'Playing' in self.player('PlaybackStatus'), 'Playing after PlayPause')
             for method in ('Next', 'Previous', 'Stop', 'Play', 'Pause'):
                 self.call(method)
-            self.until(lambda: len(self.keys()) == 6, 'six key events')
-            self.assertEqual(self.keys(), ['KEYCODE_MEDIA_PLAY_PAUSE', 'KEYCODE_MEDIA_NEXT', 'KEYCODE_MEDIA_PREVIOUS',
-                                           'KEYCODE_MEDIA_STOP', 'KEYCODE_MEDIA_PLAY', 'KEYCODE_MEDIA_PAUSE'])
+            self.until(lambda: len(self.keys()) == 7, 'seven key events')
+            self.assertEqual(self.keys(), ['KEYCODE_MEDIA_PAUSE', 'KEYCODE_MEDIA_PLAY', 'KEYCODE_MEDIA_NEXT',
+                                           'KEYCODE_MEDIA_PREVIOUS', 'KEYCODE_MEDIA_STOP', 'KEYCODE_MEDIA_PLAY',
+                                           'KEYCODE_MEDIA_PAUSE'])
             # Nothing playing in Android: Stopped, so desktop players keep the keys.
             (self.dir / 'dumpsys').write_text(dump(active='false'))
             self.until(lambda: 'Stopped' in self.player('PlaybackStatus'), 'Stopped')
@@ -201,7 +218,7 @@ class BusTests(unittest.TestCase):
             # Seek and SetPosition are not offered and send nothing.
             self.call('Seek')
             time.sleep(1)
-            self.assertEqual(len(self.keys()), 6)
+            self.assertEqual(len(self.keys()), 7)
         finally:
             monitor.terminate()
             monitor.wait()

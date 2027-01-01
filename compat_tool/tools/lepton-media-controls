@@ -140,6 +140,19 @@ def choose(sessions, button):
     return next((s for s in active if s["package"] == button), None)
 
 
+def keycode_for(method, session):
+    """The Android key for an MPRIS command. PlayPause becomes Pause or Play
+    from the session's state where the app offers them: some apps (VLC) only
+    resume on the toggle key, never pause."""
+    if method == "PlayPause" and session is not None:
+        actions = session["actions"]
+        if status(session) == "Playing" and actions & ACTION_PAUSE:
+            return KEYS["Pause"]
+        if status(session) != "Playing" and actions & ACTION_PLAY:
+            return KEYS["Play"]
+    return KEYS[method]
+
+
 def status(session):
     if session is None:
         return "Stopped"
@@ -282,7 +295,7 @@ def serve(android, identity, interval):
         return False
 
     def command(name):
-        keycode = KEYS[name]
+        keycode = keycode_for(name, state["session"])
         def work():
             with lock:
                 android.key(keycode)
