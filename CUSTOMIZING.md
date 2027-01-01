@@ -349,6 +349,9 @@ What changes in the TV image:
   user account can read keyboards directly, usually because it is in the `input`
   group: hotplug shows Android all input devices, so apps could then see
   everything you type. The launch log says so.
+- Media keys on a keyboard or headset (Play/Pause, Next, Previous, Stop) and the
+  desktop's media player controls reach the app playing in Android.
+  `LEPTON_MEDIA_CONTROLS=false` turns this off.
 
 An app's saved switch in Leptron also wins over the last two. They come from the
 launcher in the source bundle, so a TV bundle made from Lepton v0.5.0 does not

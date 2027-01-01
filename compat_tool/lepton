@@ -346,6 +346,36 @@ case "${COMMAND}" in
 
         start_lepton_hotplug_watcher
 
+        # Desktop media controls (#80): an MPRIS player for this instance,
+        # on by default for TV images (lepton_tv_defaults). It waits for
+        # Android itself and dies with this process (PR_SET_PDEATHSIG).
+        LEPTON_MEDIA_CONTROLS_PID=
+        start_lepton_media_controls()
+        {
+            [[ "${LEPTON_MEDIA_CONTROLS:-false}" == "true" ]] || return 0
+            local helper="${SCRIPT_DIR}/tools/lepton-media-controls" identity='Android (Lepton)'
+            [[ -f "${helper}" ]] || { println "WARNING: Missing media controls helper: ${helper}" >&2; return 0; }
+            ! lepton_is_tv_image || identity='Android TV (Lepton)'
+            (
+                uninherit_lepton_lock
+                # The host's own Python and GLib, not Steam's preloads.
+                exec env -u LD_PRELOAD -u LD_LIBRARY_PATH python3 -I "${helper}" \
+                    --identity "${identity}" "lepton-${LEPTON_CONTEXT}"
+            ) &
+            LEPTON_MEDIA_CONTROLS_PID=$!
+        }
+
+        stop_lepton_media_controls()
+        {
+            if [[ -n "${LEPTON_MEDIA_CONTROLS_PID:-}" ]]; then
+                kill -TERM "${LEPTON_MEDIA_CONTROLS_PID}" 2>/dev/null || true
+                wait "${LEPTON_MEDIA_CONTROLS_PID}" 2>/dev/null || true
+                LEPTON_MEDIA_CONTROLS_PID=
+            fi
+        }
+
+        start_lepton_media_controls
+
         function teardown()
         {
             # Steam may terminate the entire original process group, including
@@ -418,6 +448,7 @@ case "${COMMAND}" in
             # Give the watcher a chance to remove only its own guest links
             # while the Android container is still running.
             stop_lepton_hotplug_watcher
+            stop_lepton_media_controls
             if [[ -z "${LEPTON_LIFECYCLE_RECORD:-}" ]]; then
                 kill_container "${LEPTON_CONTEXT}" --quiet
             fi

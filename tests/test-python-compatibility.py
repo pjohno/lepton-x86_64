@@ -62,6 +62,8 @@ class CompatibilityAudit(unittest.TestCase):
     def test_no_newer_stdlib_apis_or_external_python_dependencies(self):
         internal={p.stem for p in (ROOT/'compat_tool/tools').glob('*.py')}
         internal.update(p.stem for p in (ROOT/'tests/runtime').glob('*.py'))
+        # Optional host modules: the tool checks for them and switches its feature off without them.
+        optional={('compat_tool/tools/lepton-media-controls','gi')}
         newer={'file_digest','tomllib','is_junction','walk_up','add_note','getmembers_static','TypeAliasType','pairwise','batched','TypeAlias','TypeGuard','ParamSpec','Self'}
         for name,text in python_sources():
             if name.startswith('tests/runtime/test-'):continue  # tests are compiled, not shipped dependency requirements
@@ -86,6 +88,9 @@ class CompatibilityAudit(unittest.TestCase):
                     if isinstance(node,ast.ImportFrom) and node.module and node.level==0:imports=[node.module.split('.')[0]]
                     for module in imports:
                         if module in internal or module in sys.builtin_module_names or module=='__future__':continue
+                        if (name,module) in optional:
+                            self.assertIn('except ImportError',text,(name,module))
+                            continue
                         spec=importlib.util.find_spec(module)
                         self.assertIsNotNone(spec,(name,module))
                         origin=spec.origin or ''
